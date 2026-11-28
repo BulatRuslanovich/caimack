@@ -23,8 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,7 +33,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -120,6 +117,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
 private enum class Panel { None, Lyrics, Queue }
+private val PlayerHeaderHeight = 48.dp
+
 @Composable
 fun FullPlayer(state: PlayerState, onClose: () -> Unit) {
     CaimackTheme(dark = true, palette = PlayerPalette) {
@@ -372,7 +371,7 @@ internal fun PlayerHeader(
             Modifier.clip(Radius.panel).clickable(role = Role.Button, onClick = onTitleClick)
         } else Modifier
         Box(
-            Modifier.weight(1f).height(48.dp).testTag("full-player-context").then(action).padding(horizontal = 6.dp),
+            Modifier.weight(1f).height(PlayerHeaderHeight).testTag("full-player-context").then(action).padding(horizontal = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(title, style = Type.small, color = if (onTitleClick != null) palette.foreground else palette.muted,
@@ -439,34 +438,11 @@ internal fun FullPlayerLayout(
 
     Surface(Modifier.fillMaxSize(), color = palette.background, contentColor = palette.foreground) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val viewportHeight = maxHeight
             val portrait = maxWidth <= maxHeight
-            val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
-            val safeTop = safeInsets.calculateTopPadding() + 12.dp
-            val artworkTop = safeTop + 48.dp
-            // Use the seekbar's bottom-anchored block and two-line metadata as a
-            // stable reference, so a longer title never shifts the artwork.
-            val baselineTextHeight = with(LocalDensity.current) {
-                Type.display.lineHeight.toDp() * 2 + Type.body.lineHeight.toDp() + Type.tiny.lineHeight.toDp() * 2
-            }
-            val baselineControlsHeight = baselineTextHeight + 48.dp + 68.dp + 48.dp + 24.dp
-            val artworkBottom = (viewportHeight - safeInsets.calculateBottomPadding() - 12.dp - baselineControlsHeight).coerceAtLeast(artworkTop + 24.dp)
             background(Modifier.matchParentSize())
-            if (portrait && !panelOpen) {
-                artwork(
-                    Modifier.fillMaxWidth().height((artworkBottom - artworkTop).coerceAtLeast(1.dp)).offset(y = artworkTop),
-                    20.dp,
-                )
-            }
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                val wide = !portrait
-                // Centre the artwork in the space above the metadata, keeping the
-                // lower block anchored to the seekbar as titles grow or scroll.
-                val controlsTop = artworkBottom - safeTop
-                val controlsHeight = (maxHeight - controlsTop).coerceAtLeast(96.dp)
-
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)) {
+                if (!portrait) {
+                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         stage(Modifier.weight(1f).fillMaxHeight())
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             header()
@@ -477,15 +453,27 @@ internal fun FullPlayerLayout(
                         }
                     }
                 } else if (!panelOpen) {
+                    // Reserve room for two title lines. Taller controls can use
+                    // space from the artwork before they need to scroll.
+                    val baselineTextHeight = with(LocalDensity.current) {
+                        Type.display.lineHeight.toDp() * 2 + Type.body.lineHeight.toDp() + Type.tiny.lineHeight.toDp() * 2
+                    }
+                    val baselineControlsHeight = baselineTextHeight + 48.dp + 68.dp + 48.dp + 24.dp
+                    val maxControlsHeight = (maxHeight - PlayerHeaderHeight - 24.dp).coerceAtLeast(0.dp)
                     Column(Modifier.fillMaxSize()) {
-                        header()
-                        Spacer(Modifier.weight(1f))
-                        Box(Modifier.fillMaxWidth().height(controlsHeight).testTag("full-player-controls-region").verticalScroll(rememberScrollState())) {
-                            controls(Modifier.fillMaxWidth().heightIn(min = controlsHeight))
+                        Box(Modifier.padding(horizontal = 20.dp)) { header() }
+                        artwork(Modifier.weight(1f).fillMaxWidth(), 20.dp)
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                                .heightIn(min = baselineControlsHeight.coerceAtMost(maxControlsHeight), max = maxControlsHeight)
+                                .testTag("full-player-controls-region").verticalScroll(rememberScrollState()),
+                            propagateMinConstraints = true,
+                        ) {
+                            controls(Modifier.fillMaxWidth())
                         }
                     }
                 } else {
-                    Column {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
                         header()
                         stage(Modifier.weight(1f).fillMaxWidth())
                         controls(Modifier)

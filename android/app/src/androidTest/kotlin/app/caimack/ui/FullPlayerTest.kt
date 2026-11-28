@@ -36,6 +36,7 @@ import app.caimack.api.LyricLine
 import app.caimack.api.Lyrics
 import app.caimack.api.PlaybackCollection
 import app.caimack.api.PlaylistDetail
+import app.caimack.playback.PlaybackDelivery
 import app.caimack.playback.PlayerState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,6 +48,35 @@ import java.io.File
 class FullPlayerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test fun threeLineTitleAndStreamLabelLeaveTheFooterFullyVisible() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val track = Track(
+            id = "long-stream-title", title = "Visages - Nocturne pour un Masque de Colère",
+            artistId = "artist", artistName = "Lorien Testard", durationSeconds = 123,
+        )
+        val previousDelivery = container.playbackDelivery.value
+        container.playbackDelivery.value = PlaybackDelivery(track.id, adaptive = false)
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalContainer provides container) {
+                    FullPlayer(PlayerState(queue = listOf(track)), onClose = {})
+                }
+            }
+
+            compose.onNodeWithText(track.title).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.player_delivery_original)).assertIsDisplayed()
+            val title = compose.onNodeWithText(track.title).getUnclippedBoundsInRoot()
+            val artwork = compose.onNodeWithTag("player-artwork-scene").getUnclippedBoundsInRoot()
+            assertTrue("Artwork ends above the title", artwork.bottom <= title.top)
+            val footer = compose.onNodeWithTag("full-player-footer").getUnclippedBoundsInRoot()
+            val controls = compose.onNodeWithTag("full-player-controls-region").getUnclippedBoundsInRoot()
+            assertTrue("The entire footer fits without scrolling", footer.bottom <= controls.bottom)
+        } finally {
+            container.playbackDelivery.value = previousDelivery
+        }
+    }
 
     @Test fun queueOriginOpensTheCollectionThatStartedPlayback() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -109,10 +139,10 @@ class FullPlayerTest {
         follow.assertDoesNotExist()
     }
 
-    @Test fun changingTitleLengthKeepsArtworkStableAndHeaderCentered() {
+    @Test fun titlesWithinTheReservedSpaceKeepArtworkStableAndHeaderCentered() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val container = (context.applicationContext as CaimackApp).container
-        val tracks = listOf("Тепло твоих рук", "Очень длинное название концертной записи на берегу реки, которое занимает несколько строк и не должно сдвигать пластинку").mapIndexed { index, title ->
+        val tracks = listOf("Тепло твоих рук", "Тихий вечер над рекой").mapIndexed { index, title ->
             Track(id = "layout-$index", title = title, artistId = "artist", artistName = "Artist", durationSeconds = 200)
         }
         val state = mutableStateOf(PlayerState(queue = tracks, playing = true))
@@ -171,7 +201,8 @@ class FullPlayerTest {
     @Test fun pausedCoverIsCenteredAndLargeTextCanReachTheTransport() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val container = (context.applicationContext as CaimackApp).container
-        val track = Track(id = "long-title", title = "Очень длинное название концертной записи, которое нужно прочитать полностью при увеличенном тексте", artistId = "artist", artistName = "Artist", durationSeconds = 200)
+        val title = List(3) { "Очень длинное название концертной записи, которое нужно прочитать полностью при увеличенном тексте" }.joinToString(" ")
+        val track = Track(id = "long-title", title = title, artistId = "artist", artistName = "Artist", durationSeconds = 200)
         compose.setContent {
             val density = LocalDensity.current
             CaimackTheme(dark = true) {
@@ -187,7 +218,9 @@ class FullPlayerTest {
         val scene = compose.onNodeWithTag("player-artwork-scene").fetchSemanticsNode().boundsInRoot
         assertEquals("The artwork area starts below the header", header.bottom, scene.top, 1.5f)
         assertEquals("Paused artwork stays centered above the seekbar block", scene.center.y, cover.center.y, 1.5f)
-        compose.onNodeWithContentDescription(context.getString(R.string.player_next)).performScrollTo().assertIsDisplayed()
+        val controls = compose.onNodeWithTag("full-player-controls-region").fetchSemanticsNode()
+        assertTrue("Large text can scroll when the controls exceed the available space", controls.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0f)
+        compose.onNodeWithContentDescription(context.getString(R.string.queue_title)).performScrollTo().assertIsDisplayed()
     }
 
     @Test
