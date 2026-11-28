@@ -67,7 +67,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun rememberPosition(state: PlayerState): Long {
     val player = LocalContainer.current.player
-    val position by produceState(player.position, state.index, state.playing) {
+    val revision by player.positionRevision.collectAsStateWithLifecycle()
+    val position by produceState(player.position, state.current?.id, state.index, state.playing, revision) {
         while (true) {
             value = player.position
             delay(if (state.playing) 250 else 1000)

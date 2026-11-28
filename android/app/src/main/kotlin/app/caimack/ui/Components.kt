@@ -85,6 +85,7 @@ fun <T : Any> Load(
     error: @Composable (() -> Unit) -> Unit = { Failure(it) },
     loading: @Composable () -> Unit = { Loading() },
     staleContentModifier: Modifier = Modifier,
+    revision: Long = 0,
     content: @Composable (T) -> Unit,
 ) {
     val local = LocalOfflineLibrary.current
@@ -108,7 +109,7 @@ fun <T : Any> Load(
         }
     }
 
-    LaunchedEffect(key, attempt, artworkRevision, local) {
+    LaunchedEffect(key, attempt, artworkRevision, local, revision) {
         failed = false
         val cachedBeforeRequest = Remote.cache[key]
         runCatching { withNetworkRetries(load) }

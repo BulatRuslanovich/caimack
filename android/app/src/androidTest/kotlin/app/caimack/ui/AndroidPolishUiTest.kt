@@ -25,6 +25,7 @@ import app.caimack.CaimackApp
 import app.caimack.api.Track
 import app.caimack.api.LyricLine
 import app.caimack.api.LyricWord
+import app.caimack.api.Lyrics
 import app.caimack.playback.PlayerState
 import app.caimack.updates.AppRelease
 import app.caimack.updates.UpdateState
@@ -103,7 +104,8 @@ class AndroidPolishUiTest {
                 assertFalse(cache.refresh(listOf("song")))
                 val restored = app.caimack.playback.DownloadedLyrics(directory, json, { "test-account" }, { setOf("song") },
                     { throw java.io.IOException("Network unavailable") })
-                restored.load("song", offline = true).lines.single()
+                val staleSnapshot = rich.copy(lines = rich.lines.map { it.copy(words = emptyList()) })
+                restored.load("song", offline = true) { staleSnapshot }.lines.single()
             } finally { directory.deleteRecursively() }
         }
         compose.setContent {
@@ -113,21 +115,50 @@ class AndroidPolishUiTest {
                 }
             }
         }
-        fun brightPixels(): Int {
-            val bitmap = compose.onNodeWithTag("lyric-highlight").captureToImage().asAndroidBitmap()
-            var count = 0
-            for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
-                val pixel = bitmap.getPixel(x, y)
-                if (listOf(0, 8, 16).all { ((pixel shr it) and 255) >= 240 }) count++
-            }
-            return count
-        }
-        assertEquals(0, brightPixels())
+        assertEquals(0, brightPixels("lyric-highlight"))
         compose.runOnIdle { at = 1500 }
-        val half = brightPixels()
+        val half = brightPixels("lyric-highlight")
         assertTrue(half > 20)
         compose.runOnIdle { at = 2000 }
-        assertTrue(brightPixels() > half)
+        assertTrue(brightPixels("lyric-highlight") > half)
+    }
+
+    @Test fun lineTimedLyricsFillBetweenTimestampsAndRewindWithPlayback() {
+        val lyrics = Lyrics(lines = listOf(LyricLine(1000, "Sing with me"), LyricLine(3000, "Next line")))
+        var position by mutableLongStateOf(1000)
+        compose.setContent {
+            CaimackTheme(dark = true) {
+                CompositionLocalProvider(LocalContainer provides container) {
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        TimedLyrics(lyrics, lyrics.lines.indexOfLast { it.at <= position }, { position }, {})
+                    }
+                }
+            }
+        }
+
+        val firstLine = "lyrics-line-0"
+        compose.onNodeWithTag(firstLine).assertIsSelected()
+        assertEquals(0, brightPixels(firstLine))
+        compose.runOnIdle { position = 2000 }
+        val halfway = brightPixels(firstLine)
+        assertTrue(halfway > 20)
+        compose.runOnIdle { position = 2900 }
+        assertTrue(brightPixels(firstLine) > halfway)
+        compose.runOnIdle { position = 3000 }
+        compose.onNodeWithTag("lyrics-line-1").assertIsSelected()
+        compose.runOnIdle { position = 2000 }
+        compose.onNodeWithTag(firstLine).assertIsSelected()
+        assertEquals(halfway, brightPixels(firstLine))
+    }
+
+    private fun brightPixels(tag: String): Int {
+        val bitmap = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        var count = 0
+        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            if (listOf(0, 8, 16).all { ((pixel shr it) and 255) >= 240 }) count++
+        }
+        return count
     }
 
     @Test fun settingsActionsAndUpdateStatesFitRussianText() {

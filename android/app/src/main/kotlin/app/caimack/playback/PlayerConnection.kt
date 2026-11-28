@@ -60,6 +60,7 @@ class PlayerConnection(
     private val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
     private var controller: ListenableFuture<MediaController>? = null
     private val current = MutableStateFlow(PlayerState())
+    private val positionChanges = MutableStateFlow(0L)
     private var local = PlayerState()
     private var remotePosition: (() -> Long)? = null
     var remoteRoute: ((ConnectCommand) -> Boolean)? = null
@@ -67,6 +68,7 @@ class PlayerConnection(
     private val audio = context.getSystemService(AudioManager::class.java)
 
     val state: StateFlow<PlayerState> = current
+    val positionRevision: StateFlow<Long> = positionChanges
 
     val position: Long get() = remotePosition?.invoke() ?: localPosition
     val localPosition: Long get() = connected()?.currentPosition ?: 0
@@ -329,7 +331,12 @@ class PlayerConnection(
                         return@addListener
                     }
                     built.addListener(object : Player.Listener {
-                        override fun onEvents(player: Player, events: Player.Events) = publish(built)
+                        override fun onEvents(player: Player, events: Player.Events) {
+                            publish(built)
+                            if (remotePosition == null && events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
+                                positionChanges.value++
+                            }
+                        }
                     })
                     publish(built)
                 }, context.mainExecutor)

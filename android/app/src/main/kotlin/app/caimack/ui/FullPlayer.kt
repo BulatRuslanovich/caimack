@@ -183,7 +183,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         Box(modifier) {
             when (panel) {
                 Panel.None -> PlayerArtwork(scene, { scrub = it }, Modifier.fillMaxSize())
-                Panel.Lyrics -> LyricsPanel(track, position, state.playing)
+                Panel.Lyrics -> LyricsPanel(track, position, state.playing, duration)
                 Panel.Queue -> QueuePanel(state, undoable)
             }
         }
@@ -680,32 +680,36 @@ internal fun RecordArtwork(
     }
 }
 @Composable
-internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean) {
+internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durationMs: Long = track.durationSeconds * 1000L) {
     val palette = LocalPalette.current
     val container = LocalContainer.current
-    val motion = playerMotionEnabled()
-    val framePosition = produceState(positionMs, track.id, playing, motion) {
+    val offline = LocalOfflineLibrary.current
+    val revision = if (offline) container.syncStore.catalogRevision.collectAsStateWithLifecycle().value else 0L
+    val lyricsKey = "lyrics:${track.id}"
+    val framePosition = produceState(positionMs, track.id, playing) {
         if (playing) while (true) withFrameNanos { value = container.player.position }
         else value = positionMs
     }
-    LaunchedEffect(track.id) {
+    LaunchedEffect(lyricsKey, offline) {
+        if (offline) return@LaunchedEffect
+        if (!container.syncStore.active) delay(15_000)
         while (true) {
-            delay(15_000)
-            val key = "lyrics:${track.id}"
-            val current = Remote.cache[key] as? Lyrics
+            val current = Remote.cache[lyricsKey] as? Lyrics
             if (current?.source == "Manual" || (current?.lines?.isNotEmpty() == true && current.lines.all { it.text.isBlank() || it.words.isNotEmpty() })) break
             try {
-                Remote.update(key, container.lyrics(track.id))
+                Remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Keep the last text while this source is unavailable. */ }
+            delay(15_000)
         }
     }
 
     Load(
-        "lyrics:${track.id}",
+        lyricsKey,
         { container.lyrics(track.id) },
         isEmpty = { it.plain.isBlank() && it.lines.isEmpty() },
         empty = { Empty(stringResource(R.string.lyrics_none)) },
+        revision = revision,
     ) { lyrics ->
         if (lyrics.lines.isEmpty()) {
             LazyColumn(Modifier.fillMaxSize().fadeEdges(), contentPadding = PaddingValues(vertical = 16.dp)) {
@@ -724,13 +728,14 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean) {
                 active = active,
                 position = { if (playing) framePosition.value else positionMs },
                 onSeek = container.player::seekTo,
+                durationMs = durationMs,
             )
         }
     }
 }
 
 @Composable
-internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSeek: (Long) -> Unit) {
+internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSeek: (Long) -> Unit, durationMs: Long = 0) {
     val palette = LocalPalette.current
     val motion = playerMotionEnabled()
     val list = rememberLazyListState()
@@ -758,19 +763,23 @@ internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSe
         ) {
             itemsIndexed(lyrics.lines) { index, line ->
                 val current = index == active
+                val lineEnd = if (line.words.isEmpty() && line.text.isNotBlank()) {
+                    line.end?.takeIf { it > line.at }
+                        ?: (lyrics.lines.getOrNull(index + 1)?.at ?: durationMs).takeIf { it > line.at }
+                } else null
                 TimedLyricText(
                     line = line,
                     positionMs = {
                         when {
-                            index < active -> Long.MAX_VALUE
-                            index > active -> Long.MIN_VALUE
+                            index < active && line.words.isNotEmpty() -> Long.MAX_VALUE
+                            !current -> Long.MIN_VALUE
                             else -> position()
                         }
                     },
                     style = Type.section.copy(fontSize = Type.section.fontSize * 1.15f),
                     foreground = palette.foreground,
                     upcoming = when {
-                        current && line.words.isEmpty() -> palette.foreground
+                        current && line.words.isEmpty() && lineEnd == null -> palette.foreground
                         current -> lerp(palette.muted, palette.foreground, 0.6f)
                         else -> palette.muted
                     },
@@ -779,6 +788,7 @@ internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSe
                         .testTag("lyrics-line-$index").semantics { selected = current }
                         .clickable { onSeek(line.at) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
+                    lineEndMs = lineEnd,
                 )
             }
             item { LyricsCredit(lyrics) }

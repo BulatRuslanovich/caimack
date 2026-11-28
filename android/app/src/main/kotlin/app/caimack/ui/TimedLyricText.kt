@@ -21,10 +21,12 @@ import androidx.compose.ui.text.style.ResolvedTextDirection
 import app.caimack.api.LyricLine
 import app.caimack.api.LyricWord
 
-internal fun lyricWordProgress(word: LyricWord, positionMs: Long): Float = when {
-    positionMs < word.at -> 0f
-    word.end <= word.at || positionMs >= word.end -> 1f
-    else -> ((positionMs - word.at).toDouble() / (word.end - word.at)).toFloat().coerceIn(0f, 1f)
+internal fun lyricWordProgress(word: LyricWord, positionMs: Long): Float = lyricProgress(word.at, word.end, positionMs)
+
+private fun lyricProgress(start: Long, end: Long, positionMs: Long): Float = when {
+    positionMs < start -> 0f
+    positionMs >= end -> 1f
+    else -> ((positionMs - start).toDouble() / (end - start)).toFloat()
 }
 
 @Composable
@@ -35,21 +37,32 @@ internal fun TimedLyricText(
     foreground: Color,
     upcoming: Color,
     modifier: Modifier = Modifier,
+    lineEndMs: Long? = null,
 ) {
     var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
     val measured = layout
-    val geometry = remember(line, measured) {
+    val geometry = remember(line, measured, lineEndMs) {
         // Geometry belongs to the text layout, not the playback clock or recomposition.
-        var offset = 0
-        if (measured == null) emptyList() else line.words.map { word ->
-            val stop = (offset + word.text.length).coerceAtMost(line.text.length)
-            val boxes = (offset until stop).map { character ->
+        if (measured == null) return@remember emptyList()
+        fun span(from: Int, to: Int, at: Long, end: Long): HighlightGeometry {
+            val boxes = (from until to).map { character ->
                 val box = measured.getBoundingBox(character)
                 box to (measured.getBidiRunDirection(character) == ResolvedTextDirection.Rtl)
             }.distinctBy { it.first }
-            offset = stop
-            WordGeometry(word, boxes, boxes.sumOf { it.first.width.toDouble() }.toFloat(),
+            return HighlightGeometry(at, end, boxes, boxes.sumOf { it.first.width.toDouble() }.toFloat(),
                 Path().apply { boxes.forEach { addRect(it.first) } })
+        }
+        if (line.words.isEmpty()) {
+            return@remember if (lineEndMs != null && lineEndMs > line.at && line.text.isNotBlank()) {
+                listOf(span(0, line.text.length, line.at, lineEndMs))
+            } else emptyList()
+        }
+        var offset = 0
+        line.words.map { word ->
+            val stop = (offset + word.text.length).coerceAtMost(line.text.length)
+            val geometry = span(offset, stop, word.at, word.end)
+            offset = stop
+            geometry
         }
     }
     // Read the frame clock in drawing, keeping the rest of the lyrics out of recomposition.
@@ -65,12 +78,12 @@ internal fun TimedLyricText(
                 if (measured == null || geometry.isEmpty()) return@onDrawWithContent
                 val position = positionMs()
                 path.reset()
-                for (word in geometry) {
-                    val progress = lyricWordProgress(word.word, position)
+                for (span in geometry) {
+                    val progress = lyricProgress(span.at, span.end, position)
                     if (progress == 0f) continue
-                    if (progress == 1f) { path.addPath(word.full); continue }
-                    var remaining = word.width * progress
-                    for ((box, rtl) in word.boxes) {
+                    if (progress == 1f) { path.addPath(span.full); continue }
+                    var remaining = span.width * progress
+                    for ((box, rtl) in span.boxes) {
                         val width = remaining.coerceIn(0f, box.width.coerceAtLeast(0f))
                         if (width > 0f) path.addRect(if (rtl) Rect(box.right - width, box.top, box.right, box.bottom)
                             else Rect(box.left, box.top, box.left + width, box.bottom))
@@ -83,4 +96,4 @@ internal fun TimedLyricText(
     )
 }
 
-private class WordGeometry(val word: LyricWord, val boxes: List<Pair<Rect, Boolean>>, val width: Float, val full: Path)
+private class HighlightGeometry(val at: Long, val end: Long, val boxes: List<Pair<Rect, Boolean>>, val width: Float, val full: Path)

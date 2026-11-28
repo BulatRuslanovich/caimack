@@ -23,12 +23,14 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
         val request = chain.request()
         val bound = store.boundAddress
         val path = request.url.encodedPath.substringAfter("/api/", "")
+        // Lyrics have their own download cache and can gain word timing between snapshots.
+        val lyrics = request.method == "GET" && path.startsWith("tracks/") && path.endsWith("/lyrics")
         if (
             !store.active ||
                 bound == null ||
                 !request.url.toString().startsWith(bound) ||
                 request.header("X-Caimack-Sync") != null ||
-                path == "audiobooks" || path.startsWith("audiobooks/")
+                path == "audiobooks" || path.startsWith("audiobooks/") || lyrics
         )
             return@Interceptor chain.proceed(request)
         val body =

@@ -256,23 +256,15 @@ class AppContainer(context: Context) {
 
     val downloadedLyrics by lazy { app.caimack.playback.DownloadedLyrics(
         File(context.filesDir, "downloaded-lyrics"), json, { accountKey },
-        { downloads.state.value.values.filter { downloads.visible(it) }.mapNotNull { it.track?.id }.toSet() },
+        { downloads.tracks().mapTo(hashSetOf()) { it.id } },
         api::lyrics,
+        hasDownload = { downloads.completed(it) != null },
     ) }
 
-    suspend fun lyrics(id: String): app.caimack.api.Lyrics {
-        val offline = libraryCache.offline.value
-        if (syncStore.active || (offline && downloads.completed(id) != null)) {
-            withContext(Dispatchers.IO) { syncStore.lyrics(id) }?.let { return it }
+    suspend fun lyrics(id: String, refresh: Boolean = false): app.caimack.api.Lyrics =
+        downloadedLyrics.load(id, offline = libraryCache.offline.value || (syncStore.active && !refresh)) {
+            if (syncStore.active || downloads.completed(id) != null) syncStore.lyrics(id) else null
         }
-        return try {
-            downloadedLyrics.load(id, offline = offline)
-        } catch (error: IOException) {
-            withContext(Dispatchers.IO) {
-                syncStore.lyrics(id).takeIf { downloads.completed(id) != null }
-            } ?: throw error
-        }
-    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val localLibrary by lazy {

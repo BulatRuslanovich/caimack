@@ -24,6 +24,7 @@ class DownloadedLyrics(
     private val downloadedIds: () -> Set<String>,
     private val fetch: suspend (String) -> Response<Lyrics>,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val hasDownload: (String) -> Boolean = { it in downloadedIds() },
 ) {
     @Serializable
     private data class Entry(val lyrics: Lyrics, val checkedAt: Long)
@@ -35,7 +36,7 @@ class DownloadedLyrics(
         runCatching { json.decodeFromString<Entry>(file(owner, id).readText()) }.getOrNull()
 
     private fun available(owner: String?, id: String): Boolean =
-        owner != null && identity() == owner && id in downloadedIds()
+        owner != null && identity() == owner && hasDownload(id)
 
     @Synchronized
     private fun save(owner: String, id: String, lyrics: Lyrics) {
@@ -52,21 +53,32 @@ class DownloadedLyrics(
         } finally { temporary.delete() }
     }
 
-    suspend fun load(id: String, offline: Boolean = false): Lyrics = load(id, offline, fallbackOnFailure = true)
+    suspend fun load(id: String, offline: Boolean = false, snapshot: () -> Lyrics? = { null }): Lyrics =
+        load(id, offline, snapshot, fallbackOnFailure = true)
 
-    private suspend fun load(id: String, offline: Boolean, fallbackOnFailure: Boolean): Lyrics = withContext(Dispatchers.IO) {
+    private suspend fun load(
+        id: String,
+        offline: Boolean,
+        snapshot: () -> Lyrics? = { null },
+        fallbackOnFailure: Boolean,
+    ): Lyrics = withContext(Dispatchers.IO) {
         val owner = identity()
-        val cached = if (available(owner, id)) read(owner!!, id)?.lyrics else null
-        if (offline && cached != null && available(owner, id)) return@withContext cached
+        fun local(): Lyrics? {
+            if (owner == null || identity() != owner) return null
+            val synced = snapshot()
+            val downloaded = if (available(owner, id)) read(owner, id)?.lyrics else null
+            return if (identity() == owner) bestSavedLyrics(synced, downloaded) else null
+        }
+        if (offline) local()?.let { return@withContext it }
         val response = try {
             fetch(id)
         } catch (error: IOException) {
-            if (fallbackOnFailure && cached != null && available(owner, id)) return@withContext cached
+            if (fallbackOnFailure) local()?.let { return@withContext it }
             throw error
         }
         if (identity() != owner) throw IOException("Account changed while loading lyrics")
         if (!response.isSuccessful) {
-            if (fallbackOnFailure && response.code() >= 500 && cached != null && available(owner, id)) return@withContext cached
+            if (fallbackOnFailure && response.code() >= 500) local()?.let { return@withContext it }
             throw HttpException(response)
         }
         val lyrics = response.body() ?: Lyrics()
@@ -111,4 +123,17 @@ class DownloadedLyrics(
 
     private fun Lyrics.needsWordTiming(): Boolean = source != "Manual" &&
         (lines.isEmpty() || lines.any { it.text.isNotBlank() && it.words.isEmpty() })
+}
+
+private fun bestSavedLyrics(synced: Lyrics?, downloaded: Lyrics?): Lyrics? {
+    if (synced == null || downloaded == null) return synced ?: downloaded
+    if (synced.source == "Manual") return synced
+    if (downloaded.source == "Manual") return downloaded
+    val syncedWithWords = synced.lines.count { it.words.isNotEmpty() }
+    val downloadedWithWords = downloaded.lines.count { it.words.isNotEmpty() }
+    return when {
+        downloadedWithWords > syncedWithWords -> downloaded
+        synced.lines.isEmpty() && (downloaded.lines.isNotEmpty() || synced.plain.isBlank()) -> downloaded
+        else -> synced
+    }
 }
