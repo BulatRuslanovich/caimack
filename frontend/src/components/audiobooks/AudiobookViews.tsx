@@ -54,6 +54,8 @@ import { useToast } from "@/lib/useToast";
 import { AudiobookChapterList } from "./AudiobookChapterList";
 import { AudiobookSaveButton } from "./AudiobookControls";
 
+const LISTENING_QUEUE_LIMIT = 2;
+
 const EditAudiobookDialog = dynamic(() =>
   import("./EditAudiobookDialog").then((module) => module.EditAudiobookDialog),
 );
@@ -433,9 +435,9 @@ export function AudiobooksPage() {
   );
   const saved = recent.filter((book) => book.saved);
   const allBooks = online ? recent : recent.filter((book) => downloaded.has(book.id));
-  const listening = listeningBooks(allBooks);
-  const hero = listening[0];
-  const catalog = allBooks.filter((book) => book.progress?.completed !== false);
+  const featured = listeningBooks(allBooks).slice(0, 1 + LISTENING_QUEUE_LIMIT);
+  const [hero, ...queue] = featured;
+  const catalog = allBooks.filter((book) => !featured.includes(book));
   const filtered = filter === "saved" ? saved : allBooks.filter((book) => downloaded.has(book.id));
   const empty = t(
     filter === "saved"
@@ -481,13 +483,9 @@ export function AudiobooksPage() {
         }
       />
       {filter === "all" && hero && (
-        <div className={cn(styles.feature, listening.length > 1 && styles.withQueue)}>
+        <div className={cn(styles.feature, queue.length > 0 && styles.withQueue)}>
           <ContinueBook book={hero} />
-          <BookSection
-            layout="queue"
-            title={t("audiobooks.listening")}
-            books={listening.slice(1)}
-          />
+          <BookSection layout="queue" title={t("audiobooks.listening")} books={queue} />
         </div>
       )}
       {result.isError && !books.length && online ? (
