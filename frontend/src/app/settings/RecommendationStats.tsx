@@ -265,6 +265,9 @@ function RadioOutcomes({ rows }: { rows: RadioImpressionStats[] }) {
               { key: "near", label: t("stats.outcomeNear"), count: row.finished },
               { key: "partial", label: t("stats.outcomePartial"), count: row.partial },
               { key: "early", label: t("stats.outcomeEarly"), count: row.earlySkips },
+              ...(row.unrated
+                ? [{ key: "unrated", label: t("stats.radioUnrated"), count: row.unrated }]
+                : []),
               { key: "unplayed", label: t("stats.radioUnplayed"), count: row.unplayed },
               { key: "pending", label: t("stats.radioPending"), count: row.pending },
             ];

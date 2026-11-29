@@ -1084,6 +1084,7 @@ export const ru: Dictionary = {
   "stats.radioExploreHint": "Музыка за пределами привычного звучания.",
   "stats.radioRegularHint": "Музыка ближе к выбранному направлению радио.",
   "stats.radioRateNote": "почти целиком, среди оценённых прослушиваний",
+  "stats.radioUnrated": "Запустили, без оценки",
   "stats.radioPending": "Ещё без результата",
   "stats.suggestedCount": "Предложено: {count}",
   "stats.sourcesTitle": "Откуда приходит твоя музыка",

@@ -353,6 +353,7 @@ export interface RadioImpressionStats {
   finished: number;
   partial: number;
   earlySkips: number;
+  unrated?: number;
   unplayed: number;
   pending: number;
 }

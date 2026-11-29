@@ -10,11 +10,12 @@ use media::key::MusicalKey;
 use media::loudness::Loudness;
 use media::mert;
 use sqlx::PgPool;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::mert::MertClient;
+use crate::mert::{MertClient, TrackEmbedding};
 use crate::recommendations::index::EmbeddingIndex;
 use crate::storage::Storage;
 
@@ -130,7 +131,7 @@ async fn run_pass(
     loop {
         let retry_before = Utc::now() - RETRY_FAILED_AFTER;
         let batch = sqlx::query!(
-            r#"SELECT t.id, t.file_path, t.content_hash, t.duration_seconds,
+            r#"SELECT t.id, t.file_path, t.content_hash,
                     ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash
                      OR (e.succeeded AND e.dimension <> $6)
                      OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS "embed!"
@@ -203,9 +204,12 @@ async fn run_pass(
             let Some(source) = source else {
                 continue;
             };
-            let outcome = analyze(storage, embedder, &source, f64::from(track.duration_seconds), track.embed, permit)
-                .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %source))
-                .await?;
+            let analysis = analyze(storage, embedder, &source, track.embed, permit, cancel.clone())
+                .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %source));
+            let outcome = tokio::select! {
+                () = cancel.cancelled() => return Ok(analysed),
+                outcome = analysis => outcome?,
+            };
             reading.rollback().await?;
             if outcome.embedding_unavailable {
                 embedder = None;
@@ -245,7 +249,7 @@ struct Outcome {
     key: Option<MusicalKey>,
     fingerprint: Option<Vec<u32>>,
 
-    vector: Option<Result<Vec<f32>, &'static str>>,
+    vector: Option<Result<TrackEmbedding, &'static str>>,
     embedding_unavailable: bool,
 }
 
@@ -266,9 +270,9 @@ async fn analyze(
     storage: &Storage,
     embedder: Option<&MertClient>,
     file_path: &str,
-    duration: f64,
     embed: bool,
     permit: tokio::sync::OwnedSemaphorePermit,
+    cancel: CancellationToken,
 ) -> anyhow::Result<Outcome> {
     let Some(source) = storage.existing(file_path) else {
         tracing::warn!(
@@ -278,43 +282,41 @@ async fn analyze(
         return Ok(Outcome::failed(embed, "source_missing"));
     };
     let span = tracing::Span::current();
+    let (tx, rx) = mpsc::channel(mert::windows::MAX_WINDOWS);
     let work = tokio::task::spawn_blocking(move || -> anyhow::Result<Analysis> {
         let _entered = span.enter();
         let _permit = permit;
-        media::analysis::analyze(&source, duration, embed)
-    })
-    .await;
+        let mut emit = |samples| tx.blocking_send(samples).is_ok();
+        let sink: Option<&mut dyn FnMut(Vec<f32>) -> bool> = if embed { Some(&mut emit) } else { None };
+        media::analysis::analyze_cancelable(&source, sink, || cancel.is_cancelled())
+    });
 
-    match work {
-        Ok(Ok(analysis)) => {
-            let mut embedding_unavailable = false;
-            let vector = if !embed {
+    let mut embedding_unavailable = false;
+    let vector = if embed {
+        match embedder.context("MERT is disabled")?.embed_track(rx).await {
+            Ok(Some(vector)) => Some(Ok(vector)),
+            Ok(None) => Some(Err("no_audio_fragments")),
+            Err(error) => {
+                // Dropping the stream receiver lets decoding finish the CPU analysis.
+                tracing::warn!(error = %format!("{error:#}"), retry_after_secs = POLL.as_secs(),
+                    "MERT request failed; keeping CPU results and retrying embeddings later");
+                embedding_unavailable = true;
                 None
-            } else if analysis.windows.is_empty() {
-                Some(Err("no_audio_fragments"))
-            } else {
-                match embedder.context("MERT is disabled")?.embed(&analysis.windows).await {
-                    Ok(vector) => Some(Ok(vector)),
-                    Err(error) => {
-                        // Keep CPU results and the previous embedding. A cold
-                        // start or outage must not trigger the seven-day delay
-                        // for permanent per-track failures, or abort CPU work.
-                        tracing::warn!(error = %format!("{error:#}"), retry_after_secs = POLL.as_secs(),
-                            "MERT request failed; keeping CPU results and retrying embeddings later");
-                        embedding_unavailable = true;
-                        None
-                    }
-                }
-            };
-            Ok(Outcome {
-                cues: analysis.cues,
-                loudness: analysis.loudness,
-                key: analysis.key,
-                fingerprint: analysis.fingerprint,
-                vector,
-                embedding_unavailable,
-            })
+            }
         }
+    } else {
+        None
+    };
+
+    match work.await {
+        Ok(Ok(analysis)) => Ok(Outcome {
+            cues: analysis.cues,
+            loudness: analysis.loudness,
+            key: analysis.key,
+            fingerprint: analysis.fingerprint,
+            vector,
+            embedding_unavailable,
+        }),
         Ok(Err(error)) => {
             tracing::warn!(error = %format!("{error:#}"), retry_after_days = RETRY_FAILED_AFTER.num_days(),
                 "Cannot decode track for analysis");
@@ -407,26 +409,31 @@ async fn save(db: &PgPool, track: Uuid, content_hash: &str, outcome: &Outcome) -
         tx.commit().await?;
         return Ok(());
     };
-    let (vector, error) = match vector {
-        Ok(vector) => (vector.clone(), None),
-        Err(code) => (Vec::new(), Some(*code)),
+    let (vector, sections, error) = match vector {
+        Ok(embedding) => (embedding.vector.as_slice(), Some(embedding.sections.as_slice()), None),
+        Err(code) => (&[][..], None, Some(*code)),
     };
     sqlx::query!(
-        "INSERT INTO track_embeddings (track_id, vector, dimension, model_id, strategy, source_hash, succeeded, error, analyzed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "INSERT INTO track_embeddings (track_id, vector, dimension, model_id, strategy, source_hash, succeeded, error, analyzed_at, radio_sections)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (track_id) DO UPDATE SET
              vector = EXCLUDED.vector, dimension = EXCLUDED.dimension, model_id = EXCLUDED.model_id,
              strategy = EXCLUDED.strategy, source_hash = EXCLUDED.source_hash, succeeded = EXCLUDED.succeeded,
-             error = EXCLUDED.error, analyzed_at = EXCLUDED.analyzed_at",
+             error = EXCLUDED.error, analyzed_at = EXCLUDED.analyzed_at, radio_sections = EXCLUDED.radio_sections
+         WHERE EXCLUDED.succeeded OR NOT (track_embeddings.succeeded AND track_embeddings.model_id = EXCLUDED.model_id
+             AND track_embeddings.strategy = EXCLUDED.strategy AND track_embeddings.source_hash = EXCLUDED.source_hash
+             AND track_embeddings.dimension = $11)",
         track,
-        &vector,
+        vector,
         i32::try_from(vector.len()).unwrap_or(0),
         mert::MODEL_ID,
         mert::windows::STRATEGY,
         content_hash,
         error.is_none(),
         error,
-        now
+        now,
+        sections,
+        mert::DIMENSION as i32
     )
     .execute(&mut *tx)
     .await?;
@@ -494,7 +501,7 @@ mod tests {
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
     async fn cold_start_keeps_cpu_results_and_old_embedding_then_retries_next_pass(db: PgPool) -> anyhow::Result<()> {
-        use crate::mert::tests::{health, server};
+        use crate::mert::tests::{health, server, window_vectors};
         use serde_json::json;
 
         let root = std::env::temp_dir().join(format!("caimack-cold-{}", Uuid::now_v7()));
@@ -510,10 +517,9 @@ mod tests {
         let other = insert_track(&db, "missing-other.flac", now - chrono::Duration::seconds(1)).await?;
         sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,512,'previous-model','previous-strategy','music/pending.flac',true,now())")
             .bind(track).bind(vec![0.0_f32; 512]).execute(&db).await?;
-        let mut embedding = health("ready");
         let mut vector = vec![0.0_f32; mert::DIMENSION];
         vector[0] = 1.0;
-        embedding["vector"] = json!(vector);
+        let embedding = window_vectors(vec![vector; 2]);
         let (client, task) = server(vec![
             (200, health("sleeping")),
             (503, json!({"error": "MERT is loading"})),
@@ -548,9 +554,81 @@ mod tests {
         assert_eq!(model, mert::MODEL_ID);
         assert_eq!(
             task.await?,
-            ["GET /health HTTP/1.1", "POST /embed HTTP/1.1", "GET /health HTTP/1.1", "POST /embed HTTP/1.1",]
+            [
+                "GET /health HTTP/1.1",
+                "POST /embed/windows HTTP/1.1",
+                "GET /health HTTP/1.1",
+                "POST /embed/windows HTTP/1.1"
+            ]
         );
         assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 0);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn full_track_backfill_keeps_legacy_until_every_batch_succeeds(db: PgPool) -> anyhow::Result<()> {
+        use crate::mert::tests::{health, server, window_vectors};
+        use serde_json::json;
+
+        let root = std::env::temp_dir().join(format!("caimack-radio-sections-{}", Uuid::now_v7()));
+        let storage = Storage::open(&root)?;
+        let path = "music/sections.flac";
+        let output = tokio::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=43"])
+            .arg(root.join(path))
+            .output()
+            .await?;
+        anyhow::ensure!(output.status.success(), "ffmpeg fixture failed: {:?}", output.stderr);
+        let track = insert_track(&db, path, Utc::now()).await?;
+        let mut original = vec![0.0_f32; mert::DIMENSION];
+        original[0] = 1.0;
+        sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,$3,$4,$5,$6,true,now())")
+            .bind(track).bind(&original).bind(mert::DIMENSION as i32).bind(mert::MODEL_ID)
+            .bind(mert::windows::LEGACY_STRATEGY).bind(path).execute(&db).await?;
+        let mut next = vec![0.0_f32; mert::DIMENSION];
+        next[1] = 1.0;
+        let first = window_vectors(vec![original.clone(); mert::windows::MAX_WINDOWS]);
+        let last = window_vectors(vec![next.clone()]);
+        let (client, task) = server(vec![
+            (200, health("ready")),
+            (200, first.clone()),
+            (503, json!({"error": "GPU unavailable"})),
+            (200, health("ready")),
+            (200, first),
+            (200, last),
+        ])
+        .await;
+        let index = EmbeddingIndex::default();
+        let cancel = CancellationToken::new();
+        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 1);
+        let legacy = crate::recommendations::index::load(&db).await?;
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy.vector(0), original);
+        assert!(legacy.radio_sections(0).is_none());
+        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 0);
+        let (global, sections): (Vec<f32>, Vec<f32>) =
+            sqlx::query_as("SELECT vector, radio_sections FROM track_embeddings WHERE track_id=$1")
+                .bind(track)
+                .fetch_one(&db)
+                .await?;
+        assert!((global[1] - 3.0 / (40.0_f32 * 40.0 + 9.0).sqrt()).abs() < 1e-6);
+        assert_eq!(&sections[..mert::DIMENSION], original);
+        assert!(sections.as_chunks::<{ mert::DIMENSION }>().0.iter().skip(1).any(|part| part.as_slice() == next));
+        assert!(crate::recommendations::index::load(&db).await?.radio_sections(0).is_some());
+        assert_eq!(
+            task.await?,
+            [
+                "GET /health HTTP/1.1",
+                "POST /embed/windows HTTP/1.1",
+                "POST /embed/windows HTTP/1.1",
+                "GET /health HTTP/1.1",
+                "POST /embed/windows HTTP/1.1",
+                "POST /embed/windows HTTP/1.1",
+            ]
+        );
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

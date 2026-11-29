@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH resolved AS MATERIALIZED (\n               SELECT p.id,\n                      CASE\n                          WHEN s.id IS NULL AND p.created_at > now() - interval '6 hours' THEN NULL\n                          WHEN s.id IS NULL THEN $2::int2\n                          WHEN t.fraction >= $7 THEN $3::int2\n                          WHEN t.fraction >= $8 THEN $4::int2\n                          WHEN t.type = 4 AND t.listened_seconds < $1 AND t.fraction < $9 THEN $5::int2\n                          WHEN t.type IS NOT NULL OR s.occurred_at <= now() - interval '6 hours' THEN $6::int2\n                      END AS outcome\n               FROM recommendation_impressions p\n               LEFT JOIN LATERAL (\n                   SELECT e.id, e.occurred_at, e.session_id, e.duration_seconds\n                   FROM playback_events e\n                   WHERE e.user_id = p.user_id AND e.track_id = p.track_id AND e.type = 1\n                     AND (e.source = 'radio' OR e.source LIKE 'radio:%')\n                     AND e.occurred_at >= p.created_at\n                     AND e.occurred_at < p.created_at + interval '6 hours'\n                     AND NOT EXISTS (\n                         SELECT 1 FROM recommendation_impressions newer\n                         WHERE newer.user_id = p.user_id AND newer.track_id = p.track_id\n                           AND (newer.created_at, newer.id) > (p.created_at, p.id)\n                           AND newer.created_at <= e.occurred_at\n                     )\n                   ORDER BY e.occurred_at, e.id LIMIT 1\n               ) s ON true\n               LEFT JOIN LATERAL (\n                   SELECT e.type, e.listened_seconds,\n                          CASE WHEN e.listened_seconds >= 0 AND duration.seconds > 0\n                               THEN e.listened_seconds::float8 / duration.seconds END AS fraction\n                   FROM playback_events e\n                   CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(e.duration_seconds, 0), s.duration_seconds) AS seconds) duration\n                   WHERE e.user_id = p.user_id AND e.track_id = p.track_id AND e.session_id = s.session_id\n                     AND e.type IN (3, 4) AND (e.occurred_at, e.id) > (s.occurred_at, s.id)\n                     AND e.occurred_at < s.occurred_at + interval '1 day'\n                     AND NOT EXISTS (\n                         SELECT 1 FROM playback_events next\n                         WHERE next.user_id = p.user_id AND next.session_id = s.session_id AND next.type = 1\n                           AND next.occurred_at BETWEEN s.occurred_at AND e.occurred_at\n                           AND (next.occurred_at, next.id) > (s.occurred_at, s.id)\n                           AND (next.occurred_at, next.id) < (e.occurred_at, e.id)\n                     )\n                   ORDER BY e.occurred_at, e.id LIMIT 1\n               ) t ON s.id IS NOT NULL\n               WHERE p.outcome IS NULL AND ($10::uuid IS NULL OR p.user_id = $10)\n           )\n           UPDATE recommendation_impressions i SET outcome = r.outcome, resolved_at = now()\n           FROM resolved r\n           WHERE i.id = r.id AND i.outcome IS NULL AND r.outcome IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int2",
+        "Int2",
+        "Int2",
+        "Int2",
+        "Int2",
+        "Float8",
+        "Float8",
+        "Float8",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e60649e72662753ed1b740d71fbe0e014a37a3f62a58adf461f40d1c87ca7e2e"
+}

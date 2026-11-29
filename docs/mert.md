@@ -104,18 +104,23 @@ not been configured; it does not prevent running the ordinary CPU deployment.
 
 ## Behaviour when enabled
 
-The API plans three to eight five-second mono windows at 24 kHz. Very short
-tracks use fewer windows, down to one when the duration is at most 5.05 seconds.
-MERT runs serially on the local GPU, producing normalized 1024-dimensional
-vectors. Tracks with older embeddings are reanalysed automatically. The index
-accepts only embeddings with a matching model, strategy, dimension, and audio
-hash. Model loading and transient GPU outages leave library browsing and
-playback available.
+The API streams each track from start to finish in consecutive five-second mono
+windows at 24 kHz, including the short window at the end. MERT processes up to
+eight windows per request. The API weights their embeddings by the amount of
+audio in each window and normalizes the resulting 1024-dimensional track vector.
+Radio also uses the opening window and up to three distinct windows from the rest
+of the track to rerank candidates.
+
+Update the API and MERT service together. Existing libraries are reanalysed in
+the background. During the upgrade, recommendations can use the previous MERT
+vectors for tracks whose audio hash still matches. A full-track result is
+saved once all its windows have been analysed. Android uses the same candidate
+ranking as other online clients. Its downloaded station is updated by local sync.
 
 ### On-demand GPU lifecycle
 
 The HTTP service starts without loading PyTorch or creating a GPU context. The
-first valid `POST /embed` starts a single GPU subprocess and returns `503` with
+first valid `POST /embed/windows` starts a single GPU subprocess and returns `503` with
 `Retry-After: 5` while it loads. The backend retains the pending work in the
 database and retries on its next analysis pass (normally every 30 seconds).
 It continues CPU audio analysis while MERT is loading or unavailable and preserves

@@ -61,7 +61,9 @@ Seeking adds no listening time, and technical failures do not count as skips.
 The next track on the same device starts a new attempt, and retries of a final
 event count once.
 
-Radio compares close matches with discoveries, including pending or unreached
-suggestions. Expand the source table for metrics ranked by listening time.
+Radio compares close matches with discoveries. The bar includes every
+suggestion, including starts with no clear outcome and pending or unreached
+suggestions. The near-complete percentage uses graded attempts only. Expand
+the source table for metrics ranked by listening time.
 Metrics refresh every 30 minutes or on demand. They reflect listening context
 and changes to your library as well as recommendation quality.

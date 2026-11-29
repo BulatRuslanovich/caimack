@@ -3,8 +3,12 @@
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use media::mert::{self, DIMENSION, MODEL_ID, REVISION, windows::STRATEGY};
+use media::mert::{
+    self, DIMENSION, MODEL_ID, REVISION,
+    windows::{LEGACY_STRATEGY, MAX_WINDOWS, STRATEGY},
+};
 use serde::Deserialize;
+use tokio::sync::mpsc;
 
 use crate::config::ModelConfig;
 
@@ -23,10 +27,10 @@ struct Identity {
 }
 
 impl Identity {
-    fn validate(&self) -> anyhow::Result<()> {
+    fn validate(&self, strategy: &str) -> anyhow::Result<()> {
         if self.model != MODEL_ID
             || self.revision != REVISION
-            || self.strategy != STRATEGY
+            || self.strategy != strategy
             || self.dimension != DIMENSION
         {
             bail!("MERT service uses incompatible weights or preprocessing");
@@ -39,15 +43,21 @@ impl Identity {
 struct Embedding {
     #[serde(flatten)]
     identity: Identity,
-    vector: Vec<f32>,
+    vectors: Vec<Vec<f32>>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Health {
     #[serde(flatten)]
     identity: Identity,
-    // An older service only returns the identity and is always loaded.
     state: Option<String>,
+    full_track_strategy: Option<String>,
+}
+
+pub(crate) struct TrackEmbedding {
+    pub vector: Vec<f32>,
+    pub sections: Vec<f32>,
 }
 
 impl MertClient {
@@ -71,18 +81,40 @@ impl MertClient {
             .error_for_status()?
             .json()
             .await?;
-        health.identity.validate()?;
+        health.identity.validate(LEGACY_STRATEGY)?;
+        if health.full_track_strategy.as_deref() != Some(STRATEGY) {
+            bail!("Update the MERT service to enable full-track embeddings");
+        }
         match health.state.as_deref() {
             None | Some("sleeping" | "ready" | "busy") => Ok(()),
             Some(state) => bail!("MERT service is {state}; embeddings will be retried later"),
         }
     }
 
-    pub async fn embed(&self, windows: &[Vec<f32>]) -> anyhow::Result<Vec<f32>> {
+    pub(crate) async fn embed_track(
+        &self,
+        mut stream: mpsc::Receiver<Vec<f32>>,
+    ) -> anyhow::Result<Option<TrackEmbedding>> {
+        let mut track = TrackPool::default();
+        let mut batch = Vec::with_capacity(MAX_WINDOWS);
+        while let Some(window) = stream.recv().await {
+            batch.push(window);
+            if batch.len() == MAX_WINDOWS {
+                self.add_batch(&mut track, &batch).await?;
+                batch.clear();
+            }
+        }
+        if !batch.is_empty() {
+            self.add_batch(&mut track, &batch).await?;
+        }
+        track.finish()
+    }
+
+    async fn add_batch(&self, track: &mut TrackPool, windows: &[Vec<f32>]) -> anyhow::Result<()> {
         let body = encode(windows)?;
         let result: Embedding = self
             .client
-            .post(format!("{}/embed", self.url))
+            .post(format!("{}/embed/windows", self.url))
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
             .body(body)
             .send()
@@ -91,14 +123,20 @@ impl MertClient {
             .error_for_status()?
             .json()
             .await?;
-        result.identity.validate()?;
-        validate_vector(&result.vector)?;
-        Ok(result.vector)
+        result.identity.validate(STRATEGY)?;
+        if result.vectors.len() != windows.len() {
+            bail!("MERT returned the wrong number of window embeddings");
+        }
+        for (window, vector) in windows.iter().zip(result.vectors) {
+            validate_vector(&vector)?;
+            track.add(vector, window.len());
+        }
+        Ok(())
     }
 }
 
 fn encode(windows: &[Vec<f32>]) -> anyhow::Result<Vec<u8>> {
-    if windows.is_empty() || windows.len() > mert::windows::MAX_WINDOWS {
+    if windows.is_empty() || windows.len() > MAX_WINDOWS {
         bail!("Invalid MERT fragment count");
     }
     let mut body = Vec::with_capacity(4 + windows.iter().map(|window| 4 + window.len() * 4).sum::<usize>());
@@ -111,6 +149,76 @@ fn encode(windows: &[Vec<f32>]) -> anyhow::Result<Vec<u8>> {
         body.extend(window.iter().flat_map(|sample| sample.to_le_bytes()));
     }
     Ok(body)
+}
+
+struct TrackPool {
+    sum: [f64; DIMENSION],
+    intro: Option<Vec<f32>>,
+    representatives: Vec<Vec<f32>>,
+}
+
+impl Default for TrackPool {
+    fn default() -> Self {
+        Self { sum: [0.0; DIMENSION], intro: None, representatives: Vec::with_capacity(3) }
+    }
+}
+
+impl TrackPool {
+    fn add(&mut self, vector: Vec<f32>, samples: usize) {
+        #[expect(clippy::cast_precision_loss, reason = "a PCM window contains at most 120,000 samples")]
+        let weight = samples as f64;
+        for (sum, value) in self.sum.iter_mut().zip(&vector) {
+            *sum += weight * f64::from(*value);
+        }
+
+        if self.intro.is_none() {
+            self.intro = Some(vector);
+        } else if self.representatives.len() < 3 {
+            self.representatives.push(vector);
+        } else {
+            self.keep_diverse(vector);
+        }
+    }
+
+    fn keep_diverse(&mut self, vector: Vec<f32>) {
+        let dot = reco::vector::dot;
+        // Replace a representative only when it reduces the total pairwise similarity.
+        let mut best = None;
+        let mut best_gain = 1e-6;
+        for (index, old) in self.representatives.iter().enumerate() {
+            let gain: f32 = self
+                .representatives
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, other)| dot(old, other) - dot(&vector, other))
+                .sum();
+            if gain > best_gain {
+                best = Some(index);
+                best_gain = gain;
+            }
+        }
+        if let Some(index) = best {
+            self.representatives[index] = vector;
+        }
+    }
+
+    fn finish(self) -> anyhow::Result<Option<TrackEmbedding>> {
+        let Some(intro) = self.intro else { return Ok(None) };
+        let norm = self.sum.iter().map(|value| value * value).sum::<f64>().sqrt();
+        if !norm.is_finite() || norm < 1e-12 {
+            bail!("No finite whole-track embedding");
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "normalized embedding coordinates fit in f32")]
+        let vector = self.sum.iter().map(|value| (value / norm) as f32).collect();
+        let mut sections = intro;
+        if self.representatives.is_empty() {
+            sections.extend_from_within(..);
+        } else {
+            sections.extend(self.representatives.into_iter().flatten());
+        }
+        Ok(Some(TrackEmbedding { vector, sections }))
+    }
 }
 
 fn validate_vector(vector: &[f32]) -> anyhow::Result<()> {
@@ -129,8 +237,14 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn health(state: &str) -> Value {
+        json!({"model": MODEL_ID, "revision": REVISION, "strategy": LEGACY_STRATEGY,
+               "dimension": DIMENSION, "state": state, "fullTrackStrategy": STRATEGY})
+    }
+
+    #[cfg(feature = "integration-tests")]
+    pub(crate) fn window_vectors(vectors: Vec<Vec<f32>>) -> Value {
         json!({"model": MODEL_ID, "revision": REVISION, "strategy": STRATEGY,
-               "dimension": DIMENSION, "state": state})
+               "dimension": DIMENSION, "vectors": vectors})
     }
 
     pub(crate) async fn server(responses: Vec<(u16, Value)>) -> (MertClient, tokio::task::JoinHandle<Vec<String>>) {
@@ -191,13 +305,13 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn health_still_validates_identity_and_supports_older_services() {
+    async fn health_requires_full_track_protocol_and_matching_weights() {
         let mut legacy = health("ready");
-        legacy.as_object_mut().unwrap().remove("state");
+        legacy.as_object_mut().unwrap().remove("fullTrackStrategy");
         let mut incompatible = health("sleeping");
         incompatible["revision"] = json!("wrong");
         let (client, task) = server(vec![(200, legacy), (200, incompatible)]).await;
-        client.ready().await.unwrap();
+        assert!(client.ready().await.is_err());
         assert!(client.ready().await.is_err());
         task.await.unwrap();
     }

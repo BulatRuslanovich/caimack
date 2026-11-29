@@ -13,6 +13,7 @@ use crate::session::Session;
 use crate::snapshot::Snapshot;
 use crate::taste::{self, Listener, Taste};
 use crate::transition;
+use crate::vector::dot;
 
 const ANCHOR_CANDIDATES: usize = 20;
 const ANCHOR_TEMPERATURE: f64 = 0.08;
@@ -25,6 +26,7 @@ const RECENT_ARTIST_PENALTY: f64 = 0.5;
 const WARM_TRACKS: usize = 10;
 const POOL: usize = 150;
 const PLAYLIST_SEEDS: usize = 5;
+const SECTION_WEIGHT: f64 = 0.35;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Focus {
@@ -56,6 +58,8 @@ pub struct Features {
     pub sameness: f32,
     pub weight: f32,
     pub session: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_rank: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -251,6 +255,7 @@ fn rank(
                 #[expect(clippy::cast_possible_truncation, reason = "a weight in [0, 1]")]
                 weight: listener.rules.weight(meta).unwrap_or(0.0) as f32,
                 session: session.affinity(snapshot, row),
+                section_rank: None,
             };
             let mut base = weights.similarity * f64::from(features.similarity_rank.unwrap_or(features.similarity))
                 + weights.fit * f64::from(features.fit)
@@ -266,6 +271,9 @@ fn rank(
         })
         .collect();
     ranked.sort_by(|a, b| b.base.total_cmp(&a.base).then(a.row.cmp(&b.row)));
+    if playlist_seeds.len() <= 1 {
+        rank_sections(snapshot, anchor, &mut ranked);
+    }
 
     let positive = listener.tracks.values().filter(|signal| signal.score > 0.0).count();
     let explore_ratio = session.exploration(positive < WARM_TRACKS);
@@ -346,6 +354,38 @@ fn rank(
     RadioBatch { anchor: Some(anchor), moved, picks }
 }
 
+fn rank_sections(snapshot: &Snapshot, anchor: usize, ranked: &mut [Candidate]) {
+    let Some((intro, body)) = snapshot.radio_sections(anchor) else { return };
+    let mut pool = ranked.iter_mut().take(POOL).collect::<Vec<_>>();
+    let scores: Vec<_> = pool
+        .iter()
+        .map(|candidate| {
+            snapshot.radio_sections(candidate.row).map_or(f32::NAN, |(other_intro, other_body)| {
+                let dimension = snapshot.dimension();
+                0.4 * dot(intro, other_intro)
+                    + 0.3 * best_section_matches(body, other_body, dimension)
+                    + 0.3 * best_section_matches(other_body, body, dimension)
+            })
+        })
+        .collect();
+    let ranks = calibration::relative_scores(&scores);
+    for ((candidate, score), rank) in pool.iter_mut().zip(scores).zip(ranks) {
+        if score.is_finite() {
+            candidate.features.section_rank = Some(rank);
+        }
+    }
+}
+
+fn best_section_matches(from: &[f32], to: &[f32], dimension: usize) -> f32 {
+    let total: f32 = from
+        .chunks_exact(dimension)
+        .map(|section| to.chunks_exact(dimension).map(|other| dot(section, other)).fold(-1.0, f32::max))
+        .sum();
+    #[expect(clippy::cast_precision_loss, reason = "there are at most three body vectors")]
+    let count = (from.len() / dimension) as f32;
+    total / count
+}
+
 fn unheard(listener: &Listener, track: Uuid) -> bool {
     listener.tracks.get(&track).is_none_or(|signal| !signal.familiar())
 }
@@ -402,7 +442,10 @@ impl<'a> Sequence<'a> {
                     .map(|&row| self.snapshot.between(row, candidate.row))
                     .fold(0.0_f32, f32::max)
                     .max(0.0);
-                let score = candidate.base - weights.sameness * f64::from(sameness);
+                let section_bonus = candidate.features.section_rank.map_or(0.0, |rank| {
+                    SECTION_WEIGHT * weights.similarity * f64::from((rank - 0.5) * candidate.features.weight)
+                });
+                let score = candidate.base + section_bonus - weights.sameness * f64::from(sameness);
                 let features = Features { sameness, ..candidate.features };
                 (candidate.row, score, features)
             })
@@ -520,6 +563,29 @@ mod tests {
                 .collect(),
             rules: Rules::default(),
         }
+    }
+
+    #[test]
+    fn sections_rerank_the_same_candidate_pool_and_missing_sections_fall_back() {
+        let mut snapshot = Snapshot::new(
+            2,
+            vec![
+                (meta(1, 1, "seed"), vec![1.0, 0.0]),
+                (meta(2, 2, "a"), vec![1.0, 0.0]),
+                (meta(3, 3, "b"), vec![1.0, 0.0]),
+            ],
+        );
+        let listener = listener(&[]);
+        let taste = taste(&snapshot, &listener);
+        let request = request(Some(1), &[], 1, Focus::Balanced);
+        let control = next(&snapshot, &listener, &taste, &request);
+        assert_eq!(snapshot.meta(control.picks[0].row).track_id, Uuid::from_u128(2));
+        snapshot.set_radio_sections(Uuid::from_u128(1), vec![1.0, 0.0, 0.0, 1.0]);
+        snapshot.set_radio_sections(Uuid::from_u128(2), vec![0.0, 1.0, 1.0, 0.0]);
+        snapshot.set_radio_sections(Uuid::from_u128(3), vec![1.0, 0.0, 0.0, 1.0]);
+        let sections = next(&snapshot, &listener, &taste, &request);
+        assert_eq!(snapshot.meta(sections.picks[0].row).track_id, Uuid::from_u128(3));
+        assert_eq!(sections.picks[0].features.section_rank, Some(1.0));
     }
 
     #[test]

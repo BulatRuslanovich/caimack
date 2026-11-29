@@ -42,7 +42,7 @@ impl Recommendations {
             return Err(AppError::validation("Days must be between 1 and {0}.").arg(EVENT_RETENTION_DAYS));
         }
         let since = Utc::now() - chrono::Duration::days(i64::from(days));
-        impressions::resolve(&self.db).await?;
+        impressions::resolve(&self.db, Some(user)).await?;
         let radio = impressions::stats(&self.db, user, since).await?;
         let behavior = quality::load(&self.db, user, since).await?;
 

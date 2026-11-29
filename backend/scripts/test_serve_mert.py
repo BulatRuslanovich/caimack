@@ -32,7 +32,7 @@ class FakeModel:
         self.entered = entered
         self.release = release
 
-    def embed(self, windows):
+    def embed(self, windows, *, per_window=False):
         if windows[0][0] == -1:
             raise RuntimeError("GPU unavailable")
         if windows[0][0] == -2:
@@ -45,7 +45,8 @@ class FakeModel:
             self.entered.set()
             if not self.release.wait(10):
                 raise TimeoutError("test did not release inference")
-        return [1.0] + [0.0] * (service.DIMENSION - 1)
+        vector = [1.0] + [0.0] * (service.DIMENSION - 1)
+        return [vector] * len(windows) if per_window else vector
 
 
 class FailingModel:
@@ -343,14 +344,14 @@ class ProtocolTests(unittest.TestCase):
         try:
             with urllib.request.urlopen(base + "/health", timeout=2) as response:
                 self.assertEqual(
-                    json.load(response), {**service.identity(), "state": "sleeping"}
+                    json.load(response), {**service.identity(), "state": "sleeping", "fullTrackStrategy": service.FULL_TRACK_STRATEGY}
                 )
             self.assertIsNone(model._process)
 
-            def request(body):
+            def request(body, path="/embed"):
                 return urllib.request.urlopen(
                     urllib.request.Request(
-                        base + "/embed",
+                        base + path,
                         data=body,
                         headers={"Content-Type": "application/octet-stream"},
                     ),
@@ -374,6 +375,12 @@ class ProtocolTests(unittest.TestCase):
                 result = json.load(response)
                 self.assertEqual(result["revision"], service.REVISION)
                 self.assertEqual(len(result["vector"]), service.DIMENSION)
+            with request(packet([0.5], [0.25]), service.WINDOWS_PATH) as response:
+                windows = json.load(response)
+                self.assertEqual(windows["strategy"], service.FULL_TRACK_STRATEGY)
+                self.assertEqual(windows["vectors"], [result["vector"], result["vector"]])
+            with request(packet([0.25]), service.WINDOWS_PATH) as response:
+                self.assertEqual(json.load(response)["vectors"], [result["vector"]])
             with self.assertLogs(level="WARNING"):
                 with self.assertRaises(urllib.error.HTTPError) as unavailable:
                     request(packet([-1.0]))

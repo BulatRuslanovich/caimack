@@ -227,7 +227,7 @@ impl Music {
         let audio = self.stage(user, &candidate, search_query, native_playlist).await?;
         let mut metadata = audio.metadata().await?;
         validate_duration(&target.track, &candidate.track, &metadata)?;
-        if metadata.codec != Some("flac") || !self.same_audio(&local, &audio, metadata.duration_seconds).await {
+        if metadata.codec != Some("flac") || !self.same_audio(&local, &audio).await {
             return Err(AppError::conflict("The source no longer has the verified FLAC copy."));
         }
         if let Some(path) = self.uploads.storage.existing(&local.file_path)
@@ -535,8 +535,8 @@ impl Music {
         }
 
         if let Some(local) = local {
-            let upgrade = if let Some((candidate, audio, metadata, (true, _))) = &best {
-                self.same_audio(&local, audio, metadata.duration_seconds).await.then_some(candidate)
+            let upgrade = if let Some((candidate, audio, _, (true, _))) = &best {
+                self.same_audio(&local, audio).await.then_some(candidate)
             } else {
                 None
             };
@@ -630,13 +630,12 @@ impl Music {
         }))
     }
 
-    async fn same_audio(&self, local: &LocalTrack, audio: &Audio, duration: i32) -> bool {
+    async fn same_audio(&self, local: &LocalTrack, audio: &Audio) -> bool {
         let Some(path) = self.uploads.storage.existing(&local.file_path) else { return false };
         let candidate = audio.path.clone();
-        let local_duration = local.duration;
         tokio::task::spawn_blocking(move || {
-            let reference = media::analysis::analyze(&path, f64::from(local_duration), false).ok()?.fingerprint?;
-            let incoming = media::analysis::analyze(&candidate, f64::from(duration), false).ok()?.fingerprint?;
+            let reference = media::analysis::analyze(&path, None).ok()?.fingerprint?;
+            let incoming = media::analysis::analyze(&candidate, None).ok()?.fingerprint?;
             reco::duplicates::bit_error(&reference, &incoming)
         })
         .await

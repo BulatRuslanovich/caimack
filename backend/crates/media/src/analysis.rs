@@ -15,7 +15,7 @@ use crate::cues::{self, CueDetector, TrackCuePoints};
 use crate::fingerprint::{self, FingerprintBuilder};
 use crate::key::{self, KeyDetector, MusicalKey};
 use crate::loudness::{Loudness, LoudnessMeter};
-use crate::mert::{self, windows};
+use crate::mert;
 use crate::resample::Resampler;
 
 pub struct Analysis {
@@ -24,27 +24,40 @@ pub struct Analysis {
     pub loudness: Option<Loudness>,
     pub key: Option<MusicalKey>,
     pub fingerprint: Option<Vec<u32>>,
-
-    pub windows: Vec<Vec<f32>>,
 }
 
-struct Window {
-    start: usize,
+struct WindowSink<'a> {
+    emit: &'a mut dyn FnMut(Vec<f32>) -> bool,
     samples: Vec<f32>,
 }
 
-impl Window {
-    fn take(&mut self, position: usize, chunk: &[f32]) {
-        let end = self.start + mert::WINDOW_SAMPLES;
-        let from = self.start.max(position);
-        let to = end.min(position + chunk.len());
-        if from < to {
-            self.samples.extend_from_slice(&chunk[from - position..to - position]);
+impl WindowSink<'_> {
+    fn push(&mut self, mut chunk: &[f32]) -> bool {
+        while !chunk.is_empty() {
+            let take = chunk.len().min(mert::WINDOW_SAMPLES - self.samples.len());
+            let (head, tail) = chunk.split_at(take);
+            self.samples.extend_from_slice(head);
+            chunk = tail;
+            if self.samples.len() == mert::WINDOW_SAMPLES {
+                let ready = std::mem::replace(&mut self.samples, Vec::with_capacity(mert::WINDOW_SAMPLES));
+                if !(self.emit)(ready) {
+                    return false;
+                }
+            }
         }
+        true
     }
 }
 
-pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Result<Analysis> {
+pub fn analyze(path: &Path, emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>) -> anyhow::Result<Analysis> {
+    analyze_cancelable(path, emit, || false)
+}
+
+pub fn analyze_cancelable(
+    path: &Path,
+    emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
+    cancelled: impl Fn() -> bool,
+) -> anyhow::Result<Analysis> {
     const _: () = assert!(key::SAMPLE_RATE == cues::SAMPLE_RATE && fingerprint::SAMPLE_RATE == cues::SAMPLE_RATE);
 
     let file = File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
@@ -64,11 +77,7 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .context("Unsupported audio codec")?;
 
-    let plan = if embed { windows::plan(duration_seconds) } else { Vec::new() };
-    let mut windows: Vec<Window> = plan
-        .into_iter()
-        .map(|offset| Window { start: (offset * f64::from(mert::SAMPLE_RATE)).round() as usize, samples: Vec::new() })
-        .collect();
+    let mut windows = emit.map(|emit| WindowSink { emit, samples: Vec::with_capacity(mert::WINDOW_SAMPLES) });
 
     let mut detector = CueDetector::default();
     let mut key = KeyDetector::default();
@@ -79,9 +88,9 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
     let mut mono: Vec<f32> = Vec::new();
     let mut for_cues: Vec<f32> = Vec::new();
     let mut for_mert: Vec<f32> = Vec::new();
-    let mut mert_position = 0usize;
 
     loop {
+        anyhow::ensure!(!cancelled(), "Audio analysis cancelled");
         let packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
             Ok(None) => break,
@@ -106,7 +115,7 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
         mono.extend(interleaved.chunks_exact(channels).map(downmix));
 
         let (to_cues, to_mert) = streams.get_or_insert_with(|| {
-            let to_mert = (!windows.is_empty()).then(|| Resampler::new(rate, mert::SAMPLE_RATE));
+            let to_mert = windows.is_some().then(|| Resampler::new(rate, mert::SAMPLE_RATE));
             (Resampler::new(rate, cues::SAMPLE_RATE), to_mert)
         });
         for_cues.clear();
@@ -115,13 +124,12 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
         key.feed(&for_cues);
         fingerprint.feed(&for_cues);
 
-        if let Some(to_mert) = to_mert {
+        if let (Some(to_mert), Some(sink)) = (to_mert, windows.as_mut()) {
             for_mert.clear();
             to_mert.process(&mono, &mut for_mert);
-            for window in &mut windows {
-                window.take(mert_position, &for_mert);
+            if !sink.push(&for_mert) {
+                windows = None;
             }
-            mert_position += for_mert.len();
         }
     }
 
@@ -134,11 +142,11 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
     key.feed(&for_cues);
     fingerprint.feed(&for_cues);
 
-    if let Some(mut to_mert) = to_mert {
+    if let (Some(mut to_mert), Some(mut sink)) = (to_mert, windows) {
         for_mert.clear();
         to_mert.finish(&mut for_mert);
-        for window in &mut windows {
-            window.take(mert_position, &for_mert);
+        if sink.push(&for_mert) && !sink.samples.is_empty() {
+            (sink.emit)(sink.samples);
         }
     }
 
@@ -147,7 +155,6 @@ pub fn analyze(path: &Path, duration_seconds: f64, embed: bool) -> anyhow::Resul
         loudness: loudness.complete(),
         key: key.complete(),
         fingerprint: fingerprint.complete(),
-        windows: windows.into_iter().map(|w| w.samples).filter(|samples| !samples.is_empty()).collect(),
     })
 }
 
@@ -156,5 +163,28 @@ fn downmix(frame: &[f32]) -> f32 {
         [mono] => *mono,
         [left, right] => (left + right) * std::f32::consts::FRAC_1_SQRT_2,
         many => many.iter().sum::<f32>() / many.len() as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arbitrary_decoder_chunks_cover_all_samples_in_order() {
+        let width = mert::WINDOW_SAMPLES;
+        let expected = [vec![1.0; width], vec![2.0; width], vec![3.0; 19]].concat();
+        let mut windows = Vec::new();
+        let mut emit = |window| {
+            windows.push(window);
+            true
+        };
+        let mut sink = WindowSink { emit: &mut emit, samples: Vec::new() };
+        for chunk in expected.chunks(1234) {
+            assert!(sink.push(chunk));
+        }
+        (sink.emit)(sink.samples);
+        assert_eq!(windows.iter().map(Vec::len).collect::<Vec<_>>(), [width, width, 19]);
+        assert_eq!(windows.concat(), expected);
     }
 }

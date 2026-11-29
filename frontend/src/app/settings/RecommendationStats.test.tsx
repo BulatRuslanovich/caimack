@@ -67,6 +67,27 @@ describe("recommendation report", () => {
     expect(html).not.toContain("Find something to play");
   });
 
+  it("shows unrated radio starts without including them in the completion rate", () => {
+    const html = render({
+      ...empty,
+      radio: [
+        {
+          explore: false,
+          shown: 10,
+          finished: 2,
+          partial: 0,
+          earlySkips: 2,
+          unrated: 5,
+          unplayed: 1,
+          pending: 0,
+        },
+      ],
+    });
+    expect(html).toContain("Started, no clear outcome");
+    expect(html).toContain("<strong>50%</strong>");
+    expect(html).toContain('data-outcome="unrated" style="width:50%"');
+  });
+
   it("does not show zero completion for a source with only starts", () => {
     const html = render({
       ...empty,

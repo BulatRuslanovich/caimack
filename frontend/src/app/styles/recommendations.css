@@ -347,6 +347,10 @@
 .rec-radio-legend [data-outcome="early"] {
   background: var(--rec-early);
 }
+.rec-stacked [data-outcome="unrated"],
+.rec-radio-legend [data-outcome="unrated"] {
+  background: color-mix(in srgb, var(--muted-foreground) 60%, var(--border-strong));
+}
 .rec-stacked [data-outcome="unplayed"],
 .rec-radio-legend [data-outcome="unplayed"] {
   background: var(--border-strong);

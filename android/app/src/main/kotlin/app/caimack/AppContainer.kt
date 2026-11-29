@@ -465,23 +465,32 @@ class AppContainer(context: Context) {
 
     suspend fun radio(request: RadioRequest): RadioBatch {
         val playlist = request.playlistId != null
+        val downloaded = !playlist && request.seedTrackId == null && syncStore.active &&
+            syncStore.snapshot?.containsKey("radio") == true
         if (!playlist) {
             if (libraryCache.offline.value && request.seedTrackId == null) return localRadio(request)
-            if (syncStore.active && request.seedTrackId == null && syncStore.snapshot?.containsKey("radio") == true) return offlineRadio(request)
             if (syncStore.active && !sync.network.available()) return offlineRadio(request)
         }
         return try {
             kotlinx.coroutines.withTimeout(8_000) {
                 if (!playlist) {
                     refreshCapabilities()
+                    if (!recommendationsEnabled.value && downloaded) return@withTimeout offlineRadio(request)
                     check(recommendationsEnabled.value) { "Recommendations module is disabled" }
                 }
                 flushSignals()
-                api.radio(request.copy(sessionId = request.sessionId ?: listeningSession)).also { syncStore.offlineQueue=false }
+                val batch = api.radio(request.copy(sessionId = request.sessionId ?: listeningSession))
+                if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)
+                syncStore.offlineQueue = false
+                batch
             }
-        } catch(error: IOException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: kotlinx.coroutines.TimeoutCancellationException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: retrofit2.HttpException) { if(!playlist && syncStore.active && (error.code()>=500 || error.code()==401)) offlineRadio(request) else throw error }
+        } catch (error: IOException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: retrofit2.HttpException) {
+            if (downloaded && (error.code() >= 500 || error.code() == 401)) offlineRadio(request) else throw error
+        }
     }
 
     private fun localRadio(request: RadioRequest): RadioBatch {

@@ -1031,6 +1031,7 @@ export const en = {
   "stats.radioExploreHint": "Picks that explore beyond your usual listening.",
   "stats.radioRegularHint": "Picks closer to the radio’s musical direction.",
   "stats.radioRateNote": "almost in full, among graded listens",
+  "stats.radioUnrated": "Started, no clear outcome",
   "stats.radioPending": "Not evaluated yet",
   "stats.suggestedCount": "{count} suggested",
   "stats.sourcesTitle": "Where your music comes from",
