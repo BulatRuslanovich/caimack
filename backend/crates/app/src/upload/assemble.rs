@@ -188,11 +188,9 @@ pub(super) async fn assemble(
     let mut album_id = None;
     let mut cover_attached = false;
     if let Some(album_title) = metadata.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-        let album_artist = if metadata.album_artists.is_empty() {
-            track_artist
-        } else {
-            let refs: Vec<&str> = metadata.album_artists.iter().map(String::as_str).collect();
-            resolver.resolve_artists(conn, &refs).await?[0]
+        let album_artist = match tags::album_artist_name(&metadata.album_artists, &metadata.artists) {
+            Some(name) => resolver.resolve_album_artist(conn, name).await?,
+            None => track_artist,
         };
         let id = tags::album(conn, album_title, album_artist, metadata.year).await?;
         album_id = Some(id);

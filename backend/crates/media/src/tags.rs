@@ -108,6 +108,14 @@ fn fill_from_tag(metadata: &mut AudioMetadata, tag: &Tag) {
     metadata.title = clean(tag.title().as_deref());
     metadata.artists = clean_all(tag.get_strings(ItemKey::TrackArtist));
     metadata.album_artists = clean_all(tag.get_strings(ItemKey::AlbumArtist));
+    if metadata.album_artists.is_empty()
+        && tag.get_string(ItemKey::FlagCompilation).is_some_and(|value| {
+            let value = value.trim();
+            value == "1" || value.eq_ignore_ascii_case("true")
+        })
+    {
+        metadata.album_artists.push("Various Artists".to_owned());
+    }
     metadata.album = clean(tag.album().as_deref());
     metadata.genre = clean(tag.genre().as_deref());
     metadata.year = year(tag);
@@ -241,5 +249,39 @@ mod tests {
     #[test]
     fn values_are_trimmed() {
         assert_eq!(clean(Some("  Aurora Lane ")), Some("Aurora Lane".to_owned()));
+    }
+
+    #[test]
+    fn compilation_without_album_artist_uses_shared_credit() {
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.insert_text(ItemKey::FlagCompilation, "1".to_owned());
+        tag.set_artist("Example Performer".to_owned());
+        let mut metadata = AudioMetadata::default();
+        fill_from_tag(&mut metadata, &tag);
+        assert_eq!(metadata.album_artists, ["Various Artists"]);
+        assert_eq!(metadata.artists, ["Example Performer"]);
+    }
+
+    #[test]
+    fn compilation_preserves_explicit_album_artist() {
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.insert_text(ItemKey::FlagCompilation, "true".to_owned());
+        tag.insert_text(ItemKey::AlbumArtist, "Example Ensemble".to_owned());
+        let mut metadata = AudioMetadata::default();
+        fill_from_tag(&mut metadata, &tag);
+        assert_eq!(metadata.album_artists, ["Example Ensemble"]);
+    }
+
+    #[test]
+    fn false_or_missing_compilation_does_not_create_shared_credit() {
+        for flag in [None, Some("0"), Some("false")] {
+            let mut tag = Tag::new(TagType::Id3v2);
+            if let Some(flag) = flag {
+                tag.insert_text(ItemKey::FlagCompilation, flag.to_owned());
+            }
+            let mut metadata = AudioMetadata::default();
+            fill_from_tag(&mut metadata, &tag);
+            assert!(metadata.album_artists.is_empty());
+        }
     }
 }
