@@ -196,8 +196,13 @@ impl Uploads {
 
         let mut artwork = metadata.album.as_deref().filter(|album| !album.trim().is_empty()).and(metadata.cover.take());
         let names = if metadata.album_artists.is_empty() { &metadata.artists } else { &metadata.album_artists };
+        let album_artist = if metadata.album_artists.is_empty() && metadata.compilation {
+            Some("Various Artists")
+        } else {
+            names.iter().find(|name| !name.trim().is_empty()).map(String::as_str)
+        };
         if artwork.is_some()
-            && let Some(artist) = names.iter().find(|name| !name.trim().is_empty())
+            && let Some(artist) = album_artist
             && let Some(album) = &metadata.album
         {
             // Avoid encoding the same embedded art for every track of an existing album.

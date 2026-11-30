@@ -20,6 +20,22 @@ static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|error| unreachable!("the artist separator pattern is valid: {error}"))
 });
 
+static FEATURED_ARTIST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[\s(\[]+(?:featuring|feat|ft)\.?\s+|\s+при\s+участии\s+")
+        .unwrap_or_else(|error| unreachable!("the featured artist pattern is valid: {error}"))
+});
+
+/// Select the release credit without removing performers from the track.
+pub fn album_artist_name<'a>(album_artists: &'a [String], track_artists: &'a [String]) -> Option<&'a str> {
+    if let Some(name) = album_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty()) {
+        return Some(name);
+    }
+    let first = track_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty())?;
+    let marker = FEATURED_ARTIST.find(first)?;
+    let primary = first[..marker.start()].trim();
+    (!primary.is_empty()).then_some(primary)
+}
+
 pub fn split_artist_names(raw: &str) -> Vec<String> {
     let Some(value) = clean_name(raw) else {
         return Vec::new();
@@ -103,6 +119,11 @@ impl TagResolver {
         Ok(resolved)
     }
 
+    /// Album artist values are release-level credits, including complete band names.
+    pub async fn resolve_album_artist(&mut self, conn: &mut PgConnection, name: &str) -> AppResult<Uuid> {
+        self.artist(conn, name).await
+    }
+
     async fn artist(&mut self, conn: &mut PgConnection, name: &str) -> AppResult<Uuid> {
         let trimmed = if name.trim().is_empty() { UNKNOWN_ARTIST } else { name.trim() };
         let key = normalize_key(trimmed);
@@ -180,6 +201,35 @@ pub async fn genre(conn: &mut PgConnection, name: &str) -> AppResult<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_album_artist_takes_priority_over_guest_credits() {
+        let album = vec!["Example Ensemble".to_owned()];
+        let performers = vec!["Primary Artist feat. Guest Artist".to_owned()];
+        assert_eq!(album_artist_name(&album, &performers), Some("Example Ensemble"));
+    }
+
+    #[test]
+    fn guest_credits_do_not_change_the_album_artist() {
+        for value in [
+            "Primary Artist feat. Guest Artist",
+            "Primary Artist featuring Guest Artist",
+            "Primary Artist (ft. Guest Artist)",
+            "Primary Artist при участии Guest Artist",
+            "Example/Ensemble feat. Guest Artist",
+        ] {
+            let performers = vec![value.to_owned()];
+            let expected = if value.starts_with("Example/") { "Example/Ensemble" } else { "Primary Artist" };
+            assert_eq!(album_artist_name(&[], &performers), Some(expected));
+            assert_eq!(performers[0], value);
+        }
+    }
+
+    #[test]
+    fn ordinary_or_joint_names_keep_the_existing_fallback() {
+        for value in ["Example Ensemble", "Artist A & Artist B", "Example/Ensemble", "Featuring Ensemble"] {
+            assert_eq!(album_artist_name(&[], &[value.to_owned()]), None);
+        }
+    }
 
     #[test]
     fn splits_on_separators_and_featuring() {
