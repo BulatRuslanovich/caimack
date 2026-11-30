@@ -38,7 +38,7 @@ pub(super) struct Saved {
 fn names_from_file_name(file_name: &str) -> Option<(String, String)> {
     let stem = Path::new(file_name).file_stem()?.to_str()?.replace('_', " ");
     let mut parts: Vec<&str> = Vec::new();
-    for piece in stem.split(" - ").flat_map(|p| p.split(" – ")).flat_map(|p| p.split(" — ")) {
+    for piece in stem.split(" - ").flat_map(|p| p.split(" вЂ“ ")).flat_map(|p| p.split(" вЂ” ")) {
         let piece = piece.trim();
         if !piece.is_empty() {
             parts.push(piece);
@@ -188,10 +188,16 @@ pub(super) async fn assemble(
     let mut album_id = None;
     let mut cover_attached = false;
     if let Some(album_title) = metadata.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-        let album_artist = match tags::album_artist_name(&metadata.album_artists, &metadata.artists) {
-            Some(name) => resolver.resolve_album_artist(conn, name).await?,
-            None => track_artist,
-        };
+        let album_artist =
+            if let Some(name) = metadata.album_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty()) {
+                resolver.resolve_album_artist(conn, name).await?
+            } else if metadata.compilation {
+                resolver.resolve_album_artist(conn, "Various Artists").await?
+            } else if let Some(name) = tags::album_artist_name(&[], &metadata.artists) {
+                resolver.resolve_artists(conn, &[name]).await?[0]
+            } else {
+                track_artist
+            };
         let id = tags::album(conn, album_title, album_artist, metadata.year).await?;
         album_id = Some(id);
         cover_attached = attach_cover(conn, id, cover).await?;
@@ -299,5 +305,113 @@ mod tests {
     #[test]
     fn single_part_name_gives_nothing() {
         assert_eq!(names_from_file_name("recording.mp3"), None);
+    }
+}
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod album_import_tests {
+    use super::*;
+    use sqlx::PgPool;
+
+    async fn import(
+        conn: &mut PgConnection,
+        title: &str,
+        artists: &[&str],
+        album_artists: &[&str],
+        compilation: bool,
+    ) -> AppResult<Uuid> {
+        let id = Uuid::now_v7();
+        let stored =
+            StoredFile { relative_path: format!("music/{id}.mp3"), size_bytes: 100, content_hash: id.to_string() };
+        let metadata = AudioMetadata {
+            title: Some(title.to_owned()),
+            artists: artists.iter().map(|name| (*name).to_owned()).collect(),
+            album_artists: album_artists.iter().map(|name| (*name).to_owned()).collect(),
+            compilation,
+            album: Some("Example Release".into()),
+            duration_seconds: 180,
+            ..AudioMetadata::default()
+        };
+        Ok(assemble(conn, "example.mp3", &stored, metadata, formats::MP3, None, UploadMode::Default).await?.id)
+    }
+
+    async fn identity(conn: &mut PgConnection, id: Uuid) -> AppResult<(Uuid, String, String)> {
+        Ok(sqlx::query_as("SELECT t.album_id,ar.name,aa.name FROM tracks t JOIN artists ar ON ar.id=t.artist_id JOIN albums a ON a.id=t.album_id JOIN artists aa ON aa.id=a.artist_id WHERE t.id=$1")
+            .bind(id).fetch_one(conn).await?)
+    }
+
+    async fn check_order(db: PgPool, featured_first: bool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let credits = if featured_first {
+            ["Example/Ensemble feat. Guest", "Example/Ensemble"]
+        } else {
+            ["Example/Ensemble", "Example/Ensemble feat. Guest"]
+        };
+        let first = import(&mut conn, "First Song", &[credits[0]], &[], false).await?;
+        let second = import(&mut conn, "Second Song", &[credits[1]], &[], false).await?;
+        assert_eq!(identity(&mut conn, first).await?.0, identity(&mut conn, second).await?.0);
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn ordinary_then_featured_track_share_an_album(db: PgPool) -> AppResult<()> {
+        check_order(db, false).await
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn featured_then_ordinary_track_share_an_album(db: PgPool) -> AppResult<()> {
+        check_order(db, true).await
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn compilation_does_not_supply_a_missing_track_artist(db: PgPool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let id = import(&mut conn, "Example Song", &[], &[], true).await?;
+        let (_, performer, album_artist) = identity(&mut conn, id).await?;
+        assert_eq!(performer, "Unknown Artist");
+        assert_eq!(album_artist, "Various Artists");
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn explicit_album_artist_takes_priority_and_keeps_its_full_name(db: PgPool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let first = import(&mut conn, "First Song", &["Performer A"], &["Example/Ensemble"], true).await?;
+        let second =
+            import(&mut conn, "Second Song", &["Performer B feat. Guest"], &["Example/Ensemble"], true).await?;
+        let a = identity(&mut conn, first).await?;
+        let b = identity(&mut conn, second).await?;
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.2, "Example/Ensemble");
+        assert_eq!(a.1, "Performer A");
+        assert_eq!(b.1, "Performer B");
+        Ok(())
+    }
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn compilation_keeps_the_file_name_fallback(db: PgPool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let id = Uuid::now_v7();
+        let stored =
+            StoredFile { relative_path: format!("music/{id}.mp3"), size_bytes: 100, content_hash: id.to_string() };
+        let metadata = AudioMetadata {
+            compilation: true,
+            album: Some("Example Release".into()),
+            duration_seconds: 180,
+            ..AudioMetadata::default()
+        };
+        let saved = assemble(
+            &mut conn,
+            "Example Performer - Example Song.mp3",
+            &stored,
+            metadata,
+            formats::MP3,
+            None,
+            UploadMode::Default,
+        )
+        .await?;
+        let (_, performer, album_artist) = identity(&mut conn, saved.id).await?;
+        assert_eq!(performer, "Example Performer");
+        assert_eq!(album_artist, "Various Artists");
+        Ok(())
     }
 }

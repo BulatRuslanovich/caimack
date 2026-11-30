@@ -14,6 +14,7 @@ pub struct AudioMetadata {
     pub title: Option<String>,
     pub artists: Vec<String>,
     pub album_artists: Vec<String>,
+    pub compilation: bool,
     pub album: Option<String>,
     pub genre: Option<String>,
     pub year: Option<i32>,
@@ -108,14 +109,10 @@ fn fill_from_tag(metadata: &mut AudioMetadata, tag: &Tag) {
     metadata.title = clean(tag.title().as_deref());
     metadata.artists = clean_all(tag.get_strings(ItemKey::TrackArtist));
     metadata.album_artists = clean_all(tag.get_strings(ItemKey::AlbumArtist));
-    if metadata.album_artists.is_empty()
-        && tag.get_string(ItemKey::FlagCompilation).is_some_and(|value| {
-            let value = value.trim();
-            value == "1" || value.eq_ignore_ascii_case("true")
-        })
-    {
-        metadata.album_artists.push("Various Artists".to_owned());
-    }
+    metadata.compilation = tag.get_string(ItemKey::FlagCompilation).is_some_and(|value| {
+        let value = value.trim();
+        value == "1" || value.eq_ignore_ascii_case("true")
+    });
     metadata.album = clean(tag.album().as_deref());
     metadata.genre = clean(tag.genre().as_deref());
     metadata.year = year(tag);
@@ -252,13 +249,14 @@ mod tests {
     }
 
     #[test]
-    fn compilation_without_album_artist_uses_shared_credit() {
+    fn compilation_is_preserved_without_fabricating_artist_tags() {
         let mut tag = Tag::new(TagType::Id3v2);
         tag.insert_text(ItemKey::FlagCompilation, "1".to_owned());
         tag.set_artist("Example Performer".to_owned());
         let mut metadata = AudioMetadata::default();
         fill_from_tag(&mut metadata, &tag);
-        assert_eq!(metadata.album_artists, ["Various Artists"]);
+        assert!(metadata.compilation);
+        assert!(metadata.album_artists.is_empty());
         assert_eq!(metadata.artists, ["Example Performer"]);
     }
 
@@ -269,6 +267,7 @@ mod tests {
         tag.insert_text(ItemKey::AlbumArtist, "Example Ensemble".to_owned());
         let mut metadata = AudioMetadata::default();
         fill_from_tag(&mut metadata, &tag);
+        assert!(metadata.compilation);
         assert_eq!(metadata.album_artists, ["Example Ensemble"]);
     }
 
@@ -281,6 +280,7 @@ mod tests {
             }
             let mut metadata = AudioMetadata::default();
             fill_from_tag(&mut metadata, &tag);
+            assert!(!metadata.compilation);
             assert!(metadata.album_artists.is_empty());
         }
     }
