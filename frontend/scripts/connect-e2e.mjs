@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
+const { version: appVersion } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const artifacts = await mkdtemp(join(tmpdir(), "caimack-connect-"));
 const browserPath =
   process.env.CAIMACK_TEST_BROWSER ||
@@ -90,6 +91,7 @@ const epoch = randomUUID();
 let playback = null;
 let holder = null;
 let audiobooksEnabled = false;
+const playbackSignals = [];
 const devices = new Map();
 const pending = new Map();
 const commands = [];
@@ -240,6 +242,7 @@ const backend = createServer(async (request, response) => {
     if (path === "/api/auth/me" || path === "/api/auth/login") return json(response, user);
     if (path === "/api/config")
       return json(response, {
+        version: appVersion,
         maxUploadBytes: 10000000,
         maxImageUploadBytes: 1000000,
         accessTokenMinutes: 60,
@@ -294,6 +297,7 @@ const backend = createServer(async (request, response) => {
       return;
     }
     if (path === "/api/history" || path === "/api/playback/signals") {
+      if (path === "/api/playback/signals") playbackSignals.push(...body.events);
       response.writeHead(204);
       response.end();
       return;
@@ -513,6 +517,37 @@ try {
   const renderer = await page();
   await until(() => devices.size === 1, "renderer online on its own");
   await renderer.page.send("Page.bringToFront");
+  await click(renderer.page, "Play First tone");
+  await until(() => playing(renderer.page), "first track playing");
+  for (const track of tracks.slice(1)) {
+    await click(renderer.page, "Next track");
+    await until(
+      () =>
+        renderer.page.eval(`[...document.querySelectorAll('audio')].some(audio =>
+        !audio.paused && audio.currentTime > 0 && audio.currentSrc.includes(${JSON.stringify(track.id)}))`),
+      `${track.title} playing`,
+    );
+  }
+  await click(renderer.page, "Next track");
+  await until(async () => !(await playing(renderer.page)), "next pauses at the end of the queue");
+  await click(renderer.page, "Play");
+  await until(() => playing(renderer.page), "last track resumes");
+  await renderer.page.eval(`(() => {
+    const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
+    audio.currentTime = audio.duration - 0.25;
+  })()`);
+  await until(
+    () =>
+      playbackSignals.some(
+        (event) => event.trackId === tracks[2].id && event.type === "trackCompleted",
+      ),
+    "resuming the last track still records its completion",
+  );
+  assert.ok(
+    !playbackSignals.some(
+      (event) => event.trackId === tracks[2].id && event.type === "trackSkipped",
+    ),
+  );
   await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "renderer audio started");
   const stateRequests = () => requests.get("PUT /api/playback/connect/state") ?? 0;
@@ -1140,6 +1175,7 @@ try {
       checks: [
         "queued pause/play events settle without feedback",
         "automatic track advance keeps playing",
+        "pausing with Next on the last track preserves listening telemetry",
         "discovery",
         "playback reports begin at peer arrival and stop at peer departure",
         "mirrored player",

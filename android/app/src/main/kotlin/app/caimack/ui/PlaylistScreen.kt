@@ -195,7 +195,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         val sameDevice = container.connect.captureSelection()
         scope.launch {
             val sessionId = UUID.randomUUID().toString()
-            playlistResult { container.radio(RadioRequest(null, emptyList(), sessionId = sessionId, playlistId = loaded.id)) }
+            playlistResult { container.radio(RadioRequest(null, emptyList(), sessionId = sessionId, playlistId = loaded.id, radioMode = "playlist")) }
                 .onSuccess { batch ->
                     val seed = batch.seedTrackId?.takeIf { batch.playlistSeedCount == 1 }?.let { id ->
                         playlist.tracks.find { it.id == id } ?:

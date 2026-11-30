@@ -30,6 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useAudioEvents } from "./useAudioEvents";
 import { useProgressiveRecovery } from "./useProgressiveRecovery";
 import { useTransitionScheduler } from "./useTransitionScheduler";
+import { queueEntryKey } from "./queueEntries";
 
 export function usePlaybackEngine({
   currentTrack,
@@ -99,6 +100,16 @@ export function usePlaybackEngine({
 
   const trackerRef = useRef<ListeningTracker | null>(null);
   const tracker = (trackerRef.current ??= createListeningTracker());
+  const listeningEntry = useRef<string | undefined>(undefined);
+  const beginListening = useCallback(
+    (track: Track) => {
+      listeningEntry.current = queueEntryKey(track);
+      tracker.begin(track, true);
+    },
+    [tracker],
+  );
+  const skipCurrent = useCallback(() => tracker.finish("trackSkipped"), [tracker]);
+  const interruptCurrent = useCallback(() => tracker.finish("interrupted"), [tracker]);
   useEffect(() => {
     const checkpoint = () => tracker.checkpoint();
     const hidden = () => {
@@ -265,12 +276,12 @@ export function usePlaybackEngine({
 
   const startQueue = useCallback(
     (track: Track, position = 0) => {
-      tracker.finish("trackSkipped");
+      tracker.finish("interrupted");
       switchPendingRef.current = null;
       pendingSeekRef.current = null;
       if (audioRef.current?.dataset.trackId === track.id) {
         recordedRef.current = null;
-        tracker.begin(track);
+        beginListening(track);
         seek(position);
       } else {
         pendingSeekRef.current = position;
@@ -278,7 +289,7 @@ export function usePlaybackEngine({
         setPosition(position);
       }
     },
-    [seek, tracker],
+    [beginListening, seek, tracker],
   );
 
   const resetProgress = useCallback(() => setPosition(0), []);
@@ -391,7 +402,9 @@ export function usePlaybackEngine({
     clearSwitchTimer();
 
     if (!currentTrack) {
+      tracker.checkpoint();
       tracker.discard();
+      listeningEntry.current = undefined;
       crossfader.finish();
       dropStandby();
       silence(audio, adaptiveRef.current);
@@ -404,7 +417,16 @@ export function usePlaybackEngine({
       recovery.forceAdaptive(quality, currentTrack.id) ||
       audio.dataset.sourceKey === sourceKeyOf(currentTrack.id, quality, true, sourceRevision);
     const sourceKey = sourceKeyOf(currentTrack.id, quality, forceAdaptive, sourceRevision);
-    if (audio.dataset.sourceKey === sourceKey) return;
+    if (audio.dataset.sourceKey === sourceKey) {
+      if (listeningEntry.current !== queueEntryKey(currentTrack)) {
+        tracker.finish("interrupted");
+        beginListening(currentTrack);
+        tracker.reposition(audio.currentTime);
+        if (!audio.paused && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)
+          tracker.activate();
+      }
+      return;
+    }
 
     recovery.clearFailure();
 
@@ -425,8 +447,8 @@ export function usePlaybackEngine({
       standby.playback.resumePreload();
 
       recordedRef.current = null;
-      tracker.finish("trackSkipped");
-      tracker.begin(currentTrack);
+      tracker.finish("interrupted");
+      beginListening(currentTrack);
       tracker.reposition(incoming.currentTime);
 
       pendingSeekRef.current = null;
@@ -457,8 +479,8 @@ export function usePlaybackEngine({
     } else {
       recordedRef.current = null;
 
-      tracker.finish("trackSkipped");
-      tracker.begin(currentTrack);
+      tracker.finish("interrupted");
+      beginListening(currentTrack);
     }
 
     const startAt = staysOnSameTrack
@@ -495,6 +517,7 @@ export function usePlaybackEngine({
       });
   }, [
     currentTrack,
+    beginListening,
     quality,
     sourceRevision,
     isPlaying,
@@ -642,14 +665,14 @@ export function usePlaybackEngine({
     if (repeat === "one") {
       seek(0);
 
-      if (currentTrack) tracker.begin(currentTrack);
+      if (currentTrack) beginListening(currentTrack);
 
       adaptiveRef.current?.setPlaying(true);
       return;
     }
 
     onTrackEnded();
-  }, [onTrackEnded, repeat, tracker, currentTrack, seek]);
+  }, [beginListening, onTrackEnded, repeat, tracker, currentTrack, seek]);
 
   const { handleError, handleWaiting } = useProgressiveRecovery({
     audioRef,
@@ -714,6 +737,8 @@ export function usePlaybackEngine({
     commitScrub,
     recoverSource,
     startQueue,
+    skipCurrent,
+    interruptCurrent,
     resetProgress,
     resumeAt,
   };

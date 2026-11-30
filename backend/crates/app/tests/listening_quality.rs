@@ -2,10 +2,154 @@
 
 #![cfg(feature = "integration-tests")]
 
-use app::recommendations::{impressions, listener, quality};
+use app::recommendations::{impressions, listener};
+use app::{playback::signals, sync::actions};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, track) = catalog(&db).await?;
+    let (other, _, _) = catalog(&db).await?;
+    let historical = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO recommendation_impressions
+         (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,outcome)
+         VALUES ($1,$1,$2,$3,'radio',0,false,0.5,'{}',now(),1)",
+    )
+    .bind(historical)
+    .bind(user)
+    .bind(track)
+    .execute(&db)
+    .await?;
+    let context = impressions::RadioContext {
+        mode: "autoplay",
+        client: "android",
+        source: "radio:autoplay",
+        session_id: Some(Uuid::now_v7()),
+        policy_version: 2,
+        model_version: None,
+        details: serde_json::json!({}),
+    };
+    let offers = impressions::record_exact(
+        &db,
+        user,
+        &context,
+        &[
+            impressions::ExactShown {
+                track,
+                explore: false,
+                score: 0.8,
+                reference_score: 0.8,
+                features: Default::default(),
+                category: "familiar",
+                trainable: true,
+            },
+            impressions::ExactShown {
+                track,
+                explore: false,
+                score: 0.7,
+                reference_score: 0.7,
+                features: Default::default(),
+                category: "resurface",
+                trainable: true,
+            },
+        ],
+    )
+    .await?;
+    let (matched, queued) = (offers[0], offers[1]);
+    let attempt = Uuid::now_v7();
+    let source_segment = Uuid::now_v7();
+    let destination_segment = Uuid::now_v7();
+    let now = Utc::now();
+    let start_time = now - Duration::seconds(5);
+    let start = serde_json::json!({
+        "type": "trackStarted", "trackId": track, "durationSeconds": 200, "occurredAt": start_time,
+        "eventId": attempt, "attemptId": attempt, "impressionId": matched,
+    });
+    let send = |events: Vec<serde_json::Value>| -> anyhow::Result<signals::RecordEventsRequest> {
+        Ok(serde_json::from_value(serde_json::json!({ "events": events }))?)
+    };
+    let enqueue = serde_json::json!({
+        "type": "radioQueueAccepted", "trackId": track, "eventId": Uuid::now_v7(), "impressionId": queued,
+    });
+    let end = serde_json::json!({
+        "type": "trackSkipped", "trackId": track, "durationSeconds": 200, "listenedSeconds": 5,
+        "eventId": Uuid::now_v7(), "attemptId": attempt, "impressionId": matched, "endReason": "skip",
+        "segmentId": destination_segment, "segmentListenedMs": 3750,
+    });
+    signals::record(&db, other, send(vec![start.clone()])?).await?;
+    signals::record(&db, user, send(vec![end, enqueue])?).await?;
+    let before = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
+    assert_eq!((before[0].started, before[0].early_skips, before[1].queued), (0, 0, 1));
+
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(user.to_string());
+    let storage = app::storage::Storage::open(&directory)?;
+    let server_id = sqlx::query_scalar("SELECT id FROM sync_identity").fetch_one(&db).await?;
+    actions::exchange(
+        &db,
+        &storage,
+        user,
+        actions::Batch {
+            server_id,
+            user_id: user,
+            actions: vec![actions::Action {
+                id: Uuid::now_v7(),
+                kind: "signal".into(),
+                entity_id: None,
+                occurred_at: start_time,
+                payload: start.clone(),
+            }],
+        },
+    )
+    .await?;
+    signals::record(&db, user, send(vec![start])?).await?;
+    let checkpoint = |listened, segment_ms| {
+        serde_json::json!({
+            "type": "trackPlayed", "trackId": track, "durationSeconds": 200, "listenedSeconds": listened,
+            "eventId": Uuid::now_v7(), "attemptId": attempt, "impressionId": matched,
+            "segmentId": source_segment, "segmentListenedMs": segment_ms,
+            "occurredAt": now - Duration::seconds(1),
+        })
+    };
+    let final_checkpoint = checkpoint(3, 3250);
+    signals::record(&db, user, send(vec![final_checkpoint.clone(), checkpoint(1, 1250), final_checkpoint])?).await?;
+    let competing_attempt = Uuid::now_v7();
+    signals::record(&db, user, send(vec![
+        serde_json::json!({
+            "type": "trackStarted", "trackId": track, "eventId": competing_attempt,
+            "impressionId": matched, "attemptId": competing_attempt,
+        }),
+        serde_json::json!({
+            "type": "trackCompleted", "trackId": track, "eventId": Uuid::now_v7(), "durationSeconds": 200,
+            "listenedSeconds": 190, "impressionId": matched, "attemptId": competing_attempt, "endReason": "completed",
+        }),
+    ])?).await?;
+    let after = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
+    assert_eq!(after.iter().map(|row| row.offered).sum::<i64>(), 2);
+    assert_eq!((after[0].started, after[0].early_skips, after[0].listened_seconds), (1, 1, 7));
+    assert_eq!((after[1].queued, after[1].started, after[1].measured), (1, 0, 0));
+    let starts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM playback_events WHERE user_id=$1 AND client_event_id=$2")
+            .bind(user)
+            .bind(attempt)
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(starts, 1);
+    let foreign: bool = sqlx::query_scalar("SELECT impression_id IS NULL FROM playback_events WHERE user_id=$1")
+        .bind(other)
+        .fetch_one(&db)
+        .await?;
+    assert!(foreign);
+    assert!(impressions::exact_stats(&db, other, now - Duration::days(1)).await?.is_empty());
+    let retained: i16 = sqlx::query_scalar("SELECT outcome FROM recommendation_impressions WHERE id=$1")
+        .bind(historical)
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(retained, 1);
+    Ok(())
+}
 
 async fn catalog(db: &PgPool) -> anyhow::Result<(Uuid, Uuid, Uuid)> {
     let (user, artist, track) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
@@ -48,84 +192,6 @@ async fn event(db: &PgPool, user: Uuid, event: &Event) -> anyhow::Result<()> {
 }
 
 #[sqlx::test(migrations = "../../../db/migrations")]
-async fn automatic_grades_are_per_attempt_device_and_user_without_invented_dislikes(db: PgPool) -> anyhow::Result<()> {
-    let (user, _, track) = catalog(&db).await?;
-    let base = Utc::now() - Duration::hours(1);
-    for (index, (kind, heard, duration)) in [
-        (4, 5, 200),
-        (4, 100, 200),
-        (3, 160, 200),
-        (4, 180, 200),
-        (3, 1, 200),
-        (4, 60, 200),
-        (4, 30, 1000),
-        (4, 10, 20),
-        (0, 0, 200),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let start = Event {
-            track,
-            session: Uuid::now_v7(),
-            source: "radio",
-            kind: 1,
-            heard: 0,
-            duration,
-            at: base + Duration::minutes(index as i64),
-        };
-        event(&db, user, &start).await?;
-        if kind != 0 {
-            let end = Event { kind, heard, at: start.at + Duration::seconds(20), ..start.clone() };
-            event(&db, user, &end).await?;
-            if index == 0 {
-                event(&db, user, &end).await?;
-            }
-        }
-    }
-    let isolated = Event {
-        track,
-        session: Uuid::now_v7(),
-        source: "radio",
-        kind: 1,
-        heard: 0,
-        duration: 200,
-        at: base + Duration::minutes(10),
-    };
-    event(&db, user, &isolated).await?;
-    event(
-        &db,
-        user,
-        &Event {
-            session: Uuid::now_v7(),
-            kind: 3,
-            heard: 200,
-            at: isolated.at + Duration::seconds(20),
-            ..isolated.clone()
-        },
-    )
-    .await?;
-    let (other, _, _) = catalog(&db).await?;
-    event(&db, other, &Event { kind: 3, heard: 200, at: isolated.at + Duration::seconds(30), ..isolated.clone() })
-        .await?;
-
-    let first = Event { session: Uuid::now_v7(), at: base + Duration::minutes(12), ..isolated.clone() };
-    event(&db, user, &first).await?;
-    let second = Event { at: base + Duration::minutes(13), ..first.clone() };
-    event(&db, user, &second).await?;
-    event(&db, user, &Event { kind: 3, heard: 200, at: second.at + Duration::seconds(20), ..second }).await?;
-    let manual = Event { source: "album", session: Uuid::now_v7(), ..isolated };
-    event(&db, user, &manual).await?;
-    event(&db, user, &Event { kind: 3, heard: 200, at: manual.at + Duration::seconds(20), ..manual }).await?;
-
-    let rows = quality::load(&db, user, base - Duration::seconds(1)).await?;
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].early_skips, rows[0].partial, rows[0].near_complete, rows[0].unrated), (1, 2, 3, 6));
-    assert!(quality::load(&db, Uuid::now_v7(), base).await?.is_empty());
-    Ok(())
-}
-
-#[sqlx::test(migrations = "../../../db/migrations")]
 async fn taste_uses_listened_fraction_instead_of_completion_flag(db: PgPool) -> anyhow::Result<()> {
     let (user, artist, first) = catalog(&db).await?;
     let now = Utc::now();
@@ -144,89 +210,5 @@ async fn taste_uses_listened_fraction_instead_of_completion_flag(db: PgPool) -> 
     assert_eq!(listener.tracks[&ids[1]].score, 1.0);
     assert_eq!(listener.tracks[&ids[2]].score, 0.3);
     assert!(listener.tracks[&ids[3]].score < 0.0);
-    Ok(())
-}
-
-async fn offer(db: &PgPool, user: Uuid, track: Uuid, at: DateTime<Utc>, explore: bool) -> anyhow::Result<()> {
-    sqlx::query("INSERT INTO recommendation_impressions(id,request_id,user_id,track_id,source,position,explore,score,features,created_at) VALUES ($1,$2,$3,$4,'radio',0,$5,0,'{}',$6)")
-        .bind(Uuid::now_v7()).bind(Uuid::now_v7()).bind(user).bind(track).bind(explore).bind(at).execute(db).await?;
-    Ok(())
-}
-
-#[sqlx::test(migrations = "../../../db/migrations")]
-async fn radio_outcomes_use_listening_thresholds_and_count_only_graded_attempts(db: PgPool) -> anyhow::Result<()> {
-    let (user, artist, initial) = catalog(&db).await?;
-    let base = Utc::now() - Duration::hours(8);
-    for (index, (kind, heard, duration)) in
-        [(3, 1, 200), (4, 160, 200), (4, 100, 200), (3, 199, 0), (4, 5, 20), (4, 35, 200), (4, 5, 200), (0, 0, 200)]
-            .into_iter()
-            .enumerate()
-    {
-        let track = if index == 0 { initial } else { Uuid::now_v7() };
-        if index != 0 {
-            add_track(&db, artist, track).await?;
-        }
-        offer(&db, user, track, base, false).await?;
-        let start = Event {
-            track,
-            session: Uuid::now_v7(),
-            source: "radio",
-            kind: 1,
-            heard: 0,
-            duration,
-            at: base + Duration::seconds(1),
-        };
-        event(&db, user, &start).await?;
-        if kind != 0 {
-            event(&db, user, &Event { kind, heard, at: start.at + Duration::seconds(200), ..start }).await?;
-        }
-    }
-
-    assert_eq!(impressions::resolve(&db, Some(user)).await?, 8);
-    let rows = impressions::stats(&db, user, base).await?;
-    let [row] = rows.as_slice() else { anyhow::bail!("expected one radio cohort") };
-    assert_eq!(
-        (row.shown, row.finished, row.partial, row.early_skips, row.unrated, row.unplayed, row.pending),
-        (8, 1, 1, 1, 5, 0, 0)
-    );
-    assert_eq!(impressions::resolve(&db, Some(user)).await?, 0);
-    Ok(())
-}
-
-#[sqlx::test(migrations = "../../../db/migrations")]
-async fn radio_start_belongs_to_one_offer_and_ends_on_the_same_attempt(db: PgPool) -> anyhow::Result<()> {
-    let (user, artist, track) = catalog(&db).await?;
-    let next = Uuid::now_v7();
-    add_track(&db, artist, next).await?;
-    let base = Utc::now() - Duration::hours(8);
-    offer(&db, user, track, base, false).await?;
-    offer(&db, user, track, base + Duration::seconds(1), true).await?;
-    let start = Event {
-        track,
-        session: Uuid::now_v7(),
-        source: "radio:autoplay",
-        kind: 1,
-        heard: 0,
-        duration: 200,
-        at: base + Duration::seconds(2),
-    };
-    event(&db, user, &start).await?;
-    let end = Event { kind: 3, heard: 195, at: base + Duration::seconds(14), duration: 0, ..start.clone() };
-    event(&db, user, &Event { session: Uuid::now_v7(), ..end.clone() }).await?;
-    event(&db, user, &Event { track: next, at: base + Duration::seconds(16), ..start.clone() }).await?;
-    event(&db, user, &Event { at: base + Duration::seconds(22), ..end.clone() }).await?;
-
-    let retry = base + Duration::minutes(30);
-    offer(&db, user, track, retry, true).await?;
-    event(&db, user, &Event { at: retry + Duration::seconds(1), ..start }).await?;
-    event(&db, user, &Event { at: retry + Duration::seconds(200), ..end }).await?;
-
-    offer(&db, user, next, Utc::now(), false).await?;
-    assert_eq!(impressions::resolve(&db, Some(user)).await?, 3);
-    let rows = impressions::stats(&db, user, base).await?;
-    let [regular, explore] = rows.as_slice() else { anyhow::bail!("expected two radio cohorts") };
-    assert!(!regular.explore && explore.explore);
-    assert_eq!((regular.finished, regular.unplayed, regular.pending), (0, 1, 1));
-    assert_eq!((explore.finished, explore.unrated, explore.unplayed), (1, 1, 0));
     Ok(())
 }

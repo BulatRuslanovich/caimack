@@ -12,6 +12,7 @@ import {
   remapIndexAfterMove,
 } from "@/lib/playback/playerQueue";
 import type { Track } from "@/lib/types";
+import { withRadioEntry } from "./radioEntries";
 
 interface QueueEditingInput {
   queueRef: RefObject<Track[]>;
@@ -39,7 +40,7 @@ export function useQueueEditing({
       tagSource([track.id], "queue");
       pinRadioTrack(track.id);
 
-      const next = appendTrack(queueRef.current, orderRef.current, track);
+      const next = appendTrack(queueRef.current, orderRef.current, withRadioEntry(track));
       applyQueue(next.queue, next.order);
 
       setCurrentIndex((index) => (index < 0 ? 0 : index));
@@ -61,7 +62,7 @@ export function useQueueEditing({
       tagSource([track.id], "queue");
       pinRadioTrack(track.id);
 
-      const next = insertAfter(current, orderRef.current, currentIndex, track);
+      const next = insertAfter(current, orderRef.current, currentIndex, withRadioEntry(track));
 
       noteRadioInsert(currentIndex + 1, current.length);
 

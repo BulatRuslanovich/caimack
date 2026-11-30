@@ -3,14 +3,16 @@
 import { recordEvent } from "@/lib/events";
 import { playSessionOf, sourceOf } from "@/lib/playback/playSource";
 import type { Track } from "@/lib/types";
+import { radioEntry, radioSourceFor, type RadioEntry } from "./radioEntries";
 
 export interface ListeningTracker {
-  begin(track: Track): void;
+  begin(track: Track, defer?: boolean): void;
+  activate(): void;
   accumulate(currentTime: number): void;
   reposition(currentTime: number): void;
   listenedSeconds(): number;
   checkpoint(): void;
-  finish(type: "trackCompleted" | "trackSkipped"): void;
+  finish(type: "trackCompleted" | "trackSkipped" | "interrupted"): void;
   discard(): void;
 }
 
@@ -21,13 +23,17 @@ interface Played {
   seconds: number;
   position: number;
   duration: number;
+  active?: boolean;
+  entry?: RadioEntry;
+  segmentId?: string;
+  segmentSeconds: number;
 }
 
 const MAX_LISTENING_STEP_SECONDS = 2;
 
 const HEARTBEAT_INTERVAL_SECONDS = 30;
 
-const IDLE: Played = { trackId: "", seconds: 0, position: 0, duration: 0 };
+const IDLE: Played = { trackId: "", seconds: 0, position: 0, duration: 0, segmentSeconds: 0 };
 
 const HISTORY_THRESHOLD_SECONDS = 30;
 
@@ -40,7 +46,10 @@ export function createListeningTracker(record = recordEvent): ListeningTracker {
   let heartbeatAt = 0;
   const heard = new Set<string>();
 
-  const progressEvent = (type: "trackPlayed" | "trackCompleted" | "trackSkipped") =>
+  const progressEvent = (
+    type: "trackPlayed" | "trackCompleted" | "trackSkipped",
+    endReason?: "completed" | "skip" | "interrupted",
+  ) =>
     record({
       type,
       trackId: played.trackId,
@@ -49,59 +58,88 @@ export function createListeningTracker(record = recordEvent): ListeningTracker {
       durationSeconds: played.duration,
       source: played.source,
       sessionId: played.sessionId,
+      ...(played.entry && {
+        impressionId: played.entry.impressionId,
+        attemptId: played.entry.attemptId,
+        segmentId: played.segmentId,
+        segmentListenedMs: Math.floor(played.segmentSeconds * 1000),
+      }),
+      ...(endReason && { endReason }),
     });
 
+  function activate() {
+    if (!played.trackId || played.active) return;
+    played.active = true;
+    const entry = played.entry;
+    if (entry) {
+      entry.attemptId ??= crypto.randomUUID();
+      played.segmentId = crypto.randomUUID();
+    }
+    record({
+      type: "trackStarted",
+      trackId: played.trackId,
+      durationSeconds: played.duration,
+      source: played.source,
+      sessionId: played.sessionId,
+      ...(entry && {
+        impressionId: entry.impressionId,
+        attemptId: entry.attemptId,
+        eventId: entry.attemptId,
+      }),
+    });
+    if (heard.has(played.trackId) && !played.source?.startsWith("radio")) {
+      record({
+        type: "trackReplayed",
+        trackId: played.trackId,
+        durationSeconds: played.duration,
+        source: played.source,
+      });
+    }
+    heard.add(played.trackId);
+  }
+
   return {
+    activate,
     discard() {
       heard.delete(played.trackId);
       played = { ...IDLE };
     },
     listenedSeconds: () => Math.floor(played.seconds),
     checkpoint() {
-      if (played.trackId && played.seconds > 0) progressEvent("trackPlayed");
+      if (played.active && played.seconds > 0) progressEvent("trackPlayed");
     },
     reposition(currentTime) {
       played.position = currentTime;
     },
-    begin(track) {
-      const source = sourceOf(track.id);
-      const sessionId = playSessionOf(track.id);
+    begin(track, defer = false) {
+      const metadata = radioEntry(track);
+      const entry = metadata?.finished ? undefined : metadata;
+      const source = metadata ? radioSourceFor(metadata.mode) : sourceOf(track.id);
+      const sessionId = metadata?.sessionId ?? playSessionOf(track.id);
       played = {
         trackId: track.id,
         source,
         sessionId,
-        seconds: 0,
+        seconds: entry?.listenedSeconds ?? 0,
+        segmentSeconds: 0,
         position: 0,
         duration: track.durationSeconds,
+        entry,
       };
-      heartbeatAt = 0;
-
-      record({
-        type: "trackStarted",
-        trackId: track.id,
-        durationSeconds: track.durationSeconds,
-        source,
-        sessionId,
-      });
-
-      // An automatic radio return is not a deliberate request to replay it.
-      if (heard.has(track.id) && !source?.startsWith("radio")) {
-        record({
-          type: "trackReplayed",
-          trackId: track.id,
-          durationSeconds: track.durationSeconds,
-          source,
-        });
-      }
-
-      heard.add(track.id);
+      heartbeatAt = played.seconds;
+      if (!defer) activate();
     },
 
     accumulate(currentTime) {
       if (!played.trackId) return;
+      activate();
 
       const delta = currentTime - played.position;
-      if (delta > 0 && delta < MAX_LISTENING_STEP_SECONDS) played.seconds += delta;
+      if (delta > 0 && delta < MAX_LISTENING_STEP_SECONDS) {
+        played.seconds += delta;
+        played.segmentSeconds += delta;
+      }
+      if (played.entry) played.entry.listenedSeconds = played.seconds;
 
       played.position = currentTime;
 
@@ -112,9 +150,11 @@ export function createListeningTracker(record = recordEvent): ListeningTracker {
     },
 
     finish(type) {
-      if (!played.trackId) return;
-
-      progressEvent(type);
+      if (played.active) {
+        if (played.entry) played.entry.finished = true;
+        if (type === "interrupted") progressEvent("trackPlayed", "interrupted");
+        else progressEvent(type, type === "trackCompleted" ? "completed" : "skip");
+      }
       played = { ...IDLE };
     },
   };

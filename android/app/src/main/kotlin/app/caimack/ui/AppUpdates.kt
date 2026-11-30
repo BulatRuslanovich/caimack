@@ -32,6 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,6 +42,27 @@ import app.caimack.BuildConfig
 import app.caimack.R
 import app.caimack.updates.AppRelease
 import app.caimack.updates.UpdateState
+
+@Composable
+internal fun ServerVersionBanner(version: String?) {
+    val palette = LocalPalette.current
+    val message = if (version.isNullOrEmpty()) {
+        stringResource(R.string.server_version_unknown, BuildConfig.VERSION_NAME)
+    } else {
+        stringResource(R.string.server_version_mismatch, BuildConfig.VERSION_NAME, version)
+    }
+    Column(Modifier.background(palette.popover).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Lucide.TriangleAlert, null, Modifier.size(16.dp), tint = palette.warning)
+            Text(message, style = Type.small, color = palette.warning)
+        }
+        HorizontalDivider(color = palette.border)
+    }
+}
 
 @Composable
 internal fun UpdateBanner(state: UpdateState, onDetails: () -> Unit, onDismiss: () -> Unit) {

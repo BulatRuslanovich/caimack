@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
 import app.caimack.api.ConnectCommand
-import app.caimack.playback.RadioNote
+import app.caimack.playback.restoredRadioState
 import app.caimack.playback.RadioState
 import app.caimack.playback.SleepTimerState
 import kotlinx.coroutines.CancellationException
@@ -144,7 +144,7 @@ internal fun displayedRadio(): RadioState {
     val local by container.radio.state.collectAsStateWithLifecycle()
     if (connect.selectedId == null) return local
     val radio = connect.playback?.radio ?: return RadioState()
-    return RadioState(seedTrackId = radio.seedTrackId, notes = radio.reasons.mapValues { RadioNote(it.value, false) }, active = true, focus = radio.focus)
+    return radio.restoredRadioState()
 }
 
 @Composable

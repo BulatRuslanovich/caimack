@@ -100,7 +100,7 @@ internal fun RadioHero(candidates: List<Track>) {
                             starting = true
                             scope.launch {
                                 try {
-                                    val batch = container.radio(RadioRequest(null, emptyList()))
+                                    val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
                                     if (batch.tracks.isEmpty()) Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
                                     else container.player.playMyRadio(batch)
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

@@ -508,7 +508,11 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         val localIndex = saved.indexOf(index)
         if (localIndex < 0) return null
         val positions = saved.withIndex().associate { (new, old) -> old to new }
-        return copy(trackIds = saved.map { trackIds[it] }, index = localIndex, order = order?.mapNotNull(positions::get))
+        val entries = radio?.entries?.mapNotNull { (position, entry) ->
+            positions[position.toIntOrNull()]?.let { it.toString() to entry }
+        }?.toMap().orEmpty()
+        return copy(trackIds = saved.map { trackIds[it] }, index = localIndex,
+            order = order?.mapNotNull(positions::get), radio = radio?.copy(entries = entries))
     }
 
     suspend fun select(device: String?) {

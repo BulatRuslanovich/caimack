@@ -112,9 +112,10 @@ class PlayerConnection(
     fun startRadio(seed: Track, batch: RadioBatch) = withController(ConnectCommand.StartRadio(seed.id)) {
         val tracks = batch.tracks.map { recommended -> recommended.track }.filter { track -> track.id != seed.id }
         radio.start(seed.id, batch)
+        val entries = batch.radioEntries() - seed.id
 
         if (it.currentMediaItem?.mediaId != seed.id) {
-            load(it, listOf(seed) + tracks, 0)
+            load(it, listOf(seed) + tracks, 0, radioEntries = entries)
             return@withController
         }
 
@@ -125,25 +126,30 @@ class PlayerConnection(
         }
         it.removeMediaItems(current + 1, it.mediaItemCount)
         it.removeMediaItems(0, current)
-        it.addMediaItems(tracks.map { track -> track.toMediaItem(media) })
+        it.addMediaItems(tracks.map { track -> track.toMediaItem(media).withRadioEntry(entries[track.id]) })
         it.play()
     }
 
     fun startPlaylistRadio(playlistId: String, sessionId: String, seed: Track?, batch: RadioBatch) {
         val tracks = listOfNotNull(seed) + batch.tracks.map { it.track }.filter { it.id != seed?.id }
+        val entries = batch.radioEntries() - seed?.id.orEmpty()
         if (tracks.isEmpty()) return
         val metadata = app.caimack.api.ConnectRadio(
             seedTrackId = seed?.id,
             reasons = batch.tracks.mapNotNull { item -> item.reason?.let { item.track.id to it } }.toMap(),
             playlistId = playlistId,
             sessionId = sessionId,
+            mode = "playlist",
+            entries = tracks.mapIndexedNotNull { index, track ->
+                entries[track.id]?.let { index.toString() to it }
+            }.toMap(),
         )
         withController(ConnectCommand.Play(
             tracks.map { it.id }, 0, 0.0, true, state.value.shuffle, repeatOf(state.value.repeat),
             source = PlaySources.radio(playlist = true), order = tracks.indices.toList(), radio = metadata,
         )) {
             radio.start(seed?.id, batch, playlistId, sessionId)
-            load(it, tracks, 0, preserveOrder = true)
+            load(it, tracks, 0, preserveOrder = true, radioEntries = entries)
         }
     }
 
@@ -187,7 +193,7 @@ class PlayerConnection(
 
     fun playMyRadio(batch: RadioBatch) = withController(ConnectCommand.StartRadio(null)) {
         radio.start(null, batch)
-        load(it, batch.tracks.map { recommended -> recommended.track }, 0)
+        load(it, batch.tracks.map { recommended -> recommended.track }, 0, radioEntries = batch.radioEntries())
     }
 
     fun next() = withController(ConnectCommand.Next) { it.seekToNext() }
@@ -274,7 +280,8 @@ class PlayerConnection(
         PlaySources.tag(tracks.map { track -> track.id }, command.source)
         it.shuffleModeEnabled = command.shuffle
         it.repeatMode = repeatModeOf(command.repeat)
-        val (items, index) = orderedQueue(tracks.map { track -> track.toMediaItem(media) }, command.index, command.order)
+        val queue = tracks.mapIndexed { index, track -> track.toMediaItem(media).withRadioEntry(command.radio?.entries?.get(index.toString())) }
+        val (items, index) = orderedQueue(queue, command.index, command.order)
         it.setMediaItems(items, index, (command.positionSeconds * 1000).toLong())
         it.prepare()
         it.playWhenReady = command.playing
@@ -301,9 +308,10 @@ class PlayerConnection(
     private fun load(
         player: MediaController, tracks: List<Track>, index: Int, preserveOrder: Boolean = false,
         collection: PlaybackCollection? = null,
+        radioEntries: Map<String, app.caimack.api.RadioEntry> = emptyMap(),
     ) {
         tracks.forEach { track -> known[track.id] = track }
-        val items = tracks.map { it.toMediaItem(media).withPlaybackCollection(collection) }
+        val items = tracks.map { it.toMediaItem(media).withPlaybackCollection(collection).withRadioEntry(radioEntries[it.id]) }
         player.setMediaItems(if (preserveOrder) preserveQueue(items) else items, index, 0)
         player.prepare()
         player.play()

@@ -21,6 +21,7 @@ import app.caimack.api.Media
 import app.caimack.api.PlaybackSignal
 import app.caimack.api.RadioRequest
 import app.caimack.api.RadioBatch
+import app.caimack.api.ServerCapabilities
 import app.caimack.api.Track
 import app.caimack.api.UserSettings
 import app.caimack.audiobooks.AudiobookAccount
@@ -87,14 +88,20 @@ class AppContainer(context: Context) {
     private val audiobookExperimentRefresh = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var audiobookExperimentStreamOwner: AudiobookAccount? = null
     val audiobooksEnabled = audiobookExperiment.asStateFlow()
+    private val capabilitiesState = MutableStateFlow<ServerCapabilities?>(null)
+    val serverCapabilities = capabilitiesState.asStateFlow()
     private var capabilitiesFor: String? = null
     suspend fun refreshCapabilities() {
         val address = server.url.value?.toString()
-        if (address != capabilitiesFor) recommendationsEnabled.value = false
+        if (address != capabilitiesFor) {
+            recommendationsEnabled.value = false
+            capabilitiesState.value = null
+        }
         val capabilities = api.capabilities()
         if (server.url.value?.toString() == address) {
             recommendationsEnabled.value = capabilities.recommendationsEnabled
             capabilitiesFor = address
+            capabilitiesState.value = capabilities
         }
     }
 
@@ -479,7 +486,13 @@ class AppContainer(context: Context) {
                     check(recommendationsEnabled.value) { "Recommendations module is disabled" }
                 }
                 flushSignals()
-                val batch = api.radio(request.copy(sessionId = request.sessionId ?: listeningSession))
+                val mode = request.radioMode
+                val session = request.sessionId ?: if (mode == "autoplay") listeningSession else java.util.UUID.randomUUID().toString()
+                val batch = api.radio(request.copy(
+                    sessionId = session,
+                    radioClient = "android",
+                    transitionFromTrackId = request.transitionFromTrackId ?: request.seedTrackId,
+                )).copy(mode = mode, sessionId = session)
                 if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)
                 syncStore.offlineQueue = false
                 batch

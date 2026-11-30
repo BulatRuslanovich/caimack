@@ -117,6 +117,16 @@ vectors for tracks whose audio hash still matches. A full-track result is
 saved once all its windows have been analysed. Android uses the same candidate
 ranking as other online clients. Its downloaded station is updated by local sync.
 
+Radio can bring back familiar tracks after a break and reserve a discovery
+slot for a fitting recent addition. The queue considers several transitions
+in advance while preserving the selected tracks and assigned discovery slots.
+These changes use the existing vectors.
+
+The API trains a lightweight, per-account ranking model once a week when
+enough linked radio outcomes are available. It enables the model automatically
+after a time-based validation check. This job runs on the CPU, independently of
+MERT.
+
 ### On-demand GPU lifecycle
 
 The HTTP service starts without loading PyTorch or creating a GPU context. The

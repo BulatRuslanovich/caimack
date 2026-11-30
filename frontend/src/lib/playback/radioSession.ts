@@ -2,8 +2,15 @@
 
 import { api } from "@/lib/api";
 import type { RadioSessionState } from "@/lib/playback/playerTypes";
-import type { QueueSignals, RecommendationReason, RecommendedTrack, Track } from "@/lib/types";
+import type {
+  QueueSignals,
+  RadioMode,
+  RecommendationReason,
+  RecommendedTrack,
+  Track,
+} from "@/lib/types";
 import type { PlaybackEventInput } from "@/lib/events";
+import { withRadioEntry } from "./radioEntries";
 
 export function playlistRadioContext(session: RadioSessionState | null) {
   return session?.playlistId
@@ -18,7 +25,7 @@ export async function loadPlaylistRadio(
 ) {
   const sessionId = crypto.randomUUID();
   const batch = await api.radio(
-    { playlistId, sessionId, seedTrackId: null, exclude: [], limit: 6 },
+    { playlistId, sessionId, seedTrackId: null, exclude: [], limit: 6, radioMode: "playlist" },
     signal,
   );
   if (batch.playlistSeedCount === 0) return { status: "noAudio" } as const;
@@ -28,11 +35,20 @@ export async function loadPlaylistRadio(
     ? (members.find((track) => track.id === seedId) ??
       (await api.lookupTracks([seedId], signal).catch(() => []))[0])
     : undefined;
-  const { tracks, reasons, signals } = mergeRadioBatch(seed ? [seed] : [], {}, {}, batch.tracks);
+  const { tracks, reasons, signals } = mergeRadioBatch(
+    seed ? [seed] : [],
+    {},
+    {},
+    batch.tracks,
+    undefined,
+    "playlist",
+    sessionId,
+  );
   if (!seed && !tracks.length) return { status: "empty" } as const;
   const session: RadioSessionState = {
     playlistId,
     sessionId,
+    mode: "playlist",
     seedTrackId: seed?.id ?? null,
     reasons,
     signals,
@@ -48,7 +64,7 @@ export function radioReaction(event: PlaybackEventInput): boolean {
     event.type === "trackUnliked" ||
     event.type === "trackReplayed" ||
     event.type === "trackAddedToQueue" ||
-    (event.type === "trackPlayed" && (event.listenedSeconds ?? 0) >= 60)
+    (event.type === "trackPlayed" && !event.endReason && (event.listenedSeconds ?? 0) >= 60)
   );
 }
 
@@ -97,6 +113,8 @@ export function mergeRadioBatch(
   signals: Record<string, QueueSignals>,
   items: RecommendedTrack[],
   excluded?: ReadonlySet<string>,
+  mode?: RadioMode,
+  sessionId?: string,
 ): {
   tracks: Track[];
   reasons: Record<string, RecommendationReason>;
@@ -110,16 +128,26 @@ export function mergeRadioBatch(
   });
 
   return {
-    tracks: fresh.map((item) => item.track),
+    tracks: fresh.map((item) => radioTrack(item, mode, sessionId)),
     reasons: { ...reasons, ...recommendationReasons(fresh) },
     signals: { ...signals, ...queueSignals(fresh) },
   };
+}
+
+export function radioTrack(item: RecommendedTrack, mode?: RadioMode, sessionId?: string): Track {
+  const impressionId = item.signals?.impressionId;
+  return mode && impressionId
+    ? withRadioEntry(item.track, { trackId: item.track.id, impressionId, mode, sessionId })
+    : item.track;
 }
 
 export function validRadioSession(value: unknown): value is RadioSessionState {
   if (!value || typeof value !== "object") return false;
 
   const candidate = value as Partial<RadioSessionState>;
+  const mode = candidate.mode;
+  if (mode !== "personal" && mode !== "autoplay" && mode !== "track" && mode !== "playlist")
+    return false;
   if (
     candidate.manualTrackIds !== undefined &&
     (!Array.isArray(candidate.manualTrackIds) ||
@@ -131,7 +159,8 @@ export function validRadioSession(value: unknown): value is RadioSessionState {
     (typeof candidate.playlistId !== "string" || !candidate.playlistId)
   )
     return false;
-  if (candidate.playlistId && (typeof candidate.sessionId !== "string" || !candidate.sessionId))
+  if ((mode === "playlist") !== Boolean(candidate.playlistId)) return false;
+  if (mode === "playlist" && (typeof candidate.sessionId !== "string" || !candidate.sessionId))
     return false;
   return typeof candidate.reasons === "object" && candidate.reasons !== null;
 }

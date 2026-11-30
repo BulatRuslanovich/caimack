@@ -761,6 +761,7 @@ mod tests {
                 session: None,
                 limit: 2,
                 focus: Default::default(),
+                ..Default::default()
             },
         );
         assert!(!radio.picks.is_empty());

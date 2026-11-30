@@ -1,12 +1,11 @@
 package app.caimack.ui
 
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 internal fun recommendationsEnabled(): Boolean {
-    val container = LocalContainer.current
-    val enabled by container.recommendationsEnabled.collectAsState()
-    val address by container.server.url.collectAsState()
-    LaunchedEffect(container, address) { runCatching { container.refreshCapabilities() } }
+    val enabled by LocalContainer.current.recommendationsEnabled.collectAsStateWithLifecycle()
     return enabled
 }

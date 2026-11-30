@@ -18,6 +18,7 @@ export type PlaybackEventType =
   | "trackAddedToQueue"
   | "artistOpened"
   | "albumOpened"
+  | "radioQueueAccepted"
   | "shelfShown";
 
 export interface PlaybackEventInput {
@@ -29,6 +30,12 @@ export interface PlaybackEventInput {
   durationSeconds?: number;
   source?: string;
   sessionId?: string;
+  eventId?: string;
+  impressionId?: string;
+  attemptId?: string;
+  segmentId?: string;
+  segmentListenedMs?: number;
+  endReason?: "completed" | "skip" | "interrupted";
 }
 
 interface QueuedEvent extends PlaybackEventInput {
@@ -84,6 +91,7 @@ export function recordEvent(event: PlaybackEventInput): void {
 
   const eventWithContext: QueuedEvent = {
     ...event,
+    eventId: event.eventId ?? crypto.randomUUID(),
     occurredAt: new Date().toISOString(),
     sessionId: event.sessionId ?? deviceId(),
   };

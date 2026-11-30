@@ -27,6 +27,11 @@ const WARM_TRACKS: usize = 10;
 const POOL: usize = 150;
 const PLAYLIST_SEEDS: usize = 5;
 const SECTION_WEIGHT: f64 = 0.35;
+const SPECIAL_POOL: usize = 20;
+const SPECIAL_MARGIN: f32 = 0.10;
+const MONTH: i64 = 30 * 86_400;
+const LOOKAHEAD_BATCH: usize = 20;
+pub const POLICY_VERSION: i32 = 2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Focus {
@@ -36,6 +41,7 @@ pub enum Focus {
     Wider,
 }
 
+#[derive(Default)]
 pub struct RadioRequest<'a> {
     pub seed: Option<Uuid>,
 
@@ -45,6 +51,8 @@ pub struct RadioRequest<'a> {
     pub session: Option<&'a Session>,
     pub limit: usize,
     pub focus: Focus,
+    pub transition_from: Option<Uuid>,
+    pub model: Option<&'a crate::ranker::Model>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -68,6 +76,27 @@ pub struct RadioPick {
     pub explore: bool,
     pub score: f32,
     pub features: Features,
+    pub category: Category,
+    pub reference_score: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    Familiar,
+    Resurface,
+    Fresh,
+    Adjacent,
+}
+
+impl Category {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Familiar => "familiar",
+            Self::Resurface => "resurface",
+            Self::Fresh => "fresh",
+            Self::Adjacent => "adjacent",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -108,6 +137,7 @@ struct Candidate {
     row: usize,
     base: f64,
     features: Features,
+    category: Category,
 }
 
 impl Candidate {
@@ -267,7 +297,7 @@ fn rank(
             if meta.artists.iter().any(|artist| recent_artists.contains(artist)) {
                 base -= base.abs() * (1.0 - RECENT_ARTIST_PENALTY);
             }
-            Candidate { row, base, features }
+            Candidate { row, base, features, category: category(listener, meta) }
         })
         .collect();
     ranked.sort_by(|a, b| b.base.total_cmp(&a.base).then(a.row.cmp(&b.row)));
@@ -294,9 +324,11 @@ fn rank(
             explore: unheard(listener, snapshot.meta(anchor).track_id),
             score: 1.0,
             features: Features::default(),
+            category: category(listener, snapshot.meta(anchor)),
+            reference_score: 1.0,
         });
     }
-    let previous = request.queue.last().and_then(|&id| snapshot.row_of(id)).unwrap_or(anchor);
+    let previous = request.transition_from.and_then(|id| snapshot.row_of(id)).unwrap_or(anchor);
     let mut sequence = Sequence::new(snapshot, per_artist);
     if moved {
         sequence.take(anchor);
@@ -314,6 +346,14 @@ fn rank(
         [-1.0; 3]
     };
     let mut explored = 0;
+    let mut fresh_used = false;
+    let mut resurface_used = false;
+    let special = session.skip_streak < 2;
+    let model = request.model;
+    let fresh: Vec<_> =
+        ranked.iter().filter(|candidate| candidate.category == Category::Fresh).take(SPECIAL_POOL).collect();
+    let resurfaces: Vec<_> =
+        ranked.iter().filter(|candidate| candidate.category == Category::Resurface).take(SPECIAL_POOL).collect();
     while picks.len() < request.limit {
         let position = picks.len().saturating_sub(usize::from(moved));
         let discover = explored < explore_slots && (2 * position + 1) * explore_slots >= (2 * explored + 1) * size;
@@ -329,19 +369,43 @@ fn rank(
                                 .is_none_or(|wanted| unheard(listener, snapshot.meta(candidate.row).track_id) == wanted)
                     }),
                     &weights,
+                    model,
                 )
             };
-            discover
+            let ordinary = discover
                 .then(|| choose(Some(true), merit_floor))
                 .flatten()
                 .or_else(|| choose(Some(false), merit_floor))
                 .or_else(|| choose(None, merit_floor))
-                .or_else(|| choose(None, f64::NEG_INFINITY))
+                .or_else(|| choose(None, f64::NEG_INFINITY))?;
+            let is_discovery = unheard(listener, snapshot.meta(ordinary.row).track_id);
+            let preferred = if special && discover && is_discovery && !fresh_used {
+                fresh.as_slice()
+            } else if special && !is_discovery && !resurface_used {
+                resurfaces.as_slice()
+            } else {
+                &[]
+            };
+            Some(
+                sequence
+                    .best(
+                        preferred
+                            .iter()
+                            .copied()
+                            .filter(|candidate| candidate.similarity() >= floor && candidate.base >= merit_floor),
+                        &weights,
+                        model,
+                    )
+                    .filter(|pick| pick.score >= ordinary.score - SPECIAL_MARGIN)
+                    .unwrap_or(ordinary),
+            )
         });
         let Some(mut pick) = pick else {
             break;
         };
         pick.explore = unheard(listener, snapshot.meta(pick.row).track_id);
+        fresh_used |= pick.category == Category::Fresh;
+        resurface_used |= pick.category == Category::Resurface;
         explored += usize::from(pick.explore);
         sequence.take(pick.row);
         picks.push(pick);
@@ -349,7 +413,13 @@ fn rank(
 
     // Transition metadata may reorder the selected set, never change its members.
     let fixed = usize::from(moved);
-    order_for_transitions(snapshot, if moved { anchor } else { previous }, &mut picks[fixed..]);
+    let mut previous = if moved { anchor } else { previous };
+    for chunk in picks[fixed..].chunks_mut(LOOKAHEAD_BATCH) {
+        order_with_lookahead(snapshot, previous, chunk);
+        if let Some(last) = chunk.last() {
+            previous = last.row;
+        }
+    }
 
     RadioBatch { anchor: Some(anchor), moved, picks }
 }
@@ -388,6 +458,19 @@ fn best_section_matches(from: &[f32], to: &[f32], dimension: usize) -> f32 {
 
 fn unheard(listener: &Listener, track: Uuid) -> bool {
     listener.tracks.get(&track).is_none_or(|signal| !signal.familiar())
+}
+
+fn category(listener: &Listener, meta: &crate::snapshot::TrackMeta) -> Category {
+    match listener.tracks.get(&meta.track_id) {
+        Some(signal)
+            if signal.near_completions >= 2 && signal.last_played.is_some_and(|last| listener.now - last >= MONTH) =>
+        {
+            Category::Resurface
+        }
+        Some(signal) if signal.familiar() => Category::Familiar,
+        _ if (0..=MONTH).contains(&(listener.now - meta.added_at)) => Category::Fresh,
+        _ => Category::Adjacent,
+    }
 }
 
 fn recency(listener: &Listener, track: Uuid) -> f64 {
@@ -431,7 +514,12 @@ impl<'a> Sequence<'a> {
         self.picked.push(row);
     }
 
-    fn best<'c>(&self, candidates: impl Iterator<Item = &'c Candidate>, weights: &Weights) -> Option<RadioPick> {
+    fn best<'c>(
+        &self,
+        candidates: impl Iterator<Item = &'c Candidate>,
+        weights: &Weights,
+        model: Option<&crate::ranker::Model>,
+    ) -> Option<RadioPick> {
         candidates
             .filter(|candidate| self.allows(candidate.row))
             .take(POOL)
@@ -445,34 +533,69 @@ impl<'a> Sequence<'a> {
                 let section_bonus = candidate.features.section_rank.map_or(0.0, |rank| {
                     SECTION_WEIGHT * weights.similarity * f64::from((rank - 0.5) * candidate.features.weight)
                 });
-                let score = candidate.base + section_bonus - weights.sameness * f64::from(sameness);
+                let reference = candidate.base + section_bonus;
+                let correction = model.map_or(0.0, |model| model.correction(candidate.features, reference));
+                let score = reference - weights.sameness * f64::from(sameness) + correction;
                 let features = Features { sameness, ..candidate.features };
-                (candidate.row, score, features)
+                (candidate.row, score, features, candidate.category, reference)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-            .map(|(row, score, features)| {
+            .map(|(row, score, features, category, reference)| {
                 #[expect(clippy::cast_possible_truncation, reason = "a score")]
                 let score = score as f32;
-                RadioPick { row, explore: false, score, features }
+                RadioPick { row, explore: false, score, features, category, reference_score: reference as f32 }
             })
     }
 }
 
-fn order_for_transitions(snapshot: &Snapshot, mut previous: usize, picks: &mut [RadioPick]) {
-    // A small bounded batch: removing from this copy preserves relevance ties
-    // while keeping discoveries in the slots assigned during selection.
-    let mut remaining = picks.to_vec();
-    for pick in picks {
-        let smoothness = |at: usize| transition::smoothness(snapshot.meta(previous), snapshot.meta(remaining[at].row));
-        let best = (0..remaining.len())
-            .filter(|&at| remaining[at].explore == pick.explore)
-            .max_by(|&a, &b| smoothness(a).total_cmp(&smoothness(b)).then(b.cmp(&a)));
-        let Some(best) = best else { continue };
-        *pick = remaining.remove(best);
-        #[expect(clippy::cast_possible_truncation, reason = "a transition score in [0, 1]")]
-        let transition = transition::smoothness(snapshot.meta(previous), snapshot.meta(pick.row)) as f32;
-        pick.features.transition = transition;
-        previous = pick.row;
+fn order_with_lookahead(snapshot: &Snapshot, previous: usize, picks: &mut [RadioPick]) {
+    let original = picks.to_vec();
+    let count = picks.len();
+    let pair = |from, to| {
+        0.8 * transition::smoothness(snapshot.meta(from), snapshot.meta(to))
+            + 0.1 * (1.0 + f64::from(snapshot.between(from, to)).clamp(-1.0, 1.0))
+    };
+    let mut edges = [[0.0; LOOKAHEAD_BATCH]; LOOKAHEAD_BATCH + 1];
+    for (index, from) in original.iter().map(|pick| pick.row).chain([previous]).enumerate() {
+        for (target, to) in original.iter().enumerate() {
+            edges[index][target] = pair(from, to.row);
+        }
+    }
+    #[derive(Clone)]
+    struct Path {
+        indices: [u8; LOOKAHEAD_BATCH],
+        used: u32,
+        last: usize,
+        score: f64,
+    }
+    let mut beam = vec![Path { indices: [0; LOOKAHEAD_BATCH], used: 0, last: count, score: 0.0 }];
+    let mut next = Vec::with_capacity(6 * count);
+    for (position, slot) in original.iter().enumerate() {
+        next.clear();
+        for path in &beam {
+            for (index, pick) in original.iter().enumerate() {
+                if pick.explore != slot.explore || (path.used & (1 << index)) != 0 {
+                    continue;
+                }
+                let mut extended = path.clone();
+                extended.indices[position] = index as u8;
+                extended.used |= 1 << index;
+                extended.score += edges[path.last][index];
+                extended.last = index;
+                next.push(extended);
+            }
+        }
+        next.sort_unstable_by(|a, b| b.score.total_cmp(&a.score).then(a.indices.cmp(&b.indices)));
+        next.truncate(6);
+        std::mem::swap(&mut beam, &mut next);
+    }
+    if let Some(best) = beam.first() {
+        let mut from = previous;
+        for (pick, index) in picks.iter_mut().zip(best.indices) {
+            *pick = original[usize::from(index)];
+            pick.features.transition = transition::smoothness(snapshot.meta(from), snapshot.meta(pick.row)) as f32;
+            from = pick.row;
+        }
     }
 }
 
@@ -716,6 +839,7 @@ mod tests {
             session: None,
             limit: 10,
             focus: Focus::Balanced,
+            ..RadioRequest::default()
         };
         let batch = next(&snapshot, &listener, &taste, &request);
 
@@ -767,8 +891,7 @@ mod tests {
         let snapshot = library();
         for listener in [listener(&[]), listener(&[(1, 2.0), (4, 1.0)])] {
             let taste = taste(&snapshot, &listener);
-            let request =
-                RadioRequest { seed: None, queue: &[], recent: &[], session: None, limit: 3, focus: Focus::Balanced };
+            let request = RadioRequest { limit: 3, ..RadioRequest::default() };
             let batch = next(&snapshot, &listener, &taste, &request);
             assert!(batch.anchor.is_some());
             assert_eq!(batch.picks.len(), 3);
@@ -790,6 +913,7 @@ mod tests {
             session: None,
             limit: 5,
             focus: Focus::Balanced,
+            ..RadioRequest::default()
         };
         let batch = next(&snapshot, &listener, &taste, &request);
         assert!(batch.moved);
@@ -799,7 +923,7 @@ mod tests {
     }
 
     fn request<'a>(seed: Option<u128>, queue: &'a [Uuid], limit: usize, focus: Focus) -> RadioRequest<'a> {
-        RadioRequest { seed: seed.map(Uuid::from_u128), queue, recent: &[], session: None, limit, focus }
+        RadioRequest { seed: seed.map(Uuid::from_u128), queue, limit, focus, ..RadioRequest::default() }
     }
 
     fn cluster(snapshot: &Snapshot, row: usize) -> usize {
@@ -877,6 +1001,55 @@ mod tests {
     }
 
     #[test]
+    fn lookahead_can_choose_a_better_path_than_the_smoothest_first_pair() {
+        let snapshot = Snapshot::new(
+            2,
+            [-10.0, -11.0, -7.0, -14.0]
+                .into_iter()
+                .enumerate()
+                .map(|(index, loudness)| {
+                    let mut track = meta(index as u128, index as u128, "track");
+                    track.loudness_lufs = Some(loudness);
+                    (track, vec![1.0, 0.0])
+                })
+                .collect(),
+        );
+        let picks = [1, 2, 3].map(|row| RadioPick {
+            row,
+            explore: false,
+            score: 1.0,
+            features: Features::default(),
+            category: Category::Familiar,
+            reference_score: 1.0,
+        });
+        assert!(
+            transition::smoothness(snapshot.meta(0), snapshot.meta(1))
+                > transition::smoothness(snapshot.meta(0), snapshot.meta(2))
+        );
+        let mut looked_ahead = picks;
+        order_with_lookahead(&snapshot, 0, &mut looked_ahead);
+        assert_eq!(looked_ahead.map(|pick| pick.row), [2, 1, 3]);
+    }
+
+    #[test]
+    fn a_resurface_requires_two_finishes_and_a_full_month_away() {
+        let now = 2 * MONTH;
+        let mut listener = at(listener(&[]), now);
+        let mut recent = meta(7, 2, "recent");
+        recent.added_at = now - MONTH;
+        assert_eq!(category(&listener, &recent), Category::Fresh);
+        listener.tracks.insert(
+            recent.track_id,
+            TrackSignal { near_completions: 1, last_played: Some(now - MONTH), ..Default::default() },
+        );
+        assert_eq!(category(&listener, &recent), Category::Familiar);
+        listener.tracks.get_mut(&recent.track_id).unwrap().near_completions = 2;
+        assert_eq!(category(&listener, &recent), Category::Resurface);
+        listener.tracks.get_mut(&recent.track_id).unwrap().last_played = Some(now - MONTH + 1);
+        assert_eq!(category(&listener, &recent), Category::Familiar);
+    }
+
+    #[test]
     fn transition_ordering_keeps_the_selected_set_and_places_a_smooth_track_first() {
         let mut rows = Vec::new();
         for id in 0..3u128 {
@@ -908,9 +1081,16 @@ mod tests {
                 .collect(),
         );
         let mut picks = (1..4)
-            .map(|row| RadioPick { row, explore: row == 2, score: row as f32, features: Features::default() })
+            .map(|row| RadioPick {
+                row,
+                explore: row == 2,
+                score: row as f32,
+                features: Features::default(),
+                category: Category::Familiar,
+                reference_score: row as f32,
+            })
             .collect::<Vec<_>>();
-        order_for_transitions(&snapshot, 0, &mut picks);
+        order_with_lookahead(&snapshot, 0, &mut picks);
         assert_eq!(picks.iter().map(|p| p.row).collect::<Vec<_>>(), [3, 2, 1]);
         assert_eq!(picks.iter().map(|p| p.explore).collect::<Vec<_>>(), [false, true, false]);
         assert!(picks.iter().all(|p| p.score == p.row as f32));
@@ -1019,5 +1199,50 @@ mod tests {
         assert_eq!(discoveries(None), 1);
         assert_eq!(discoveries(Some(&successful)), 2);
         assert_eq!(discoveries(Some(&misses)), 0);
+    }
+}
+#[cfg(test)]
+#[test]
+#[ignore = "local comparison with a synthetic library"]
+fn radio_pick_latency_budget() {
+    use crate::snapshot::tests::meta;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const DIM: usize = 1024;
+    for size in [2_000, 50_000] {
+        let snapshot = Snapshot::new(
+            DIM,
+            (0..size)
+                .map(|row| {
+                    let dimensions = (0..DIM as u64)
+                        .map(|column| {
+                            let mixed = random::mix((row as u64) << 16 | column);
+                            f32::from((mixed >> 48) as u16) / 32_768.0 - 1.0
+                        })
+                        .collect();
+                    let mut metadata = meta(row as u128 + 1, row as u128 + 1, &format!("track {row}"));
+                    metadata.tempo_bpm = Some(80.0 + (row % 100) as f32);
+                    metadata.musical_key = Some((row % 24) as u8);
+                    metadata.loudness_lufs = Some(-8.0 - (row % 14) as f32);
+                    metadata.added_at = if row % 10 == 0 { MONTH * 2 - 86_400 } else { 0 };
+                    (metadata, dimensions)
+                })
+                .collect(),
+        );
+        let profile = Listener { user: Uuid::from_u128(1), now: MONTH * 2, ..Listener::default() };
+        let taste = taste::taste(&snapshot, &profile);
+        let mut current = Vec::new();
+        for iteration in 0..44 {
+            let seed = Some(Uuid::from_u128((iteration + 1) as u128));
+            let request = RadioRequest { seed, limit: 20, ..RadioRequest::default() };
+            let start = Instant::now();
+            black_box(next(&snapshot, &profile, &taste, &request));
+            if iteration >= 4 {
+                current.push(start.elapsed());
+            }
+        }
+        current.sort_unstable();
+        eprintln!("{size} tracks, p95: {:?}", current[37]);
     }
 }

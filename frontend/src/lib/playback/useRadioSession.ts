@@ -17,8 +17,10 @@ import {
   radioReaction,
   radioRefreshPlan,
   radioExclusions,
+  radioTrack,
 } from "@/lib/playback/radioSession";
-import { subscribePlaybackEvents } from "@/lib/events";
+import { deviceId, subscribePlaybackEvents } from "@/lib/events";
+import { radioEntry, radioSourceFor, withRadioEntry } from "./radioEntries";
 import { appendTracks, radioStartAfterInsert } from "@/lib/playback/playerQueue";
 import { radioSource, sourceOf, tagSource } from "@/lib/playback/playSource";
 import type { RadioSessionState, RadioState, RepeatMode } from "@/lib/playback/playerTypes";
@@ -45,7 +47,10 @@ interface RadioSession {
   session: RadioSessionState | null;
   radio: RadioState;
 
-  start: (seedTrack?: Track | null, signal?: AbortSignal) => Promise<Track[] | null>;
+  start: (
+    seedTrack?: Track | null,
+    signal?: AbortSignal,
+  ) => Promise<{ tracks: Track[]; session: RadioSessionState } | null>;
   startPlaylist: (
     id: string,
     tracks: Track[],
@@ -160,6 +165,7 @@ export function useRadioSession({
   }, []);
 
   const restore = useCallback((restored: RadioSessionState | null, radioFrom?: number) => {
+    if (restored?.mode === "autoplay") restored = null;
     if (radioFrom !== undefined) radioFromRef.current = radioFrom;
 
     generationRef.current += 1;
@@ -192,6 +198,8 @@ export function useRadioSession({
         return null;
       }
       const generation = ++generationRef.current;
+      const mode = seedTrack ? "track" : "personal";
+      const sessionId = crypto.randomUUID();
       radioRef.current = { inFlight: false, seed: null };
       setStarting(true);
 
@@ -201,6 +209,9 @@ export function useRadioSession({
           : await api.radio(
               {
                 seedTrackId: seedTrack?.id ?? null,
+                transitionFromTrackId: seedTrack?.id,
+                radioMode: mode,
+                sessionId,
                 exclude: [],
                 limit: RADIO_INITIAL_BATCH - (seedTrack ? 1 : 0),
               },
@@ -213,12 +224,21 @@ export function useRadioSession({
           return null;
         }
 
-        setSession({
+        const items = batch.tracks.filter((item) => item.track.id !== seedTrack?.id);
+        const session: RadioSessionState = {
           seedTrackId: batch.seedTrackId,
-          reasons: recommendationReasons(batch.tracks),
-          signals: queueSignals(batch.tracks),
-        });
-        return [...(seedTrack ? [seedTrack] : []), ...batch.tracks.map((item) => item.track)];
+          mode,
+          sessionId,
+          reasons: recommendationReasons(items),
+          signals: queueSignals(items),
+        };
+        return {
+          session,
+          tracks: [
+            ...(seedTrack ? [withRadioEntry(seedTrack)] : []),
+            ...items.map((item) => radioTrack(item, mode, sessionId)),
+          ],
+        };
       } catch (error) {
         if (generation === generationRef.current && !signal?.aborted)
           notifyError(error, t("radio.failed"));
@@ -276,14 +296,18 @@ export function useRadioSession({
           requestedOrder,
           currentIndex,
           (track) =>
-            sourceOf(track.id) !== "queue" &&
             !pinned.current.has(track.id) &&
-            (generated.current.has(track.id) || Boolean(session?.reasons[track.id])),
+            (Boolean(radioEntry(track)) ||
+              (sourceOf(track.id) !== "queue" &&
+                (generated.current.has(track.id) || Boolean(session?.reasons[track.id])))),
         )
       : { queue: requestedQueue, order: requestedOrder, index: currentIndex };
 
     const generation = generationRef.current;
     const excluded = radioExclusions(plan.queue, plan.order, plan.index);
+    const mode = session?.mode ?? "autoplay";
+    const sessionId = session?.sessionId ?? deviceId();
+    const tail = plan.order.at(-1);
     radioRef.current = { inFlight: true, seed };
     setRadio("loading");
 
@@ -293,6 +317,9 @@ export function useRadioSession({
         ...playlistRadioContext(session),
         exclude: excluded,
         focus: session?.focus,
+        radioMode: mode,
+        sessionId,
+        transitionFromTrackId: tail === undefined ? undefined : plan.queue[tail]?.id,
       })
       .then((batch) => {
         if (generation !== generationRef.current) return;
@@ -317,6 +344,8 @@ export function useRadioSession({
           session?.signals ?? {},
           batch.tracks,
           new Set(excluded),
+          mode,
+          sessionId,
         );
 
         if (merged.tracks.length === 0) {
@@ -330,8 +359,8 @@ export function useRadioSession({
 
         tagSource(
           merged.tracks.map((track) => track.id),
-          session ? radioSource(false, Boolean(session.playlistId)) : "radio:autoplay",
-          session?.sessionId ?? undefined,
+          radioSourceFor(mode),
+          sessionId,
         );
 
         const next = appendTracks(current, plan.order, merged.tracks);

@@ -259,3 +259,57 @@ it("sends playlist radio events with the session active when the track started",
     tagSource([song.id], "queue");
   }
 });
+
+it("carries an audible attempt through a Connect handoff, separately from a manual copy", async () => {
+  const { packRadioEntries, unpackRadioEntries, withRadioEntry } = await import("./radioEntries");
+  const recommended = withRadioEntry(song, {
+    trackId: song.id,
+    impressionId: "offer",
+    mode: "autoplay",
+    sessionId: "station",
+  });
+  tracker.begin(recommended, true);
+  expect(events).toHaveLength(0);
+  tracker.activate();
+  tracker.accumulate(1);
+  tracker.accumulate(2);
+  const state = JSON.parse(JSON.stringify(packRadioEntries([recommended, song], null)));
+  const [received, manual] = unpackRadioEntries([song, song], state);
+  tracker.accumulate(2.5);
+  tracker.checkpoint();
+  const sourceProgress = lastOf("trackPlayed");
+  expect(sourceProgress.segmentListenedMs).toBe(2500);
+  tracker.discard();
+  const original = lastOf("trackStarted");
+  tracker.begin(received);
+  expect(lastOf("trackStarted")).toMatchObject({
+    impressionId: "offer",
+    attemptId: original.attemptId,
+    eventId: original.eventId,
+  });
+  tracker.accumulate(1);
+  tracker.finish("interrupted");
+  expect(lastOf("trackPlayed")).toMatchObject({
+    impressionId: "offer",
+    listenedSeconds: 3,
+    segmentListenedMs: 1000,
+    endReason: "interrupted",
+  });
+  expect(lastOf("trackPlayed").segmentId).toBeTruthy();
+  expect(lastOf("trackPlayed").segmentId).not.toBe(sourceProgress.segmentId);
+  expect(typesOf()).not.toContain("trackSkipped");
+  tracker.begin(manual);
+  expect(lastOf("trackStarted").impressionId).toBeUndefined();
+  tracker.begin(received);
+  expect(lastOf("trackStarted").impressionId).toBeUndefined();
+});
+
+it("does not inherit an old Connect offer through an identical catalog track", async () => {
+  const { packRadioEntries, radioEntry, unpackRadioEntries, withRadioEntry } =
+    await import("./radioEntries");
+  const track = withRadioEntry(song, { trackId: song.id, impressionId: "offer", mode: "personal" });
+  const previous = packRadioEntries([track], { reasons: {}, mode: "personal" });
+  const rebuilt = packRadioEntries([song], previous);
+  expect(rebuilt?.entries).toBeUndefined();
+  expect(radioEntry(unpackRadioEntries([track], rebuilt)[0])).toBeUndefined();
+});

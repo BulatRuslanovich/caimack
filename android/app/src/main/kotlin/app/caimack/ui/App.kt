@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.navigation.NavController
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
@@ -80,6 +81,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import app.caimack.BuildConfig
 import app.caimack.R
 import app.caimack.api.Track
 import app.caimack.api.PlaybackCollection
@@ -215,6 +217,13 @@ private fun AppContent(
     var homeCategory by rememberSaveable { mutableStateOf("all") }
     var homeDownloads by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val serverAddress by container.server.url.collectAsStateWithLifecycle()
+    val serverCapabilities by container.serverCapabilities.collectAsStateWithLifecycle()
+    val warnVersion = serverCapabilities?.let { it.version != BuildConfig.VERSION_NAME } == true
+    LifecycleStartEffect(serverAddress) {
+        val refresh = scope.launch { runCatching { container.refreshCapabilities() } }
+        onStopOrDispose { refresh.cancel() }
+    }
     val snackbar = remember { SnackbarHostState() }
     var account by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -332,9 +341,12 @@ private fun AppContent(
         topBar = {
             Column(if (compactHome) Modifier.statusBarsPadding() else Modifier) {
                 if (!collectionPage && !compactHome) Header(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
-                if (appUpdate.showBanner) {
-                    Box(if (collectionPage) Modifier.statusBarsPadding() else Modifier) {
-                        UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
+                if (warnVersion || appUpdate.showBanner) {
+                    Column(if (collectionPage) Modifier.statusBarsPadding() else Modifier) {
+                        if (warnVersion) ServerVersionBanner(serverCapabilities?.version)
+                        if (appUpdate.showBanner) {
+                            UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
+                        }
                     }
                 }
             }

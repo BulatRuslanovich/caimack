@@ -11,6 +11,7 @@ import type {
 import type { SleepTimer } from "./useSleepTimer";
 import type { RadioFocus, Track } from "@/lib/types";
 import { radioSource, sourceOf } from "./playSource";
+import { packRadioEntries } from "./radioEntries";
 import { loadPlaylistRadio } from "./radioSession";
 
 export interface ConnectDevice {
@@ -241,7 +242,7 @@ export function remoteActions(
           shuffle: state.shuffle,
           repeat: state.repeat,
           order: snapshot.order,
-          radio: snapshot.radioSession,
+          radio: packRadioEntries(snapshot.queue, snapshot.radioSession),
           collection: snapshot.collection,
         });
     },
@@ -271,7 +272,7 @@ export function remoteActions(
         shuffle: state.shuffle,
         repeat: state.repeat,
         source: radioSource(false, true),
-        radio: result.session,
+        radio: packRadioEntries(result.tracks, result.session),
       });
       return "started";
     },
