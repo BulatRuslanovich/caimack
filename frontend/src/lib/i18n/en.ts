@@ -864,6 +864,7 @@ export const en = {
   "settings.colorway.plum": "Plum Violet",
   "settings.colorway.studio": "Studio: Pine & Lime",
   "settings.colorway.dodo": "Rising Orange",
+  "settings.colorway.new-year": "New Year",
   "settings.colorway.cover": "From track artwork",
   "settings.language": "Language",
   "settings.playback": "Playback",
@@ -907,7 +908,7 @@ export const en = {
   "settings.newYear.on": "Always on",
   "settings.newYear.off": "Off",
   "settings.newYear.hint":
-    "Automatic mode runs from December 1 through January 14. While the mode is on, it uses a festive palette.",
+    "Holiday lights, snow and cherry vinyl work with any palette. Automatic mode runs from December 1 through January 14.",
   "settings.audiobooksHint": "Enable audiobooks on all devices connected to this server.",
   "settings.yandexToken": "Yandex Music token",
   "settings.yandexTokenSave": "Save token",

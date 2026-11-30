@@ -18,6 +18,7 @@ import { HeaderBackdropHost } from "./ArtBackdrop";
 import { LeanBack } from "./LeanBack";
 import { Loading } from "./Loading";
 import { LibraryChips, MobileHeader, MobileNav } from "./MobileNav";
+import { NewYearDecorations } from "./NewYearDecorations";
 import { NowPlayingTone } from "./NowPlayingTone";
 import { PlaybackFooter } from "./audiobooks/AudiobookPlayer";
 import { SecretCat } from "./SecretCat";
@@ -82,6 +83,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       data-queue-docked={!audiobook.active && queueDocked}
       className="app-shell grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] [grid-template-areas:'sidebar_content''player_player'] max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)_auto_auto] max-md:[grid-template-areas:'mobile-header''content''player''nav']"
     >
+      {!isDesktop && <NewYearDecorations />}
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-100 focus:rounded-md focus:bg-popover focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-pop"
@@ -109,7 +111,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="relative isolate overflow-y-auto overscroll-contain outline-none [grid-area:content] [scrollbar-gutter:stable]"
       >
         <div aria-hidden="true" className="ambient-glow" />
-        {!isDesktop && pathname === "/" && <div aria-hidden="true" className="new-year-snow" />}
         <VersionBanner />
         <div className="app-content mx-auto flex min-h-full max-w-[90rem] flex-col gap-11 px-10 pt-8 pb-12 has-[.playlist-page]:max-w-none has-[.playlist-page]:p-0 max-lg:px-6 max-md:gap-8 max-md:px-4 max-md:pt-5 max-md:pb-8">
           <LibraryChips />

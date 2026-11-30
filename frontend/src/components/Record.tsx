@@ -126,6 +126,7 @@ export function Record({
     <div
       className={cn("record", className)}
       data-out={out}
+      data-spinning={spinning}
       data-scratchable={scratchable}
       data-axis={axis}
     >

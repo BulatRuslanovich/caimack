@@ -44,17 +44,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("New Year theme at runtime", () => {
+describe("New Year decorations at runtime", () => {
   it.each([
-    [new Date(2026, 10, 30, 23, 59, 59), "cover", NEW_YEAR_COLORWAY],
-    [new Date(2027, 0, 14, 23, 59, 59), NEW_YEAR_COLORWAY, "cover"],
+    [new Date(2026, 10, 30, 23, 59, 59), undefined, "on"],
+    [new Date(2027, 0, 14, 23, 59, 59), "on", undefined],
   ] as const)("rechecks the local season at midnight after %s", async (now, before, after) => {
     const { theme, dataset } = await setupTheme(now);
+    theme.initializeTheme();
     const stop = theme.watchNewYearTheme();
 
-    expect(dataset.colorway).toBe(before);
+    expect(dataset.newYear).toBe(before);
     vi.advanceTimersByTime(1_000);
-    expect(dataset.colorway).toBe(after);
+    expect(dataset.newYear).toBe(after);
+    expect(dataset.colorway).toBe("cover");
 
     stop();
     expect(vi.getTimerCount()).toBe(0);
@@ -62,34 +64,37 @@ describe("New Year theme at runtime", () => {
 
   it("recalculates the season when returning to a background tab", async () => {
     const { theme, dataset, document } = await setupTheme(new Date(2027, 0, 14, 20));
+    theme.initializeTheme();
     const stop = theme.watchNewYearTheme();
 
-    expect(dataset.colorway).toBe(NEW_YEAR_COLORWAY);
+    expect(dataset.newYear).toBe("on");
     document.visibilityState = "hidden";
     vi.setSystemTime(new Date(2027, 0, 15, 8));
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(dataset.colorway).toBe(NEW_YEAR_COLORWAY);
+    expect(dataset.newYear).toBe("on");
     document.visibilityState = "visible";
     document.dispatchEvent(new Event("visibilitychange"));
+    expect(dataset.newYear).toBeUndefined();
     expect(dataset.colorway).toBe("cover");
     stop();
   });
 
-  it("saves manual choices and restores the current base palette and browser color", async () => {
+  it("saves the palette and decorations independently", async () => {
     const { theme, dataset, preferences, setAttribute } = await setupTheme(new Date(2027, 5, 1));
     theme.setTheme("light");
     theme.setNewYearMode("on");
     theme.setColorway("midnight");
 
-    expect(dataset).toEqual({ theme: "light", colorway: NEW_YEAR_COLORWAY });
+    expect(dataset).toEqual({ theme: "light", colorway: "midnight", newYear: "on" });
     expect(preferences.get(NEW_YEAR_MODE_STORAGE_KEY)).toBe("on");
     expect(preferences.get(COLORWAY_STORAGE_KEY)).toBe("midnight");
-    expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].light);
-
-    theme.setNewYearMode("off");
-    expect(dataset.colorway).toBe("midnight");
-    expect(preferences.get(NEW_YEAR_MODE_STORAGE_KEY)).toBe("off");
     expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS.midnight.light);
+
+    theme.setColorway(NEW_YEAR_COLORWAY);
+    theme.setNewYearMode("off");
+    expect(dataset).toEqual({ theme: "light", colorway: NEW_YEAR_COLORWAY });
+    expect(preferences.get(NEW_YEAR_MODE_STORAGE_KEY)).toBe("off");
+    expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].light);
   });
 
   it("keeps the desktop palette during the season", async () => {
@@ -99,6 +104,7 @@ describe("New Year theme at runtime", () => {
     const stop = theme.watchNewYearTheme();
 
     expect(dataset.colorway).toBe("cover");
+    expect(dataset.newYear).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
     stop();
   });

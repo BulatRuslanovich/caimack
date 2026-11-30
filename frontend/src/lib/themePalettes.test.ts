@@ -75,7 +75,6 @@ describe("New Year palette before hydration", () => {
     [new Date(2027, 5, 1), "on", true],
     [new Date(2027, 0, 1), "off", false],
   ] as const)("matches runtime on %s with %s", (today, mode: NewYearMode, active) => {
-    const colorway = active ? NEW_YEAR_COLORWAY : "cover";
     const preferences = new Map([
       [COLORWAY_STORAGE_KEY, "cover"],
       [THEME_STORAGE_KEY, "system"],
@@ -88,8 +87,25 @@ describe("New Year palette before hydration", () => {
     );
 
     expect(isNewYearModeActive(mode, today)).toBe(active);
-    expect(dataset).toEqual({ theme: "light", colorway });
-    expect(setAttribute).toHaveBeenCalledWith("content", THEME_COLORS[colorway].light);
+    expect(dataset).toEqual({
+      theme: "light",
+      colorway: "cover",
+      ...(active && { newYear: "on" }),
+    });
+    expect(setAttribute).toHaveBeenCalledWith("content", THEME_COLORS.cover.light);
+  });
+
+  it("restores the New Year palette with decorations switched off", () => {
+    const preferences = new Map([
+      [COLORWAY_STORAGE_KEY, NEW_YEAR_COLORWAY],
+      [NEW_YEAR_MODE_STORAGE_KEY, "off"],
+    ]);
+    const { dataset, setAttribute } = renderThemeScript(
+      { getItem: (key) => preferences.get(key) ?? null },
+      new Date(2026, 11, 1),
+    );
+    expect(dataset).toEqual({ theme: "dark", colorway: NEW_YEAR_COLORWAY });
+    expect(setAttribute).toHaveBeenCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].dark);
   });
 
   it("falls back to automatic mode when storage is unavailable or invalid", () => {
@@ -98,11 +114,11 @@ describe("New Year palette before hydration", () => {
         throw new Error("storage unavailable");
       },
     };
-    const invalid = { getItem: () => NEW_YEAR_COLORWAY };
+    const invalid = { getItem: () => "invalid" };
     for (const storage of [blocked, invalid]) {
       const { dataset, setAttribute } = renderThemeScript(storage, new Date(2026, 11, 1));
-      expect(dataset).toEqual({ theme: "dark", colorway: NEW_YEAR_COLORWAY });
-      expect(setAttribute).toHaveBeenCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].dark);
+      expect(dataset).toEqual({ theme: "dark", colorway: "coffee", newYear: "on" });
+      expect(setAttribute).toHaveBeenCalledWith("content", THEME_COLORS.coffee.dark);
       expect(renderThemeScript(storage).dataset).toEqual({ theme: "dark", colorway: "coffee" });
     }
   });
@@ -110,9 +126,7 @@ describe("New Year palette before hydration", () => {
 
 describe("application palettes", () => {
   it("covers both modes of every fixed colorway", () => {
-    for (const name of [...COLORWAYS, NEW_YEAR_COLORWAY].filter(
-      (colorway) => colorway !== "cover",
-    )) {
+    for (const name of COLORWAYS.filter((colorway) => colorway !== "cover")) {
       expect(
         palettes
           .filter((p) => p.name === name)

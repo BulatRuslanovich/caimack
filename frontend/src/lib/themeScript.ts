@@ -38,6 +38,7 @@ export const COLORWAYS = [
   "studio",
   "dodo",
   "cover",
+  NEW_YEAR_COLORWAY,
 ] as const;
 
 export type Colorway = (typeof COLORWAYS)[number];
@@ -46,7 +47,7 @@ export const DEFAULT_COLORWAY: Colorway = "coffee";
 
 const COFFEE_COLORS = { dark: "#1d1916", light: "#f3e9dc" };
 
-export const THEME_COLORS: Record<Colorway | typeof NEW_YEAR_COLORWAY, Record<Palette, string>> = {
+export const THEME_COLORS: Record<Colorway, Record<Palette, string>> = {
   coffee: COFFEE_COLORS,
   graphite: { dark: "#000000", light: "#eeeeee" },
   midnight: { dark: "#151e2c", light: "#e8eff8" },
@@ -75,7 +76,7 @@ export const NO_FLASH_THEME_SCRIPT = `try {
   var month = today.getMonth();
   if (newYearMode === "on" || (newYearMode !== "off" && (
     month === season.startMonth || (month === season.endMonth && today.getDate() <= season.endDay)
-  ))) colorway = "${NEW_YEAR_COLORWAY}";
+  ))) document.documentElement.dataset.newYear = "on";
   document.documentElement.dataset.theme = palette;
   document.documentElement.dataset.colorway = colorway;
   var density = readThemePreference("music-streaming.library-density");

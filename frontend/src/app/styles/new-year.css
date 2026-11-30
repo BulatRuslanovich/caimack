@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-:root[data-colorway="new-year"] {
+:root[data-colorway="new-year"],
+[data-colorway-preview="new-year"][data-theme-preview="dark"] {
   --background: #10251f;
   --card: #19332a;
   --popover: #20392f;
@@ -29,11 +30,19 @@
   --sleeve-3: #3a5550;
   --sleeve-4: #644d34;
   --sleeve-5: #394b55;
-
-  --snow-color: #e9f9ee;
 }
 
-:root[data-colorway="new-year"][data-theme="light"] {
+:root[data-new-year="on"] {
+  --frost: #cee6ed;
+  --garland-wire: #637d58;
+  --snow-ink: #e9f9ee;
+  --holiday-radio-edge: #94744d;
+  --holiday-radio-green: #214638;
+  --holiday-radio-red: #743d41;
+}
+
+:root[data-colorway="new-year"][data-theme="light"],
+[data-colorway-preview="new-year"][data-theme-preview="light"] {
   --background: #eaf2ed;
   --card: #f6faf7;
   --popover: #fdfffd;
@@ -65,54 +74,340 @@
 
   --elevation-art: 0 10px 24px -12px rgb(19 53 39 / 35%);
   --elevation-pop: 0 18px 40px -14px rgb(19 53 39 / 30%);
-  --snow-color: #4e7361;
 }
 
-.new-year-snow {
+:root[data-new-year="on"][data-theme="light"] {
+  --frost: #688f9e;
+  --garland-wire: #55705c;
+  --snow-ink: #5e8a7b;
+  --holiday-radio-edge: #9c7951;
+  --holiday-radio-green: #d3e6d9;
+  --holiday-radio-red: #e4babb;
+}
+
+.new-year-garland {
   display: none;
 }
 
-:root[data-colorway="new-year"] .new-year-snow {
-  position: absolute;
-  z-index: 4;
-  inset-block-start: 0;
-  inset-inline-end: 0;
+:root[data-new-year="on"] .new-year-garland {
+  position: fixed;
+  z-index: 8;
+  inset: env(safe-area-inset-top) 0 auto;
   display: block;
-  width: min(45%, 25rem);
-  height: clamp(7rem, 24vw, 14rem);
+  height: 1.375rem;
+  pointer-events: none;
+  background-image:
+    radial-gradient(ellipse at 15px 7px, #ffeab0 2px, #e1a54d 3px, transparent 4px),
+    radial-gradient(ellipse at 46px 11px, #ffb8a8 2px, #dc6657 3px, transparent 4px),
+    radial-gradient(ellipse at 76px 8px, #cef7e4 2px, #67b9a2 3px, transparent 4px),
+    radial-gradient(ellipse at 15px 8px, rgb(255 183 91 / 55%), transparent 12px),
+    radial-gradient(ellipse at 46px 11px, rgb(255 116 96 / 44%), transparent 11px),
+    radial-gradient(ellipse at 76px 9px, rgb(133 231 204 / 45%), transparent 11px),
+    radial-gradient(
+      ellipse 48px 11px at 46px 0,
+      transparent 89%,
+      var(--garland-wire) 95%,
+      transparent 103%
+    );
+  background-repeat: repeat-x;
+  background-size: 92px 100%;
+}
+
+:root[data-new-year="on"] .radio-hero {
+  border-color: var(--holiday-radio-edge);
+  background:
+    radial-gradient(ellipse at 99% 89%, var(--holiday-radio-red), transparent 49%),
+    linear-gradient(112deg, var(--card) 31%, var(--holiday-radio-green) 88%);
+}
+
+:root[data-new-year="on"] .radio-hero::before {
+  opacity: calc(var(--cover-light-gain) * 0.4);
+}
+
+/* A foil-stamped paper sleeve sits behind the coloured pressing. */
+:root[data-new-year="on"] .radio-scene::before {
+  inset: auto;
+  top: 50%;
+  right: min(27%, 6.25rem);
+  width: min(84%, 11.5rem);
+  aspect-ratio: 1;
+  translate: 0 -49%;
+  rotate: -10deg;
+  border: 1px solid #e6cd9d;
+  border-radius: 2px;
+  opacity: 1;
+  filter: none;
+  background:
+    linear-gradient(90deg, transparent 4%, #9a6a4d 4.3%, transparent 4.9%),
+    repeating-radial-gradient(
+      ellipse at 105% 112%,
+      transparent 0 8%,
+      #a1774d 8.3% 8.7%,
+      transparent 9% 12%
+    ),
+    linear-gradient(115deg, #f3dfb7, #d9b685 54%, #aa835c);
+  box-shadow: 0 5px 12px -5px #140b0caf;
+}
+
+:root[data-new-year="on"] .radio-platter {
+  --label-radius: 42%;
+  border: 2px solid #5b1528;
+  outline-color: #ce965e;
+  box-shadow: 0 8px 18px -5px #170810ad;
+}
+
+:root[data-new-year="on"] :is(.record-spin, .loading-record-disc) {
+  background:
+    repeating-radial-gradient(
+      circle closest-side,
+      transparent 0 1.65px,
+      #23091366 1.95px,
+      #ffdad135 2.4px,
+      transparent 2.7px
+    ),
+    url("/seasonal/cherry-vinyl.webp") center / cover #781b37;
+  box-shadow:
+    inset 0 0 0 2px #e58b984a,
+    inset 0 0 9px 3px #32051780;
+}
+
+:root[data-new-year="on"] .loading-record-disc::before {
+  position: absolute;
+  inset: 31%;
+  content: "";
+  border-radius: 50%;
+  background: radial-gradient(circle, #482b25 0 15%, #e8c999 18% 82%, #946b42 84%);
+}
+
+:root[data-new-year="on"] .record-label {
+  box-shadow:
+    0 0 0 1px #57283a,
+    0 0 0 2px #f4cb85,
+    0 0 0 4px #440d24a8;
+}
+
+:root[data-new-year="on"] .record-label [data-placeholder]::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background:
+    url("/wordmark.svg") center 27% / 65% auto no-repeat,
+    radial-gradient(circle closest-side, transparent 90%, #d7be8380 91% 92%, transparent 93%),
+    linear-gradient(#29453e 59%, #e8c999 60% 64%, #98613f 65% 66%, #e8c999 67%);
+}
+
+:root[data-new-year="on"] .record-sleeve [data-placeholder]::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background:
+    url("/wordmark.svg") 9% 92% / 27% auto no-repeat,
+    repeating-radial-gradient(
+      ellipse at 122% 120%,
+      transparent 0 7.8%,
+      #e2bf7f73 8% 8.15%,
+      transparent 8.4% 12%
+    ),
+    linear-gradient(90deg, #0002, transparent 2%, #fff2 2.4%, transparent 3%);
+}
+
+:root[data-new-year="on"] .player-artwork .record[data-out="false"] .record-disc {
+  transform: translateX(12%);
+}
+
+/* Keep the real disc under the die-cut window on either playback axis. */
+:root[data-new-year="on"] .fullscreen-player-art .record:has(.record-sleeve > [data-placeholder]) {
+  --record-out: 18%;
+}
+
+:root[data-new-year="on"] .fullscreen-player-art .record-sleeve:has(> [data-placeholder]) {
+  pointer-events: none;
+  --window: circle closest-side at 54% 46%;
+  mask: radial-gradient(var(--window), transparent 70%, #000 calc(70% + 1px));
+}
+
+:root[data-new-year="on"] .fullscreen-player-art .record-sleeve > [data-placeholder] {
+  background:
+    radial-gradient(
+      var(--window),
+      #261a10 70%,
+      #e6c381 calc(70% + 1px),
+      transparent calc(70% + 3px)
+    ),
+    radial-gradient(var(--window), transparent 76%, #d2ad7059 76.4%, transparent 76.9%),
+    linear-gradient(
+      90deg,
+      #102720 0.6%,
+      #8d987d 1%,
+      transparent 1.4% 2.8%,
+      #0c211b 3.2%,
+      transparent 4%
+    ),
+    repeating-linear-gradient(22deg, #fff1 0 0.5px, transparent 0.8px 3px),
+    linear-gradient(135deg, #3f5b50, #1d3831 76%);
+  box-shadow: inset 0 0 0 1px #b3b39780;
+}
+
+:root[data-new-year="on"] .fullscreen-player-art .record-sleeve > [data-placeholder] > span {
+  visibility: hidden;
+}
+
+:root[data-new-year="on"] .fullscreen-player-art .record-sleeve > [data-placeholder]::after {
+  inset: auto auto -1% 3%;
+  width: 64%;
+  aspect-ratio: 36 / 25;
+  background: linear-gradient(28deg, #d6aa66, #f8e6ab 44%, #a67d4c 83%);
+  mask: url("/seasonal/window-frost.webp") center / contain no-repeat;
+}
+
+:root[data-new-year="on"] .record-label::after {
+  display: block;
+  inset: 47%;
+  background: #482b25;
+  box-shadow:
+    inset 0 1px 1px #1c0c13,
+    0 1px 1px #ffdead;
+}
+
+:root[data-new-year="on"] .record-sheen {
+  background: conic-gradient(
+    from -44deg,
+    transparent 0deg,
+    #ffc89c26 12deg,
+    #ffedc866 21deg,
+    #ffcca526 26deg,
+    transparent 42deg 176deg,
+    #ffb79b2e 194deg,
+    #ffe0af4d 203deg,
+    transparent 219deg
+  );
+  mask: radial-gradient(
+    circle closest-side,
+    transparent var(--label-radius, 32%),
+    #000 calc(var(--label-radius, 32%) + 2%)
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-new-year="on"] :is(.record, .radio-platter) .record-sheen {
+    animation: vinyl-reflection 8s ease-in-out infinite paused;
+  }
+
+  :root[data-new-year="on"]
+    :is(.radio-hero[data-playing="true"], .record[data-spinning="true"])
+    .record-sheen {
+    animation-play-state: running;
+  }
+}
+
+@keyframes vinyl-reflection {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+    opacity: 0.72;
+  }
+  50% {
+    transform: rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@container (width <= 36rem) {
+  :root[data-new-year="on"] .radio-scene {
+    margin-inline: 0 0.4rem;
+  }
+
+  :root[data-new-year="on"] .radio-scene::before {
+    right: 14%;
+    width: 78%;
+    max-width: 10rem;
+    rotate: -7deg;
+  }
+
+  :root[data-new-year="on"] .radio-platter {
+    right: 0;
+    width: min(85%, 13.25rem);
+  }
+}
+
+/* Two pockets of powder straddle the lip, with clear space over the controls. */
+:root[data-new-year="on"] .player-shell::after {
+  position: absolute;
+  inset: auto 0.6rem calc(100% - 0.36rem);
+  height: 1.5rem;
+  content: "";
+  pointer-events: none;
+  background:
+    url("/seasonal/snow-cap.webp") left 2% bottom / clamp(4rem, 11vw, 6rem) auto no-repeat,
+    url("/seasonal/snow-cap.webp") right 3% bottom 1px / clamp(2.4rem, 5vw, 3.6rem) auto no-repeat;
+  filter: drop-shadow(0 1px 0.5px #445e744f);
+}
+
+:root[data-new-year="on"] [data-player-fullscreen]::before,
+:root[data-new-year="on"] [data-player-fullscreen]::after {
+  position: absolute;
+  z-index: 1;
+  width: clamp(7rem, min(30vw, 42vh), 26rem);
+  aspect-ratio: 36 / 25;
+  content: "";
+  pointer-events: none;
+  background: linear-gradient(30deg, var(--frost), #97c4ce 58%, var(--frost));
+  mask: url("/seasonal/window-frost.webp") center / contain no-repeat;
+}
+
+:root[data-new-year="on"] [data-player-fullscreen]::before {
+  top: -1.35rem;
+  right: -0.5rem;
+  rotate: 180deg;
+  opacity: 0.52;
+}
+
+:root[data-new-year="on"] [data-player-fullscreen]::after {
+  z-index: 0;
+  bottom: -0.75rem;
+  left: -0.5rem;
+  opacity: 0.74;
+}
+
+.new-year-snow {
+  position: fixed;
+  z-index: 92;
+  inset: 0;
   overflow: clip;
   pointer-events: none;
-  mask-image: radial-gradient(ellipse at 75% 9%, black 10%, transparent 76%);
 }
 
 .new-year-snow::before,
 .new-year-snow::after {
   position: absolute;
-  inset: -72px -16px 0;
+  inset: -7.5rem -2rem 0;
   content: "";
-  opacity: 0.4;
+  animation: new-year-flurry var(--flurry-duration) linear both;
 }
 
 .new-year-snow::before {
-  --snow-drift: -14px;
+  --snow-visibility: 0.38;
+  --snow-drift: -18px 74px;
   background-image:
-    radial-gradient(circle at 19px 13px, var(--snow-color) 1px, transparent 2px),
-    radial-gradient(circle at 63px 38px, var(--snow-color) 1.5px, transparent 2.5px);
-  background-size: 98px 61px;
+    radial-gradient(circle at 36px 99px, var(--snow-ink) 1px, transparent 1.9px),
+    radial-gradient(circle at 135px 224px, var(--snow-ink) 0.75px, transparent 1.7px),
+    radial-gradient(circle at 240px 41px, var(--snow-ink) 1.25px, transparent 2.1px);
+  background-size: 307px 281px;
 }
 
 .new-year-snow::after {
-  --snow-drift: 12px;
+  --snow-visibility: 0.62;
+  --snow-drift: 27px 118px;
   background-image:
-    radial-gradient(circle at 42px 28px, var(--snow-color) 0.75px, transparent 1.5px),
-    radial-gradient(circle at 89px 62px, var(--snow-color) 1px, transparent 2px);
-  background-size: 121px 83px;
+    radial-gradient(circle at 87px 68px, var(--snow-ink) 1.65px, transparent 2.9px),
+    radial-gradient(circle at 294px 228px, var(--snow-ink) 1.4px, transparent 2.55px);
+  background-size: 391px 337px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .new-year-snow::before,
-  .new-year-snow::after {
-    animation: new-year-flurry 4s ease-out both;
+@media (prefers-reduced-motion: reduce) {
+  .new-year-snow {
+    display: none;
   }
 }
 
@@ -122,12 +417,13 @@
     opacity: 0;
   }
 
-  25% {
-    opacity: 0.75;
+  24%,
+  69% {
+    opacity: var(--snow-visibility);
   }
 
-  100% {
-    translate: var(--snow-drift) 72px;
+  to {
+    translate: var(--snow-drift);
     opacity: 0;
   }
 }

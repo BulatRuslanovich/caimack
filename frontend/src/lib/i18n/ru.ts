@@ -910,6 +910,7 @@ export const ru: Dictionary = {
   "settings.colorway.plum": "Слива и персик",
   "settings.colorway.studio": "Xвоя и лайм",
   "settings.colorway.dodo": "Восходящий апельсин",
+  "settings.colorway.new-year": "Новый год",
   "settings.colorway.cover": "По обложке трека",
   "settings.language": "Язык",
   "settings.playback": "Воспроизведение",
@@ -953,7 +954,7 @@ export const ru: Dictionary = {
   "settings.newYear.on": "Всегда включён",
   "settings.newYear.off": "Выключен",
   "settings.newYear.hint":
-    "Автоматический режим действует с 1 декабря по 14 января. Пока режим включён, используется праздничная палитра.",
+    "Гирлянда, снег и вишнёвый винил сочетаются с любой палитрой. Автоматически появляются с 1 декабря по 14 января.",
   "settings.audiobooksHint":
     "Включить аудиокниги на всех устройствах, подключённых к этому серверу.",
   "settings.yandexToken": "Токен Яндекс Музыки",

@@ -12,7 +12,6 @@ import {
   COVER_TONE_STORAGE_KEY,
   DEFAULT_COLORWAY,
   isNewYearModeActive,
-  NEW_YEAR_COLORWAY,
   NEW_YEAR_MODE_STORAGE_KEY,
   PALETTES,
   THEME_COLORS,
@@ -55,24 +54,24 @@ function resolve(value: ThemeChoice): Palette {
   return window.matchMedia(LIGHT_QUERY).matches ? "light" : "dark";
 }
 
-function getActiveColorway(date: Date) {
-  return !isDesktop && isNewYearModeActive(getNewYearMode(), date)
-    ? NEW_YEAR_COLORWAY
-    : getColorway();
+function decorationsActive(date: Date): boolean {
+  return !isDesktop && isNewYearModeActive(getNewYearMode(), date);
 }
 
 function apply(date = new Date()): void {
   const palette = resolve(getChoice());
   const root = document.documentElement;
-  const activeColorway = getActiveColorway(date);
+  const colorway = getColorway();
 
   root.dataset.theme = palette;
-  root.dataset.colorway = activeColorway;
+  root.dataset.colorway = colorway;
+  if (decorationsActive(date)) root.dataset.newYear = "on";
+  else delete root.dataset.newYear;
   if (getCoverTone()) delete root.dataset.coverTone;
   else root.dataset.coverTone = "off";
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", THEME_COLORS[activeColorway][palette]);
+    ?.setAttribute("content", THEME_COLORS[colorway][palette]);
 }
 
 export function initializeTheme(): void {
@@ -104,7 +103,10 @@ export function watchNewYearTheme(): () => void {
   let midnightTimer: number;
   const refresh = () => {
     const now = new Date();
-    if (document.documentElement.dataset.colorway !== getActiveColorway(now)) apply(now);
+    if ((document.documentElement.dataset.newYear === "on") !== decorationsActive(now)) {
+      apply(now);
+      notify();
+    }
 
     const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     window.clearTimeout(midnightTimer);
@@ -228,6 +230,14 @@ export function useColorway(): Colorway {
 
 export function useNewYearMode(): NewYearMode {
   return useSyncExternalStore(subscribe, getNewYearMode, () => "auto");
+}
+
+export function useNewYearActive(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => document.documentElement.dataset.newYear === "on",
+    () => false,
+  );
 }
 
 export function useCoverToneEnabled(): boolean {
