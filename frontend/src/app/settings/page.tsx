@@ -62,9 +62,9 @@ const SECTIONS: SettingsSection[] = [
   "listening",
   "recommendations",
   "account",
+  "music",
+  "experimental",
 ];
-
-const ADMIN_SECTIONS: SettingsSection[] = [...SECTIONS, "music", "experimental"];
 
 const DEFAULT_SECTION: SettingsSection = "playback";
 
@@ -83,8 +83,11 @@ function SettingsSections() {
   const params = useSearchParams();
   const { isAdmin } = useAuth();
   const recommendations = useRecommendations();
-  const sections = (isAdmin ? ADMIN_SECTIONS : SECTIONS).filter(
-    (key) => key !== "recommendations" || recommendations,
+  const sections = SECTIONS.filter(
+    (key) =>
+      (key !== "recommendations" || recommendations) &&
+      (key !== "music" || isAdmin) &&
+      (key !== "experimental" || isAdmin || !isDesktop),
   );
 
   const raw = params.get("tab");
@@ -129,7 +132,7 @@ function SettingsSections() {
         {section === "recommendations" && <RecommendationStats />}
         {section === "account" && <Account />}
         {section === "music" && <MusicSources />}
-        {section === "experimental" && <Experimental />}
+        {section === "experimental" && <Experimental showAudiobooks={isAdmin} />}
       </div>
     </div>
   );

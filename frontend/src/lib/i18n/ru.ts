@@ -948,6 +948,12 @@ export const ru: Dictionary = {
   "settings.recommendations": "Рекомендации",
   "settings.music": "Источники музыки",
   "settings.experimental": "Эксперименты",
+  "settings.newYear": "Новогодний режим",
+  "settings.newYear.auto": "Автоматически",
+  "settings.newYear.on": "Всегда включён",
+  "settings.newYear.off": "Выключен",
+  "settings.newYear.hint":
+    "Автоматический режим действует с 1 декабря по 14 января. Пока режим включён, используется праздничная палитра.",
   "settings.audiobooksHint":
     "Включить аудиокниги на всех устройствах, подключённых к этому серверу.",
   "settings.yandexToken": "Токен Яндекс Музыки",

@@ -902,6 +902,12 @@ export const en = {
   "settings.recommendations": "Recommendations",
   "settings.music": "Music sources",
   "settings.experimental": "Experimental",
+  "settings.newYear": "New Year mode",
+  "settings.newYear.auto": "Automatic",
+  "settings.newYear.on": "Always on",
+  "settings.newYear.off": "Off",
+  "settings.newYear.hint":
+    "Automatic mode runs from December 1 through January 14. While the mode is on, it uses a festive palette.",
   "settings.audiobooksHint": "Enable audiobooks on all devices connected to this server.",
   "settings.yandexToken": "Yandex Music token",
   "settings.yandexTokenSave": "Save token",

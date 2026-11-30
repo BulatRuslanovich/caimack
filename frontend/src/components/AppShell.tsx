@@ -6,10 +6,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 import { useT } from "@/contexts/I18nContext";
 import { usePlayerUi } from "@/contexts/PlayerUiContext";
+import { isDesktop } from "@/desktop/runtime";
 import { useLibraryDensity } from "@/lib/libraryDensity";
 import { isTypingTarget } from "@/lib/shortcuts";
 import { signConsole } from "@/lib/signature";
-import { watchSystemTheme } from "@/lib/theme";
+import { watchNewYearTheme, watchSystemTheme } from "@/lib/theme";
 import { useRecommendations } from "@/lib/useRecommendations";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -41,6 +42,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => signConsole(), []);
   useEffect(watchSystemTheme, []);
+  useEffect(watchNewYearTheme, []);
 
   useEffect(() => {
     if (loading) return;
@@ -107,6 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="relative isolate overflow-y-auto overscroll-contain outline-none [grid-area:content] [scrollbar-gutter:stable]"
       >
         <div aria-hidden="true" className="ambient-glow" />
+        {!isDesktop && pathname === "/" && <div aria-hidden="true" className="new-year-snow" />}
         <VersionBanner />
         <div className="app-content mx-auto flex min-h-full max-w-[90rem] flex-col gap-11 px-10 pt-8 pb-12 has-[.playlist-page]:max-w-none has-[.playlist-page]:p-0 max-lg:px-6 max-md:gap-8 max-md:px-4 max-md:pt-5 max-md:pb-8">
           <LibraryChips />

@@ -3,6 +3,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { isDesktop } from "@/desktop/runtime";
 import { readStored, writeStored } from "@/lib/storage";
 import type { CoverTone } from "./coverTone";
 import {
@@ -10,10 +11,14 @@ import {
   COLORWAYS,
   COVER_TONE_STORAGE_KEY,
   DEFAULT_COLORWAY,
+  isNewYearModeActive,
+  NEW_YEAR_COLORWAY,
+  NEW_YEAR_MODE_STORAGE_KEY,
   PALETTES,
   THEME_COLORS,
   THEME_STORAGE_KEY,
   type Colorway,
+  type NewYearMode,
   type Palette,
 } from "./themeScript";
 import { backdropRgb } from "./visuals/playerBackdrop";
@@ -27,6 +32,8 @@ const LIGHT_QUERY = "(prefers-color-scheme: light)";
 let choice: ThemeChoice | null = null;
 
 let colorway: Colorway | null = null;
+
+let newYearMode: NewYearMode | null = null;
 
 let coverTone: boolean | null = null;
 
@@ -48,10 +55,16 @@ function resolve(value: ThemeChoice): Palette {
   return window.matchMedia(LIGHT_QUERY).matches ? "light" : "dark";
 }
 
-function apply(): void {
+function getActiveColorway(date: Date) {
+  return !isDesktop && isNewYearModeActive(getNewYearMode(), date)
+    ? NEW_YEAR_COLORWAY
+    : getColorway();
+}
+
+function apply(date = new Date()): void {
   const palette = resolve(getChoice());
   const root = document.documentElement;
-  const activeColorway = getColorway();
+  const activeColorway = getActiveColorway(date);
 
   root.dataset.theme = palette;
   root.dataset.colorway = activeColorway;
@@ -85,6 +98,32 @@ export function watchSystemTheme(): () => void {
   return () => media.removeEventListener("change", onSystemChange);
 }
 
+export function watchNewYearTheme(): () => void {
+  if (isDesktop) return () => {};
+
+  let midnightTimer: number;
+  const refresh = () => {
+    const now = new Date();
+    if (document.documentElement.dataset.colorway !== getActiveColorway(now)) apply(now);
+
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    window.clearTimeout(midnightTimer);
+    midnightTimer = window.setTimeout(refresh, nextMidnight.getTime() - now.getTime());
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") refresh();
+  };
+
+  refresh();
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pageshow", refresh);
+  return () => {
+    window.clearTimeout(midnightTimer);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pageshow", refresh);
+  };
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -104,6 +143,14 @@ function getColorway(): Colorway {
     colorway = isColorway(saved) ? saved : DEFAULT_COLORWAY;
   }
   return colorway;
+}
+
+function getNewYearMode(): NewYearMode {
+  if (newYearMode === null) {
+    const saved = readStored(NEW_YEAR_MODE_STORAGE_KEY);
+    newYearMode = saved === "on" || saved === "off" ? saved : "auto";
+  }
+  return newYearMode;
 }
 
 function getCoverTone(): boolean {
@@ -129,6 +176,15 @@ export function setColorway(next: Colorway): void {
   apply();
 
   writeStored(COLORWAY_STORAGE_KEY, next);
+
+  notify();
+}
+
+export function setNewYearMode(next: NewYearMode): void {
+  newYearMode = next;
+  apply();
+
+  writeStored(NEW_YEAR_MODE_STORAGE_KEY, next);
 
   notify();
 }
@@ -168,6 +224,10 @@ export function useThemeChoice(): ThemeChoice {
 
 export function useColorway(): Colorway {
   return useSyncExternalStore(subscribe, getColorway, () => DEFAULT_COLORWAY);
+}
+
+export function useNewYearMode(): NewYearMode {
+  return useSyncExternalStore(subscribe, getNewYearMode, () => "auto");
 }
 
 export function useCoverToneEnabled(): boolean {
