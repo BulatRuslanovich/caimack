@@ -37,9 +37,6 @@ vi.mock("@/lib/playback/equalizer", () => ({
   moveVinylScratch: mocks.move,
   endVinylScratch: mocks.end,
 }));
-vi.mock("@/lib/playback/vinylDeck", () => ({
-  VINYL_TURN_SECONDS: 1.8,
-}));
 vi.mock("@/lib/playback/useConnectPlayback", () => ({
   useConnect: () => ({ selectedId: mocks.selectedId }),
 }));
@@ -89,12 +86,12 @@ describe("record scratching", () => {
     expect(mocks.holdScrub).toHaveBeenCalledOnce();
 
     disc.onPointerMove!(pointer(100, 200, 120));
-    expect(mocks.move).toHaveBeenLastCalledWith(30.45, 0.02);
-    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(0.45, 10);
+    expect(mocks.move).toHaveBeenLastCalledWith(32, 0.02);
+    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(2, 10);
 
     disc.onPointerMove!(pointer(200, 100, 130));
     expect(mocks.move).toHaveBeenLastCalledWith(30, 0.01);
-    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(-0.45, 10);
+    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(-2, 10);
 
     disc.onPointerUp!(pointer(200, 100, 140));
     expect(mocks.end).toHaveBeenCalledOnce();
@@ -106,12 +103,12 @@ describe("record scratching", () => {
   it("plays at 1x at the visible platter speed", () => {
     const disc = record();
     disc.onPointerDown!(pointer(200, 100, 100));
-    // A quarter turn in 450 ms matches the 1.8-second animation revolution.
-    disc.onPointerMove!(pointer(100, 200, 550));
-    expect(mocks.move).toHaveBeenLastCalledWith(30.45, 0.45);
-    disc.onPointerMove!(pointer(0, 100, 1000));
+    // At the radio platter's eight-second revolution, a quarter turn takes two seconds.
+    disc.onPointerMove!(pointer(100, 200, 2100));
+    expect(mocks.move).toHaveBeenLastCalledWith(32, 2);
+    disc.onPointerMove!(pointer(0, 100, 4100));
     const [position, seconds] = mocks.move.mock.lastCall!;
-    expect((position - 30.45) / seconds).toBeCloseTo(1, 10);
+    expect((position - 32) / seconds).toBeCloseTo(1, 10);
   });
 
   it.each(["muted", "zero volume", "remote"])("does not emit scratch audio when %s", (mode) => {
@@ -123,7 +120,7 @@ describe("record scratching", () => {
     disc.onPointerMove!(pointer(100, 200, 120));
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.move).not.toHaveBeenCalled();
-    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(0.45, 10);
+    expect(mocks.scrubBy.mock.lastCall![0]).toBeCloseTo(2, 10);
   });
 
   it("ignores pointer movement on decorative records", () => {

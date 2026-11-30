@@ -335,7 +335,7 @@
   outline: 1px solid var(--border);
 }
 .radio-platter .record-spin {
-  animation: record-spin 8s linear infinite;
+  animation: record-spin linear infinite;
   animation-play-state: paused;
 }
 .radio-hero[data-playing="true"] .record-spin {

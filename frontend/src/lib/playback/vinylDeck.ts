@@ -9,7 +9,7 @@ import {
   unloadVinylScratchTrack,
 } from "./equalizer";
 
-export const VINYL_TURN_SECONDS = 1.8;
+export const VINYL_TURN_SECONDS = 8;
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
 const MAX_DURATION_SECONDS = 10 * 60;
 const DECODE_SAMPLE_RATE = 24_000;
