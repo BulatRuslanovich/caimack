@@ -22,7 +22,7 @@ async fn popular_search_ranks_tracks_and_aggregates_plays_by_album_and_credited_
     let mut artists = Vec::new();
     let mut albums = Vec::new();
     let mut tracks = Vec::new();
-    for group in 0..6 {
+    for group in 0..14 {
         let artist = Uuid::now_v7();
         let album = Uuid::now_v7();
         artists.push(artist);
@@ -78,7 +78,7 @@ async fn popular_search_ranks_tracks_and_aggregates_plays_by_album_and_credited_
         .execute(&db)
         .await?;
     let popular = search::popular(&db, Uuid::now_v7()).await?;
-    assert_eq!((popular.tracks.len(), popular.albums.len(), popular.artists.len()), (10, 5, 5));
+    assert_eq!((popular.tracks.len(), popular.albums.len(), popular.artists.len()), (12, 12, 12));
     assert_eq!(
         popular.tracks[..3].iter().map(|track| track.id).collect::<Vec<_>>(),
         [tracks[0], tracks[10], tracks[11]]

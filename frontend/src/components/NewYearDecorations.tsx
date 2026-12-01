@@ -8,7 +8,9 @@ import { useMotionVisibility } from "@/lib/useMotionVisibility";
 
 const FIRST_FLURRY_DELAY_MS = 1_800;
 const FLURRY_INTERVAL_MS = 75_000;
-const FLURRY_DURATION_MS = 4_800;
+const FLURRY_DURATION_MS = 24_000;
+const GARLAND_SWAGS = 16;
+const BULBS_PER_SWAG = 5;
 
 export function NewYearDecorations() {
   const active = useNewYearActive();
@@ -16,7 +18,15 @@ export function NewYearDecorations() {
 
   return (
     <>
-      <div aria-hidden="true" className="new-year-garland" />
+      <div aria-hidden="true" className="new-year-garland">
+        {Array.from({ length: GARLAND_SWAGS }, (_, swag) => (
+          <div className="new-year-garland-swag" key={swag}>
+            {Array.from({ length: BULBS_PER_SWAG }, (_, bulb) => (
+              <span className="new-year-garland-bulb" key={bulb} />
+            ))}
+          </div>
+        ))}
+      </div>
       {active && visible && !reduced && <NewYearSnow />}
     </>
   );

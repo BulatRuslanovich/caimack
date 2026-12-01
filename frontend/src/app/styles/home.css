@@ -24,17 +24,33 @@
 }
 
 .whole-card-shelf {
-  container-type: inline-size;
+  container: whole-card-shelf / inline-size;
 }
 
 .whole-card-shelf .library-card-shelf {
+  --shelf-columns: 2;
   --shelf-gap: clamp(0.75rem, 1.8cqw, 1.5rem);
+
   column-gap: var(--shelf-gap);
-  grid-auto-columns: min(
-    (100% - var(--shelf-gap)) / 2,
-    clamp(9.25rem, (100% - 5 * var(--shelf-gap)) / 6, 14rem)
+  grid-auto-columns: calc(
+    (100% - (var(--shelf-columns) - 1) * var(--shelf-gap)) / var(--shelf-columns)
   );
-  scroll-snap-type: none;
+
+  @container whole-card-shelf (width >= 30rem) {
+    --shelf-columns: 3;
+  }
+  @container whole-card-shelf (width >= 41rem) {
+    --shelf-columns: 4;
+  }
+  @container whole-card-shelf (width >= 52rem) {
+    --shelf-columns: 5;
+  }
+  @container whole-card-shelf (width >= 63rem) {
+    --shelf-columns: 6;
+  }
+  @container whole-card-shelf (width >= 74rem) {
+    --shelf-columns: 7;
+  }
 }
 
 .home-page .library-secondary {

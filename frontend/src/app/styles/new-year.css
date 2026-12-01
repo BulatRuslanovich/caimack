@@ -34,7 +34,9 @@
 
 :root[data-new-year="on"] {
   --frost: #cee6ed;
-  --garland-wire: #637d58;
+  --garland-height: 2rem;
+  --garland-wire: #5d6753;
+  --garland-socket: #424a3b;
   --snow-ink: #e9f9ee;
   --holiday-radio-edge: #94744d;
   --holiday-radio-green: #214638;
@@ -78,7 +80,8 @@
 
 :root[data-new-year="on"][data-theme="light"] {
   --frost: #688f9e;
-  --garland-wire: #55705c;
+  --garland-wire: #778575;
+  --garland-socket: #58674f;
   --snow-ink: #5e8a7b;
   --holiday-radio-edge: #9c7951;
   --holiday-radio-green: #d3e6d9;
@@ -89,28 +92,104 @@
   display: none;
 }
 
+:root[data-new-year="on"] .app-shell:has(> .new-year-garland) {
+  padding-block-start: var(--garland-height);
+}
+
 :root[data-new-year="on"] .new-year-garland {
   position: fixed;
   z-index: 8;
   inset: env(safe-area-inset-top) 0 auto;
-  display: block;
-  height: 1.375rem;
+  display: flex;
+  justify-content: center;
+  height: var(--garland-height);
+  overflow: clip;
   pointer-events: none;
-  background-image:
-    radial-gradient(ellipse at 15px 7px, #ffeab0 2px, #e1a54d 3px, transparent 4px),
-    radial-gradient(ellipse at 46px 11px, #ffb8a8 2px, #dc6657 3px, transparent 4px),
-    radial-gradient(ellipse at 76px 8px, #cef7e4 2px, #67b9a2 3px, transparent 4px),
-    radial-gradient(ellipse at 15px 8px, rgb(255 183 91 / 55%), transparent 12px),
-    radial-gradient(ellipse at 46px 11px, rgb(255 116 96 / 44%), transparent 11px),
-    radial-gradient(ellipse at 76px 9px, rgb(133 231 204 / 45%), transparent 11px),
-    radial-gradient(
-      ellipse 48px 11px at 46px 0,
-      transparent 89%,
-      var(--garland-wire) 95%,
-      transparent 103%
-    );
-  background-repeat: repeat-x;
-  background-size: 92px 100%;
+  background: linear-gradient(180deg, var(--card), var(--background) 85%);
+}
+
+.new-year-garland-swag {
+  position: relative;
+  flex: 1 0 clamp(10rem, 14vw, 17rem);
+}
+
+.new-year-garland-swag::before {
+  position: absolute;
+  inset: 3px -0.5px auto;
+  height: 13px;
+  border: 1px solid var(--garland-wire);
+  border-top: 0;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+  content: "";
+}
+
+.new-year-garland-bulb {
+  --glass: #ffe1a1;
+  --rim: #d5924e;
+  --lit: #ffb766;
+  --tilt: 0deg;
+
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  width: 7px;
+  height: 11px;
+  translate: -50% 0;
+  rotate: var(--tilt);
+  transform-origin: center top;
+  border-radius: 43% 43% 56% 56% / 28% 28% 70% 70%;
+  background: radial-gradient(ellipse at 36% 34%, #fff8df 7%, var(--glass) 44%, var(--rim) 95%);
+  box-shadow:
+    0 0 7px color-mix(in srgb, var(--lit) 65%, transparent),
+    0 3px 14px 1px color-mix(in srgb, var(--lit) 28%, transparent);
+}
+
+.new-year-garland-bulb::before {
+  position: absolute;
+  inset: -2px 1px auto;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--garland-socket);
+  content: "";
+}
+
+.new-year-garland-bulb:nth-child(1),
+.new-year-garland-bulb:nth-child(5) {
+  top: 12px;
+}
+
+.new-year-garland-bulb:nth-child(1) {
+  --tilt: 15deg;
+  left: 13%;
+}
+
+.new-year-garland-bulb:nth-child(2) {
+  --tilt: 6deg;
+  left: 31%;
+}
+
+.new-year-garland-bulb:nth-child(4) {
+  --tilt: -6deg;
+  left: 69%;
+}
+
+.new-year-garland-bulb:nth-child(5) {
+  --tilt: -15deg;
+  left: 87%;
+}
+
+.new-year-garland-bulb:nth-child(2),
+.new-year-garland-swag:nth-child(even) .new-year-garland-bulb:nth-child(5) {
+  --glass: #ffd2be;
+  --rim: #cb685c;
+  --lit: #eb8173;
+}
+
+.new-year-garland-bulb:nth-child(4),
+.new-year-garland-swag:nth-child(even) .new-year-garland-bulb:nth-child(1) {
+  --glass: #cbe8dc;
+  --rim: #6ea68e;
+  --lit: #8ed3b7;
 }
 
 :root[data-new-year="on"] .radio-hero {
@@ -331,17 +410,28 @@
   }
 }
 
-/* Two pockets of powder straddle the lip, with clear space over the controls. */
+/* Powder sits just over the rim and breaks up into a thin line of frost. */
 :root[data-new-year="on"] .player-shell::after {
   position: absolute;
-  inset: auto 0.6rem calc(100% - 0.36rem);
-  height: 1.5rem;
+  inset: auto 0.65rem calc(100% - 2px);
+  height: 1.75rem;
   content: "";
   pointer-events: none;
   background:
-    url("/seasonal/snow-cap.webp") left 2% bottom / clamp(4rem, 11vw, 6rem) auto no-repeat,
-    url("/seasonal/snow-cap.webp") right 3% bottom 1px / clamp(2.4rem, 5vw, 3.6rem) auto no-repeat;
-  filter: drop-shadow(0 1px 0.5px #445e744f);
+    url("/seasonal/snow-cap.webp") left 0.3rem bottom / clamp(6.75rem, 16vw, 19rem) auto no-repeat,
+    url("/seasonal/snow-drift.webp") right 0.55rem bottom / clamp(5.5rem, 13vw, 14rem) auto
+      no-repeat,
+    linear-gradient(
+        90deg,
+        transparent,
+        rgb(209 233 248 / 55%) 10%,
+        rgb(209 233 248 / 16%) 37%,
+        transparent 52% 68%,
+        rgb(209 233 248 / 36%) 89%,
+        transparent
+      )
+      center bottom 1px / 100% 1px no-repeat;
+  filter: drop-shadow(0 1px 1px #384b61a0);
 }
 
 :root[data-new-year="on"] [data-player-fullscreen]::before,
@@ -381,14 +471,15 @@
 .new-year-snow::before,
 .new-year-snow::after {
   position: absolute;
-  inset: -7.5rem -2rem 0;
+  inset: calc(-1 * var(--snow-travel-y)) -6rem 0;
   content: "";
   animation: new-year-flurry var(--flurry-duration) linear both;
 }
 
 .new-year-snow::before {
   --snow-visibility: 0.38;
-  --snow-drift: -18px 74px;
+  --snow-travel-x: -65px;
+  --snow-travel-y: 280px;
   background-image:
     radial-gradient(circle at 36px 99px, var(--snow-ink) 1px, transparent 1.9px),
     radial-gradient(circle at 135px 224px, var(--snow-ink) 0.75px, transparent 1.7px),
@@ -398,7 +489,8 @@
 
 .new-year-snow::after {
   --snow-visibility: 0.62;
-  --snow-drift: 27px 118px;
+  --snow-travel-x: 88px;
+  --snow-travel-y: 425px;
   background-image:
     radial-gradient(circle at 87px 68px, var(--snow-ink) 1.65px, transparent 2.9px),
     radial-gradient(circle at 294px 228px, var(--snow-ink) 1.4px, transparent 2.55px);
@@ -417,13 +509,13 @@
     opacity: 0;
   }
 
-  24%,
-  69% {
+  10%,
+  82% {
     opacity: var(--snow-visibility);
   }
 
   to {
-    translate: var(--snow-drift);
+    translate: var(--snow-travel-x) var(--snow-travel-y);
     opacity: 0;
   }
 }

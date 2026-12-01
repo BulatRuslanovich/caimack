@@ -323,14 +323,14 @@ function PopularMusic() {
             </Section>
           )}
           {albums.length > 0 && (
-            <Shelf title={t("search.mostPlayedAlbums")} className="gap-2.5">
+            <Shelf title={t("search.mostPlayedAlbums")} className="gap-2.5" wholeCards>
               {albums.map((album) => (
                 <AlbumCard key={album.id} album={album} />
               ))}
             </Shelf>
           )}
           {artists.length > 0 && (
-            <Shelf title={t("search.mostPlayedArtists")} className="gap-2.5">
+            <Shelf title={t("search.mostPlayedArtists")} className="gap-2.5" wholeCards>
               {artists.map((artist) => (
                 <ArtistCard key={artist.id} artist={artist} bare />
               ))}
