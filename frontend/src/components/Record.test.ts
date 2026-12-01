@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ComponentProps, PointerEvent, ReactElement } from "react";
+import type { ComponentProps, EffectCallback, PointerEvent, ReactElement, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Record } from "./Record";
 
@@ -14,13 +14,14 @@ const mocks = vi.hoisted(() => ({
   start: vi.fn(),
   move: vi.fn(),
   end: vi.fn(),
+  effect: vi.fn<(effect: EffectCallback) => void>(),
 }));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useRef: (value: unknown) => ({ current: value }),
   useCallback: (callback: unknown) => callback,
-  useEffect: () => {},
+  useEffect: mocks.effect,
 }));
 vi.mock("@/contexts/PlayerContext", () => ({
   usePlayerActions: () => ({
@@ -76,6 +77,38 @@ beforeEach(() => {
   mocks.muted = false;
   mocks.volume = 0.6;
   mocks.start.mockReturnValue(true);
+});
+
+it("ramps from the first animation frame at the current platter angle", () => {
+  const animation = { playbackRate: 1, updatePlaybackRate: vi.fn(), cancel: vi.fn() };
+  const animate = vi.fn(() => animation);
+  const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1);
+  const now = vi.spyOn(performance, "now").mockReturnValue(100);
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+  vi.stubGlobal("requestAnimationFrame", requestFrame);
+
+  try {
+    const disc = record();
+    const spin = (disc.children as ReactElement<ComponentProps<"div">>[])[1];
+    (spin.props.ref as RefObject<unknown>).current = { animate };
+
+    const [mount, ramp] = mocks.effect.mock.calls.slice(-2).map(([effect]) => effect);
+    mount();
+    ramp();
+    expect(animation.playbackRate).toBe(0);
+
+    requestFrame.mock.lastCall![0](90);
+    expect(animation.updatePlaybackRate).not.toHaveBeenCalled();
+    requestFrame.mock.lastCall![0](340);
+    requestFrame.mock.lastCall![0](590);
+
+    expect(animation.updatePlaybackRate.mock.calls).toEqual([[0.5], [1]]);
+    expect(animation.playbackRate).toBe(0);
+    expect(animation.cancel).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("record scratching", () => {

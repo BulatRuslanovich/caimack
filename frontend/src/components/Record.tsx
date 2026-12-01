@@ -52,6 +52,7 @@ export function Record({
   const visualizer = useVisualizer();
   const spinElement = useRef<HTMLDivElement>(null);
   const spin = useRef<Animation | null>(null);
+  const spinRate = useRef(0);
   const scratchAngle = useRef<number | null>(null);
   const scratchPointer = useRef<number | null>(null);
   const scratchTime = useRef(0);
@@ -89,6 +90,7 @@ export function Record({
     if (!animation) return;
 
     animation.playbackRate = 0;
+    spinRate.current = 0;
     spin.current = animation;
     return () => animation.cancel();
   }, [track.id]);
@@ -98,15 +100,23 @@ export function Record({
     if (!animation) return;
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const from = animation.playbackRate;
+    const from = spinRate.current;
     const to = spinning && !reduceMotion ? 1 : 0;
+    if (from === to) return;
+
     const duration = to > from ? SPIN_UP_MS : SPIN_DOWN_MS;
-    const start = performance.now();
+    let start: number | undefined;
     let frame = 0;
 
     const step = (now: number) => {
+      start ??= now;
       const progress = Math.min(1, (now - start) / duration);
-      animation.playbackRate = from + (to - from) * progress;
+      const rate = from + (to - from) * progress;
+      if (rate !== spinRate.current) {
+        spinRate.current = rate;
+        // Keep the platter at the compositor's current angle while changing its speed.
+        animation.updatePlaybackRate(rate);
+      }
       if (progress < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
