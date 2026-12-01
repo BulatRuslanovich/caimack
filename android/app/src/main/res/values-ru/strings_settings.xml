@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_experimental">Эксперименты</string>
+    <string name="settings_colorway_new_year">Новый год</string>
+    <string name="settings_new_year">Новогодний режим</string>
+    <string name="settings_new_year_auto">Автоматически</string>
+    <string name="settings_new_year_on">Всегда включён</string>
+    <string name="settings_new_year_off">Выключен</string>
+    <string name="settings_new_year_hint">Добавляет гирлянду, снег, иней и вишнёвый винил к любой палитре. Автоматический режим действует с 1 декабря по 14 января включительно.</string>
     <string name="settings_source_code">Исходный код</string>
     <string name="settings_title">Настройки</string>
     <string name="settings_close">Закрыть настройки</string>

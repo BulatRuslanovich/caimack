@@ -163,12 +163,15 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
     }
     val bookCover = audiobookCover(activeAudiobook)
     val toneEnabled by container.appearance.coverTone.collectAsStateWithLifecycle()
+    val newYearMode by container.appearance.newYearMode.collectAsStateWithLifecycle()
+    val newYear = rememberNewYearActive(newYearMode)
     val artworkRevision by container.downloadedCatalog.revision.collectAsStateWithLifecycle()
     val syncArtworkRevision by container.syncStore.artworkRevision.collectAsStateWithLifecycle()
     val resolveArtwork = remember(container, user.id) { container::cachedArtwork }
     CompositionLocalProvider(
         LocalArtworkRevision provides (artworkRevision + syncArtworkRevision),
         LocalArtworkResolver provides resolveArtwork,
+        LocalNewYearActive provides newYear,
     ) {
         val adaptive = colorway == Colorway.Cover
         val cover = if (activeAudiobook != null) bookCover else playback.current?.let { trackCover(it) }
@@ -181,7 +184,12 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
         }
         CaimackTheme(dark = dark, colorway = colorway, palette = palette) {
             Surface(Modifier.fillMaxSize()) {
-                AppContent(user, playback, activeAudiobook, bookCover, toneEnabled, tone, applySystemBars)
+                Box(Modifier.fillMaxSize()) {
+                    AppContent(user, playback, activeAudiobook, bookCover, toneEnabled, tone, applySystemBars)
+                    if (newYear) {
+                        NewYearSnow(if (dark) Color(0xFFE9F9EE) else Color(0xFF5E8A7B), Modifier.matchParentSize())
+                    }
+                }
             }
         }
     }
@@ -199,6 +207,7 @@ private fun AppContent(
     applySystemBars: (Boolean, Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val newYear = LocalNewYearActive.current
     val container = LocalContainer.current
     val nav = rememberNavController()
     val destination = nav.currentBackStackEntryAsState().value?.destination
@@ -339,7 +348,8 @@ private fun AppContent(
             }
         },
         topBar = {
-            Column(if (compactHome) Modifier.statusBarsPadding() else Modifier) {
+            Column(if (compactHome || newYear) Modifier.statusBarsPadding() else Modifier) {
+                if (newYear) NewYearGarland()
                 if (!collectionPage && !compactHome) Header(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
                 if (warnVersion || appUpdate.showBanner) {
                     Column(if (collectionPage) Modifier.statusBarsPadding() else Modifier) {

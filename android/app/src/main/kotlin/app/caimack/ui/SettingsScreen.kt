@@ -89,6 +89,7 @@ fun SettingsScreen(category: SettingsCategory? = null) {
     val container = LocalContainer.current
     val settings by container.settings.collectAsStateWithLifecycle()
     val theme by container.appearance.theme.collectAsStateWithLifecycle()
+    val newYearMode by container.appearance.newYearMode.collectAsStateWithLifecycle()
     val equalizer by container.equalizer.state.collectAsStateWithLifecycle()
     val connect by container.connect.state.collectAsStateWithLifecycle()
     val localSmartTransitions by container.playbackPrefs.smartTransitions.collectAsStateWithLifecycle()
@@ -348,7 +349,7 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                             stringResource(R.string.settings_colorway),
                             stringResource(R.string.settings_help_colorway),
                             colorway.key,
-                            Colorway.entries.map { option ->
+                            Colorway.entries.filter { it != Colorway.NewYear || newYearMode != NewYearMode.Off }.map { option ->
                                 val preview = if (option == Colorway.Cover) coverPreview else paletteOf(option, dark)
                                 Option(option.key, stringResource(colorwayName(option)), preview = { ColorwaySwatch(preview) })
                             },
@@ -408,6 +409,21 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                         }
                     }
 
+                }
+            }
+
+            if (SettingKey.NewYear in visible) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp).fillMaxWidth()) {
+                    Choice(
+                        stringResource(R.string.settings_new_year),
+                        stringResource(R.string.settings_new_year_hint),
+                        newYearMode.key,
+                        listOf(
+                            Option(NewYearMode.Auto.key, stringResource(R.string.settings_new_year_auto)),
+                            Option(NewYearMode.On.key, stringResource(R.string.settings_new_year_on)),
+                            Option(NewYearMode.Off.key, stringResource(R.string.settings_new_year_off)),
+                        ),
+                    ) { container.appearance.setNewYearMode(NewYearMode.of(it)) }
                 }
             }
 
@@ -499,6 +515,7 @@ private fun colorwayName(colorway: Colorway) = when (colorway) {
     Colorway.Studio -> R.string.settings_colorway_studio
     Colorway.Dodo -> R.string.settings_colorway_dodo
     Colorway.Cover -> R.string.settings_colorway_cover
+    Colorway.NewYear -> R.string.settings_colorway_new_year
 }
 
 @Composable

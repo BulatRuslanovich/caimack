@@ -218,7 +218,7 @@ internal fun MiniPlayerLayout(
     val secondary = foreground.copy(alpha = 0.76f)
 
     Box(
-        Modifier.padding(horizontal = 8.dp, vertical = 4.dp).clip(Radius.panel)
+        Modifier.padding(horizontal = 8.dp, vertical = 4.dp).newYearSnowCap().clip(Radius.panel)
             .background(background).testTag("mini-player").clickable(onClick = onOpen).then(gestures),
     ) {
         Row(

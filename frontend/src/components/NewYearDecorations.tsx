@@ -15,10 +15,11 @@ const BULBS_PER_SWAG = 5;
 export function NewYearDecorations() {
   const active = useNewYearActive();
   const { reduced, visible } = useMotionVisibility();
+  const animated = active && visible && !reduced;
 
   return (
     <>
-      <div aria-hidden="true" className="new-year-garland">
+      <div aria-hidden="true" className="new-year-garland" data-twinkle={animated ? "" : undefined}>
         {Array.from({ length: GARLAND_SWAGS }, (_, swag) => (
           <div className="new-year-garland-swag" key={swag}>
             {Array.from({ length: BULBS_PER_SWAG }, (_, bulb) => (
@@ -27,7 +28,7 @@ export function NewYearDecorations() {
           </div>
         ))}
       </div>
-      {active && visible && !reduced && <NewYearSnow />}
+      {animated && <NewYearSnow />}
     </>
   );
 }

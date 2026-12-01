@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ private class ShareSources(val cover: Bitmap?, val lyrics: Lyrics?, val peaks: L
 @Composable
 fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
+    val festive = LocalNewYearActive.current
     val container = LocalContainer.current
     val context = LocalContext.current
     var format by remember { mutableStateOf(ShareFormat.Story) }
@@ -81,24 +83,27 @@ fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
         (lines.lastOrNull { it.at <= positionMs } ?: lines.firstOrNull { it.text.isNotBlank() })?.text?.trim()?.ifEmpty { null }
     }
 
-    val card by produceState<Bitmap?>(null, sources, format, withLyric, palette) {
-        val loaded = sources ?: return@produceState
-        value = withContext(Dispatchers.Default) {
-            renderShareCard(
-                context,
-                ShareCardInput(
-                    title = track.title,
-                    artist = artist,
-                    album = track.albumTitle,
-                    cover = loaded.cover,
-                    lyric = if (withLyric) lyric else null,
-                    peaks = loaded.peaks,
-                    progress = if (track.durationSeconds > 0) positionMs / 1000f / track.durationSeconds else 0f,
-                    caption = caption,
-                ),
-                format,
-                palette,
-            )
+    val card by key(festive) {
+        produceState<Bitmap?>(null, sources, format, withLyric, palette) {
+            val loaded = sources ?: return@produceState
+            value = withContext(Dispatchers.Default) {
+                renderShareCard(
+                    context,
+                    ShareCardInput(
+                        title = track.title,
+                        artist = artist,
+                        album = track.albumTitle,
+                        cover = loaded.cover,
+                        lyric = if (withLyric) lyric else null,
+                        peaks = loaded.peaks,
+                        progress = if (track.durationSeconds > 0) positionMs / 1000f / track.durationSeconds else 0f,
+                        caption = caption,
+                    ),
+                    format,
+                    palette,
+                    festive = festive,
+                )
+            }
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,8 +29,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +49,7 @@ internal fun RadioHero(candidates: List<Track>) {
     val container = LocalContainer.current
     val offline = LocalOfflineLibrary.current
     val palette = LocalPalette.current
+    val festive = LocalNewYearActive.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playback by container.player.state.collectAsStateWithLifecycle()
@@ -69,17 +73,31 @@ internal fun RadioHero(candidates: List<Track>) {
     })
 
     val actionLabel = "${stringResource(R.string.radio_mine)}: $action"
+    val edge = if (palette.dark) Color(0xFF94744D) else Color(0xFF9C7951)
+    val evergreen = if (palette.dark) Color(0xFF214638) else Color(0xFFD3E6D9)
+    val cranberry = if (palette.dark) Color(0xFF743D41) else Color(0xFFE4BABB)
     Column(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("personal-radio").musicSurface(palette)
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("personal-radio")
+            .then(if (festive) Modifier.border(1.dp, edge, Radius.hero) else Modifier)
+            .musicSurface(palette)
             .drawBehind {
-                val light = tone.copy(alpha = tone.alpha * if (palette.dark) 0.22f else 0.16f)
+                if (festive) {
+                    drawRect(Brush.horizontalGradient(0.31f to palette.card, 0.88f to evergreen))
+                    drawRect(Brush.radialGradient(listOf(cranberry, cranberry.copy(alpha = 0f)),
+                        Offset(size.width * 0.99f, size.height * 0.89f), size.width * 0.49f))
+                }
+                val strength = (if (palette.dark) 0.22f else 0.16f) * if (festive) 0.4f else 1f
+                val light = tone.copy(alpha = tone.alpha * strength)
                 drawRect(Brush.radialGradient(listOf(light, Color.Transparent),
                     Offset(size.width * 0.85f, size.height * 0.25f), size.width * 0.85f))
             }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 124.dp)) {
-            Box(Modifier.align(Alignment.CenterEnd).offset(x = 52.dp).width(138.dp).height(132.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 124.dp)) {
+            val sceneOffset = if (festive) 52.dp - (maxWidth - 272.dp).coerceIn(0.dp, 42.dp) else 52.dp
+            Box(Modifier.align(Alignment.CenterEnd).offset(x = sceneOffset).width(138.dp).height(132.dp)) {
+                if (festive) NewYearRadioSleeve(Modifier.align(Alignment.CenterStart).offset(x = (-12).dp)
+                    .size(108.dp).rotate(-10f).shadow(8.dp, Radius.cover))
                 VinylFace(lead, spinning = playing && !playback.buffering,
                     Modifier.align(Alignment.TopEnd).size(132.dp))
                 sleeves.reversed().forEachIndexed { index, track ->
@@ -137,16 +155,23 @@ internal fun RadioHero(candidates: List<Track>) {
 @Composable
 private fun VinylFace(track: Track?, spinning: Boolean, modifier: Modifier) {
     val reduced = !systemMotionEnabled()
+    val festive = LocalNewYearActive.current
+    val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
     val angle = remember { Animatable(0f) }
     LaunchedEffect(spinning, reduced) {
         while (spinning && !reduced) {
-            angle.animateTo(angle.value + 360f, tween(24_000, easing = LinearEasing))
+            angle.animateTo(angle.value + 360f, tween(CHERRY_ROTATION_MS, easing = LinearEasing))
             angle.snapTo(angle.value % 360f)
         }
     }
     Box(modifier.shadow(16.dp, CircleShape).graphicsLayer { rotationZ = angle.value }.clip(CircleShape).background(Color(0xFF111314))) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = size.minDimension / 2
+            if (pressing != null) {
+                drawCherryPressing(pressing, radius)
+                drawCherryReflection(radius, radius * 0.42f)
+                return@Canvas
+            }
             var groove = radius * 0.43f
             while (groove < radius) {
                 drawCircle(Color.White.copy(alpha = 0.055f), groove, style = Stroke(0.7.dp.toPx()))
@@ -156,7 +181,9 @@ private fun VinylFace(track: Track?, spinning: Boolean, modifier: Modifier) {
                 Color.Transparent, Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent)),
                 style = Stroke(radius * 0.55f))
         }
-        if (track != null) Cover(trackCover(track), track.albumTitle ?: track.title,
+        if (festive) CherryRecordLabel(track?.let { trackCover(it) }, track?.let { it.albumTitle ?: it.title }.orEmpty(),
+            Modifier.align(Alignment.Center).fillMaxSize(0.42f))
+        else if (track != null) Cover(trackCover(track), track.albumTitle ?: track.title,
             Modifier.align(Alignment.Center).fillMaxSize(0.4f), round = true)
     }
 }

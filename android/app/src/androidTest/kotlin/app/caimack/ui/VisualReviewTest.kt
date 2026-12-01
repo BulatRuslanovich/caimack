@@ -137,6 +137,7 @@ class VisualReviewTest {
                     path == "/api/config" -> json("{\"recommendationsEnabled\":true}")
                     path == "/api/experiments/audiobooks" -> json("{\"enabled\":false}")
                     path == "/api/sync/identity" -> json("{\"serverId\":\"visual-fixture\",\"userId\":\"${user.id}\"}")
+                    path == "/api/sync/actions" -> json("""{"results":[]}""")
                     path == "/api/tracks/lookup" -> json(Json.encodeToString(tracks))
                     path == "/api/me/settings" -> json("{\"quality\":\"Original\"}")
                     path == "/api/me/library" -> json("""[{"kind":"album","id":"album-0","title":"Ночной город","subtitle":"Электрические сны","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646},{"kind":"playlist","id":"review","title":"Вечерний маршрут","subtitle":"Визуальная проверка","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646}]""")
@@ -320,6 +321,88 @@ class VisualReviewTest {
     @Test fun darkTheme() = review(dark = true, fontScale = 1f, prefix = "dark")
     @Test fun lightTheme() = review(dark = false, fontScale = 1f, prefix = "light")
     @Test fun largerText() = review(dark = true, fontScale = 1.3f, prefix = "large-text")
+
+    @Test
+    fun newYearDecorationsAndPaletteAreIndependent() {
+        val savedMode = container.appearance.newYearMode.value
+        val captureSeason = InstrumentationRegistry.getArguments().containsKey("visualPrefix")
+        val previous = web.dispatcher
+        try {
+            web.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val body = when (request.url.encodedPath) {
+                        "/api/config" -> """{"recommendationsEnabled":true,"version":"${app.caimack.BuildConfig.VERSION_NAME}"}"""
+                        "/api/home/feed" -> Json.encodeToString(HomeFeed(listOf(
+                            HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = original),
+                        )))
+                        else -> return previous.dispatch(request)
+                    }
+                    return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
+                }
+            }
+            Remote.cache.clear()
+            container.appearance.setLanguage("ru")
+            container.appearance.setTheme(Appearance.DARK)
+            container.appearance.setColorway(Colorway.Graphite)
+            container.appearance.setNewYearMode(NewYearMode.Off)
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithTag("new-year-garland").assertDoesNotExist()
+
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_experimental)).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(label(R.string.settings_new_year)).performClick()
+            compose.onNodeWithText(label(R.string.settings_new_year_on)).performClick()
+            compose.onNodeWithTag("new-year-garland").assertIsDisplayed()
+            assertEquals(NewYearMode.On, Appearance(context).newYearMode.value)
+            assertEquals(Colorway.Graphite, Appearance(context).colorway.value)
+            if (captureSeason) capture("settings", seedPlayback = false)
+
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(label(R.string.radio_mine)).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle {
+                (container.player.state as MutableStateFlow<PlayerState>).value = PlayerState(queue = original, index = 1)
+            }
+            compose.onNodeWithTag("mini-player").assertIsDisplayed()
+            if (captureSeason) capture("home-dark", seedPlayback = false)
+            compose.onNodeWithContentDescription(label(R.string.player_open_full)).performClick()
+            compose.onNodeWithTag("new-year-player-frost").assertIsDisplayed()
+            if (captureSeason) capture("player", seedPlayback = false)
+            compose.onNodeWithContentDescription(label(R.string.player_close_full)).performClick()
+
+            val shared = renderShareCard(
+                context, ShareCardInput(original[1].title, original[1].artistName, null, null, null, emptyList(), 0f, "Caimack"),
+                ShareFormat.Story, PlayerPalette, festive = true,
+            )
+            val vinyl = shared.getPixel(861, 620)
+            assertTrue(android.graphics.Color.red(vinyl) > android.graphics.Color.blue(vinyl) + 10)
+            if (captureSeason) saveCapture("share-card", shared) else shared.recycle()
+
+            compose.runOnIdle {
+                (container.player.state as MutableStateFlow<PlayerState>).value = PlayerState()
+            }
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_appearance)).performClick()
+            compose.onNode(hasText(label(R.string.settings_colorway_new_year)) and hasClickAction())
+                .performScrollTo().performClick().assertIsSelected()
+            compose.runOnIdle { assertEquals(Colorway.NewYear, Appearance(context).colorway.value) }
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            container.appearance.setTheme(Appearance.LIGHT)
+            if (captureSeason) capture("home-light")
+
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_experimental)).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(label(R.string.settings_new_year)).performClick()
+            compose.onNodeWithText(label(R.string.settings_new_year_off)).performClick()
+            compose.onNodeWithTag("new-year-garland").assertDoesNotExist()
+            assertEquals(Colorway.NewYear, Appearance(context).colorway.value)
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_appearance)).performClick()
+            compose.onNodeWithText(label(R.string.settings_colorway_new_year)).assertDoesNotExist()
+        } finally {
+            container.appearance.setNewYearMode(savedMode)
+            web.dispatcher = previous
+        }
+    }
 
     @Test fun auditLibraryAndQueue() {
         container.appearance.setLanguage("ru")

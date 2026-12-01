@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -98,6 +99,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -452,6 +454,7 @@ internal fun FullPlayerLayout(
             val baselineControlsHeight = baselineTextHeight + 48.dp + 68.dp + 48.dp + 24.dp
             val artworkBottom = (viewportHeight - safeInsets.calculateBottomPadding() - 12.dp - baselineControlsHeight).coerceAtLeast(artworkTop + 24.dp)
             background(Modifier.matchParentSize())
+            NewYearPlayerFrost(Modifier.matchParentSize())
             if (portrait && !panelOpen) {
                 artwork(
                     Modifier.fillMaxWidth().height((artworkBottom - artworkTop).coerceAtLeast(1.dp)).offset(y = artworkTop),
@@ -638,12 +641,15 @@ internal fun RecordArtwork(
     largeCover: String? = artwork.url,
 ) {
     val motion = playerMotionEnabled()
-    val slid by animateFloatAsState(if (out) RECORD_OUT else 0f, tween(if (motion) 650 else 0), label = "record-out")
+    val festive = LocalNewYearActive.current
+    val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
+    val slid by animateFloatAsState(if (out) RECORD_OUT else if (festive) 0.12f else 0f,
+        tween(if (motion) 650 else 0), label = "record-out")
     val angle = remember(artwork.id) { Animatable(0f) }
 
-    LaunchedEffect(spinning, artwork.id, motion) {
+    LaunchedEffect(spinning, artwork.id, motion, festive) {
         while (spinning && motion) {
-            angle.animateTo(angle.value + 360f, tween(1800, easing = LinearEasing))
+            angle.animateTo(angle.value + 360f, tween(if (festive) CHERRY_ROTATION_MS else 1800, easing = LinearEasing))
             angle.snapTo(angle.value % 360f)
         }
     }
@@ -657,6 +663,10 @@ internal fun RecordArtwork(
             Box(Modifier.fillMaxSize().shadow(16.dp, CircleShape).graphicsLayer { rotationZ = angle.value + twist }.clip(CircleShape)) {
                 Canvas(Modifier.fillMaxSize()) {
                     val radius = size.minDimension / 2
+                    if (pressing != null) {
+                        drawCherryPressing(pressing, radius)
+                        return@Canvas
+                    }
                     drawCircle(Color(0xFF121010), radius)
                     var groove = radius * 0.34f
                     while (groove < radius) {
@@ -665,11 +675,19 @@ internal fun RecordArtwork(
                     }
                     drawCircle(Color(0xFF121010), radius * 0.66f * 0.5f, style = Stroke(width = radius * 0.015f))
                 }
-                Cover(artwork.url, artwork.title, Modifier.align(Alignment.Center).fillMaxSize(0.32f), round = true, fadeIn = false)
-                Box(Modifier.align(Alignment.Center).fillMaxSize(0.032f).clip(CircleShape).background(LocalPalette.current.background))
+                val label = Modifier.align(Alignment.Center).fillMaxSize(0.32f)
+                if (festive) CherryRecordLabel(artwork.url, artwork.title, label)
+                else {
+                    Cover(artwork.url, artwork.title, label, round = true, fadeIn = false)
+                    Box(Modifier.align(Alignment.Center).fillMaxSize(0.032f).clip(CircleShape).background(LocalPalette.current.background))
+                }
             }
             Canvas(Modifier.fillMaxSize()) {
                 val radius = size.minDimension / 2
+                if (festive) {
+                    drawCherryReflection(radius, radius * 0.35f)
+                    return@Canvas
+                }
                 val sheen = Brush.sweepGradient(
                     0f to Color.Transparent,
                     0.08f to Color.Transparent,
@@ -688,7 +706,8 @@ internal fun RecordArtwork(
         }
         val sleeveModifier = jacket.fillMaxSize().shadow(18.dp, Radius.cover)
         if (sleeve != null) sleeve(sleeveModifier.clip(Radius.cover))
-        else Cover(largeCover, artwork.title, sleeveModifier, fadeIn = false)
+        else Cover(largeCover, artwork.title, sleeveModifier, fadeIn = false,
+            placeholder = if (festive) ({ NewYearRecordSleeve(vertical) }) else null)
     }
 }
 @Composable
