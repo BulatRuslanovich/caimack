@@ -53,7 +53,7 @@ class AndroidPolishUiTest {
         }
     }
 
-    @Test fun titleLengthDoesNotResizeOrMoveTheRecord() {
+    @Test fun veryLongTitlesKeepControlsVisibleAndGiveArtworkItsSpaceBack() {
         val tracks = listOf("Short title", "Очень длинное название композиции с дополнительным описанием, именами исполнителей и названием концертной версии записи")
             .mapIndexed { index, title -> Track("title-$index", title, "artist", "Artist", durationSeconds = 200) }
         var state by mutableStateOf(PlayerState(queue = tracks))
@@ -70,16 +70,24 @@ class AndroidPolishUiTest {
             for (scale in listOf(1f, 1.3f)) {
                 compose.runOnIdle { fontScale = scale; state = state.copy(index = 0) }
                 compose.waitForIdle()
-                val record = compose.onNodeWithTag("player-record").fetchSemanticsNode().boundsInRoot
-                val controls = compose.onNodeWithTag("full-player-transport").fetchSemanticsNode().boundsInRoot
-                for (index in listOf(1, 0)) {
-                    compose.runOnIdle { state = state.copy(index = index) }
-                    compose.waitForIdle()
-                    assertEquals(record, compose.onNodeWithTag("player-record").fetchSemanticsNode().boundsInRoot)
-                    assertEquals(controls, compose.onNodeWithTag("full-player-transport").fetchSemanticsNode().boundsInRoot)
-                }
+                val record = compose.onNodeWithTag("player-record")
+                val transport = compose.onNodeWithTag("full-player-transport")
+                val shortRecordBounds = record.getUnclippedBoundsInRoot()
+                val shortTransportBounds = transport.getUnclippedBoundsInRoot()
+
+                compose.runOnIdle { state = state.copy(index = 1) }
+                val title = compose.onNodeWithText(tracks[1].title).assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue("The record stays above the title", record.getUnclippedBoundsInRoot().bottom <= title.top)
+                val footer = compose.onNodeWithTag("full-player-footer").getUnclippedBoundsInRoot()
+                val controls = compose.onNodeWithTag("full-player-controls-region").getUnclippedBoundsInRoot()
+                assertTrue("The footer stays visible", footer.bottom <= controls.bottom)
+                transport.assertIsDisplayed()
+
+                compose.runOnIdle { state = state.copy(index = 0) }
+                assertEquals(shortRecordBounds, record.getUnclippedBoundsInRoot())
+                assertEquals(shortTransportBounds, transport.getUnclippedBoundsInRoot())
             }
-            screenshot("stable-title-layout")
+            screenshot("long-title-layout")
         } finally { container.appearance.setPlayerEffects(effects) }
     }
 
