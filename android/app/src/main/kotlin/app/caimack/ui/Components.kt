@@ -37,6 +37,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -194,6 +196,8 @@ fun Empty(title: String, description: String? = null) {
 @Composable
 fun RecordLoading(size: Dp) {
     val palette = LocalPalette.current
+    val festive = LocalNewYearActive.current
+    val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
     val armed = size > 24.dp
     val spin = rememberInfiniteTransition(label = "record")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "spin")
@@ -206,15 +210,19 @@ fun RecordLoading(size: Dp) {
         val radius = disc / 2
         val center = Offset(radius, radius)
 
-        drawCircle(Color(0xFF121010), radius, center)
-        var groove = radius * 0.42f
-        while (groove < radius * 0.96f) {
-            drawCircle(Color(0xFF221E1C), groove, center, style = Stroke(width = 1f))
-            groove += 2.4f
+        if (pressing != null) {
+            rotate(angle, center) { drawCherryPressing(pressing, radius, center) }
+        } else {
+            drawCircle(Color(0xFF121010), radius, center)
+            var groove = radius * 0.42f
+            while (groove < radius * 0.96f) {
+                drawCircle(Color(0xFF221E1C), groove, center, style = Stroke(width = 1f))
+                groove += 2.4f
+            }
+            drawCircle(palette.borderStrong, radius, center, style = Stroke(width = 1.dp.toPx()))
         }
-        drawCircle(palette.borderStrong, radius, center, style = Stroke(width = 1.dp.toPx()))
-        drawCircle(palette.primary, radius * 0.36f, center)
-        drawCircle(palette.background, radius * 0.08f, center)
+        drawCircle(if (festive) CherryLabel else palette.primary, radius * 0.36f, center)
+        drawCircle(if (festive) CherrySpindle else palette.background, radius * 0.08f, center)
 
         rotate(angle, center) {
             if (armed) {

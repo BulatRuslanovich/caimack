@@ -62,7 +62,8 @@ enum class Colorway(val key: String) {
     Plum("plum"),
     Studio("studio"),
     Dodo("dodo"),
-    Cover("cover");
+    Cover("cover"),
+    NewYear("new-year");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Coffee
@@ -356,6 +357,54 @@ private val DodoLight = Palette(
     dark = false,
 )
 
+private val NewYearDark = Palette(
+    background = Color(0xFF10251F),
+    card = Color(0xFF19332A),
+    popover = Color(0xFF20392F),
+    raised = Color(0xFF234034),
+    accent = Color(0xFF284137),
+    foreground = Color(0xFFF3F5EF),
+    muted = Color(0xFFB6CCC2),
+    faint = Color(0xFFA7BEB3),
+    primary = Color(0xFFF3CA7A),
+    onPrimary = Color(0xFF261B0F),
+    primarySoft = Color(0x1FF3CA7A),
+    action = Color(0xFFE9C382),
+    onAction = Color(0xFF261B0F),
+    destructive = Color(0xFFFFA39A),
+    warning = Color(0xFFF5CC7E),
+    success = Color(0xFFADD9A8),
+    sleeves = listOf(
+        Color(0xFF624247), Color(0xFF57513A), Color(0xFF244738),
+        Color(0xFF3A5550), Color(0xFF644D34), Color(0xFF394B55),
+    ),
+    dark = true,
+)
+
+private val NewYearLight = Palette(
+    background = Color(0xFFEAF2ED),
+    card = Color(0xFFF6FAF7),
+    popover = Color(0xFFFDFFFD),
+    raised = Color(0xFFF3F8F4),
+    accent = Color(0xFFD6E4DB),
+    foreground = Color(0xFF19372B),
+    muted = Color(0xFF3F594E),
+    faint = Color(0xFF476254),
+    primary = Color(0xFF6C4415),
+    onPrimary = Color(0xFFF7FBF6),
+    primarySoft = Color(0x176C4415),
+    action = Color(0xFF264F3D),
+    onAction = Color(0xFFF7FBF6),
+    destructive = Color(0xFF8D222B),
+    warning = Color(0xFF69470F),
+    success = Color(0xFF285C39),
+    sleeves = listOf(
+        Color(0xFFE6CCC9), Color(0xFFE3DABE), Color(0xFFD0E3D8),
+        Color(0xFFCDDFDC), Color(0xFFE8D5B9), Color(0xFFD4DFE8),
+    ),
+    dark = false,
+)
+
 fun paletteOf(colorway: Colorway, dark: Boolean): Palette = when (colorway) {
     Colorway.Coffee, Colorway.Cover -> if (dark) CoffeeDark else CoffeeLight
     Colorway.Graphite -> if (dark) GraphiteDark else GraphiteLight
@@ -363,6 +412,7 @@ fun paletteOf(colorway: Colorway, dark: Boolean): Palette = when (colorway) {
     Colorway.Plum -> if (dark) PlumDark else PlumLight
     Colorway.Studio -> if (dark) StudioDark else StudioLight
     Colorway.Dodo -> if (dark) DodoDark else DodoLight
+    Colorway.NewYear -> if (dark) NewYearDark else NewYearLight
 }
 
 /** The cover supplies the stage colour; library palette and light mode never tint its controls. */

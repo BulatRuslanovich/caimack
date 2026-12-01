@@ -60,11 +60,16 @@ describe("radio session state", () => {
   });
 
   it("accepts persisted radio state and rejects malformed values", () => {
-    expect(validRadioSession({ seedTrackId: "seed", reasons: {} })).toBe(true);
+    expect(validRadioSession({ mode: "track", seedTrackId: "seed", reasons: {} })).toBe(true);
+    expect(validRadioSession({ seedTrackId: "seed", reasons: {} })).toBe(false);
     expect(validRadioSession(undefined)).toBe(false);
     expect(validRadioSession({ seedTrackId: "seed" })).toBe(false);
-    expect(validRadioSession({ reasons: {}, manualTrackIds: ["manual"] })).toBe(true);
-    expect(validRadioSession({ reasons: {}, manualTrackIds: "broken" })).toBe(false);
+    expect(validRadioSession({ mode: "personal", reasons: {}, manualTrackIds: ["manual"] })).toBe(
+      true,
+    );
+    expect(validRadioSession({ mode: "personal", reasons: {}, manualTrackIds: "broken" })).toBe(
+      false,
+    );
   });
 });
 
@@ -139,6 +144,7 @@ describe("playlist radio", () => {
         seedTrackId: null,
         exclude: [],
         limit: 6,
+        radioMode: "playlist",
       },
       undefined,
     );

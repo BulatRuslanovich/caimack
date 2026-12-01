@@ -83,6 +83,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientConfig {
+    version: &'static str,
     max_upload_bytes: i64,
     max_image_upload_bytes: i64,
     access_token_minutes: i64,
@@ -92,6 +93,7 @@ struct ClientConfig {
 
 async fn client_config(State(state): State<AppState>) -> Json<ClientConfig> {
     Json(ClientConfig {
+        version: env!("CARGO_PKG_VERSION"),
         max_upload_bytes: MAX_UPLOAD_BYTES,
         max_image_upload_bytes: MAX_IMAGE_UPLOAD_BYTES,
         access_token_minutes: state.auth.tokens().access_token_minutes(),

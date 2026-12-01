@@ -27,6 +27,7 @@ enum class SettingsCategory(val key: String, val title: Int) {
     Playback("playback", R.string.settings_playback),
     Equalizer("equalizer", R.string.settings_equalizer),
     Appearance("appearance", R.string.settings_appearance),
+    Experimental("experimental", R.string.settings_experimental),
     Downloads("downloads", R.string.settings_downloads),
     Listening("listening", R.string.listening_title),
     Account("account", R.string.nav_account),

@@ -83,27 +83,33 @@ pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
                   t.created_at, t.content_hash, t.title, ar.name AS artist_name,
                   COALESCE(s.popularity_score, 0) AS "popularity!",
                   c.tempo_bpm AS "tempo_bpm?", c.musical_key AS "musical_key?", c.loudness_lufs AS "loudness_lufs?",
-                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS "credits!"
+                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS "credits!",
+                  CASE WHEN e.strategy = $2 THEN e.radio_sections END AS "radio_sections?"
            FROM track_embeddings e
            JOIN tracks t ON t.id = e.track_id
            JOIN artists ar ON ar.id = t.artist_id
            LEFT JOIN track_stats s ON s.track_id = t.id
            LEFT JOIN track_cues c ON c.track_id = t.id
-           WHERE e.succeeded AND e.model_id = $1 AND e.strategy = $2 AND e.dimension = $3
+           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
              AND e.source_hash = t.content_hash
            ORDER BY e.track_id"#,
         media::mert::MODEL_ID,
         media::mert::windows::STRATEGY,
-        media::mert::DIMENSION as i32
+        media::mert::DIMENSION as i32,
+        media::mert::windows::LEGACY_STRATEGY
     )
     .fetch_all(db)
     .await?;
 
     tokio::task::spawn_blocking(move || {
         let dimension = rows.first().map_or(0, |row| usize::try_from(row.dimension).unwrap_or(0));
+        let mut sections = Vec::new();
         let entries = rows
             .into_iter()
             .map(|row| {
+                if let Some(vectors) = row.radio_sections {
+                    sections.push((row.track_id, vectors));
+                }
                 let mut artists = vec![row.artist_id];
                 artists.extend(row.credits.into_iter().filter(|&artist| artist != row.artist_id));
                 let meta = TrackMeta {
@@ -127,7 +133,11 @@ pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
                 (meta, row.vector)
             })
             .collect();
-        Snapshot::new(dimension, entries)
+        let mut snapshot = Snapshot::new(dimension, entries);
+        for (track, vectors) in sections {
+            snapshot.set_radio_sections(track, vectors);
+        }
+        snapshot
     })
     .await
     .map_err(crate::AppError::internal)

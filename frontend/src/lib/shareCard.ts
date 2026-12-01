@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { BackdropTone } from "@/lib/coverTone";
+import { backdropRgb, playerBackdropSurface } from "@/lib/visuals/playerBackdrop";
 import { rgbOf, rgba, type Rgb } from "@/lib/cssColor";
 
 export type ShareCardFormat = "story" | "square";
@@ -14,6 +16,8 @@ export interface ShareCardInput {
   artist: string;
   album?: string | null;
   coverUrl: string | null;
+  backdropTone: BackdropTone | null;
+  festiveVinyl?: boolean;
   lyric?: string | null;
   peaks?: number[] | null;
   progress?: number;
@@ -62,15 +66,19 @@ interface Palette {
   sans: string;
 }
 
-function readPalette(): Palette {
+function readPalette(tone: BackdropTone | null): Palette {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string) => style.getPropertyValue(name);
 
+  const foreground = rgbOf(read("--player-foreground"));
   return {
-    background: rgbOf(read("--background"), [28, 23, 20]),
-    foreground: rgbOf(read("--foreground"), [239, 228, 210]),
-    muted: rgbOf(read("--muted-foreground"), [179, 165, 149]),
-    primary: rgbOf(read("--primary"), [217, 164, 65]),
+    background: backdropRgb(playerBackdropSurface(tone).top),
+    foreground,
+    muted: rgbOf(read("--player-muted-foreground")),
+    primary:
+      document.documentElement.dataset.theme === "light"
+        ? foreground
+        : rgbOf(read("--primary"), foreground),
     display: read("--font-unbounded").trim() || "sans-serif",
     sans: read("--font-onest").trim() || "sans-serif",
   };
@@ -98,24 +106,6 @@ function coverCrop(image: HTMLImageElement, width: number, height: number) {
   return { x: (width - w) / 2, y: (height - h) / 2, w, h };
 }
 
-function blurredBackdrop(
-  context: CanvasRenderingContext2D,
-  image: HTMLImageElement,
-  width: number,
-  height: number,
-) {
-  const small = document.createElement("canvas");
-  small.width = 24;
-  small.height = Math.max(1, Math.round((24 * height) / width));
-  const shrink = small.getContext("2d")!;
-  const crop = coverCrop(image, small.width, small.height);
-  shrink.drawImage(image, crop.x, crop.y, crop.w, crop.h);
-
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(small, -width * 0.05, -height * 0.05, width * 1.1, height * 1.1);
-}
-
 function roundedRect(
   context: CanvasRenderingContext2D,
   x: number,
@@ -134,6 +124,7 @@ function drawRecord(
   radius: number,
   image: HTMLImageElement | null,
   palette: Palette,
+  pressing: HTMLImageElement | null,
 ) {
   context.save();
   context.beginPath();
@@ -145,6 +136,10 @@ function drawRecord(
   context.restore();
 
   context.save();
+  if (pressing) {
+    context.clip();
+    context.drawImage(pressing, centreX - radius, centreY - radius, radius * 2, radius * 2);
+  }
   context.lineWidth = 1.2;
   for (let groove = radius * 0.36; groove < radius * 0.97; groove += 5) {
     context.beginPath();
@@ -198,13 +193,16 @@ export async function renderShareCard(
   format: ShareCardFormat,
 ): Promise<Blob> {
   const { width, height } = SHARE_CARD_SIZES[format];
-  const palette = readPalette();
+  const palette = readPalette(input.backdropTone);
 
   await Promise.allSettled([
     document.fonts.load(`500 80px ${palette.display}`),
     document.fonts.load(`500 40px ${palette.sans}`),
   ]);
-  const image = await loadImage(input.coverUrl);
+  const [image, pressing] = await Promise.all([
+    loadImage(input.coverUrl),
+    loadImage(input.festiveVinyl ? "/seasonal/cherry-vinyl.webp" : null),
+  ]);
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -213,14 +211,6 @@ export async function renderShareCard(
 
   context.fillStyle = rgba(palette.background, 1);
   context.fillRect(0, 0, width, height);
-  if (image) blurredBackdrop(context, image, width, height);
-
-  const veil = context.createLinearGradient(0, 0, 0, height);
-  veil.addColorStop(0, rgba(palette.background, 0.45));
-  veil.addColorStop(0.55, rgba(palette.background, 0.62));
-  veil.addColorStop(1, rgba(palette.background, 0.92));
-  context.fillStyle = veil;
-  context.fillRect(0, 0, width, height);
 
   const story = format === "story";
   const margin = 96;
@@ -228,7 +218,15 @@ export async function renderShareCard(
   const coverX = story ? margin : margin;
   const coverY = story ? 300 : margin + 20;
 
-  drawRecord(context, coverX + cover * 0.82, coverY + cover / 2, cover * 0.47, image, palette);
+  drawRecord(
+    context,
+    coverX + cover * 0.82,
+    coverY + cover / 2,
+    cover * 0.47,
+    image,
+    palette,
+    pressing,
+  );
 
   context.save();
   roundedRect(context, coverX, coverY, cover, 18);

@@ -35,19 +35,6 @@ pub const BROWSED_SOURCES: [&str; 12] = [
     "mix:top",
 ];
 
-pub fn is_recommendation(source: &str) -> bool {
-    matches!(
-        source,
-        "home:forYou"
-            | "home:discover"
-            | "home:becauseYouListened"
-            | "home:artistsForYou"
-            | "home:dailyMix"
-            | "mix:daily"
-    ) || source == "radio"
-        || source.starts_with("radio:")
-}
-
 #[derive(Clone)]
 pub struct Listeners(Arc<Cache<Uuid, Arc<Listener>>>);
 
@@ -85,7 +72,7 @@ pub async fn local_day(db: &PgPool, user: Uuid) -> AppResult<i64> {
 
 pub async fn load(db: &PgPool, user: Uuid, now: DateTime<Utc>) -> AppResult<Listener> {
     let browsed: Vec<String> = BROWSED_SOURCES.iter().map(|&source| source.to_owned()).collect();
-    let rows = sqlx::query!(
+    let rows = sqlx::query_as::<_, (Uuid, f64, i32, i32, Option<chrono::DateTime<Utc>>, i32)>(
         r#"WITH events AS (
                SELECT track_id, type, listened_seconds, occurred_at, source,
                       power(0.5, EXTRACT(EPOCH FROM ($2 - occurred_at))::float8 / 86400.0 / $5::float8) AS decay,
@@ -97,7 +84,7 @@ pub async fn load(db: &PgPool, user: Uuid, now: DateTime<Utc>) -> AppResult<List
                FROM playback_events
                WHERE user_id = $1 AND track_id IS NOT NULL AND occurred_at >= $2 - make_interval(days => $6)
            )
-           SELECT track_id AS "track_id!",
+           SELECT track_id,
                   SUM(decay * CASE
                       WHEN near_complete THEN 1.0
                       WHEN early AND browsed THEN -0.05
@@ -109,35 +96,37 @@ pub async fn load(db: &PgPool, user: Uuid, now: DateTime<Utc>) -> AppResult<List
                       WHEN type = 9 THEN 1.0
                       WHEN type = 10 THEN -0.3
                       WHEN type = 11 THEN 0.3
-                      ELSE 0 END)::float8 AS "score!",
-                  (COUNT(*) FILTER (WHERE type IN (3, 4) AND listened_seconds >= $4))::int AS "plays!",
-                  (COUNT(*) FILTER (WHERE early AND NOT browsed))::int AS "early_skips!",
-                  MAX(occurred_at) FILTER (WHERE type IN (1, 3, 4)) AS last_played
+                      ELSE 0 END)::float8,
+                  (COUNT(*) FILTER (WHERE type IN (3, 4) AND listened_seconds >= $4))::int,
+                  (COUNT(*) FILTER (WHERE early AND NOT browsed))::int,
+                  MAX(occurred_at) FILTER (WHERE type IN (1, 3, 4)),
+                  (COUNT(*) FILTER (WHERE near_complete))::int
            FROM events GROUP BY track_id"#,
-        user,
-        now,
-        &browsed,
-        THRESHOLD_SECONDS,
-        HALF_LIFE_DAYS,
-        EVENT_RETENTION_DAYS,
-        listening::NEAR_COMPLETE,
-        listening::PARTIAL,
-        listening::EARLY,
-        listening::EARLY_SECONDS
     )
+    .bind(user)
+    .bind(now)
+    .bind(&browsed)
+    .bind(THRESHOLD_SECONDS)
+    .bind(HALF_LIFE_DAYS)
+    .bind(EVENT_RETENTION_DAYS)
+    .bind(listening::NEAR_COMPLETE)
+    .bind(listening::PARTIAL)
+    .bind(listening::EARLY)
+    .bind(listening::EARLY_SECONDS)
     .fetch_all(db)
     .await?;
 
     let mut tracks: HashMap<Uuid, TrackSignal> = rows
         .into_iter()
-        .map(|row| {
+        .map(|(track, score, plays, early_skips, last_played, near_completions)| {
             let signal = TrackSignal {
-                score: row.score,
-                plays: row.plays,
-                early_skips: row.early_skips,
-                last_played: row.last_played.map(|at| at.timestamp()),
+                score,
+                plays,
+                early_skips,
+                near_completions,
+                last_played: last_played.map(|at| at.timestamp()),
             };
-            (row.track_id, signal)
+            (track, signal)
         })
         .collect();
 

@@ -71,6 +71,7 @@ pub struct Snapshot {
     by_song: HashMap<String, Vec<usize>>,
     by_sound: HashMap<usize, usize>,
     sound_alikes: Vec<Vec<usize>>,
+    radio_sections: HashMap<usize, Vec<f32>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,6 +132,21 @@ impl Snapshot {
             }
             self.sound_alikes.push(rows);
         }
+    }
+
+    pub fn set_radio_sections(&mut self, track: Uuid, sections: Vec<f32>) {
+        if let Some(row) = self.row_of(track)
+            && self.dimension > 0
+            && (2 * self.dimension..=4 * self.dimension).contains(&sections.len())
+            && sections.len().is_multiple_of(self.dimension)
+            && sections.iter().all(|value| value.is_finite())
+        {
+            self.radio_sections.insert(row, sections);
+        }
+    }
+
+    pub fn radio_sections(&self, row: usize) -> Option<(&[f32], &[f32])> {
+        self.radio_sections.get(&row).map(|sections| sections.split_at(self.dimension))
     }
 
     pub fn len(&self) -> usize {

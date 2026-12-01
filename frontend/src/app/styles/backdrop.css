@@ -85,6 +85,12 @@
   background: var(--art-color);
 }
 
+/* Shared with exported cards, including when the library uses a light theme. */
+:root {
+  --player-foreground: #f5f5f5;
+  --player-muted-foreground: #d6d6d6;
+}
+
 /* Cover-driven playback uses neutral controls, independently of the library theme. */
 [data-player-fullscreen],
 .lean-back,
@@ -100,10 +106,10 @@ body:has([data-player-fullscreen]) :is(.floating-panel, .dialog-panel, .sheet-pa
   --action: #f5f5f5;
   --action-hover: #ffffff;
   --action-foreground: #171819;
-  --foreground: #f5f5f5;
+  --foreground: var(--player-foreground);
   --popover-foreground: var(--foreground);
   --accent-foreground: var(--foreground);
-  --muted-foreground: #d6d6d6;
+  --muted-foreground: var(--player-muted-foreground);
   --faint-foreground: #bcbcbc;
   --success: #6fcf97;
   --warning: #f2c14e;

@@ -10,10 +10,12 @@ import {
   THEME_CHOICES,
   useColorway,
   useCoverToneEnabled,
+  useNewYearMode,
   useTheme,
   useThemeChoice,
 } from "@/lib/theme";
-import { COLORWAYS } from "@/lib/themeScript";
+import { isDesktop } from "@/desktop/runtime";
+import { COLORWAYS, NEW_YEAR_COLORWAY } from "@/lib/themeScript";
 import { leanBack, useLeanBack } from "@/lib/leanBack";
 import { setVisualizer, useVisualizer } from "@/lib/visualizer";
 import { LIBRARY_DENSITIES, setLibraryDensity, useLibraryDensity } from "@/lib/libraryDensity";
@@ -30,6 +32,8 @@ export function Appearance() {
   const theme = useThemeChoice();
   const palette = useTheme();
   const colorway = useColorway();
+  const newYearMode = useNewYearMode();
+  const showNewYearColorway = !isDesktop && newYearMode !== "off";
   const leanBackState = useLeanBack();
   const visualizer = useVisualizer();
   const coverTone = useCoverToneEnabled();
@@ -54,7 +58,9 @@ export function Appearance() {
         }
         value={colorway}
         onChange={setColorway}
-        options={COLORWAYS.map((value) => ({
+        options={COLORWAYS.filter(
+          (value) => showNewYearColorway || value !== NEW_YEAR_COLORWAY,
+        ).map((value) => ({
           value,
           label: t(`settings.colorway.${value}`),
           preview: <ColorwaySwatch colorway={value} palette={palette} />,

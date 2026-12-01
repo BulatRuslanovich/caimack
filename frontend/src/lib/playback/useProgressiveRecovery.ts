@@ -97,7 +97,7 @@ export function useProgressiveRecovery({
       }
       recovery.recover();
 
-      tracker.discard();
+      tracker.finish("interrupted");
       if (isPlaying) {
         notify(t("player.skippedUnplayable", { title: currentTrack.title }), "info");
         onTrackEnded();

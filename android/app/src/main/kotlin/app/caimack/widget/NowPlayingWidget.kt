@@ -529,7 +529,7 @@ class WidgetActions : BroadcastReceiver() {
                         runCatching { container.refreshCapabilities() }
                         if (!container.recommendationsEnabled.value) return@launch
                         if (intent.action == MY_RADIO) {
-                            runCatching { container.radio(RadioRequest(null, emptyList())) }.getOrNull()
+                            runCatching { container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) }.getOrNull()
                                 ?.takeIf { it.tracks.isNotEmpty() }
                                 ?.let { player.playMyRadio(it) }
                         } else {

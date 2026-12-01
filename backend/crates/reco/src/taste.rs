@@ -26,6 +26,7 @@ pub struct TrackSignal {
     pub score: f64,
 
     pub plays: i32,
+    pub near_completions: i32,
 
     pub early_skips: i32,
     pub last_played: Option<i64>,

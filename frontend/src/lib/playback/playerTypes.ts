@@ -2,6 +2,8 @@
 
 import type { SleepTimer, SleepTimerChoice } from "@/lib/playback/useSleepTimer";
 import type { QueueSignals, RadioFocus, RecommendationReason, Track } from "@/lib/types";
+import type { RadioEntry } from "./radioEntries";
+import type { RadioMode } from "@/lib/types";
 
 export type RepeatMode = "off" | "all" | "one";
 
@@ -11,6 +13,8 @@ export interface RadioSessionState {
   seedTrackId?: string | null;
   playlistId?: string | null;
   sessionId?: string | null;
+  mode: RadioMode;
+  entries?: Record<string, RadioEntry>;
   focus?: RadioFocus | null;
   reasons: Record<string, RecommendationReason>;
 

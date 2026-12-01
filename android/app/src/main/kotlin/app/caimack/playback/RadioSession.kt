@@ -22,9 +22,15 @@ data class RadioState(
     val focus: String? = null,
     val playlistId: String? = null,
     val sessionId: String? = null,
+    val mode: String = "autoplay",
 ) {
-    fun connectRadio() = ConnectRadio(seedTrackId, focus, notes.mapValues { it.value.reason }, playlistId, sessionId)
+    fun connectRadio() = ConnectRadio(seedTrackId, focus, notes.mapValues { it.value.reason }, playlistId, sessionId, mode)
 }
+
+internal fun ConnectRadio.restoredRadioState() = RadioState(
+    seedTrackId = seedTrackId, notes = reasons.mapValues { RadioNote(it.value, false) },
+    active = mode != "autoplay", focus = focus, playlistId = playlistId, sessionId = sessionId, mode = mode,
+)
 
 class RadioSession(context: Context) {
     private val preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -37,14 +43,16 @@ class RadioSession(context: Context) {
     val autoplay: StateFlow<Boolean> = continuing
 
     fun start(seedTrackId: String?, batch: RadioBatch, playlistId: String? = null, sessionId: String? = null) {
+        val activeSession = sessionId ?: batch.sessionId
+        val mode = batch.mode ?: if (playlistId != null) "playlist" else if (seedTrackId != null) "track" else "personal"
         val recommended = batch.tracks.map { it.track.id }.filter { it != seedTrackId }
         PlaySources.tag(
             if (playlistId == null) recommended else listOfNotNull(seedTrackId) + recommended,
-            PlaySources.radio(seeded = seedTrackId != null, playlist = playlistId != null),
-            sessionId,
+            radioSource(mode),
+            activeSession,
         )
         current.value = RadioState(
-            seedTrackId, notesOf(batch), generation.incrementAndGet(), active = true, playlistId = playlistId, sessionId = sessionId,
+            seedTrackId, notesOf(batch), generation.incrementAndGet(), active = true, playlistId = playlistId, sessionId = activeSession, mode = mode,
         )
     }
 
@@ -52,8 +60,8 @@ class RadioSession(context: Context) {
         val state = current.value
         PlaySources.tag(
             batch.tracks.map { it.track.id },
-            if (state.active) PlaySources.radio(playlist = state.playlistId != null) else "radio:autoplay",
-            state.sessionId,
+            radioSource(state.mode),
+            batch.sessionId ?: state.sessionId,
         )
         current.update { it.copy(notes = it.notes + notesOf(batch)) }
     }

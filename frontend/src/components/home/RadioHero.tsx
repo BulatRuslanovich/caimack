@@ -12,6 +12,7 @@ import { NowPlayingBars } from "@/components/PlaybackIndicators";
 import { Button } from "@/components/ui/button";
 import { formatArtists } from "@/lib/format";
 import { trackCoverUrl } from "@/lib/media";
+import { VINYL_TURN_SECONDS } from "@/lib/playback/vinylDeck";
 import type { Track } from "@/lib/types";
 import { useCoverLight } from "@/lib/useCoverTone";
 
@@ -115,7 +116,7 @@ function EnabledRadioHero({ tracks, offline = false }: { tracks: Track[]; offlin
 
       <div className="radio-scene" aria-hidden="true">
         <div className="radio-platter">
-          <div className="record-spin">
+          <div className="record-spin" style={{ animationDuration: `${VINYL_TURN_SECONDS}s` }}>
             <div className="record-label">
               <TrackCover track={art} />
             </div>

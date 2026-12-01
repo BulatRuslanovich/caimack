@@ -4,6 +4,8 @@
     <string name="settings_updates_intro">Новые версии и список изменений</string>
     <string name="update_installed">Установлена версия: %1$s</string>
     <string name="update_available">Доступна Caimack %1$s</string>
+    <string name="server_version_mismatch">Версия приложения — %1$s, сервера — %2$s. Используйте одинаковую версию.</string>
+    <string name="server_version_unknown">Сервер не сообщил свою версию. Используйте сервер версии %1$s с этим приложением.</string>
     <string name="update_check">Проверить обновления</string>
     <string name="update_checking">Проверяем обновления…</string>
     <string name="update_current">У вас последняя версия</string>

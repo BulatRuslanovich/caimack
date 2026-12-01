@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { I18nProvider } from "@/contexts/I18nContext";
 import { en } from "@/lib/i18n/en";
 import { queries } from "@/lib/queries";
-import type { RecommendationStats as Stats } from "@/lib/types";
+import type { ExactRadioStats, RecommendationStats as Stats } from "@/lib/types";
 import { RecommendationStats } from "./RecommendationStats";
 
-const empty: Stats = { days: 30, listenedSeconds: 0, recommendedSeconds: 0, sources: [] };
+const empty: Stats = { days: 30, exactRadio: [] };
 
 function render(stats: Stats) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
@@ -24,69 +24,62 @@ function render(stats: Stats) {
   );
 }
 
+const exact: ExactRadioStats = {
+  mode: "personal",
+  client: "web",
+  position: 1,
+  policyVersion: 2,
+  modelVersion: null,
+  offered: 8,
+  queued: 0,
+  started: 0,
+  measured: 0,
+  finished: 0,
+  earlySkips: 0,
+  unplayed: 0,
+  pending: 8,
+  listenedSeconds: 0,
+};
+
 describe("recommendation report", () => {
-  it("guides a new listener and keeps taste controls available", () => {
+  it("keeps taste controls available while statistics are collected", () => {
     const html = render(empty);
+    expect(html).toContain("Collecting statistics");
     expect(html).toContain("Find something to play");
     expect(html).toContain("Nothing excluded");
-    expect(html).not.toContain("rec-response-value");
+    expect(html).not.toContain("My radio");
   });
 
-  it("does not count unrated attempts as negative feedback", () => {
+  it("shows queue and outcome rates by mode and response position", () => {
     const html = render({
       ...empty,
-      behavior: [{ source: "radio", nearComplete: 6, partial: 3, earlySkips: 1, unrated: 90 }],
-    });
-    expect(html).toContain('class="rec-response-value">60%');
-    expect(html).toContain("Based on 10 graded listens");
-    expect(html).toContain("90 listens are excluded from the percentage calculation.");
-    expect(html).toContain("7 out of 10 counted listens");
-    expect(html).not.toContain("Average grade");
-  });
-
-  it("shows pending radio suggestions even without source history", () => {
-    const html = render({
-      ...empty,
-      radio: [
+      exactRadio: [
         {
-          explore: true,
-          shown: 8,
-          finished: 0,
-          partial: 0,
-          earlySkips: 0,
-          unplayed: 0,
-          pending: 8,
+          ...exact,
+          offered: 120,
+          queued: 110,
+          started: 100,
+          measured: 10,
+          finished: 6,
+          earlySkips: 1,
+          pending: 0,
         },
+        { ...exact, mode: "autoplay", client: "android", position: 3 },
       ],
     });
-    expect(html).toContain("Discoveries");
+    expect(html).toContain("My radio");
+    expect(html).toContain("Autoplay");
+    expect(html).toContain("Position in response");
+    expect(html).toContain("3+");
+    expect(html).toContain("60%");
+    expect(html).toContain("10%");
+  });
+
+  it("keeps pending recommendations visible without reporting a zero rate", () => {
+    const html = render({ ...empty, exactRadio: [exact] });
     expect(html).toContain("Not evaluated yet");
-    expect(html).toContain("Not enough listening to measure yet");
+    expect(html).toContain("—");
     expect(html).not.toContain("NaN");
-    expect(html).not.toContain("Infinity");
-    expect(html).not.toContain("Find something to play");
-  });
-
-  it("does not show zero completion for a source with only starts", () => {
-    const html = render({
-      ...empty,
-      sources: [
-        {
-          source: "radio",
-          recommended: true,
-          impressions: 5,
-          starts: 1,
-          completed: 0,
-          skipped: 0,
-          skippedEarly: 0,
-          liked: 0,
-          listenedSeconds: 0,
-        },
-      ],
-    });
-    expect(html).toContain("Other sources");
-    expect(html).toContain("All source metrics (1)");
-    expect(html).toContain("<strong>—</strong>");
-    expect(html).not.toContain("NaN");
+    expect(html).not.toContain("Collecting statistics");
   });
 });

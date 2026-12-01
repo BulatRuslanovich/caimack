@@ -8,8 +8,8 @@ pub mod index;
 pub mod listener;
 pub mod maintenance;
 pub mod map;
-pub mod quality;
 pub mod radio;
+mod ranker;
 pub mod recap;
 pub mod rules;
 mod session;
@@ -35,6 +35,7 @@ pub struct Recommendations {
     pub map: MapCache,
     map_3d: MapCache,
     compute: compute::ComputePool,
+    radio_models: ranker::Models,
 }
 
 impl Recommendations {
@@ -47,6 +48,7 @@ impl Recommendations {
             map: MapCache::default(),
             map_3d: MapCache::new(MapProjection::ThreeD),
             compute: compute::ComputePool::default(),
+            radio_models: ranker::Models::default(),
         }
     }
 }
@@ -66,9 +68,12 @@ impl ReasonDto {
     }
 }
 
+#[skip_serializing_none]
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SignalsDto {
     pub explore: bool,
+    pub impression_id: Option<Uuid>,
 }
 
 #[skip_serializing_none]

@@ -50,6 +50,7 @@ class LibraryTree(
     context: Context,
     private val container: AppContainer,
     private val onQueueJump: (Int, String) -> Unit,
+    private val onExplicitNext: () -> Unit,
     private val resolve: (MediaItem) -> MediaItem,
 ) : MediaLibrarySession.Callback {
     private val strings = Appearance.localized(context)
@@ -88,6 +89,9 @@ class LibraryTree(
             !session.isAutomotiveController(controller) && !session.isAutoCompanionController(controller)) {
             val book = container.audiobookPlayback.state.value
             if (book != null && (book.playing || book.buffering)) return SessionError.ERROR_INVALID_STATE
+        }
+        if (playerCommand == Player.COMMAND_SEEK_TO_NEXT || playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
+            onExplicitNext()
         }
         return SessionResult.RESULT_SUCCESS
     }
@@ -262,7 +266,7 @@ class LibraryTree(
 
         return future {
             check(signedIn()) { "Signed out" }
-            val batch = if (radio) container.radio(RadioRequest(null, emptyList())) else null
+            val batch = if (radio) container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) else null
             val tracks = when {
                 batch != null -> batch.tracks.map { it.track }
                 picked != null -> lists[picked] ?: tracksOf(picked)
@@ -283,8 +287,9 @@ class LibraryTree(
             require(start >= 0) { "Selected track is unavailable" }
             if (batch == null) container.radio.reset() else container.radio.start(null, batch)
             tracks.forEach { container.tracks[it.id] = it }
+            val entries = batch?.radioEntries().orEmpty()
             MediaSession.MediaItemsWithStartPosition(
-                tracks.map { resolve(it.toMediaItem(container.media)) },
+                tracks.map { resolve(it.toMediaItem(container.media).withRadioEntry(entries[it.id])) },
                 start,
                 if (browsed != null) startPositionMs else 0,
             )
@@ -297,7 +302,10 @@ class LibraryTree(
         isForPlayback: Boolean,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
         check(signedIn()) { "Signed out" }
-        savedQueue() ?: if (isForPlayback &&
+        savedQueue()?.let { (items, radio) ->
+            radio?.let { container.radio.restore(it.restoredRadioState()) }
+            items
+        } ?: if (isForPlayback &&
             (mediaSession.isAutomotiveController(controller) || mediaSession.isAutoCompanionController(controller))) {
             val tracks = search("")
             check(tracks.isNotEmpty()) { "No default tracks" }
@@ -307,7 +315,7 @@ class LibraryTree(
         }
     }
 
-    suspend fun savedQueue(): MediaSession.MediaItemsWithStartPosition? {
+    suspend fun savedQueue(): Pair<MediaSession.MediaItemsWithStartPosition, app.caimack.api.ConnectRadio?>? {
         if (!signedIn()) return null
         val saved = try {
             container.json.decodeFromString(SavedQueue.serializer(), container.queue.readText())
@@ -317,10 +325,13 @@ class LibraryTree(
         if (saved.tracks.isEmpty()) return null
         saved.tracks.forEach { container.tracks[it.id] = it }
         return MediaSession.MediaItemsWithStartPosition(
-            preserveQueue(saved.tracks.map { resolve(it.toMediaItem(container.media).withPlaybackCollection(saved.collection)) }),
+            preserveQueue(saved.tracks.mapIndexed { index, track ->
+                resolve(track.toMediaItem(container.media).withPlaybackCollection(saved.collection)
+                    .withRadioEntry(saved.radio?.entries?.get(index.toString())))
+            }),
             saved.index.coerceIn(saved.tracks.indices),
             saved.positionMs.coerceAtLeast(0),
-        )
+        ) to saved.radio
     }
 
     private suspend fun publishSearch(

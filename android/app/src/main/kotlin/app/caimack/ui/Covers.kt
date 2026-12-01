@@ -38,7 +38,16 @@ internal val LocalArtworkRevision = androidx.compose.runtime.staticCompositionLo
 internal val LocalArtworkResolver = androidx.compose.runtime.staticCompositionLocalOf<(String) -> String?> { { null } }
 
 @Composable
-fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Boolean = false, fadeIn: Boolean = true, book: Boolean = false, square: Boolean = false) {
+fun Cover(
+    url: String?,
+    name: String,
+    modifier: Modifier = Modifier,
+    round: Boolean = false,
+    fadeIn: Boolean = true,
+    book: Boolean = false,
+    square: Boolean = false,
+    placeholder: (@Composable () -> Unit)? = null,
+) {
     val revision = LocalArtworkRevision.current
     val resolve = LocalArtworkResolver.current
     val resolvedUrl = remember(url, revision, resolve) { url?.let { resolve(it) ?: it } }
@@ -49,8 +58,8 @@ fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Bool
         else -> Radius.cover
     }
 
-    Box(modifier.clip(shape).background(palette.accent)) {
-        val fallback = @Composable {
+    Box(modifier.clip(shape).then(if (placeholder == null) Modifier.background(palette.accent) else Modifier)) {
+        val fallback = placeholder ?: @Composable {
             if (book) {
                 Box(Modifier.fillMaxSize().background(sleeveColor(name, palette)), contentAlignment = Alignment.Center) {
                     Text(initialsOf(name), style = Type.section, color = palette.foreground)

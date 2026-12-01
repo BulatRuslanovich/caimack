@@ -328,13 +328,19 @@ export const api = {
       exclude: string[];
       limit?: number;
       focus?: RadioFocus | null;
+      radioMode: import("./types").RadioMode;
+      transitionFromTrackId?: string;
     },
     signal?: AbortSignal,
   ) => {
     await flushEvents(EVENTS_FLUSH_WAIT_MS);
     return request<RadioBatch>("/recommendations/radio", {
       method: "POST",
-      body: { ...body, sessionId: body.sessionId ?? deviceId() },
+      body: {
+        ...body,
+        sessionId: body.sessionId ?? deviceId(),
+        radioClient: isDesktop ? "desktop" : "web",
+      },
       signal,
     });
   },

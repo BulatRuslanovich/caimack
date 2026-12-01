@@ -21,6 +21,7 @@ import app.caimack.api.Media
 import app.caimack.api.PlaybackSignal
 import app.caimack.api.RadioRequest
 import app.caimack.api.RadioBatch
+import app.caimack.api.ServerCapabilities
 import app.caimack.api.Track
 import app.caimack.api.UserSettings
 import app.caimack.audiobooks.AudiobookAccount
@@ -87,14 +88,20 @@ class AppContainer(context: Context) {
     private val audiobookExperimentRefresh = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var audiobookExperimentStreamOwner: AudiobookAccount? = null
     val audiobooksEnabled = audiobookExperiment.asStateFlow()
+    private val capabilitiesState = MutableStateFlow<ServerCapabilities?>(null)
+    val serverCapabilities = capabilitiesState.asStateFlow()
     private var capabilitiesFor: String? = null
     suspend fun refreshCapabilities() {
         val address = server.url.value?.toString()
-        if (address != capabilitiesFor) recommendationsEnabled.value = false
+        if (address != capabilitiesFor) {
+            recommendationsEnabled.value = false
+            capabilitiesState.value = null
+        }
         val capabilities = api.capabilities()
         if (server.url.value?.toString() == address) {
             recommendationsEnabled.value = capabilities.recommendationsEnabled
             capabilitiesFor = address
+            capabilitiesState.value = capabilities
         }
     }
 
@@ -457,23 +464,38 @@ class AppContainer(context: Context) {
 
     suspend fun radio(request: RadioRequest): RadioBatch {
         val playlist = request.playlistId != null
+        val downloaded = !playlist && request.seedTrackId == null && syncStore.active &&
+            syncStore.snapshot?.containsKey("radio") == true
         if (!playlist) {
             if (libraryCache.offline.value && request.seedTrackId == null) return localRadio(request)
-            if (syncStore.active && request.seedTrackId == null && syncStore.snapshot?.containsKey("radio") == true) return offlineRadio(request)
             if (syncStore.active && !sync.network.available()) return offlineRadio(request)
         }
         return try {
             kotlinx.coroutines.withTimeout(8_000) {
                 if (!playlist) {
                     refreshCapabilities()
+                    if (!recommendationsEnabled.value && downloaded) return@withTimeout offlineRadio(request)
                     check(recommendationsEnabled.value) { "Recommendations module is disabled" }
                 }
                 flushSignals()
-                api.radio(request.copy(sessionId = request.sessionId ?: listeningSession)).also { syncStore.offlineQueue=false }
+                val mode = request.radioMode
+                val session = request.sessionId ?: if (mode == "autoplay") listeningSession else java.util.UUID.randomUUID().toString()
+                val batch = api.radio(request.copy(
+                    sessionId = session,
+                    radioClient = "android",
+                    transitionFromTrackId = request.transitionFromTrackId ?: request.seedTrackId,
+                )).copy(mode = mode, sessionId = session)
+                if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)
+                syncStore.offlineQueue = false
+                batch
             }
-        } catch(error: IOException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: kotlinx.coroutines.TimeoutCancellationException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: retrofit2.HttpException) { if(!playlist && syncStore.active && (error.code()>=500 || error.code()==401)) offlineRadio(request) else throw error }
+        } catch (error: IOException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: retrofit2.HttpException) {
+            if (downloaded && (error.code() >= 500 || error.code() == 401)) offlineRadio(request) else throw error
+        }
     }
 
     private fun localRadio(request: RadioRequest): RadioBatch {

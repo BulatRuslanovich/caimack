@@ -11,7 +11,7 @@ use crate::library::{
     history,
     playlists::{self, DeletedPlaylist},
 };
-use crate::playback::signals::{EventType, PlaybackEventRequest, normalize_source};
+use crate::playback::signals::{self, PlaybackEventRequest};
 use crate::storage::Storage;
 use crate::{AppError, AppResult};
 
@@ -131,30 +131,7 @@ async fn apply(db: &mut PgConnection, user: Uuid, action: &Action) -> AppResult<
         }
         "signal" => {
             let event: PlaybackEventRequest = serde_json::from_value(p.clone()).map_err(|_| invalid())?;
-            let kind = event.kind.as_deref().and_then(EventType::parse).ok_or_else(invalid)?;
-            let track = if kind.about_track() {
-                let track = event.track_id.ok_or_else(invalid)?;
-                if !track_exists(db, track).await? {
-                    return Ok(None);
-                }
-                Some(track)
-            } else {
-                None
-            };
-            let source = normalize_source(event.source.as_deref());
-            if (kind == EventType::ShelfShown && source.is_none())
-                || (matches!(kind, EventType::ArtistOpened | EventType::AlbumOpened) && event.entity_id.is_none())
-            {
-                return Err(invalid());
-            }
-            sqlx::query("INSERT INTO playback_events
-                (id,user_id,track_id,entity_id,type,occurred_at,position_seconds,listened_seconds,duration_seconds,session_id,source)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-                .bind(Uuid::new_v4()).bind(user).bind(track).bind(event.entity_id).bind(kind as i32)
-                .bind(time(action)).bind(event.position_seconds.unwrap_or_default().clamp(0,86_400))
-                .bind(event.listened_seconds.unwrap_or_default().clamp(0,86_400))
-                .bind(event.duration_seconds.unwrap_or_default().clamp(0,86_400))
-                .bind(event.session_id.unwrap_or(Uuid::nil())).bind(source).execute(&mut *db).await?;
+            signals::record_synced(db, user, event, time(action)).await?;
         }
         "history" => {
             let track = uuid(&p["trackId"])?;

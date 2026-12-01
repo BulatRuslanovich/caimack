@@ -273,6 +273,26 @@ export interface RecommendationReason {
 
 export interface QueueSignals {
   explore: boolean;
+  impressionId?: string;
+}
+
+export type RadioMode = "personal" | "autoplay" | "track" | "playlist";
+
+export interface ExactRadioStats {
+  mode: RadioMode;
+  client: string;
+  position: number;
+  policyVersion: number;
+  modelVersion: number | null;
+  offered: number;
+  queued: number;
+  started: number;
+  measured: number;
+  finished: number;
+  earlySkips: number;
+  pending: number;
+  unplayed: number;
+  listenedSeconds: number;
 }
 
 export interface RecommendedTrack {
@@ -335,43 +355,9 @@ export interface ListeningWeek {
   artistShare: number | null;
 }
 
-export interface SourceStats {
-  source?: string | null;
-  recommended: boolean;
-  impressions: number;
-  starts: number;
-  completed: number;
-  skipped: number;
-  skippedEarly: number;
-  liked: number;
-  listenedSeconds: number;
-}
-
-export interface RadioImpressionStats {
-  explore: boolean;
-  shown: number;
-  finished: number;
-  partial: number;
-  earlySkips: number;
-  unplayed: number;
-  pending: number;
-}
-
 export interface RecommendationStats {
   days: number;
-  listenedSeconds: number;
-  recommendedSeconds: number;
-  sources: SourceStats[];
-  radio?: RadioImpressionStats[];
-  behavior?: ListeningStats[];
-}
-
-export interface ListeningStats {
-  source: string;
-  earlySkips: number;
-  partial: number;
-  nearComplete: number;
-  unrated: number;
+  exactRadio: ExactRadioStats[];
 }
 
 export interface AccountSession {
@@ -476,6 +462,7 @@ export interface AdminUser extends User {
 }
 
 export interface ClientConfig {
+  version?: string;
   maxUploadBytes: number;
   maxImageUploadBytes: number;
   accessTokenMinutes: number;

@@ -13,8 +13,7 @@ use crate::text::normalize_key;
 
 const MINIMUM_SEARCH_LENGTH: usize = 3;
 const MAX_LIMIT: i64 = 50;
-const TOP_TRACKS: i64 = 10;
-const TOP_CARDS: i64 = 5;
+const POPULAR_LIMIT: i64 = 12;
 
 #[derive(Debug, Clone)]
 pub struct SearchTerm {
@@ -126,12 +125,11 @@ pub async fn popular(db: &PgPool, user: Uuid) -> AppResult<PopularSearch> {
          SELECT ARRAY(SELECT t.id FROM tracks t LEFT JOIN track_plays p ON p.track_id = t.id
                       ORDER BY p.plays DESC NULLS LAST, t.title, t.id LIMIT $1),
                 ARRAY(SELECT a.id FROM albums a LEFT JOIN album_plays p ON p.album_id = a.id
-                      ORDER BY p.plays DESC NULLS LAST, a.title, a.id LIMIT $2),
+                      ORDER BY p.plays DESC NULLS LAST, a.title, a.id LIMIT $1),
                 ARRAY(SELECT a.id FROM artists a LEFT JOIN artist_plays p ON p.artist_id = a.id
-                      ORDER BY p.plays DESC NULLS LAST, a.name, a.id LIMIT $2)",
+                      ORDER BY p.plays DESC NULLS LAST, a.name, a.id LIMIT $1)",
     )
-    .bind(TOP_TRACKS)
-    .bind(TOP_CARDS)
+    .bind(POPULAR_LIMIT)
     .fetch_one(db)
     .await?;
 
@@ -152,7 +150,7 @@ pub async fn popular(db: &PgPool, user: Uuid) -> AppResult<PopularSearch> {
                 );
             },
             "ranked.position",
-            TOP_CARDS,
+            POPULAR_LIMIT,
         ),
     )?;
     Ok(PopularSearch { tracks, albums, artists })

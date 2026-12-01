@@ -31,6 +31,8 @@ STRATEGY = "mert_5240c270_5s_final_mean_v1"
 DIMENSION = 1024
 CHECKPOINT_SHA256 = "0c03774d821a6ad972cb48220b128a10ebea2c790116bd0fd35e5a013f8017f6"
 MAX_WINDOWS = 8
+FULL_TRACK_STRATEGY = "mert_5240c270_5s_full_mean_v1"
+WINDOWS_PATH = "/embed/windows"
 MAX_SAMPLES = SAMPLE_RATE * 5
 MAX_BODY = 4 + MAX_WINDOWS * (4 + MAX_SAMPLES * 4)
 LOGGER = logging.getLogger("mert")
@@ -180,6 +182,10 @@ def decode_windows(body: bytes) -> list[list[float]]:
     return windows
 
 
+def valid_vector(vector):
+    return len(vector) == DIMENSION and all(math.isfinite(value) for value in vector)
+
+
 class Mert:
     def __init__(self) -> None:
         from pathlib import Path
@@ -248,7 +254,7 @@ class Mert:
             reserved_mib=round(torch.cuda.memory_reserved() / 1024**2),
         )
 
-    def embed(self, windows: list[list[float]]) -> list[float]:
+    def embed(self, windows: list[list[float]], *, per_window=False):
         import numpy as np
         import torch
 
@@ -265,7 +271,7 @@ class Mert:
                 frames = self.model(**inputs).last_hidden_state
                 vector = torch.nn.functional.normalize(frames.mean(dim=1), dim=-1)[0]
                 vectors.append(vector.cpu().tolist())
-        return pool(vectors)
+        return vectors if per_window else pool(vectors)
 
 
 class Unavailable(Exception):
@@ -286,9 +292,10 @@ def model_worker(connection, model_factory, wake_request_id=None):
         connection.send(("ready", None))
         phase = "inference"
         while True:
-            request_id, windows = connection.recv()
+            request_id, windows, per_window = connection.recv()
             REQUEST_ID.set(request_id)
-            connection.send(("vector", model.embed(windows)))
+            output = model.embed(windows, per_window=True) if per_window else model.embed(windows)
+            connection.send(("vector", output))
     except EOFError:
         pass
     except Exception as error:
@@ -509,7 +516,7 @@ class ModelSupervisor:
             except Exception as error:
                 self._fail(f"{type(error).__name__}: {error}")
 
-    def embed(self, windows):
+    def embed(self, windows, *, per_window=False):
         with self._lock:
             if self._closed:
                 raise Unavailable("MERT is shutting down")
@@ -553,16 +560,17 @@ class ModelSupervisor:
             audio_secs=round(sum(map(len, windows)) / SAMPLE_RATE, 3),
         )
         try:
-            connection.send((REQUEST_ID.get(), windows))
+            connection.send((REQUEST_ID.get(), windows, per_window))
             if not connection.poll(self.inference_timeout):
                 raise TimeoutError("inference timed out")
-            kind, vector = connection.recv()
+            kind, output = connection.recv()
             if kind == "error":
-                raise RuntimeError(vector or "GPU inference failed")
+                raise RuntimeError(output or "GPU inference failed")
+            vectors = output if per_window else [output]
             if (
                 kind != "vector"
-                or len(vector) != DIMENSION
-                or not all(math.isfinite(value) for value in vector)
+                or len(vectors) != (len(windows) if per_window else 1)
+                or not all(map(valid_vector, vectors))
             ):
                 raise ValueError("invalid model output or inference failure")
         except Exception as error:
@@ -585,11 +593,11 @@ class ModelSupervisor:
             "Embedding completed",
             worker_pid=worker_pid,
             fragments=len(windows),
-            dimension=len(vector),
+            dimension=DIMENSION,
             completed=self._completed,
             elapsed_ms=round((self._clock() - started) * 1000),
         )
-        return vector
+        return output
 
     def close(self):
         with self._lock:
@@ -644,7 +652,7 @@ def handler(model):
                 event(
                     logging.DEBUG, "Client disconnected before receiving the response"
                 )
-            route = self.path if self.path in {"/health", "/embed"} else "<unmatched>"
+            route = self.path if self.path in {"/health", "/embed", WINDOWS_PATH} else "<unmatched>"
             state = model.status()["state"]
             fields = dict(
                 method=self.command,
@@ -673,13 +681,14 @@ def handler(model):
 
         def do_GET(self):
             (
-                self.reply(200, {**identity(), **model.status()})
+                self.reply(200, {**identity(), **model.status(), "fullTrackStrategy": FULL_TRACK_STRATEGY})
                 if self.path == "/health"
                 else self.reply(404, dict(error="Not found"))
             )
 
         def do_POST(self):
-            if self.path != "/embed":
+            per_window = self.path == WINDOWS_PATH
+            if self.path != "/embed" and not per_window:
                 self.reply(404, dict(error="Not found"))
                 return
             try:
@@ -696,8 +705,11 @@ def handler(model):
                 self.reply(400, dict(error=str(error)))
                 return
             try:
-                vector = model.embed(windows)
-                self.reply(200, {**identity(), "vector": vector})
+                if per_window:
+                    vectors = model.embed(windows, per_window=True)
+                    self.reply(200, {**identity(), "strategy": FULL_TRACK_STRATEGY, "vectors": vectors})
+                else:
+                    self.reply(200, {**identity(), "vector": model.embed(windows)})
             except Unavailable as error:
                 self.reply(503, dict(error=str(error)), retry_after=error.retry_after)
             except Exception:

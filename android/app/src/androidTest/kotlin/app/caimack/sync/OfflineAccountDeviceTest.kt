@@ -77,7 +77,7 @@ class OfflineAccountDeviceTest {
                 restored.pending().any { it.kind == "playlistCreate" && it.entityId == p.id }
             )
             assertTrue(container.locallyAvailable(ready.first().id))
-            val batch = container.radio(RadioRequest(null, emptyList()))
+            val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
             assertTrue(batch.tracks.isNotEmpty() && batch.tracks.size <= 100)
 
             val player =

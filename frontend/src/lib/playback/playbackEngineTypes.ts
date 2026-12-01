@@ -41,6 +41,8 @@ export interface PlaybackEngine {
   recoverSource: () => boolean;
 
   startQueue: (track: Track, position?: number) => void;
+  skipCurrent: () => void;
+  interruptCurrent: () => void;
   resetProgress: () => void;
   resumeAt: (trackId: string | undefined, seconds: number) => void;
 }

@@ -4,6 +4,8 @@
     <string name="settings_updates_intro">New versions and release notes</string>
     <string name="update_installed">Installed version: %1$s</string>
     <string name="update_available">Caimack %1$s is available</string>
+    <string name="server_version_mismatch">This app is v%1$s and the server is v%2$s. Use the same version on both.</string>
+    <string name="server_version_unknown">The server did not report its version. Use server version v%1$s with this app.</string>
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_current">You have the latest version</string>

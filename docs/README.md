@@ -15,6 +15,11 @@ of the app.
 | [Windows and Linux desktop apps](desktop.md) | Connect, download music, synchronize a folder, and keep playback running in the tray. |
 | [Listening stats](listening-stats.md) | Read weekly rankings, listening time, and recommendation metrics. |
 
+In the web and Android apps, use **Settings → Experimental → New Year mode** to control the
+holiday lights, occasional snowfall, frosted players, and cherry vinyl on any palette.
+Choose **Settings → Appearance → Palette → New Year** for the optional seasonal colors. Automatic mode
+runs every year from December 1 through January 14 in your device’s local time.
+
 ## Run a server
 
 | Guide | What you'll find |

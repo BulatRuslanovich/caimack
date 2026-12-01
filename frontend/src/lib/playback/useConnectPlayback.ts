@@ -32,6 +32,7 @@ import { positionAt, remoteState } from "./connect";
 import { applyConnectCommand, lookupQueue } from "./connectCommands";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
 import { queueEntries } from "./queueEntries";
+import { packRadioEntries, unpackRadioEntries } from "./radioEntries";
 import { useConnectTransport, type ConnectRenderer } from "./useConnectTransport";
 import { useRemotePlaybackView, type RemoteView } from "./useRemotePlaybackView";
 
@@ -69,7 +70,7 @@ function playbackState(
     muted: state.muted,
     shuffle: state.shuffle,
     repeat: state.repeat,
-    radio: state.radioSession,
+    radio: packRadioEntries(state.queue, state.radioSession),
     collection: state.collection,
     crossfade: state.crossfade,
     smartTransitions: state.smartTransitions,
@@ -196,7 +197,10 @@ export function useConnectPlayback(
       setRemote((previous) => {
         const shared = replaceEqualDeep(previous, {
           active,
-          tracks: active.trackIds.map((id) => known.get(id)!),
+          tracks: unpackRadioEntries(
+            active.trackIds.map((id) => known.get(id)!),
+            active.radio,
+          ),
           receivedAt:
             previous?.active.reportedAt === active.reportedAt
               ? previous.receivedAt
@@ -447,7 +451,7 @@ export function useConnectPlayback(
         shuffle: visible.state.shuffle,
         repeat: visible.state.repeat,
         order: visible.state.queueOrder,
-        radio: visible.state.radioSession,
+        radio: packRadioEntries(visible.state.queue, visible.state.radioSession),
         collection: visible.state.collection,
       };
       wantsLocal.current = false;

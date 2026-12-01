@@ -2,6 +2,9 @@
 
 package app.caimack.playback
 
+import app.caimack.api.RadioEntry
+import java.util.UUID
+
 data class ListeningEvent(
     val type: String,
     val trackId: String,
@@ -9,6 +12,12 @@ data class ListeningEvent(
     val positionSeconds: Int? = null,
     val listenedSeconds: Int? = null,
     val source: String? = null,
+    val impressionId: String? = null,
+    val attemptId: String? = null,
+    val eventId: String? = null,
+    val endReason: String? = null,
+    val segmentId: String? = null,
+    val segmentListenedMs: Int? = null,
 )
 
 class ListeningTracker(
@@ -23,16 +32,26 @@ class ListeningTracker(
     private var position = 0.0
     private var heartbeatAt = 0.0
     private val heard = mutableSetOf<String>()
+    private val finishedImpressions = mutableSetOf<String>()
+    private var entry: RadioEntry? = null
+    private var segmentId: String? = null
+    private var segmentSeconds = 0.0
 
-    fun begin(id: String, durationSeconds: Int) {
+    fun begin(id: String, durationSeconds: Int, attribution: RadioEntry? = null) {
+        entry = attribution?.takeUnless { it.finished || it.impressionId in finishedImpressions }?.let {
+            if (it.attemptId != null) it else it.copy(attemptId = UUID.randomUUID().toString())
+        }
         trackId = id
         duration = durationSeconds
-        listened = 0.0
+        listened = entry?.listenedSeconds ?: 0.0
+        segmentId = entry?.let { UUID.randomUUID().toString() }
+        segmentSeconds = 0.0
         position = 0.0
-        heartbeatAt = 0.0
-        source = sourceOf(id)
+        heartbeatAt = listened
+        source = attribution?.let { if (it.mode == "personal") "radio" else "radio:${it.mode}" } ?: sourceOf(id)
 
-        record(ListeningEvent("trackStarted", id, durationSeconds, source = source))
+        record(ListeningEvent("trackStarted", id, durationSeconds, source = source,
+            impressionId = entry?.impressionId, attemptId = entry?.attemptId, eventId = entry?.attemptId))
         // A song returned by radio must not manufacture its own positive feedback.
         if (!heard.add(id) && source?.startsWith("radio") != true) {
             record(ListeningEvent("trackReplayed", id, durationSeconds, source = source))
@@ -43,7 +62,10 @@ class ListeningTracker(
         if (trackId.isEmpty()) return
 
         val delta = seconds - position
-        if (delta > 0 && delta < MAX_LISTENING_STEP_SECONDS) listened += delta
+        if (delta > 0 && delta < MAX_LISTENING_STEP_SECONDS) {
+            listened += delta
+            segmentSeconds += delta
+        }
         position = seconds
 
         if (listened - heartbeatAt >= HEARTBEAT_INTERVAL_SECONDS) {
@@ -58,8 +80,20 @@ class ListeningTracker(
 
     fun finish(type: String) {
         if (trackId.isEmpty()) return
-        progress(type)
+        when (type) {
+            COMPLETED -> progress(type, "completed")
+            SKIPPED -> progress(type, "skip")
+            else -> progress("trackPlayed", "interrupted")
+        }
+        entry?.impressionId?.let(finishedImpressions::add)
+        entry = null
         trackId = ""
+    }
+
+    fun snapshot(metadata: RadioEntry): RadioEntry {
+        val active = entry?.takeIf { it.impressionId == metadata.impressionId }
+        if (active != null) return active.copy(listenedSeconds = listened)
+        return metadata.copy(finished = metadata.finished || metadata.impressionId in finishedImpressions)
     }
 
     fun checkpoint() {
@@ -72,15 +106,19 @@ class ListeningTracker(
         listened = 0.0
         position = 0.0
         heartbeatAt = 0.0
+        entry = null
     }
 
-    private fun progress(type: String) = record(
-        ListeningEvent(type, trackId, duration, positionSeconds = position.toInt(), listenedSeconds = listened.toInt(), source = source),
+    private fun progress(type: String, reason: String? = null) = record(
+        ListeningEvent(type, trackId, duration, positionSeconds = position.toInt(), listenedSeconds = listened.toInt(),
+            source = source, impressionId = entry?.impressionId, attemptId = entry?.attemptId, endReason = reason,
+            segmentId = segmentId, segmentListenedMs = segmentId?.let { (segmentSeconds * 1000).toInt() }),
     )
 
     companion object {
         const val COMPLETED = "trackCompleted"
         const val SKIPPED = "trackSkipped"
+        const val INTERRUPTED = "interrupted"
 
         private const val MAX_LISTENING_STEP_SECONDS = 2.0
         private const val HEARTBEAT_INTERVAL_SECONDS = 30.0

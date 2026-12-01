@@ -2,11 +2,38 @@
 
 package app.caimack.playback
 
+import app.caimack.api.RadioEntry
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListeningTrackerTest {
+    @Test
+    fun `handoff preserves an offer and elapsed time while replay remains independent`() {
+        val offer = RadioEntry("song", "offer", "autoplay", "station", accepted = true)
+        tracker.begin("song", 210, offer)
+        tracker.accumulate(1.0)
+        tracker.accumulate(2.0)
+        val sent = tracker.snapshot(offer)
+        tracker.accumulate(2.5)
+        tracker.checkpoint()
+        val source = last("trackPlayed")
+        assertEquals(2500, source.segmentListenedMs)
+        val receiver = ListeningTracker { events += it }
+        receiver.begin("song", 210, sent)
+        assertEquals(events.first().eventId, last("trackStarted").eventId)
+        receiver.accumulate(1.0)
+        receiver.finish(ListeningTracker.INTERRUPTED)
+        assertEquals(3, last("trackPlayed").listenedSeconds)
+        assertEquals(1000, last("trackPlayed").segmentListenedMs)
+        assertTrue(last("trackPlayed").segmentId != null && last("trackPlayed").segmentId != source.segmentId)
+        assertEquals("interrupted", last("trackPlayed").endReason)
+        assertEquals("offer", last("trackPlayed").impressionId)
+        receiver.begin("song", 210, sent)
+        assertEquals(null, last("trackStarted").impressionId)
+    }
+
     @Test
     fun `checkpoint preserves partial time across pauses and later completion`() {
         tracker.begin("song", 210)
