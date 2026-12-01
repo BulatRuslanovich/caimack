@@ -127,7 +127,7 @@ class AndroidPolishUiTest {
         val lyrics = Lyrics(lines = listOf(LyricLine(1000, "Sing with me"), LyricLine(3000, "Next line")))
         var position by mutableLongStateOf(1000)
         compose.setContent {
-            CaimackTheme(dark = true) {
+            CaimackTheme(dark = true, palette = PlayerPalette) {
                 CompositionLocalProvider(LocalContainer provides container) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         TimedLyrics(lyrics, lyrics.lines.indexOfLast { it.at <= position }, { position }, {})
