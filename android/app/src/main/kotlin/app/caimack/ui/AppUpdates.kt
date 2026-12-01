@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,21 +47,27 @@ import app.caimack.updates.UpdateState
 @Composable
 internal fun ServerVersionBanner(version: String?) {
     val palette = LocalPalette.current
-    val message = if (version.isNullOrEmpty()) {
+    val unknown = version.isNullOrBlank()
+    val title = stringResource(if (unknown) R.string.server_version_unknown_title else R.string.server_version_mismatch_title)
+    val message = if (unknown) {
         stringResource(R.string.server_version_unknown, BuildConfig.VERSION_NAME)
     } else {
         stringResource(R.string.server_version_mismatch, BuildConfig.VERSION_NAME, version)
     }
-    Column(Modifier.background(palette.popover).semantics { liveRegion = LiveRegionMode.Polite }) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Lucide.TriangleAlert, null, Modifier.size(16.dp), tint = palette.warning)
-            Text(message, style = Type.small, color = palette.warning)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(palette.warning.copy(alpha = 0.08f), Radius.panel)
+            .border(1.dp, palette.warning.copy(alpha = 0.18f), Radius.panel)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Lucide.TriangleAlert, null, Modifier.padding(top = 1.dp).size(18.dp), tint = palette.warning)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = palette.warning)
+            Text(message, style = Type.tiny, color = palette.muted)
         }
-        HorizontalDivider(color = palette.border)
     }
 }
 

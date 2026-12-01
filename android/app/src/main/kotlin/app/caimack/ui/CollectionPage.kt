@@ -159,6 +159,7 @@ private fun CollectionToolbar(
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().background(background).statusBarsPadding()
+            .padding(top = LocalNewYearOverlayInset.current)
             .heightIn(min = 52.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

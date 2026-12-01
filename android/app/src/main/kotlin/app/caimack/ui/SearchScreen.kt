@@ -85,7 +85,7 @@ internal fun SearchCategoryFilters(category: SearchCategory?, audiobooksEnabled:
 }
 
 @Composable
-fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null) {
+fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null, account: @Composable () -> Unit = {}) {
     val container = LocalContainer.current
     val focus = LocalFocusManager.current
     var input by rememberSaveable { mutableStateOf("") }
@@ -120,7 +120,10 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
             enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
-            PageTitle(stringResource(R.string.nav_search))
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.nav_search)) }
+                account()
+            }
         }
         SearchInput(
             value = input,

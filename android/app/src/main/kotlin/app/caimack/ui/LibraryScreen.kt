@@ -68,16 +68,31 @@ internal val libraryMutation = Mutex()
 private data class CachedFavoriteCount(val total: Int, val downloadedTracks: Set<String>?)
 
 @Composable
-fun LibraryScreen(nav: NavController, initialFilter: String = "all") {
+fun LibraryScreen(nav: NavController, initialFilter: String = "all", account: @Composable () -> Unit = {}) {
     val api = LocalContainer.current.api
-    Load(LIBRARY_FOLDERS, { api.libraryFolders() }) { folders ->
-        Load(LIBRARY_ORDER, { api.libraryOrder() }) { order -> LibraryBrowser(nav, folders, order, initialFilter) }
+    val loading: @Composable () -> Unit = { LibraryStatus(account) { Loading() } }
+    val error: @Composable (() -> Unit) -> Unit = { retry -> LibraryStatus(account) { Failure(retry) } }
+    Load(LIBRARY_FOLDERS, { api.libraryFolders() }, loading = loading, error = error) { folders ->
+        Load(LIBRARY_ORDER, { api.libraryOrder() }, loading = loading, error = error) { order ->
+            LibraryBrowser(nav, folders, order, initialFilter, account)
+        }
+    }
+}
+
+@Composable
+private fun LibraryStatus(account: @Composable () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.nav_library)) }
+            account()
+        }
+        content()
     }
 }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, order: Map<String, List<String>>, initialFilter: String = "all") {
+internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, order: Map<String, List<String>>, initialFilter: String = "all", account: @Composable () -> Unit = {}) {
     val container = LocalContainer.current
     val local = LocalOfflineLibrary.current
     val api = catalogApi()
@@ -185,7 +200,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 dismissSearch(down.position)
             }
         }) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (currentFolder != null) {
                 IconButton(
                     onClick = { selectedFolder = currentFolder.parentId },
@@ -214,6 +229,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     DropdownMenuItem(text = { Text(stringResource(R.string.folders_new)) }, leadingIcon = { Icon(Lucide.Folder, null) }, onClick = { createMenu = false; creatingFolder = true })
                 }
             }
+            account()
         }
         AnimatedVisibility(searchExpanded,
             enter = expandVertically(tween(220)) + fadeIn(tween(160)),

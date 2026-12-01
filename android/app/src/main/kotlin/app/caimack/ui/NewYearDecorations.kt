@@ -10,7 +10,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -60,6 +60,10 @@ import kotlinx.coroutines.delay
 private const val GARLAND_CYCLE_MS = 36_000
 private val bulbCycles = intArrayOf(7, 6, 5, 8, 4)
 
+// Clear the bulbs with controls while letting the screen's own backdrop show through.
+internal val NewYearGarlandInset = 24.dp
+internal val LocalNewYearOverlayInset = staticCompositionLocalOf { 0.dp }
+
 @Composable
 internal fun NewYearGarland() {
     val palette = LocalPalette.current
@@ -78,7 +82,6 @@ internal fun NewYearGarland() {
 
     Canvas(
         Modifier.fillMaxWidth().height(29.dp).testTag("new-year-garland")
-            .background(Brush.verticalGradient(listOf(palette.card, palette.background)))
             .drawWithCache {
                 val count = (size.width / 136.dp.toPx()).roundToInt().coerceAtLeast(1)
                 val span = size.width / count

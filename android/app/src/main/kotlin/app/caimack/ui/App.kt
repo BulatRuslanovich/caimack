@@ -3,7 +3,6 @@
 package app.caimack.ui
 
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -212,8 +211,7 @@ private fun AppContent(
     val nav = rememberNavController()
     val destination = nav.currentBackStackEntryAsState().value?.destination
     val collectionPage = destination?.let { it.hasRoute<AlbumRoute>() || it.hasRoute<PlaylistRoute>() } == true
-    val compactWindow = LocalWindowInfo.current.containerDpSize.width < 600.dp
-    val compactHome = compactWindow && destination?.hasRoute<HomeRoute>() == true
+    val primaryPage = destination == null || tabs.any { destination.hasRoute(it.type) }
     val searchPage = destination?.hasRoute<SearchRoute>() == true
     LaunchedEffect(destination) {
         if (destination != null && (
@@ -317,6 +315,7 @@ private fun AppContent(
         LocalNowPlayingCoverTone provides coverTone,
         LocalToneEnabled provides toneEnabled,
         LocalSnackbar provides snackbar,
+        LocalNewYearOverlayInset provides if (newYear && !warnVersion && !appUpdate.showBanner) NewYearGarlandInset else 0.dp,
     ) {
     SettingsDrawer(
         open = account,
@@ -331,6 +330,7 @@ private fun AppContent(
             })
         },
     ) {
+    Box(Modifier.fillMaxSize()) {
     PlayerScaffold(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -348,11 +348,13 @@ private fun AppContent(
             }
         },
         topBar = {
-            Column(if (compactHome || newYear) Modifier.statusBarsPadding() else Modifier) {
-                if (newYear) NewYearGarland()
-                if (!collectionPage && !compactHome) Header(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
+            Column(if (!collectionPage || warnVersion || appUpdate.showBanner) Modifier.statusBarsPadding() else Modifier) {
+                if (newYear && (!collectionPage || warnVersion || appUpdate.showBanner)) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(NewYearGarlandInset))
+                }
+                if (!collectionPage && !primaryPage) NavigationToolbar(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
                 if (warnVersion || appUpdate.showBanner) {
-                    Column(if (collectionPage) Modifier.statusBarsPadding() else Modifier) {
+                    Column {
                         if (warnVersion) ServerVersionBanner(serverCapabilities?.version)
                         if (appUpdate.showBanner) {
                             UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
@@ -385,14 +387,14 @@ private fun AppContent(
         ) {
             composable<HomeRoute> {
                 HomeScreen(nav, homeCategory, homeDownloads, account = {
-                    if (compactWindow) AccountButton(user, openAccount)
+                    AccountButton(user, openAccount)
                 }) { category, downloads ->
                     homeCategory = category
                     homeDownloads = downloads
                 }
             }
-            composable<SearchRoute> { SearchScreen(nav, play, it.toRoute<SearchRoute>().initialCategory()) }
-            composable<LibraryRoute> { LibraryScreen(nav) }
+            composable<SearchRoute> { SearchScreen(nav, play, it.toRoute<SearchRoute>().initialCategory(), account = { AccountButton(user, openAccount) }) }
+            composable<LibraryRoute> { LibraryScreen(nav, account = { AccountButton(user, openAccount) }) }
             composable<SavedAudiobooksRoute> { LibraryScreen(nav, initialFilter = if (audiobooksEnabled) "audiobook" else "all") }
             composable<AudiobookRoute> {
                 if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
@@ -416,6 +418,12 @@ private fun AppContent(
             composable<GenreRoute> { it.toRoute<GenreRoute>().let { route -> GenreScreen(route.id, route.name, play) } }
             composable<MixRoute> { MixScreen(it.toRoute<MixRoute>().kind, play) }
         }
+    }
+    if (newYear) {
+        Box(Modifier.align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .statusBarsPadding()) { NewYearGarland() }
+    }
     }
 
     AnimatedVisibility(
@@ -452,7 +460,7 @@ internal fun SheetRow(label: String, icon: ImageVector, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Header(nav: NavController, user: User, onBack: () -> Unit, onAccount: () -> Unit) {
+private fun NavigationToolbar(nav: NavController, user: User, onBack: () -> Unit, onAccount: () -> Unit) {
     val palette = LocalPalette.current
     val entry = nav.currentBackStackEntryAsState().value
     val destination = entry?.destination
@@ -460,43 +468,32 @@ private fun Header(nav: NavController, user: User, onBack: () -> Unit, onAccount
     val settingsCategory = entry?.takeIf { destination?.hasRoute(SettingsSectionRoute::class) == true }
         ?.toRoute<SettingsSectionRoute>()?.section?.let(SettingsCategory::of)
     val isSettings = destination?.let { it.hasRoute(SettingsRoute::class) || it.hasRoute(SettingsSectionRoute::class) || it.hasRoute(ListeningRoute::class) } == true
-    val showBack = isSettings || (tabs.none { destination?.hasRoute(it.type) == true } && destination != null)
-
-    Column(Modifier.background(palette.background).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(start = if (showBack) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (showBack) {
-                IconButton(onClick = onBack) {
-                    Icon(Lucide.ArrowLeft, stringResource(R.string.nav_back), tint = palette.foreground)
-                }
-            } else {
-                BrandMark(palette.foreground, palette.primary, Modifier.size(28.dp))
-            }
-            if (isSettings) {
-                Text(
-                    stringResource(when (listening?.view) {
-                        "minutes" -> R.string.listening_minutes
-                        "artists" -> R.string.listening_artists
-                        "songs" -> R.string.listening_songs
-                        "decade", "artistShare", "variety" -> R.string.listening_insights
-                        "overview" -> R.string.listening_header
-                        else -> settingsCategory?.title ?: R.string.settings_title
-                    }),
-                    style = if (listening != null) Type.body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold) else Type.title.copy(fontSize = 18.sp, letterSpacing = (-0.025).em),
-                    textAlign = if (listening != null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                    modifier = Modifier.padding(start = 8.dp).weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Box(Modifier.padding(start = 8.dp).weight(1f)) {
-                    BrandWordmark(palette.foreground, Modifier.width(127.dp).height(24.dp))
-                }
-            }
-            if (listening != null) {
-                androidx.compose.foundation.layout.Spacer(Modifier.width(48.dp))
-            } else AccountButton(user, onAccount)
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Lucide.ArrowLeft, stringResource(R.string.nav_back), tint = palette.foreground)
         }
-        HorizontalDivider(color = palette.border)
+        if (isSettings) {
+            Text(
+                stringResource(when (listening?.view) {
+                    "minutes" -> R.string.listening_minutes
+                    "artists" -> R.string.listening_artists
+                    "songs" -> R.string.listening_songs
+                    "decade", "artistShare", "variety" -> R.string.listening_insights
+                    "overview" -> R.string.listening_header
+                    else -> settingsCategory?.title ?: R.string.settings_title
+                }),
+                style = if (listening != null) Type.body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold) else Type.title.copy(fontSize = 18.sp, letterSpacing = (-0.025).em),
+                textAlign = if (listening != null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                modifier = Modifier.padding(start = 8.dp).weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        }
+        if (listening != null) {
+            androidx.compose.foundation.layout.Spacer(Modifier.width(48.dp))
+        } else AccountButton(user, onAccount)
     }
 }
 
