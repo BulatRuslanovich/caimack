@@ -96,6 +96,89 @@ async fn fork_upgrade_rejects_changed_checksums_without_rewriting_history(db: Pg
     Ok(())
 }
 
+async fn pre_merge_recommendations(db: &PgPool, last_version: i64) -> anyhow::Result<()> {
+    let migrations = MIGRATOR
+        .iter()
+        .filter(|m| m.version != 20 && m.version <= last_version + 1)
+        .cloned()
+        .map(|mut m| {
+            if m.version > 20 {
+                m.version -= 1;
+            }
+            m
+        })
+        .collect();
+    Migrator::with_migrations(migrations).run(db).await?;
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn pre_merge_recommendations_upgrade_preserves_existing_data(db: PgPool) -> anyhow::Result<()> {
+    pre_merge_recommendations(&db, 23).await?;
+    let completed_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "INSERT INTO recommendation_ranker_job (completed_at) VALUES (now()) RETURNING completed_at",
+    )
+    .fetch_one(&db)
+    .await?;
+    let before: Vec<(i64, Vec<u8>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT version, checksum, installed_on FROM _sqlx_migrations WHERE version >= 20 ORDER BY version",
+    )
+    .fetch_all(&db)
+    .await?;
+
+    schema::migrate(&db).await?;
+    schema::verify(&db).await?;
+    schema::migrate(&db).await?;
+
+    let after: Vec<(i64, Vec<u8>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT version - 1, checksum, installed_on FROM _sqlx_migrations WHERE version BETWEEN 21 AND 24 ORDER BY version",
+    )
+    .fetch_all(&db)
+    .await?;
+    assert_eq!(before, after);
+    let actual: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT completed_at FROM recommendation_ranker_job").fetch_one(&db).await?;
+    assert_eq!(actual, completed_at);
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn pre_merge_recommendations_upgrade_recovers_from_a_failed_album_migration(db: PgPool) -> anyhow::Result<()> {
+    pre_merge_recommendations(&db, 21).await?;
+    sqlx::query("ALTER TABLE albums ADD COLUMN distinguish_by_year boolean").execute(&db).await?;
+    let before: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&db).await?;
+
+    let error = schema::migrate(&db).await.unwrap_err();
+    assert!(error.to_string().contains("Could not apply the compilation album migration"), "{error:#}");
+    let after: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&db).await?;
+    assert_eq!(before, after);
+
+    sqlx::query("ALTER TABLE albums DROP COLUMN distinguish_by_year").execute(&db).await?;
+    schema::migrate(&db).await?;
+    schema::verify(&db).await?;
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn pre_merge_recommendations_upgrade_rejects_modified_history(db: PgPool) -> anyhow::Result<()> {
+    pre_merge_recommendations(&db, 23).await?;
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = $1 WHERE version = 22")
+        .bind(b"changed".as_slice())
+        .execute(&db)
+        .await?;
+    let before: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&db).await?;
+
+    let error = schema::migrate(&db).await.unwrap_err();
+    assert!(error.to_string().contains("Unrecognized recommendations migration history"), "{error:#}");
+    let after: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&db).await?;
+    assert_eq!(before, after);
+    Ok(())
+}
+
 #[sqlx::test(migrations = false)]
 async fn upstream_database_upgrades_without_rewriting_applied_migrations(db: PgPool) -> anyhow::Result<()> {
     let directory = std::env::temp_dir().join(format!("caimack-upgrade-{}", Uuid::new_v4()));
