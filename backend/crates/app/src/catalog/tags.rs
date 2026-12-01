@@ -12,11 +12,12 @@ use crate::AppResult;
 use crate::text::normalize_key;
 
 pub const MAX_CREDITS: usize = 12;
+pub(crate) const VARIOUS_ARTISTS: &str = "Various Artists";
 const UNKNOWN_ARTIST: &str = "Unknown Artist";
 const UNKNOWN_ALBUM: &str = "Unknown Album";
 
 static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\s*[;/]\s*|\s*,\s*|[\s(\[]+(?:featuring|feat|ft|versus|vs)\.?\s+|\s+[x×]\s+")
+    Regex::new(r"(?i)\s*;\s*|\s+/\s+|\s*,\s*|[\s(\[]+(?:featuring|feat|ft|versus|vs)\.?\s+|\s+[x×]\s+")
         .unwrap_or_else(|error| unreachable!("the artist separator pattern is valid: {error}"))
 });
 
@@ -25,14 +26,20 @@ static FEATURED_ARTIST: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|error| unreachable!("the featured artist pattern is valid: {error}"))
 });
 
-/// Select the release credit without removing performers from the track.
-pub fn album_artist_name<'a>(album_artists: &'a [String], track_artists: &'a [String]) -> Option<&'a str> {
+/// Select the release credit independently of the artists already in the catalog.
+pub fn album_artist_name<'a>(
+    album_artists: &'a [String],
+    track_artists: &'a [String],
+    compilation: bool,
+) -> Option<&'a str> {
     if let Some(name) = album_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty()) {
         return Some(name);
     }
+    if compilation {
+        return Some(VARIOUS_ARTISTS);
+    }
     let first = track_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty())?;
-    let marker = FEATURED_ARTIST.find(first)?;
-    let primary = first[..marker.start()].trim();
+    let primary = FEATURED_ARTIST.find(first).map_or(first, |marker| first[..marker.start()].trim_end());
     (!primary.is_empty()).then_some(primary)
 }
 
@@ -159,12 +166,23 @@ impl TagResolver {
 }
 
 pub async fn album(conn: &mut PgConnection, title: &str, artist_id: Uuid, year: Option<i32>) -> AppResult<Uuid> {
+    Ok(upsert_album(conn, title, artist_id, year).await?.0)
+}
+
+pub(crate) async fn upsert_album(
+    conn: &mut PgConnection,
+    title: &str,
+    artist_id: Uuid,
+    year: Option<i32>,
+) -> AppResult<(Uuid, bool)> {
     let trimmed = if title.trim().is_empty() { UNKNOWN_ALBUM } else { title.trim() };
     let key = normalize_key(trimmed);
 
-    sqlx::query!(
+    let album = sqlx::query!(
         "INSERT INTO albums (id, title, normalized_title, artist_id, year, created_at) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (artist_id, normalized_title) DO UPDATE SET year = COALESCE(albums.year, EXCLUDED.year)",
+         ON CONFLICT (artist_id, normalized_title, (CASE WHEN distinguish_by_year THEN year END))
+         DO UPDATE SET year = COALESCE(albums.year, EXCLUDED.year)
+         RETURNING id, (cover_path IS NULL) AS \"needs_cover!\"",
         Uuid::now_v7(),
         trimmed,
         key,
@@ -172,12 +190,9 @@ pub async fn album(conn: &mut PgConnection, title: &str, artist_id: Uuid, year: 
         year,
         Utc::now()
     )
-    .execute(&mut *conn)
+    .fetch_one(conn)
     .await?;
-
-    Ok(sqlx::query_scalar!("SELECT id FROM albums WHERE artist_id = $1 AND normalized_title = $2", artist_id, key)
-        .fetch_one(&mut *conn)
-        .await?)
+    Ok((album.id, album.needs_cover))
 }
 
 pub async fn genre(conn: &mut PgConnection, name: &str) -> AppResult<Uuid> {
@@ -205,7 +220,7 @@ mod tests {
     fn explicit_album_artist_takes_priority_over_guest_credits() {
         let album = vec!["Example Ensemble".to_owned()];
         let performers = vec!["Primary Artist feat. Guest Artist".to_owned()];
-        assert_eq!(album_artist_name(&album, &performers), Some("Example Ensemble"));
+        assert_eq!(album_artist_name(&album, &performers, true), Some("Example Ensemble"));
     }
 
     #[test]
@@ -219,16 +234,21 @@ mod tests {
         ] {
             let performers = vec![value.to_owned()];
             let expected = if value.starts_with("Example/") { "Example/Ensemble" } else { "Primary Artist" };
-            assert_eq!(album_artist_name(&[], &performers), Some(expected));
+            assert_eq!(album_artist_name(&[], &performers, false), Some(expected));
             assert_eq!(performers[0], value);
         }
     }
 
     #[test]
-    fn ordinary_or_joint_names_keep_the_existing_fallback() {
+    fn ordinary_or_joint_names_keep_the_full_credit() {
         for value in ["Example Ensemble", "Artist A & Artist B", "Example/Ensemble", "Featuring Ensemble"] {
-            assert_eq!(album_artist_name(&[], &[value.to_owned()]), None);
+            assert_eq!(album_artist_name(&[], &[value.to_owned()], false), Some(value));
         }
+    }
+
+    #[test]
+    fn slash_inside_a_band_name_is_not_a_separator() {
+        assert_eq!(split_artist_names("AC/DC feat. Guest / Another Artist"), ["AC/DC", "Guest", "Another Artist"]);
     }
 
     #[test]

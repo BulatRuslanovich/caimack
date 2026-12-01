@@ -190,43 +190,22 @@ impl Uploads {
         if metadata.duration_seconds <= 0 {
             return Err(AppError::validation("The file contains no audio stream."));
         }
-        if cover.is_some() {
-            metadata.cover = cover;
-        }
-
-        let mut artwork = metadata.album.as_deref().filter(|album| !album.trim().is_empty()).and(metadata.cover.take());
-        let names = if metadata.album_artists.is_empty() { &metadata.artists } else { &metadata.album_artists };
-        let album_artist = if metadata.album_artists.is_empty() && metadata.compilation {
-            Some("Various Artists")
-        } else {
-            names.iter().find(|name| !name.trim().is_empty()).map(String::as_str)
-        };
-        if artwork.is_some()
-            && let Some(artist) = album_artist
-            && let Some(album) = &metadata.album
-        {
-            // Avoid encoding the same embedded art for every track of an existing album.
-            let covered: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM albums al JOIN artists ar ON ar.id = al.artist_id
-                 WHERE ar.normalized_name = $1 AND al.normalized_title = $2 AND al.cover_path IS NOT NULL)",
-            )
-            .bind(crate::text::normalize_key(artist))
-            .bind(crate::text::normalize_key(album))
-            .fetch_one(&self.db)
-            .await?;
-            if covered {
-                artwork = None;
-            }
-        }
-        let mut cover = PreparedCover::prepare(&self.storage, artwork).await?;
+        let artwork = cover.or(metadata.cover.take());
         let mut tx = self.db.begin().await?;
-        let saved =
-            assemble(&mut tx, file_name, stored, metadata, format, cover.as_ref().map(PreparedCover::path), mode)
-                .await?;
-        tx.commit().await?;
-        if saved.cover_attached
-            && let Some(cover) = &mut cover
+        let saved = assemble(&mut tx, file_name, stored, metadata, format, mode).await?;
+        let cover = if let Some(album_id) = saved.album_without_cover
+            && let Some(cover) = PreparedCover::prepare(&self.storage, artwork).await?
         {
+            // The album upsert holds the row lock until the track and cover commit together.
+            sqlx::query!("UPDATE albums SET cover_path = $2 WHERE id = $1", album_id, cover.path())
+                .execute(&mut *tx)
+                .await?;
+            Some(cover)
+        } else {
+            None
+        };
+        tx.commit().await?;
+        if let Some(mut cover) = cover {
             cover.persist();
         }
         Ok(saved)

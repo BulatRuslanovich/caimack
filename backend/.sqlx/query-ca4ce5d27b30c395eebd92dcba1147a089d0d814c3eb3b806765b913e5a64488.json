@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO albums (id, title, normalized_title, artist_id, year, created_at) VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (artist_id, normalized_title, (CASE WHEN distinguish_by_year THEN year END))\n         DO UPDATE SET year = COALESCE(albums.year, EXCLUDED.year)\n         RETURNING id, (cover_path IS NULL) AS \"needs_cover!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "needs_cover!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Varchar",
+        "Varchar",
+        "Uuid",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ca4ce5d27b30c395eebd92dcba1147a089d0d814c3eb3b806765b913e5a64488"
+}

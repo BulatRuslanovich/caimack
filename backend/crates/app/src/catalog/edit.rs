@@ -276,32 +276,29 @@ pub async fn update_album(db: &PgPool, id: Uuid, request: UpdateAlbumRequest) ->
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::not_found("Album not found."))?;
-    let mut title = album.title;
-
-    if let Some(new_title) = request.title.as_deref() {
-        title = new_title.trim().to_owned();
+    let title = request.title.as_deref().map(str::trim);
+    let artist_id = match request.artist.as_deref().filter(|a| !a.trim().is_empty()) {
+        Some(artist) => Some(TagResolver::default().resolve_album_artist(&mut tx, artist).await?),
+        None => None,
+    };
+    if title.is_some() || artist_id.is_some() || request.year.is_some() {
         sqlx::query!(
-            "UPDATE albums SET title = $2, normalized_title = $3 WHERE id = $1",
+            "UPDATE albums SET title = COALESCE($2, title), normalized_title = COALESCE($3, normalized_title),
+                               artist_id = COALESCE($4, artist_id), year = COALESCE($5, year)
+             WHERE id = $1",
             id,
             title,
-            normalize_key(&title)
+            title.map(normalize_key),
+            artist_id,
+            request.year
         )
         .execute(&mut *tx)
         .await
         .map_err(|error| {
-            conflict_or(error, || AppError::conflict("\"{0}\" already exists for that artist.").arg(&title))
+            conflict_or(error, || {
+                AppError::conflict("\"{0}\" already exists for that artist.").arg(title.unwrap_or(&album.title))
+            })
         })?;
-    }
-
-    if let Some(artist) = request.artist.as_deref().filter(|a| !a.trim().is_empty()) {
-        let artist_id = TagResolver::default().resolve_artists(&mut tx, &[artist]).await?[0];
-        sqlx::query!("UPDATE albums SET artist_id = $2 WHERE id = $1", id, artist_id).execute(&mut *tx).await.map_err(
-            |error| conflict_or(error, || AppError::conflict("\"{0}\" already exists for that artist.").arg(&title)),
-        )?;
-    }
-
-    if let Some(year) = request.year {
-        sqlx::query!("UPDATE albums SET year = $2 WHERE id = $1", id, year).execute(&mut *tx).await?;
     }
 
     tx.commit().await?;

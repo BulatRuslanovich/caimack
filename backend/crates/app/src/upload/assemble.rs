@@ -32,13 +32,13 @@ pub(super) struct Saved {
     pub(super) replaced: Option<(String, String)>,
 
     pub(super) new_artists: Vec<Uuid>,
-    pub(super) cover_attached: bool,
+    pub(super) album_without_cover: Option<Uuid>,
 }
 
 fn names_from_file_name(file_name: &str) -> Option<(String, String)> {
     let stem = Path::new(file_name).file_stem()?.to_str()?.replace('_', " ");
     let mut parts: Vec<&str> = Vec::new();
-    for piece in stem.split(" - ").flat_map(|p| p.split(" вЂ“ ")).flat_map(|p| p.split(" вЂ” ")) {
+    for piece in stem.split(" - ").flat_map(|p| p.split(" – ")).flat_map(|p| p.split(" — ")) {
         let piece = piece.trim();
         if !piece.is_empty() {
             parts.push(piece);
@@ -54,7 +54,6 @@ pub(super) async fn assemble(
     stored: &StoredFile,
     mut metadata: AudioMetadata,
     format: AudioFormat,
-    cover: Option<&str>,
     mode: UploadMode,
 ) -> AppResult<Saved> {
     let verified = metadata.title.as_deref().is_some_and(|s| !s.trim().is_empty())
@@ -176,7 +175,7 @@ pub(super) async fn assemble(
             bitrate_kbps: metadata.bitrate_kbps,
             replaced: Some((lossy.file_path.clone(), old_cache)),
             new_artists: vec![],
-            cover_attached: false,
+            album_without_cover: None,
         });
     }
 
@@ -185,23 +184,19 @@ pub(super) async fn assemble(
     let credits = resolver.resolve_artists(conn, &name_refs).await?;
     let track_artist = credits[0];
 
-    let mut album_id = None;
-    let mut cover_attached = false;
-    if let Some(album_title) = metadata.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-        let album_artist =
-            if let Some(name) = metadata.album_artists.iter().map(|name| name.trim()).find(|name| !name.is_empty()) {
-                resolver.resolve_album_artist(conn, name).await?
-            } else if metadata.compilation {
-                resolver.resolve_album_artist(conn, "Various Artists").await?
-            } else if let Some(name) = tags::album_artist_name(&[], &metadata.artists) {
-                resolver.resolve_artists(conn, &[name]).await?[0]
-            } else {
-                track_artist
-            };
-        let id = tags::album(conn, album_title, album_artist, metadata.year).await?;
-        album_id = Some(id);
-        cover_attached = attach_cover(conn, id, cover).await?;
-    }
+    let (album_id, album_without_cover) = if let Some(album_title) =
+        metadata.album.as_deref().map(str::trim).filter(|a| !a.is_empty())
+    {
+        let release_credit = tags::album_artist_name(&metadata.album_artists, &metadata.artists, metadata.compilation);
+        let album_artist = match release_credit {
+            Some(name) => resolver.resolve_album_artist(conn, name).await?,
+            None => track_artist,
+        };
+        let (id, needs_cover) = tags::upsert_album(conn, album_title, album_artist, metadata.year).await?;
+        (Some(id), needs_cover.then_some(id))
+    } else {
+        (None, None)
+    };
 
     let genre_id = match metadata.genre.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
         Some(genre) => Some(tags::genre(conn, genre).await?),
@@ -275,19 +270,8 @@ pub(super) async fn assemble(
         bitrate_kbps: metadata.bitrate_kbps,
         replaced: None,
         new_artists: resolver.created().to_vec(),
-        cover_attached,
+        album_without_cover,
     })
-}
-
-async fn attach_cover(conn: &mut PgConnection, album: Uuid, cover: Option<&str>) -> AppResult<bool> {
-    let Some(path) = cover else { return Ok(false) };
-    Ok(sqlx::query("UPDATE albums SET cover_path = $2 WHERE id = $1 AND cover_path IS NULL")
-        .bind(album)
-        .bind(path)
-        .execute(conn)
-        .await?
-        .rows_affected()
-        == 1)
 }
 
 #[cfg(test)]
@@ -300,6 +284,12 @@ mod tests {
             names_from_file_name("03 - Loose Thread Collective - Loose_Thread - Live.mp3"),
             Some(("Loose Thread Collective".to_owned(), "Loose Thread - Live".to_owned()))
         );
+        for separator in ["–", "—"] {
+            assert_eq!(
+                names_from_file_name(&format!("Artist {separator} Song.mp3")),
+                Some(("Artist".to_owned(), "Song".to_owned()))
+            );
+        }
     }
 
     #[test]
@@ -319,6 +309,7 @@ mod album_import_tests {
         artists: &[&str],
         album_artists: &[&str],
         compilation: bool,
+        year: Option<i32>,
     ) -> AppResult<Uuid> {
         let id = Uuid::now_v7();
         let stored =
@@ -328,11 +319,12 @@ mod album_import_tests {
             artists: artists.iter().map(|name| (*name).to_owned()).collect(),
             album_artists: album_artists.iter().map(|name| (*name).to_owned()).collect(),
             compilation,
+            year,
             album: Some("Example Release".into()),
             duration_seconds: 180,
             ..AudioMetadata::default()
         };
-        Ok(assemble(conn, "example.mp3", &stored, metadata, formats::MP3, None, UploadMode::Default).await?.id)
+        Ok(assemble(conn, "example.mp3", &stored, metadata, formats::MP3, UploadMode::Default).await?.id)
     }
 
     async fn identity(conn: &mut PgConnection, id: Uuid) -> AppResult<(Uuid, String, String)> {
@@ -347,9 +339,42 @@ mod album_import_tests {
         } else {
             ["Example/Ensemble", "Example/Ensemble feat. Guest"]
         };
-        let first = import(&mut conn, "First Song", &[credits[0]], &[], false).await?;
-        let second = import(&mut conn, "Second Song", &[credits[1]], &[], false).await?;
+        let first = import(&mut conn, "First Song", &[credits[0]], &[], false, None).await?;
+        let second = import(&mut conn, "Second Song", &[credits[1]], &[], false, None).await?;
         assert_eq!(identity(&mut conn, first).await?.0, identity(&mut conn, second).await?.0);
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn mixed_album_artist_tags_keep_the_same_release_and_performer(db: PgPool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let first = import(&mut conn, "First Song", &["AC/DC"], &[], false, None).await?;
+        let second = import(&mut conn, "Second Song", &["AC/DC"], &["AC/DC"], false, None).await?;
+        let third = import(&mut conn, "Third Song", &["AC/DC"], &[], false, None).await?;
+        let first = identity(&mut conn, first).await?;
+        assert_eq!(first, identity(&mut conn, second).await?);
+        assert_eq!(first, identity(&mut conn, third).await?);
+        assert_eq!(first.1, "AC/DC");
+        assert_eq!(first.2, "AC/DC");
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn a_shared_compilation_credit_distinguishes_release_years(db: PgPool) -> AppResult<()> {
+        let mut conn = db.acquire().await?;
+        let first = import(&mut conn, "First Song", &["Artist A"], &[], true, Some(2001)).await?;
+        let second = import(&mut conn, "Second Song", &["Artist B"], &[], true, Some(2024)).await?;
+        let third = import(&mut conn, "Third Song", &["Artist C"], &["Various Artists"], false, Some(2024)).await?;
+        let undated = import(&mut conn, "Undated Song", &["Artist D"], &[], true, None).await?;
+        let undated_again = import(&mut conn, "Another Undated Song", &["Artist E"], &[], true, None).await?;
+        let first = identity(&mut conn, first).await?.0;
+        let second = identity(&mut conn, second).await?.0;
+        let undated = identity(&mut conn, undated).await?.0;
+        assert_ne!(first, second);
+        assert_ne!(undated, first);
+        assert_ne!(undated, second);
+        assert_eq!(second, identity(&mut conn, third).await?.0);
+        assert_eq!(undated, identity(&mut conn, undated_again).await?.0);
         Ok(())
     }
 
@@ -366,7 +391,7 @@ mod album_import_tests {
     #[sqlx::test(migrations = "../../../db/migrations")]
     async fn compilation_does_not_supply_a_missing_track_artist(db: PgPool) -> AppResult<()> {
         let mut conn = db.acquire().await?;
-        let id = import(&mut conn, "Example Song", &[], &[], true).await?;
+        let id = import(&mut conn, "Example Song", &[], &[], true, None).await?;
         let (_, performer, album_artist) = identity(&mut conn, id).await?;
         assert_eq!(performer, "Unknown Artist");
         assert_eq!(album_artist, "Various Artists");
@@ -376,9 +401,10 @@ mod album_import_tests {
     #[sqlx::test(migrations = "../../../db/migrations")]
     async fn explicit_album_artist_takes_priority_and_keeps_its_full_name(db: PgPool) -> AppResult<()> {
         let mut conn = db.acquire().await?;
-        let first = import(&mut conn, "First Song", &["Performer A"], &["Example/Ensemble"], true).await?;
+        let first = import(&mut conn, "First Song", &["Performer A"], &["Example/Ensemble"], true, Some(2001)).await?;
         let second =
-            import(&mut conn, "Second Song", &["Performer B feat. Guest"], &["Example/Ensemble"], true).await?;
+            import(&mut conn, "Second Song", &["Performer B feat. Guest"], &["Example/Ensemble"], true, Some(2024))
+                .await?;
         let a = identity(&mut conn, first).await?;
         let b = identity(&mut conn, second).await?;
         assert_eq!(a.0, b.0);
@@ -405,7 +431,6 @@ mod album_import_tests {
             &stored,
             metadata,
             formats::MP3,
-            None,
             UploadMode::Default,
         )
         .await?;
