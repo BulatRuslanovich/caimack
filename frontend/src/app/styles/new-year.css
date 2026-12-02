@@ -93,7 +93,30 @@
 }
 
 :root[data-new-year="on"] .app-shell:has(> .new-year-garland) {
-  padding-block-start: var(--garland-height);
+  --garland-inset: var(--garland-height);
+}
+
+/* Let the sidebar and page backgrounds reach the top. Only offset controls
+   that would otherwise start directly underneath the bulbs. */
+@media (width >= 48rem) {
+  :root[data-new-year="on"] .app-shell:has(> .new-year-garland) {
+    :is(.app-sidebar, .queue-panel-docked, .map-toolbar) {
+      padding-block-start: var(--garland-inset);
+    }
+
+    .version-banner {
+      margin-block-start: var(--garland-inset);
+      inset-block-start: var(--garland-inset);
+    }
+  }
+}
+
+@media (width < 48rem) {
+  :root[data-new-year="on"] .app-shell:has(> .new-year-garland):has([data-playlist-mobile-header]) {
+    .version-banner {
+      margin-block-start: calc(env(safe-area-inset-top) + var(--garland-inset));
+    }
+  }
 }
 
 :root[data-new-year="on"] .new-year-garland {
@@ -105,7 +128,6 @@
   height: var(--garland-height);
   overflow: clip;
   pointer-events: none;
-  background: linear-gradient(180deg, var(--card), var(--background) 85%);
 }
 
 .new-year-garland-swag {

@@ -14,10 +14,10 @@ export const ru: Dictionary = {
   "nav.quickAccess": "Быстрый доступ",
   "nav.back": "Назад",
   "error.refresh": "Не удалось обновить. Показаны последние загруженные данные.",
-  "version.mismatch":
-    "Версия приложения — {client}, сервера — {server}. Используйте одинаковую версию.",
-  "version.unknownServer":
-    "Сервер не сообщил свою версию. Используйте сервер версии {client} с этим приложением.",
+  "version.mismatchTitle": "Версии не совпадают",
+  "version.unknownServerTitle": "Версия сервера неизвестна",
+  "version.mismatch": "Приложение {client}, сервер {server}. Используйте одинаковые версии.",
+  "version.unknownServer": "Для этого приложения нужен сервер {client}.",
   "collection.manual": "Свой порядок",
   "collection.dragSearch": "Очистите поиск, чтобы перетаскивать элементы.",
   "collection.recent": "Недавно добавленные",

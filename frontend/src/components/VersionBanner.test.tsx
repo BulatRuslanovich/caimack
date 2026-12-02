@@ -31,11 +31,16 @@ function render(config?: { version?: string }) {
 }
 
 it("shows both installed versions when they differ", () => {
-  expect(render({ version: "1.2.5" })).toContain("This app is v1.2.4 and the server is v1.2.5.");
+  const markup = render({ version: "1.2.5" });
+  expect(markup).toContain('role="status"');
+  expect(markup).toContain("Versions don’t match");
+  expect(markup).toContain("App 1.2.4, server 1.2.5.");
 });
 
 it("reports a connected server that did not return a version", () => {
-  expect(render({})).toContain("The server did not report its version.");
+  const markup = render({});
+  expect(markup).toContain("Server version unknown");
+  expect(markup).toContain("This app needs server version 1.2.4.");
 });
 
 it("stays hidden before the server responds and when versions match", () => {

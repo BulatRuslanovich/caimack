@@ -14,10 +14,10 @@ export const en = {
   "nav.quickAccess": "Quick access",
   "nav.back": "Back",
   "error.refresh": "Could not refresh. Showing the last loaded data.",
-  "version.mismatch":
-    "This app is v{client} and the server is v{server}. Use the same version on both.",
-  "version.unknownServer":
-    "The server did not report its version. Use server version v{client} with this app.",
+  "version.mismatchTitle": "Versions don’t match",
+  "version.unknownServerTitle": "Server version unknown",
+  "version.mismatch": "App {client}, server {server}. Use the same version on both.",
+  "version.unknownServer": "This app needs server version {client}.",
   "collection.manual": "Custom order",
   "collection.dragSearch": "Clear search to drag library entries.",
   "collection.recent": "Recently added",
