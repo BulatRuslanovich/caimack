@@ -16,6 +16,53 @@
   border-radius: var(--radius-xs);
 }
 
+.fullscreen-player-art .record-sleeve {
+  border-radius: clamp(var(--radius-sm), 3%, var(--radius-xl));
+  box-shadow: var(--record-sleeve-shadow, var(--elevation-art));
+}
+
+.fullscreen-player-art .record-sleeve::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+  pointer-events: none;
+  content: "";
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fullscreen-player-art .record {
+    --record-feedback-duration: 280ms;
+    --record-feedback-ease: var(--ease);
+    transition:
+      translate var(--record-feedback-duration) var(--record-feedback-ease),
+      scale var(--record-feedback-duration) var(--record-feedback-ease);
+  }
+
+  .fullscreen-player-art .record-sleeve {
+    transition: box-shadow var(--record-feedback-duration) var(--record-feedback-ease);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    /* The transition layer stays under the cursor as the record moves. */
+    .fullscreen-player-art .record-transition-layer[data-state="settled"]:hover > .record {
+      translate: 0 -0.4%;
+      scale: 1.025;
+      --record-sleeve-shadow: 0 18px 34px -14px rgb(0 0 0 / 65%);
+    }
+  }
+
+  .fullscreen-player-art
+    .record-transition-layer[data-state="settled"]
+    > .record:has(> .record-sleeve:is(:active, [data-pressed])) {
+    translate: 0 1px;
+    scale: 0.985;
+    --record-sleeve-shadow: 0 5px 12px -5px rgb(0 0 0 / 50%);
+    --record-feedback-duration: 85ms;
+    --record-feedback-ease: cubic-bezier(0.2, 0.75, 0.3, 1);
+  }
+}
+
 .record-disc {
   position: absolute;
   inset: 2%;

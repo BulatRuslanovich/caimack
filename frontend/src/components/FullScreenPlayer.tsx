@@ -362,6 +362,7 @@ function FullScreenPlayerContent({
               out
               spinning={player.isPlaying && !player.buffering}
               scratchable
+              sleeveTouchFeedback
               aura
               axis="responsive"
               sizes="(orientation: landscape) and (min-width: 34rem) and (max-height: 36rem) min(22vw, 54vh, 18rem), (max-width: 1023px) min(76vw, 22rem), min(48vh, 28rem)"

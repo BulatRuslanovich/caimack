@@ -27,6 +27,7 @@ export function Record({
   out,
   spinning,
   scratchable = false,
+  sleeveTouchFeedback = false,
   aura = false,
   auraFrozen = false,
   axis = "x",
@@ -38,6 +39,7 @@ export function Record({
   out: boolean;
   spinning: boolean;
   scratchable?: boolean;
+  sleeveTouchFeedback?: boolean;
   aura?: boolean;
   auraFrozen?: boolean;
   axis?: "x" | "y" | "responsive";
@@ -132,6 +134,12 @@ export function Record({
     );
   }
 
+  function releaseSleeve(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.isPrimary && event.pointerType !== "mouse") {
+      event.currentTarget.removeAttribute("data-pressed");
+    }
+  }
+
   return (
     <div
       className={cn("record", className)}
@@ -221,6 +229,18 @@ export function Record({
 
       <div
         className="record-sleeve"
+        onPointerDown={
+          sleeveTouchFeedback
+            ? (event) => {
+                if (event.isPrimary && event.pointerType !== "mouse" && event.button === 0) {
+                  event.currentTarget.setAttribute("data-pressed", "");
+                }
+              }
+            : undefined
+        }
+        onPointerUp={sleeveTouchFeedback ? releaseSleeve : undefined}
+        onPointerCancel={sleeveTouchFeedback ? releaseSleeve : undefined}
+        onLostPointerCapture={sleeveTouchFeedback ? releaseSleeve : undefined}
         style={{ viewTransitionName: transitionCover ? "player-artwork" : undefined }}
       >
         <TrackCover
