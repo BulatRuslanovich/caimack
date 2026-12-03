@@ -11,7 +11,6 @@ import { cn } from "@/lib/cn";
 import { queries } from "@/lib/queries";
 import { scrollContentToTop } from "@/lib/scroll";
 import { useFormat } from "@/lib/useFormat";
-import { usePage } from "@/lib/usePage";
 import { PageHeader } from "@/components/PageHeader";
 import { Invitations } from "./Invitations";
 import { Pagination } from "@/components/PageToolbar";
@@ -62,7 +61,7 @@ export default function AdminUsersPage() {
 
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<AdminUser | null>(null);
-  const [page, setPage] = usePage([]);
+  const [page, setPage] = useState(1);
   const [section, setSection] = useState("users");
 
   const users = useQuery(queries.adminUsers({ page, pageSize: PAGE_SIZE }));

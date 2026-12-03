@@ -3,7 +3,6 @@
 import { api } from "@/lib/api";
 import { mapConcurrent } from "./upload";
 import { readAudioTags } from "./audioTags";
-import { sha256File } from "./fileHash";
 import type { HashResponse } from "./fileHash.worker";
 import type { Track, UploadProbeBasis, UploadProbeFile, UploadProbeVerdict } from "@/lib/types";
 
@@ -72,7 +71,10 @@ async function describe(file: File): Promise<UploadProbeFile> {
 
 async function sha256Hex(file: File): Promise<string | undefined> {
   try {
-    if (typeof Worker === "undefined") return await sha256File(file);
+    if (typeof Worker === "undefined") {
+      const { sha256File } = await import("./fileHash");
+      return await sha256File(file);
+    }
 
     const worker = (hashWorker ??= createHashWorker());
     const id = nextHashId++;

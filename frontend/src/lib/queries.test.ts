@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { ApiError } from "./http";
 import { WAVEFORM_VERSION } from "./waveform";
-import { invalidates, navigationPrefetch, prefetchRouteData, queries } from "./queries";
+import { invalidateScopes, navigationPrefetch, prefetchRouteData, queries } from "./queries";
 import { CARD_PAGE_SIZE } from "./pageSizes";
 import type { Album, LibraryMap, Paged } from "./types";
 
@@ -152,6 +152,22 @@ describe("library map refresh", () => {
 });
 
 describe("favorite cache invalidation", () => {
+  it("refetches an active view once when several changed scopes include it", async () => {
+    const client = new QueryClient();
+    const queryKey = queries.savedLibrary().queryKey;
+    client.setQueryData(queryKey, []);
+    const queryFn = vi.fn().mockResolvedValue([]);
+    const observer = new QueryObserver(client, { queryKey, queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await invalidateScopes(client, ["library", "playlists", "favorites", "history"]);
+      expect(queryFn).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
   it("marks every cached track view stale, including inactive pages", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     const keys: QueryKey[] = [
@@ -175,9 +191,7 @@ describe("favorite cache invalidation", () => {
     for (const key of keys) client.setQueryData(key, {});
     client.setQueryData(queries.settings().queryKey, { quality: "Normal", timeZone: "UTC" });
 
-    await Promise.all(
-      invalidates.favorites.map((queryKey) => client.invalidateQueries({ queryKey })),
-    );
+    await invalidateScopes(client, ["favorites"]);
 
     for (const key of keys)
       expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);

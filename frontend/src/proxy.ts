@@ -106,17 +106,15 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   }
 
   if (gate === "signedOut" && !onPublicPage) return goTo(LOGIN_PATH);
-  if (gate === "signedIn" && onLoginPage) return goTo("/");
+  if (renewal.status === "renewed") {
+    const headers = new Headers(request.headers);
+    headers.set("cookie", renewal.cookie);
+    const response = onLoginPage ? goTo("/") : NextResponse.next({ request: { headers } });
+    for (const cookie of renewal.setCookie) response.headers.append("set-cookie", cookie);
+    return response;
+  }
 
-  if (renewal.status !== "renewed") return NextResponse.next();
-
-  const headers = new Headers(request.headers);
-  headers.set("cookie", renewal.cookie);
-
-  const response = NextResponse.next({ request: { headers } });
-  for (const cookie of renewal.setCookie) response.headers.append("set-cookie", cookie);
-
-  return response;
+  return gate === "signedIn" && onLoginPage ? goTo("/") : NextResponse.next();
 }
 
 export const config = {

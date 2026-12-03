@@ -152,7 +152,7 @@ export const api = {
       sessionless: true,
     }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
-  me: () => request<User>("/auth/me", { allowUnauthenticated: true }),
+  me: (signal?: AbortSignal) => request<User>("/auth/me", { allowUnauthenticated: true, signal }),
   config: () => request<ClientConfig>("/config"),
   settings: () => request<UserSettings>("/me/settings"),
   updateSettings: (changes: Partial<UserSettings>) =>

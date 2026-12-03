@@ -5,7 +5,7 @@ import {
   ApiError,
   GATEWAY_STATUSES,
   notifySessionExpired,
-  refreshSession,
+  renewSession,
 } from "@/lib/http";
 import { requestLocale, tr } from "@/lib/i18n";
 
@@ -21,7 +21,7 @@ export async function uploadAudiobook(
 
   const url = `${API_BASE}/audiobooks/uploads/${encodeURIComponent(id)}`;
   let response = await sendUpload(url, body, onProgress);
-  if (response.status === 401 && (await refreshSession())) {
+  if (response.status === 401 && (await renewSession())) {
     response = await sendUpload(url, body, onProgress);
   }
   if (response.status >= 200 && response.status < 300) return;

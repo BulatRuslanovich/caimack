@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { formatArtists, formatAudioSpec, formatDuration, isLossless } from "@/lib/format";
 import { queries } from "@/lib/queries";
@@ -55,16 +55,12 @@ export default function DuplicatesPage() {
 function DuplicateCard({ group }: { group: DuplicateGroup }) {
   const t = useT();
   const { playTrack } = usePlayerActions();
-  const { notify, notifyError } = useToast();
+  const { notify } = useToast();
+  const client = useQueryClient();
   const invalidate = useInvalidate();
   const [confirm, confirmDialog] = useConfirm();
 
   const ids = group.tracks.map((track) => track.id);
-
-  const done = (message: string) => {
-    notify(message, "success");
-    invalidate("library");
-  };
 
   const merge = useMutation({
     mutationFn: (keep: Track) =>
@@ -72,14 +68,18 @@ function DuplicateCard({ group }: { group: DuplicateGroup }) {
         keep.id,
         ids.filter((id) => id !== keep.id),
       ),
-    onSuccess: () => done(t("duplicates.merged")),
-    onError: (error) => notifyError(error),
+    onSuccess: () => {
+      notify(t("duplicates.merged"), "success");
+      invalidate("library", "playlists", "favorites", "history");
+    },
   });
 
   const dismiss = useMutation({
     mutationFn: () => api.dismissDuplicates(ids),
-    onSuccess: () => done(t("duplicates.dismissed")),
-    onError: (error) => notifyError(error),
+    onSuccess: () => {
+      notify(t("duplicates.dismissed"), "success");
+      void client.invalidateQueries({ queryKey: queries.duplicates().queryKey });
+    },
   });
 
   const busy = merge.isPending || dismiss.isPending;

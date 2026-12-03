@@ -2,7 +2,7 @@
 
 "use client";
 
-import { createContext, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   activateLocale,
@@ -49,8 +49,11 @@ export function I18nProvider({
     document.documentElement.lang = active.locale;
   }, [active.locale]);
 
+  const requestedLocale = useRef(initialLocale);
   const setLocale = useCallback((next: Locale) => {
+    requestedLocale.current = next;
     void loadDictionary(next).then((dictionary) => {
+      if (requestedLocale.current !== next) return;
       document.cookie = localeCookieValue(next);
       setActive({ locale: next, dictionary });
     });

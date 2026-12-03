@@ -49,8 +49,9 @@ export function useFormat() {
       totalDuration(totalSeconds: number) {
         if (totalSeconds < 60) return t("unit.seconds", { count: Math.round(totalSeconds) });
 
-        const hours = Math.floor(totalSeconds / 3600);
-        const minutes = Math.round((totalSeconds % 3600) / 60);
+        const totalMinutes = Math.round(totalSeconds / 60);
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
 
         if (hours === 0) return t("unit.minutes", { count: minutes });
         if (minutes === 0) return t("unit.hours", { count: hours });

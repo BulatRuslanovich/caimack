@@ -52,6 +52,7 @@ describe("fetchWithSession", () => {
     const response = await fetchWithSession("/api/tracks/1/hls/master.m3u8");
 
     expect(response.status).toBe(401);
+    expect(await response.text()).toBe("#EXTM3U");
     expect(calls).toHaveLength(2);
   });
 
@@ -80,6 +81,35 @@ describe("fetchWithSession", () => {
 });
 
 describe("request", () => {
+  it("reports an unavailable refresh endpoint without ending the session", async () => {
+    const expired = vi.fn();
+    const unsubscribe = onSessionExpired(expired);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 })),
+    );
+    try {
+      await expect(request("/tracks")).rejects.toMatchObject({ status: 503 });
+      expect(expired).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("propagates cancellation during backoff instead of the previous network failure", async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError("Network unavailable"));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const pending = request("/tracks", { signal: controller.signal });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("takes a 401 from a sessionless request as the server's answer", async () => {
     const urls: string[] = [];
     const expired = vi.fn();

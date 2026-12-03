@@ -34,7 +34,7 @@ import { queries } from "@/lib/queries";
 import type { LibraryItem, LibraryKind } from "@/lib/types";
 import { useT } from "@/contexts/I18nContext";
 import { useInvalidate } from "@/lib/useInvalidate";
-import { Query } from "@/components/Query";
+import { Query, RefreshError } from "@/components/Query";
 import { Card, SavedLibraryCard } from "@/components/MediaCard";
 import { FolderCover } from "@/components/collection/FolderCover";
 import { PageHeader } from "@/components/PageHeader";
@@ -47,6 +47,17 @@ import { Button } from "@/components/ui/button";
 import { LibraryAudiobookCard } from "@/components/audiobooks/AudiobookViews";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 import { filterAudiobooks } from "@/lib/audiobooks";
+
+function groupByFolder<T>(items: T[], parent: (item: T) => string | null) {
+  const groups = new Map<string | null, T[]>();
+  for (const item of items) {
+    const id = parent(item);
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
+  }
+  return groups;
+}
 
 export default function LibraryPage() {
   const t = useT();
@@ -104,11 +115,14 @@ export default function LibraryPage() {
       ? filterAudiobooks(savedBooks, q)
       : [];
   const renderCollection = (items: LibraryItem[]) => {
+    const itemsByFolder = groupByFolder(items, (item) => item.folderId ?? null);
+    const childrenByFolder = groupByFolder(folders, (folder) => folder.parentId);
+    const folderItems = itemsByFolder.get(folderId) ?? [];
+    const childFolders = childrenByFolder.get(folderId) ?? [];
     const shown = [
-      ...items
+      ...(q ? items : folderItems)
         .filter(
           (item) =>
-            (q ? true : (item.folderId ?? null) === folderId) &&
             (filter === "all" || item.kind === filter) &&
             `${item.title} ${item.subtitle}`.toLocaleLowerCase().includes(q),
         )
@@ -131,12 +145,8 @@ export default function LibraryPage() {
     ].sort((a, b) =>
       sort === "name" ? a.title.localeCompare(b.title) : b.savedAtMs - a.savedAtMs,
     );
-    const shownFolders = folders
-      .filter(
-        (folder) =>
-          filter !== "audiobook" &&
-          (q ? folder.name.toLocaleLowerCase().includes(q) : folder.parentId === folderId),
-      )
+    const shownFolders = (q ? folders : childFolders)
+      .filter((folder) => filter !== "audiobook" && folder.name.toLocaleLowerCase().includes(q))
       .sort((a, b) =>
         sort === "name"
           ? a.name.localeCompare(b.name)
@@ -144,14 +154,14 @@ export default function LibraryPage() {
       );
     const allKeys = [
       ...(folderId === null ? ["favorites"] : []),
-      ...folders
-        .filter((f) => f.parentId === folderId)
+      ...childFolders
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         .map((f) => `folder:${f.id}`),
       ...[
-        ...items
-          .filter((item) => (item.folderId ?? null) === folderId)
-          .map((item) => ({ key: `${item.kind}:${item.id}`, savedAtMs: Date.parse(item.savedAt) })),
+        ...folderItems.map((item) => ({
+          key: `${item.kind}:${item.id}`,
+          savedAtMs: Date.parse(item.savedAt),
+        })),
         ...(folderId === null
           ? savedBooks.map((book) => ({
               key: `audiobook:${book.id}`,
@@ -220,8 +230,8 @@ export default function LibraryPage() {
           ]
         : []),
       ...shownFolders.map((folder) => {
-        const folderItems = items.filter((item) => item.folderId === folder.id);
-        const childCount = folders.filter((child) => child.parentId === folder.id).length;
+        const folderItems = itemsByFolder.get(folder.id) ?? [];
+        const childCount = childrenByFolder.get(folder.id)?.length ?? 0;
         return {
           key: `folder:${folder.id}`,
           id: folder.id,
@@ -468,10 +478,21 @@ export default function LibraryPage() {
             </Button>
           </div>
         </div>
-        {filter === "audiobook" && bookResult.isPending && !shownBooks.length ? (
+        {filter === "audiobook" && !shownBooks.length ? (
           <Query result={bookResult}>{() => renderCollection(result.data ?? [])}</Query>
-        ) : shownBooks.length > 0 || filter === "audiobook" ? (
-          renderCollection(result.data ?? [])
+        ) : shownBooks.length > 0 ? (
+          <>
+            {bookResult.isError && <RefreshError onRetry={() => void bookResult.refetch()} />}
+            {filter === "all" && (result.isError || folderResult.isError) && (
+              <RefreshError
+                onRetry={() => {
+                  if (result.isError) void result.refetch();
+                  if (folderResult.isError) void folderResult.refetch();
+                }}
+              />
+            )}
+            {renderCollection(result.data ?? [])}
+          </>
         ) : (
           <Query result={folderResult}>
             {() => <Query result={result}>{renderCollection}</Query>}

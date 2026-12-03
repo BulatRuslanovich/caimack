@@ -9,38 +9,8 @@ import { scrollContentToTop } from "@/lib/scroll";
 import type { Paged } from "@/lib/types";
 import type { TranslationKey } from "@/lib/i18n";
 import { useT } from "@/contexts/I18nContext";
-import { SearchField } from "./SearchField";
 import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-
-export function PageToolbar({
-  search,
-  onSearch,
-  placeholder,
-  autoFocus = false,
-  mobileFilters,
-  children,
-}: {
-  search: string;
-  onSearch: (value: string) => void;
-  placeholder: string;
-  autoFocus?: boolean;
-  mobileFilters?: { active: boolean };
-  children?: ReactNode;
-}) {
-  return (
-    <div className="library-toolbar flex flex-wrap items-center gap-2.5 max-md:gap-2">
-      <SearchField
-        value={search}
-        onChange={onSearch}
-        placeholder={placeholder}
-        autoFocus={autoFocus}
-        className="min-w-0 flex-[1_1_16rem] max-md:flex-1 max-md:basis-0"
-      />
-      {children && <ToolbarFilters mobileFilters={mobileFilters}>{children}</ToolbarFilters>}
-    </div>
-  );
-}
 
 export function ToolbarFilters({
   mobileFilters,

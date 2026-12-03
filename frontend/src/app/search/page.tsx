@@ -127,7 +127,9 @@ function SearchView() {
     onlyTrack && topMatch?.kind === "Track" && topMatch.track?.id === onlyTrack.id
       ? null
       : topMatch;
-  const bookMatches = filterAudiobooks(books, query);
+  const searchBooks =
+    !musicLink && (tab === "audiobooks" || (tab === null && query.length >= SEARCH_MIN_LENGTH));
+  const bookMatches = searchBooks ? filterAudiobooks(books, query) : [];
   const searchPlaceholder =
     tab === "audiobooks"
       ? "search.audiobookPlaceholder"
@@ -146,7 +148,7 @@ function SearchView() {
           <SearchField
             value={query}
             onChange={(next) => navigate(next, tab)}
-            onDraftChange={(value) => setDraft({ query, value })}
+            onDraftChange={playlistLink ? (value) => setDraft({ query, value }) : undefined}
             placeholder={t(searchPlaceholder)}
             className="min-w-0 basis-64 grow max-md:max-w-none max-md:basis-36 max-md:rounded-xl max-md:bg-raised"
             autoFocus

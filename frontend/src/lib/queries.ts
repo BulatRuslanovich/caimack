@@ -18,6 +18,7 @@ import type {
 import {
   infiniteQueryOptions,
   keepPreviousData,
+  matchQuery,
   queryOptions,
   type PlaceholderDataFunction,
   type QueryClient,
@@ -342,7 +343,7 @@ export async function prefetchRouteData(client: QueryClient, href: string): Prom
     ]);
 }
 
-export const invalidates = {
+const invalidates = {
   library: [
     ["libraryFolders"],
     ["savedLibrary"],
@@ -352,6 +353,7 @@ export const invalidates = {
     ["artists"],
     ["artist"],
     ["genres"],
+    ["genreTracks"],
     ["search"],
     ["homeFeed"],
     ["homeMix"],
@@ -385,3 +387,12 @@ export const invalidates = {
   history: [["history"], ["homeFeed"], ["homeMix"], popularSearchKey],
   recommendations: [["tasteRules"], ["homeFeed"], ["homeMix"]],
 } as const;
+
+export type InvalidationScope = keyof typeof invalidates;
+
+export function invalidateScopes(client: QueryClient, scopes: InvalidationScope[]) {
+  const keys = scopes.flatMap((scope) => [...invalidates[scope]]);
+  return client.invalidateQueries({
+    predicate: (query) => keys.some((queryKey) => matchQuery({ queryKey }, query)),
+  });
+}

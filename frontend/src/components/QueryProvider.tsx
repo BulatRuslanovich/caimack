@@ -5,7 +5,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { isDesktop } from "@/desktop/api";
-import { useT } from "@/contexts/I18nContext";
+import { tr } from "@/lib/i18n";
 import { ApiError, GATEWAY_STATUSES } from "@/lib/http";
 import { useToast } from "@/lib/useToast";
 
@@ -14,7 +14,6 @@ const STALE_MS = 5 * 60 * 1000;
 const GC_MS = 24 * 60 * 60 * 1000;
 
 export function QueryProvider({ children }: { children: ReactNode }) {
-  const t = useT();
   const { notifyError } = useToast();
 
   const [client] = useState(
@@ -29,12 +28,12 @@ export function QueryProvider({ children }: { children: ReactNode }) {
                 (error instanceof ApiError && GATEWAY_STATUSES.has(error.status)))
             )
               return;
-            notifyError(error, t("error.load"));
+            notifyError(error, tr("error.load"));
           },
         }),
         mutationCache: new MutationCache({
           onError: (error, _variables, _context, mutation) => {
-            if (!mutation.options.meta?.handlesError) notifyError(error);
+            if (!mutation.options.meta?.handlesError) notifyError(error, tr("error.generic"));
           },
         }),
         defaultOptions: {

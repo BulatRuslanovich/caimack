@@ -44,16 +44,16 @@ export function notifySessionExpired(): void {
   sessionExpiredListeners.forEach((listener) => listener());
 }
 
-export async function refreshSession(): Promise<boolean> {
+export async function renewSession(): Promise<boolean> {
   refreshInFlight ??= (async () => {
     try {
       const response = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
         credentials: "include",
       });
-      return response.ok;
-    } catch {
-      return false;
+      if (response.status === 401) return false;
+      if (!response.ok) throw new ApiError(response.status, await readErrorMessage(response));
+      return true;
     } finally {
       setTimeout(() => {
         refreshInFlight = null;
@@ -62,6 +62,11 @@ export async function refreshSession(): Promise<boolean> {
   })();
 
   return refreshInFlight;
+}
+
+// Background playback and heartbeat callers only need to know whether to retry.
+export function refreshSession(): Promise<boolean> {
+  return renewSession().catch(() => false);
 }
 
 export async function fetchWithSession(
@@ -73,9 +78,9 @@ export async function fetchWithSession(
   const response = await request();
   if (response.status !== 401) return response;
 
+  if (!(await refreshSession())) return response;
   await response.body?.cancel().catch(() => {});
-
-  return (await refreshSession()) ? request() : response;
+  return request();
 }
 
 interface RequestOptions {
@@ -96,21 +101,18 @@ export const GATEWAY_STATUSES = new Set([
 
 const RETRY_DELAYS_MS = [400, 1200];
 
-function isAbort(reason: unknown): boolean {
-  return reason instanceof DOMException && reason.name === "AbortError";
-}
-
 function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", abort, { once: true });
   });
 }
 
@@ -119,8 +121,6 @@ async function fetchWithRetry(
   init: RequestInit,
   retryable: boolean,
 ): Promise<Response> {
-  let lastReason: unknown = null;
-
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(url, init);
@@ -132,16 +132,18 @@ async function fetchWithRetry(
       ) {
         return response;
       }
+      await response.body?.cancel().catch(() => {});
     } catch (reason) {
-      if (isAbort(reason) || !retryable || attempt >= RETRY_DELAYS_MS.length) throw reason;
-      lastReason = reason;
+      init.signal?.throwIfAborted();
+      if (
+        (reason instanceof DOMException && reason.name === "AbortError") ||
+        !retryable ||
+        attempt >= RETRY_DELAYS_MS.length
+      )
+        throw reason;
     }
 
     await delay(RETRY_DELAYS_MS[attempt], init.signal ?? undefined);
-
-    if (init.signal?.aborted) {
-      throw lastReason ?? new DOMException("Aborted", "AbortError");
-    }
   }
 }
 
@@ -185,13 +187,16 @@ async function send(path: string, options: RequestOptions = {}): Promise<Respons
   const response =
     (method === "GET" && !isRetry && !server ? await takePreloaded(url) : null) ??
     (await fetchWithRetry(target, init, method === "GET"));
+  signal?.throwIfAborted();
 
   if (response.status === 401 && server) {
     throw new ApiError(401, tr("error.sessionExpired"));
   }
 
   if (response.status === 401 && !isRetry && !sessionless) {
-    if (await refreshSession()) {
+    const renewed = await renewSession();
+    signal?.throwIfAborted();
+    if (renewed) {
       return send(path, { ...options, isRetry: true });
     }
 

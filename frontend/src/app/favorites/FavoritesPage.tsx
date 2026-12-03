@@ -7,7 +7,7 @@ import Link from "next/link";
 import { TRACK_PAGE_SIZE } from "@/lib/pageSizes";
 import { queries } from "@/lib/queries";
 import { useFormat } from "@/lib/useFormat";
-import { usePage } from "@/lib/usePage";
+import { useState } from "react";
 import { CoverMosaic, mosaicBackdrop } from "@/components/collection/CoverMosaic";
 import { DetailHeader } from "@/components/DetailHeader";
 import { Pagination } from "@/components/PageToolbar";
@@ -22,7 +22,7 @@ export function FavoritesPage() {
   const t = useT();
   const format = useFormat();
 
-  const [page, setPage] = usePage([]);
+  const [page, setPage] = useState(1);
   const favorites = useQuery(queries.favorites({ page, pageSize: TRACK_PAGE_SIZE }));
 
   const data = favorites.data;

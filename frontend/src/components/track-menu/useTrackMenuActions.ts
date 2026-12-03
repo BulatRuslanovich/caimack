@@ -42,10 +42,10 @@ export function useTrackMenuActions({
       invalidate("recommendations");
       notify(t(`rules.added.${rule.action}`, { name: rule.name }), "success", {
         label: t("action.undo"),
-        run: () => void api.removeTasteRule(rule.id).then(() => invalidate("recommendations")),
+        run: () =>
+          void api.removeTasteRule(rule.id).then(() => invalidate("recommendations"), notifyError),
       });
     },
-    onError: (error) => notifyError(error),
   });
 
   const credits = creditsOf(track);

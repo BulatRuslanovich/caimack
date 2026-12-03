@@ -34,6 +34,7 @@ import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
 import {
   createContext,
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -144,7 +145,7 @@ interface AudiobookProviderProps {
   children: ReactNode;
 }
 
-export function AudiobookProvider({
+export const AudiobookProvider = memo(function AudiobookProvider({
   scope,
   enabled,
   experimentReady,
@@ -980,4 +981,4 @@ export function AudiobookProvider({
       />
     </AudiobookContext.Provider>
   );
-}
+});

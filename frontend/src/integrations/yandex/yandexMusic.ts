@@ -24,11 +24,6 @@ export function yandexMusicToken(): string | null {
   return readStored(TOKEN_KEY);
 }
 
-export function setYandexMusicEnabled(on: boolean): void {
-  writeStored(ENABLED_KEY, on ? "on" : null);
-  notify();
-}
-
 export function setYandexMusicToken(token: string): void {
   writeStored(TOKEN_KEY, token.trim() || null);
   notify();

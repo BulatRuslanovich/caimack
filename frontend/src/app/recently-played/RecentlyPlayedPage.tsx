@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { TRACK_PAGE_SIZE } from "@/lib/pageSizes";
 import { queries } from "@/lib/queries";
 import { useInvalidate } from "@/lib/useInvalidate";
-import { usePage } from "@/lib/usePage";
+import { useState } from "react";
 import { useToast } from "@/lib/useToast";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/PageToolbar";
@@ -26,7 +26,7 @@ export function RecentlyPlayedPage() {
   const invalidate = useInvalidate();
   const [confirm, confirmDialog] = useConfirm();
 
-  const [page, setPage] = usePage([]);
+  const [page, setPage] = useState(1);
   const recent = useQuery(queries.recentlyPlayed({ page, pageSize: TRACK_PAGE_SIZE }));
 
   const log = useQuery(queries.history({ page, pageSize: TRACK_PAGE_SIZE }));
