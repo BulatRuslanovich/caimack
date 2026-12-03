@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT album_id FROM tracks WHERE id = $1",
+  "query": "SELECT album_id FROM tracks WHERE id=$1 AND title=$2 AND artist_id=$3 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -17,6 +17,8 @@
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Text",
         "Uuid"
       ]
     },
@@ -24,5 +26,5 @@
       true
     ]
   },
-  "hash": "06dffe52f2e89954f53707b7738dd98ecb7f9f94814fd946df5617a4f618969b"
+  "hash": "5a8b2592d93309aab87e2554abb0c213701029a5144b63981fa76a5e467d6e6e"
 }

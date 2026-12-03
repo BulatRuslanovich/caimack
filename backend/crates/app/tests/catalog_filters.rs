@@ -188,3 +188,50 @@ async fn track_order_applies_before_pagination_and_keeps_missing_values_last(db:
     }
     Ok(())
 }
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn search_preview_matches_category_pages_with_tied_titles(db: PgPool) -> AppResult<()> {
+    let user = Uuid::now_v7();
+    let artist = Uuid::now_v7();
+    let album = Uuid::now_v7();
+    let genre = Uuid::now_v7();
+    sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+        .bind(artist)
+        .execute(&db)
+        .await?;
+    sqlx::query("INSERT INTO albums(id,title,normalized_title,artist_id,created_at) VALUES ($1,'Artist Album','artist album',$2,now())")
+        .bind(album).bind(artist).execute(&db).await?;
+    sqlx::query(
+        "INSERT INTO genres(id,name,normalized_name,created_at) VALUES ($1,'Artist Genre','artist genre',now())",
+    )
+    .bind(genre)
+    .execute(&db)
+    .await?;
+    let ids = [Uuid::from_u128(2), Uuid::from_u128(1)];
+    for id in ids {
+        sqlx::query(
+            "INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,genre_id,duration_seconds,file_path,
+            original_file_name,mime_type,file_size,content_hash,created_at)
+            VALUES ($1,'Artist Song','artist song',$2,$3,$4,180,$5,$5,'audio/mpeg',1,$5,now())",
+        )
+        .bind(id)
+        .bind(artist)
+        .bind(album)
+        .bind(genre)
+        .bind(id.to_string())
+        .execute(&db)
+        .await?;
+    }
+    let term = Some("artist");
+    let preview = search::search(&db, user, term, 1).await?;
+    assert_eq!(preview.top.unwrap().kind, search::SearchResultKind::Artist);
+    assert_eq!(preview.artists[0].id, artist);
+    assert_eq!(preview.albums[0].id, album);
+    assert_eq!(preview.genres[0].id, genre);
+    assert_eq!(preview.tracks.iter().map(|t| t.id).collect::<Vec<_>>(), [ids[1]]);
+    let second = search::search_tracks(&db, user, term, PageRequest::new(Some(2), Some(1))).await?;
+    assert_eq!((second.total, second.items[0].id), (2, ids[0]));
+    let lookup = tracks::lookup(&db, user, &[ids[0], ids[0], Uuid::nil(), ids[1]]).await?;
+    assert_eq!(lookup.iter().map(|t| t.id).collect::<Vec<_>>(), ids);
+    Ok(())
+}

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -52,13 +54,13 @@ struct Touched {
 }
 
 #[derive(Default)]
-struct Leftovers {
+pub(crate) struct Leftovers {
     covers: Vec<String>,
     tracks: Vec<(String, String)>,
 }
 
 impl Leftovers {
-    fn remove(self, storage: &Storage) {
+    pub(crate) fn remove(self, storage: &Storage) {
         for cover in self.covers {
             storage.delete_cover(&cover);
         }
@@ -223,51 +225,42 @@ pub async fn delete_track(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult
 }
 
 pub async fn delete_tracks(db: &PgPool, storage: &Storage, ids: &[Uuid]) -> AppResult<BulkDeleteResult> {
-    let mut wanted = Vec::with_capacity(ids.len());
-    for id in ids {
-        if !wanted.contains(id) {
-            wanted.push(*id);
-        }
-    }
+    let wanted = crate::ids::distinct(ids.iter().copied());
     if wanted.is_empty() {
         return Err(AppError::validation("No tracks were selected."));
     }
 
     let mut tx = db.begin().await?;
-    let touched = touched_by(&mut tx, &wanted).await?;
-    let cache_hashes: std::collections::HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT id,COALESCE(media_cache_hash,content_hash) FROM tracks WHERE id=ANY($1)",
-    )
-    .bind(&wanted)
-    .fetch_all(&mut *tx)
-    .await?
-    .into_iter()
-    .collect();
-    let removed = sqlx::query!("DELETE FROM tracks WHERE id = ANY($1) RETURNING id, file_path, content_hash", &wanted)
-        .fetch_all(&mut *tx)
-        .await?;
-
-    let mut leftovers = Leftovers::default();
-    clean_up_orphans(&mut tx, touched, &mut leftovers).await?;
+    let (result, leftovers) = delete_track_rows(&mut tx, &wanted).await?;
     tx.commit().await?;
-
-    let found: Vec<Uuid> = removed.iter().map(|track| track.id).collect();
-    leftovers.tracks = removed
-        .into_iter()
-        .map(|track| {
-            let hash = cache_hashes.get(&track.id).cloned().unwrap_or(track.content_hash);
-            (track.file_path, hash)
-        })
-        .collect();
     leftovers.remove(storage);
-
-    if !found.is_empty() {
-        tracing::info!("Deleted {} tracks", found.len());
+    if result.deleted > 0 {
+        tracing::info!("Deleted {} tracks", result.deleted);
     }
-    Ok(BulkDeleteResult {
+    Ok(result)
+}
+
+pub(crate) async fn delete_track_rows(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> AppResult<(BulkDeleteResult, Leftovers)> {
+    let touched = touched_by(conn, ids).await?;
+    let removed = sqlx::query!(
+        r#"DELETE FROM tracks WHERE id = ANY($1) RETURNING id, file_path, COALESCE(media_cache_hash, content_hash) AS "cache_hash!""#, ids
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let found: HashSet<_> = removed.iter().map(|row| row.id).collect();
+    let result = BulkDeleteResult {
         deleted: found.len() as u64,
-        missing: wanted.into_iter().filter(|id| !found.contains(id)).collect(),
-    })
+        missing: ids.iter().copied().filter(|id| !found.contains(id)).collect(),
+    };
+    let mut leftovers = Leftovers {
+        tracks: removed.into_iter().map(|row| (row.file_path, row.cache_hash)).collect(),
+        ..Leftovers::default()
+    };
+    clean_up_orphans(conn, touched, &mut leftovers).await?;
+    Ok((result, leftovers))
 }
 
 pub async fn update_album(db: &PgPool, id: Uuid, request: UpdateAlbumRequest) -> AppResult<AlbumDto> {

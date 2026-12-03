@@ -12,7 +12,7 @@ use crate::{AppError, AppResult};
 
 const GENRE_COVER_COUNT: i64 = 4;
 
-const GENRE_SELECT: &str =
+pub(super) const GENRE_SELECT: &str =
     "SELECT g.id, g.name, (SELECT count(*)::int FROM tracks gt WHERE gt.genre_id = g.id) AS track_count FROM genres g";
 
 pub async fn page(

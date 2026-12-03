@@ -71,8 +71,10 @@ pub async fn probe(db: &PgPool, user: Uuid, files: Vec<ProbeFile>) -> AppResult<
         let title = file.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let artist = file.artist.as_deref().map(str::trim).filter(|a| !a.is_empty());
         if let (Some(title), Some(artist)) = (title, artist) {
-            let keys: HashSet<String> = split_artist_names(artist).iter().map(|name| normalize_key(name)).collect();
+            let mut keys: HashSet<String> = split_artist_names(artist).iter().map(|name| normalize_key(name)).collect();
             if !keys.is_empty() {
+                // A known credit such as "Earth, Wind & Fire" is imported as one artist.
+                keys.insert(normalize_key(artist));
                 candidates.insert(index, (normalize_key(title), keys));
             }
         }
@@ -92,9 +94,7 @@ pub async fn probe(db: &PgPool, user: Uuid, files: Vec<ProbeFile>) -> AppResult<
     let by_hash: HashMap<usize, Uuid> =
         hashes.iter().filter_map(|(index, hash)| known.get(hash).map(|id| (*index, *id))).collect();
 
-    let unmatched: HashMap<usize, (String, HashSet<String>)> =
-        candidates.iter().filter(|(index, _)| !by_hash.contains_key(index)).map(|(i, c)| (*i, c.clone())).collect();
-    let by_tags = match_by_tags(db, &unmatched).await?;
+    let by_tags = match_by_tags(db, &candidates, &by_hash).await?;
 
     let ids: Vec<Uuid> = by_hash.values().copied().chain(by_tags.values().map(|(id, _)| *id)).collect();
     let matched = tracks::by_ids(db, user, &ids).await?;
@@ -127,11 +127,13 @@ pub async fn probe(db: &PgPool, user: Uuid, files: Vec<ProbeFile>) -> AppResult<
 async fn match_by_tags(
     db: &PgPool,
     candidates: &HashMap<usize, (String, HashSet<String>)>,
+    by_hash: &HashMap<usize, Uuid>,
 ) -> AppResult<HashMap<usize, (Uuid, bool)>> {
-    if candidates.is_empty() {
+    let unmatched = candidates.iter().filter(|(index, _)| !by_hash.contains_key(index));
+    let titles: Vec<String> = unmatched.clone().map(|(_, (title, _))| title.clone()).collect();
+    if titles.is_empty() {
         return Ok(HashMap::new());
     }
-    let titles: Vec<String> = candidates.values().map(|(title, _)| title.clone()).collect();
     let rows = sqlx::query!(
         r#"SELECT t.id, t.normalized_title, t.codec,
                   ARRAY(SELECT a.normalized_name FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
@@ -142,13 +144,15 @@ async fn match_by_tags(
     .fetch_all(db)
     .await?;
 
+    let mut by_title = HashMap::new();
+    for row in &rows {
+        by_title.entry(&row.normalized_title).or_insert_with(Vec::new).push(row);
+    }
     let mut matches = HashMap::new();
-    for (index, (title, keys)) in candidates {
-        let same: Vec<_> = rows
-            .iter()
-            .filter(|row| &row.normalized_title == title && row.artist_keys.iter().any(|k| keys.contains(k)))
-            .collect();
-        let best = same.iter().find(|row| formats::is_lossless(row.codec.as_deref())).or_else(|| same.first());
+    for (index, (title, keys)) in unmatched {
+        let Some(rows) = by_title.get(title) else { continue };
+        let mut matching = rows.iter().filter(|row| row.artist_keys.iter().any(|key| keys.contains(key)));
+        let best = matching.clone().find(|row| formats::is_lossless(row.codec.as_deref())).or_else(|| matching.next());
         if let Some(best) = best {
             matches.insert(*index, (best.id, formats::is_lossless(best.codec.as_deref())));
         }

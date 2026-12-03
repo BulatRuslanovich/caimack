@@ -135,11 +135,17 @@ impl Storage {
             tokio::fs::create_dir_all(parent).await.context("Could not create the music directory")?;
         }
 
-        let written = write_hashed(&mut input, &path, max_bytes).await;
-        if written.is_err() {
-            remove_file(&path);
-        }
-        let (size_bytes, content_hash) = written?;
+        // Create the cleanup guard together with the file: cancelling while the blocking
+        // open is running must also clean up the file it eventually creates.
+        let (file, mut partial) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let file =
+                std::fs::File::create_new(&path).with_context(|| format!("Could not create {}", path.display()))?;
+            Ok((file, PartialUpload::new(path)))
+        })
+        .await
+        .map_err(AppError::internal)??;
+        let (size_bytes, content_hash) = write_hashed(&mut input, tokio::fs::File::from_std(file), max_bytes).await?;
+        partial.persist();
         Ok(StoredFile { relative_path, size_bytes, content_hash })
     }
 
@@ -206,7 +212,9 @@ impl Storage {
 
     pub fn delete_transcodes(&self, content_hash: &str) {
         if let Ok(mut known) = self.ready_variants.lock() {
-            known.retain(|key| !key.starts_with(&format!("{content_hash}:")));
+            for quality in crate::transcode::WARMUP_QUALITIES {
+                known.remove(&format!("{content_hash}:{}", quality.slug()));
+            }
         }
         match self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}")) {
             Ok(path) if path.exists() => {
@@ -224,13 +232,31 @@ impl Storage {
     }
 }
 
-async fn write_hashed(input: &mut (impl AsyncRead + Unpin), path: &Path, max_bytes: i64) -> AppResult<(i64, String)> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-        .with_context(|| format!("Could not create {}", path.display()))?;
+pub(crate) struct PartialUpload(Option<PathBuf>);
+
+impl PartialUpload {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    pub(crate) fn persist(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PartialUpload {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            remove_file(path);
+        }
+    }
+}
+
+async fn write_hashed(
+    input: &mut (impl AsyncRead + Unpin),
+    mut file: tokio::fs::File,
+    max_bytes: i64,
+) -> AppResult<(i64, String)> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; BUFFER_SIZE];
     let mut size: i64 = 0;
@@ -327,6 +353,21 @@ mod tests {
         assert!(Storage::is_library("library/x.mp3") && !Storage::is_library("music/library/x.mp3"));
         assert_eq!(hash_file(&dir.join("library/Artist/song.mp3")).unwrap().0, 5);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_upload_discards_the_partial_file() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("caimack-upload-{}", Uuid::now_v7()));
+        let storage = Storage::open(&dir)?;
+        let (mut writer, reader) = tokio::io::duplex(1);
+        let upload = tokio::spawn(async move { storage.save_track(reader, ".mp3", 10).await });
+        // The second byte can enter the pipe only after save_track has opened the file.
+        writer.write_all(b"ab").await?;
+        upload.abort();
+        assert!(upload.await.unwrap_err().is_cancelled());
+        assert!(!walkdir::WalkDir::new(&dir).into_iter().any(|entry| entry.unwrap().file_type().is_file()));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[tokio::test]

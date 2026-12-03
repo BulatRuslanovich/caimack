@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.album_id, a.cover_path FROM tracks t LEFT JOIN albums a ON a.id=t.album_id WHERE t.id=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "album_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "cover_path",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "cover_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "462ecd6101d2c371291227f86ed66b5ff6ab69767da0722738b8a9aac0281253"
+}

@@ -154,7 +154,7 @@ pub async fn fetch<'e>(
     Ok(query.build_query_as().fetch_all(db).await?)
 }
 
-async fn summary(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<PlaylistDto> {
+pub(crate) async fn summary(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<PlaylistDto> {
     let mut query = select();
     query.push(" WHERE p.id = ").push_bind(id).push(" AND p.user_id = ").push_bind(user);
     fetch(db, query).await?.into_iter().next().ok_or_else(|| AppError::not_found("Playlist not found."))

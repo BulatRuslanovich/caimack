@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT content_hash FROM tracks WHERE id = $1",
+  "query": "SELECT cover_path FROM albums WHERE id=$1 FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "content_hash",
+        "name": "cover_path",
         "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "tracks",
-            "name": "content_hash"
+            "table": "albums",
+            "name": "cover_path"
           }
         }
       }
@@ -21,8 +21,8 @@
       ]
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "a20f5b9f0e57c5f591e32982557289bd74942d878fd7b9eb0a12a485b3e4bce7"
+  "hash": "fea14a5b58f94c88e6de8bd689a8893f4a70dad7eb41860d63da906c13d8d3c0"
 }

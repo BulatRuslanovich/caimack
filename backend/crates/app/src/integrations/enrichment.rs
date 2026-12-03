@@ -88,7 +88,7 @@ impl Enrichment {
 
     async fn track_cover(&self, track: Uuid) -> anyhow::Result<Outcome> {
         let row = sqlx::query!(
-            r#"SELECT t.title AS "title!", t.artist_id AS "artist_id!", t.album_id, t.year, ar.name AS "artist_name!",
+            r#"SELECT t.title AS "title!", t.artist_id AS "artist_id!", t.album_id, t.year, t.file_path, ar.name AS "artist_name!",
                       al.title AS "album_title?", al.cover_path
                FROM tracks t JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
                WHERE t.id = $1"#,
@@ -99,9 +99,7 @@ impl Enrichment {
         let Some(row) = row.filter(|row| !self.image_exists(row.cover_path.as_deref())) else {
             return Ok(Outcome::Skipped);
         };
-        let file: Option<String> =
-            sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1").bind(track).fetch_optional(&self.db).await?;
-        let embedded = if let Some(path) = file.and_then(|path| self.storage.existing(&path)) {
+        let embedded = if let Some(path) = self.storage.existing(&row.file_path) {
             tokio::task::spawn_blocking(move || {
                 media::tags::read(&path).and_then(|tags| tags.cover.map(|bytes| (bytes, tags.album)))
             })
@@ -128,31 +126,25 @@ impl Enrichment {
         let set = covers::renditions(cover.bytes).await?;
         // Keep network requests and image processing outside the transaction.
         let mut tx = self.db.begin().await?;
-        let current = sqlx::query!("SELECT album_id FROM tracks WHERE id = $1 FOR UPDATE", track)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let current = sqlx::query!(
+            "SELECT album_id FROM tracks WHERE id=$1 AND title=$2 AND artist_id=$3 FOR UPDATE",
+            track,
+            row.title,
+            row.artist_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
         let Some(current) = current.filter(|current| current.album_id == row.album_id) else {
             return Ok(Outcome::Skipped);
         };
-        let unchanged: bool = sqlx::query_scalar("SELECT title=$2 AND artist_id=$3 FROM tracks WHERE id=$1")
-            .bind(track)
-            .bind(&row.title)
-            .bind(row.artist_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if !unchanged {
-            return Ok(Outcome::Skipped);
-        }
         let album = match current.album_id {
             Some(album) => album,
             None => tags::album(&mut tx, &cover.album_title, row.artist_id, row.year).await?,
         };
-        let available = sqlx::query_scalar!("SELECT cover_path IS NULL FROM albums WHERE id = $1 FOR UPDATE", album)
+        let current_path = sqlx::query_scalar!("SELECT cover_path FROM albums WHERE id=$1 FOR UPDATE", album)
             .fetch_one(&mut *tx)
             .await?;
-        let current_path: Option<String> =
-            sqlx::query_scalar("SELECT cover_path FROM albums WHERE id=$1").bind(album).fetch_one(&mut *tx).await?;
-        if available != Some(true) && self.image_exists(current_path.as_deref()) {
+        if self.image_exists(current_path.as_deref()) {
             if current.album_id.is_none() {
                 sqlx::query!("UPDATE tracks SET album_id = $2 WHERE id = $1", track, album).execute(&mut *tx).await?;
                 tx.commit().await?;

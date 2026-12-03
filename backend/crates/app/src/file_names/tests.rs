@@ -332,11 +332,7 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
     let cancel = CancellationToken::new();
     let workers = crate::transcode::spawn(db, storage.clone(), queue.clone(), receivers, cancel.clone());
     let quality = crate::library::settings::AudioQuality::Low;
-    assert!(queue.try_enqueue_urgent(crate::transcode::TranscodeRequest {
-        content_hash: hash.clone(),
-        source: track.file_path,
-        quality,
-    }));
+    assert!(queue.try_enqueue_urgent(crate::transcode::TranscodeRequest { content_hash: hash.clone(), quality }));
     for _ in 0..250 {
         if storage.hls_variant_ready(&hash, quality) {
             break;

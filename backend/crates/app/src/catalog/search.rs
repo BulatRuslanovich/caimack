@@ -160,12 +160,21 @@ pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) ->
     let Some(term) = SearchTerm::for_search(query) else {
         return Ok(SearchResult { artists: vec![], albums: vec![], tracks: vec![], genres: vec![], top: None });
     };
-    let page = PageRequest { page: 1, page_size: i32::try_from(limit.clamp(1, MAX_LIMIT)).unwrap_or(20) };
-
-    let artists = ranked_artists(db, &term, page).await?.items;
-    let albums = ranked_albums(db, &term, page).await?.items;
-    let tracks = ranked_tracks(db, user, &term, page).await?.items;
-    let genres = ranked_genres(db, &term, page).await?.items;
+    let limit = limit.clamp(1, MAX_LIMIT);
+    let query = |kind: SearchResultKind, mut query: QueryBuilder<Postgres>| {
+        kind.filter(&mut query, &term);
+        query.push(" ORDER BY ");
+        kind.order(&mut query, &term);
+        query.push(" LIMIT ").push_bind(limit);
+        query
+    };
+    use SearchResultKind::*;
+    let artists: Vec<ArtistDto> =
+        query(Artist, QueryBuilder::new(artists::ARTIST_SELECT)).build_query_as().fetch_all(db).await?;
+    let albums = albums::fetch(db, query(Album, albums::select())).await?;
+    let tracks = tracks::fetch(db, query(Track, tracks::select(user))).await?;
+    let genres: Vec<GenreDto> =
+        query(Genre, QueryBuilder::new(genres::GENRE_SELECT)).build_query_as().fetch_all(db).await?;
 
     let leaders = [
         (SearchResultKind::Artist, artists.first().map(|a| a.name.as_str())),
@@ -213,101 +222,100 @@ pub async fn search_tracks(
     page: PageRequest,
 ) -> AppResult<Paged<TrackDto>> {
     match SearchTerm::for_search(query) {
-        Some(term) => ranked_tracks(db, user, &term, page).await,
+        Some(term) => {
+            tracks::page(
+                db,
+                user,
+                |q| SearchResultKind::Track.filter(q, &term),
+                |q| SearchResultKind::Track.order(q, &term),
+                page,
+            )
+            .await
+        }
         None => Ok(Paged::empty(page)),
     }
 }
 
 pub async fn search_albums(db: &PgPool, query: Option<&str>, page: PageRequest) -> AppResult<Paged<AlbumDto>> {
     match SearchTerm::for_search(query) {
-        Some(term) => ranked_albums(db, &term, page).await,
+        Some(term) => {
+            albums::page(
+                db,
+                |q| SearchResultKind::Album.filter(q, &term),
+                |q| SearchResultKind::Album.order(q, &term),
+                page,
+            )
+            .await
+        }
         None => Ok(Paged::empty(page)),
     }
 }
 
 pub async fn search_artists(db: &PgPool, query: Option<&str>, page: PageRequest) -> AppResult<Paged<ArtistDto>> {
     match SearchTerm::for_search(query) {
-        Some(term) => ranked_artists(db, &term, page).await,
+        Some(term) => {
+            artists::page(
+                db,
+                |q| SearchResultKind::Artist.filter(q, &term),
+                |q| SearchResultKind::Artist.order(q, &term),
+                page,
+            )
+            .await
+        }
         None => Ok(Paged::empty(page)),
     }
 }
 
 pub async fn search_genres(db: &PgPool, query: Option<&str>, page: PageRequest) -> AppResult<Paged<GenreDto>> {
     match SearchTerm::for_search(query) {
-        Some(term) => ranked_genres(db, &term, page).await,
+        Some(term) => {
+            genres::page(
+                db,
+                |q| SearchResultKind::Genre.filter(q, &term),
+                |q| SearchResultKind::Genre.order(q, &term),
+                page,
+            )
+            .await
+        }
         None => Ok(Paged::empty(page)),
     }
 }
 
-async fn ranked_tracks(db: &PgPool, user: Uuid, term: &SearchTerm, page: PageRequest) -> AppResult<Paged<TrackDto>> {
-    tracks::page(
-        db,
-        user,
-        |query| {
-            query.push(" WHERE ");
-            push_track_match(query, term);
-        },
-        |query| {
-            rank("t.normalized_title", term, query);
-            query.push(", ").push(tracks::POPULARITY).push(" DESC, t.title");
-        },
-        page,
-    )
-    .await
-}
+impl SearchResultKind {
+    fn filter(self, query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
+        query.push(" WHERE ");
+        match self {
+            Self::Artist => push_artist_match(query, term),
+            Self::Album => push_album_match(query, term),
+            Self::Track => push_track_match(query, term),
+            Self::Genre => push_genre_match(query, term),
+        }
+    }
 
-async fn ranked_artists(db: &PgPool, term: &SearchTerm, page: PageRequest) -> AppResult<Paged<ArtistDto>> {
-    artists::page(
-        db,
-        |query| {
-            query.push(" WHERE ");
-            push_artist_match(query, term);
-        },
-        |query| {
-            rank("a.normalized_name", term, query);
-            query.push(
+    fn order(self, query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
+        let (column, tie_breaker) = match self {
+            Self::Artist => (
+                "a.normalized_name",
                 ", (SELECT COALESCE(SUM(st.play_count), 0) FROM track_artists rta
-                    LEFT JOIN track_stats st ON st.track_id = rta.track_id WHERE rta.artist_id = a.id) DESC, a.name",
-            );
-        },
-        page,
-    )
-    .await
-}
-
-async fn ranked_albums(db: &PgPool, term: &SearchTerm, page: PageRequest) -> AppResult<Paged<AlbumDto>> {
-    albums::page(
-        db,
-        |query| {
-            query.push(" WHERE ");
-            push_album_match(query, term);
-        },
-        |query| {
-            rank("a.normalized_title", term, query);
-            query.push(
+                LEFT JOIN track_stats st ON st.track_id = rta.track_id WHERE rta.artist_id = a.id) DESC, a.name, a.id",
+            ),
+            Self::Album => (
+                "a.normalized_title",
                 ", (SELECT COALESCE(SUM(st.play_count), 0) FROM tracks rt
-                    LEFT JOIN track_stats st ON st.track_id = rt.id WHERE rt.album_id = a.id) DESC, a.title",
-            );
-        },
-        page,
-    )
-    .await
-}
-
-async fn ranked_genres(db: &PgPool, term: &SearchTerm, page: PageRequest) -> AppResult<Paged<GenreDto>> {
-    genres::page(
-        db,
-        |query| {
-            query.push(" WHERE ");
-            push_genre_match(query, term);
-        },
-        |query| {
-            rank("g.normalized_name", term, query);
-            query.push(", (SELECT count(*) FROM tracks gt WHERE gt.genre_id = g.id) DESC, g.name");
-        },
-        page,
-    )
-    .await
+                LEFT JOIN track_stats st ON st.track_id = rt.id WHERE rt.album_id = a.id) DESC, a.title, a.id",
+            ),
+            Self::Genre => {
+                ("g.normalized_name", ", (SELECT count(*) FROM tracks gt WHERE gt.genre_id = g.id) DESC, g.name, g.id")
+            }
+            Self::Track => {
+                rank("t.normalized_title", term, query);
+                query.push(", ").push(tracks::POPULARITY).push(" DESC, t.title, t.id");
+                return;
+            }
+        };
+        rank(column, term, query);
+        query.push(tie_breaker);
+    }
 }
 
 #[cfg(test)]

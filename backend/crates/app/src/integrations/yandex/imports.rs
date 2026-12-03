@@ -224,13 +224,12 @@ impl ImportQueue {
                 failures: Vec::new(),
             }),
         });
-        jobs.insert(job.id, job.clone());
-        forget_oldest(&mut jobs);
-
         let dto = job.dto();
-        if self.sender.send(job).is_err() {
-            tracing::error!("The Yandex Music import worker is not running");
-        }
+        self.sender
+            .send(job.clone())
+            .map_err(|_| AppError::internal(anyhow::anyhow!("The Yandex Music import worker is not running")))?;
+        jobs.insert(job.id, job);
+        forget_oldest(&mut jobs);
         Ok(dto)
     }
 
@@ -279,6 +278,15 @@ mod tests {
         let again = queue.enqueue(user, ImportKind::Album, Some("1".into()), "t".into(), Lang::En);
         assert!(matches!(again, Err(AppError::Conflict(_))));
         assert!(queue.enqueue(user, ImportKind::Album, Some("2".into()), "t".into(), Lang::En).is_ok());
+    }
+
+    #[test]
+    fn a_stopped_worker_cannot_accept_an_import() {
+        let (queue, receiver) = queue();
+        drop(receiver);
+        let user = Uuid::now_v7();
+        assert!(queue.enqueue(user, ImportKind::Likes, None, "t".into(), Lang::En).is_err());
+        assert!(queue.list(user).is_empty());
     }
 
     #[test]

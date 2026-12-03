@@ -4,9 +4,10 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sqlx::PgPool;
+use sqlx::{PgPool, QueryBuilder};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::library::settings::AudioQuality;
 use crate::storage::Storage;
@@ -22,7 +23,6 @@ pub const WARMUP_QUALITIES: [AudioQuality; 2] = [AudioQuality::Low, AudioQuality
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscodeRequest {
     pub content_hash: String,
-    pub source: String,
     pub quality: AudioQuality,
 }
 
@@ -37,11 +37,11 @@ pub fn worthwhile(quality: AudioQuality, codec: Option<&str>, source_kbps: Optio
     media::formats::is_lossless(codec) || source_kbps.is_none_or(|source| i64::from(kbps) < i64::from(source))
 }
 
-pub fn warmup_for(content_hash: &str, source: &str, codec: Option<&str>, kbps: Option<i32>) -> Vec<TranscodeRequest> {
+pub fn warmup_for(content_hash: &str, codec: Option<&str>, kbps: Option<i32>) -> Vec<TranscodeRequest> {
     WARMUP_QUALITIES
         .into_iter()
         .filter(|&quality| worthwhile(quality, codec, kbps))
-        .map(|quality| TranscodeRequest { content_hash: content_hash.to_owned(), source: source.to_owned(), quality })
+        .map(|quality| TranscodeRequest { content_hash: content_hash.to_owned(), quality })
         .collect()
 }
 
@@ -67,25 +67,25 @@ impl TranscodeQueue {
     }
 
     pub fn try_enqueue_urgent(&self, request: TranscodeRequest) -> bool {
-        enqueue(&self.urgent, &self.urgent_keys, request)
+        self.urgent.try_reserve().is_ok_and(|permit| enqueue(permit, &self.urgent_keys, request))
     }
 
     pub fn try_enqueue_warmup(&self, request: TranscodeRequest) -> bool {
-        enqueue(&self.warmup, &self.warmup_keys, request)
+        self.warmup.try_reserve().is_ok_and(|permit| enqueue(permit, &self.warmup_keys, request))
     }
 }
 
-fn enqueue(sender: &mpsc::Sender<TranscodeRequest>, keys: &Mutex<HashSet<String>>, request: TranscodeRequest) -> bool {
-    let key = request.key();
+fn enqueue(
+    permit: mpsc::Permit<'_, TranscodeRequest>,
+    keys: &Mutex<HashSet<String>>,
+    request: TranscodeRequest,
+) -> bool {
     let Ok(mut queued) = keys.lock() else { return false };
-    if !queued.insert(key.clone()) {
+    if !queued.insert(request.key()) {
         return false;
     }
-    if sender.try_send(request).is_ok() {
-        return true;
-    }
-    queued.remove(&key);
-    false
+    permit.send(request);
+    true
 }
 
 fn dequeued(keys: &Mutex<HashSet<String>>, request: &TranscodeRequest) {
@@ -146,7 +146,7 @@ pub fn spawn(
     handles
 }
 
-#[tracing::instrument(name = "transcode", level = "error", skip_all, fields(file = %request.source, quality = request.quality.slug()))]
+#[tracing::instrument(name = "transcode", level = "error", skip_all, fields(content_hash = %request.content_hash, quality = request.quality.slug()))]
 async fn transcode(
     db: &PgPool,
     storage: &Storage,
@@ -213,54 +213,59 @@ async fn backfill(db: PgPool, storage: Storage, queue: TranscodeQueue, cancel: C
         () = tokio::time::sleep(BACKFILL_DELAY) => {}
     }
 
-    let tracks = match sqlx::query_as::<_, (String, String, Option<String>, Option<i32>)>(
-        "SELECT DISTINCT COALESCE(media_cache_hash,content_hash), file_path, codec, bitrate_kbps FROM tracks",
-    )
-    .fetch_all(&db)
-    .await
-    {
-        Ok(tracks) => tracks,
-        Err(error) => {
-            tracing::error!(%error, "HLS cache warmup discovery failed; playback can still request transcoding");
-            return;
-        }
-    };
-
-    let mut pending: std::collections::VecDeque<TranscodeRequest> = tracks
-        .iter()
-        .flat_map(|(hash, path, codec, rate)| warmup_for(hash, path, codec.as_deref(), *rate))
-        .filter(|request| !storage.hls_variant_ready(&request.content_hash, request.quality))
-        .collect();
-    if pending.is_empty() {
-        return;
+    if let Err(error) = schedule_warmup(&db, &storage, &queue, &cancel).await {
+        tracing::error!(%error, "HLS cache warmup discovery failed; playback can still request transcoding");
     }
-    let renditions = pending.len();
-    let started = Instant::now();
-    tracing::info!(renditions, "Scheduling missing HLS renditions for background transcoding");
+}
 
-    while !pending.is_empty() {
-        let mut carried = Vec::new();
-        for _ in 0..BACKFILL_BATCH {
-            let Some(request) = pending.pop_front() else { break };
+async fn schedule_warmup(
+    db: &PgPool,
+    storage: &Storage,
+    queue: &TranscodeQueue,
+    cancel: &CancellationToken,
+) -> anyhow::Result<()> {
+    const PAGE_SIZE: i64 = 256;
+    let mut after = None;
+    let mut scheduled = 0;
+    while !cancel.is_cancelled() {
+        let mut query =
+            QueryBuilder::new("SELECT id, COALESCE(media_cache_hash,content_hash), codec, bitrate_kbps FROM tracks");
+        if let Some(after) = after {
+            query.push(" WHERE id > ").push_bind(after);
+        }
+        query.push(" ORDER BY id LIMIT ").push_bind(PAGE_SIZE);
+        let tracks: Vec<(Uuid, String, Option<String>, Option<i32>)> = query.build_query_as().fetch_all(db).await?;
+        let Some(last) = tracks.last() else { break };
+        after = Some(last.0);
+        let disk = storage.clone();
+        let pending = tokio::task::spawn_blocking(move || {
+            tracks
+                .into_iter()
+                .flat_map(|(_, hash, codec, rate)| warmup_for(&hash, codec.as_deref(), rate))
+                .filter(|request| !disk.hls_variant_ready(&request.content_hash, request.quality))
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        for request in pending {
+            if scheduled == BACKFILL_BATCH {
+                tokio::select! {
+                    () = cancel.cancelled() => return Ok(()),
+                    () = tokio::time::sleep(BACKFILL_PAUSE) => {}
+                }
+                scheduled = 0;
+            }
+            let permit = tokio::select! {
+                () = cancel.cancelled() => return Ok(()),
+                permit = queue.warmup.reserve() => permit?,
+            };
             if !storage.hls_variant_ready(&request.content_hash, request.quality)
-                && !queue.try_enqueue_warmup(request.clone())
+                && enqueue(permit, &queue.warmup_keys, request)
             {
-                carried.push(request);
-            }
-        }
-        pending.extend(carried);
-        if !pending.is_empty() {
-            tokio::select! {
-                () = cancel.cancelled() => return,
-                () = tokio::time::sleep(BACKFILL_PAUSE) => {}
+                scheduled += 1;
             }
         }
     }
-    tracing::info!(
-        renditions,
-        elapsed_secs = started.elapsed().as_secs(),
-        "HLS cache warmup scheduling finished; workers continue transcoding"
-    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -277,14 +282,42 @@ mod tests {
         assert!(worthwhile(AudioQuality::Normal, Some("flac"), Some(100)));
     }
 
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn warmup_discovers_eligible_tracks_beyond_the_first_page(db: PgPool) -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("caimack-warmup-{}", Uuid::now_v7()));
+        let storage = Storage::open(&root)?;
+        let artist = Uuid::now_v7();
+        sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+            .bind(artist)
+            .execute(&db)
+            .await?;
+        sqlx::query(
+            "INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,
+            original_file_name,mime_type,file_size,content_hash,created_at,codec,bitrate_kbps)
+            SELECT lpad(to_hex(n),32,'0')::uuid,'Song','song',$1,10,n::text,n::text,'audio/mpeg',1,n::text,now(),
+            'mp3',CASE WHEN n IN (0,256) THEN 96 ELSE 64 END FROM generate_series(0,256) n",
+        )
+        .bind(artist)
+        .execute(&db)
+        .await?;
+        let (queue, mut receivers) = TranscodeQueue::new();
+        schedule_warmup(&db, &storage, &queue, &CancellationToken::new()).await?;
+        for hash in ["0", "256"] {
+            assert_eq!(
+                receivers.warmup.try_recv()?,
+                TranscodeRequest { content_hash: hash.into(), quality: AudioQuality::Low }
+            );
+        }
+        assert!(receivers.warmup.try_recv().is_err());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     fn duplicate_requests_are_queued_once() {
         let (queue, _receivers) = TranscodeQueue::new();
-        let request = TranscodeRequest {
-            content_hash: "h".to_owned(),
-            source: "music/x.mp3".to_owned(),
-            quality: AudioQuality::Low,
-        };
+        let request = TranscodeRequest { content_hash: "h".to_owned(), quality: AudioQuality::Low };
         assert_eq!([queue.try_enqueue_warmup(request.clone()), queue.try_enqueue_warmup(request)], [true, false]);
     }
 }

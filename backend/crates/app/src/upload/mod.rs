@@ -15,7 +15,7 @@ use crate::catalog::tracks;
 use crate::i18n::Lang;
 use crate::integrations::enrichment::{EnrichmentQueue, EnrichmentRequest};
 use crate::library_scan;
-use crate::storage::{Storage, StoredFile};
+use crate::storage::{PartialUpload, Storage, StoredFile};
 use crate::streaming::HashCache;
 use crate::transcode::{self, TranscodeQueue};
 use crate::{AppError, AppResult};
@@ -103,14 +103,9 @@ impl Uploads {
         }
 
         let stored = self.storage.save_track(body, format.extension, MAX_AUDIO_BYTES).await?;
-        let saved = match self.import_with_mode(file_name, &stored, format, None, mode).await {
-            Ok(saved) => saved,
-            Err(error) => {
-                self.storage.delete(&stored.relative_path);
-                return Err(error);
-            }
-        };
-
+        let cleanup = PartialUpload::new(self.storage.resolve(&stored.relative_path)?);
+        let saved = self.check_and_save(file_name, &stored, format, None, mode, Some(cleanup)).await?;
+        let saved = self.finish_import(&stored, saved).await;
         let track = tracks::get(&self.db, user, saved.id).await?;
         tracing::info!(
             file = file_name, track_id = %saved.id, user_id = %user, codec = saved.codec,
@@ -127,19 +122,11 @@ impl Uploads {
         format: AudioFormat,
         cover: Option<Vec<u8>>,
     ) -> AppResult<Imported> {
-        self.import_with_mode(file_name, stored, format, cover, UploadMode::Default).await
+        let saved = self.check_and_save(file_name, stored, format, cover, UploadMode::Default, None).await?;
+        Ok(self.finish_import(stored, saved).await)
     }
 
-    async fn import_with_mode(
-        &self,
-        file_name: &str,
-        stored: &StoredFile,
-        format: AudioFormat,
-        cover: Option<Vec<u8>>,
-        mode: UploadMode,
-    ) -> AppResult<Imported> {
-        let saved = self.check_and_save(file_name, stored, format, cover, mode).await?;
-
+    async fn finish_import(&self, stored: &StoredFile, saved: Saved) -> Imported {
         if let Some((old_path, old_hash)) = &saved.replaced {
             self.storage.delete(old_path);
             self.storage.delete_transcodes(old_hash);
@@ -150,13 +137,11 @@ impl Uploads {
                 tracing::error!("Could not release {old_path} after a lossless replacement: {error}");
             }
         }
-        for request in
-            transcode::warmup_for(&stored.content_hash, &stored.relative_path, Some(saved.codec), saved.bitrate_kbps)
-        {
+        for request in transcode::warmup_for(&stored.content_hash, Some(saved.codec), saved.bitrate_kbps) {
             self.transcodes.try_enqueue_warmup(request);
         }
         self.enrichment.try_enqueue(EnrichmentRequest { track: Some(saved.id), artists: saved.new_artists });
-        Ok(Imported { id: saved.id, codec: saved.codec })
+        Imported { id: saved.id, codec: saved.codec }
     }
 
     async fn check_and_save(
@@ -166,6 +151,7 @@ impl Uploads {
         format: AudioFormat,
         cover: Option<Vec<u8>>,
         mode: UploadMode,
+        cleanup: Option<PartialUpload>,
     ) -> AppResult<Saved> {
         if stored.size_bytes == 0 {
             return Err(AppError::validation("The file is empty."));
@@ -204,10 +190,15 @@ impl Uploads {
         } else {
             None
         };
-        tx.commit().await?;
+        // A lost COMMIT acknowledgement can still mean the track was published.
+        // Leave its files available once the transaction can become visible.
+        if let Some(mut upload) = cleanup {
+            upload.persist();
+        }
         if let Some(mut cover) = cover {
             cover.persist();
         }
+        tx.commit().await?;
         Ok(saved)
     }
 }

@@ -12,7 +12,7 @@ use crate::{AppError, AppResult};
 
 pub const MAX_TOP_TRACKS: i64 = 50;
 
-const ARTIST_SELECT: &str = "
+pub(super) const ARTIST_SELECT: &str = "
     SELECT a.id, a.name,
            (SELECT count(*)::int FROM albums aa WHERE aa.artist_id = a.id) AS album_count,
            (SELECT count(*)::int FROM track_artists ta WHERE ta.artist_id = a.id) AS track_count,

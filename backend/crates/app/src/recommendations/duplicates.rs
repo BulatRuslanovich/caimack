@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashSet;
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -96,14 +94,21 @@ impl Recommendations {
     }
 
     pub async fn merge_duplicates(&self, storage: &Storage, keep: Uuid, remove: &[Uuid]) -> AppResult<()> {
-        let remove: Vec<Uuid> =
-            remove.iter().copied().filter(|id| *id != keep).collect::<HashSet<_>>().into_iter().collect();
+        let remove = crate::ids::distinct(remove.iter().copied().filter(|id| *id != keep));
         if remove.is_empty() {
             return Err(AppError::validation("Select the tracks to remove."));
         }
-        tracks::require(&self.db, keep).await?;
-
         let mut tx = self.db.begin().await?;
+        // Serialize overlapping merges before transferring any track references.
+        let locked: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM tracks WHERE id=$1 OR id=ANY($2) ORDER BY id FOR UPDATE")
+                .bind(keep)
+                .bind(&remove)
+                .fetch_all(&mut *tx)
+                .await?;
+        if !locked.contains(&keep) {
+            return Err(AppError::not_found("Track not found."));
+        }
 
         sqlx::query!(
             "UPDATE playlist_tracks SET track_id = $1
@@ -128,9 +133,9 @@ impl Recommendations {
         sqlx::query!("UPDATE listening_history SET track_id = $1 WHERE track_id = ANY($2)", keep, &remove)
             .execute(&mut *tx)
             .await?;
+        let (_, leftovers) = edit::delete_track_rows(&mut tx, &remove).await?;
         tx.commit().await?;
-
-        edit::delete_tracks(&self.db, storage, &remove).await?;
+        leftovers.remove(storage);
         self.index.request_reload();
         Ok(())
     }
@@ -149,4 +154,61 @@ fn best_first(mut tracks: Vec<TrackDto>) -> Vec<TrackDto> {
             .then(a.created_at.cmp(&b.created_at))
     });
     tracks
+}
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod tests {
+    use super::*;
+    use sqlx::PgPool;
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn merge_rolls_back_transfers_when_a_track_cannot_be_deleted(db: PgPool) -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("caimack-merge-{}", Uuid::now_v7()));
+        let storage = Storage::open(&root)?;
+        let reco = Recommendations::new(db.clone());
+        let (artist, user, keep, remove) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        sqlx::query("INSERT INTO artists (id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+            .bind(artist)
+            .execute(&db)
+            .await?;
+        sqlx::query("INSERT INTO users (id,username,password_hash,created_at) VALUES ($1,'listener','unused',now())")
+            .bind(user)
+            .execute(&db)
+            .await?;
+        for track in [keep, remove] {
+            sqlx::query(
+                "INSERT INTO tracks (id,title,normalized_title,artist_id,duration_seconds,file_path,
+                original_file_name,mime_type,file_size,content_hash,created_at)
+                VALUES ($1,'Song','song',$2,10,$3,$3,'audio/mpeg',1,$3,now())",
+            )
+            .bind(track)
+            .bind(artist)
+            .bind(track.to_string())
+            .execute(&db)
+            .await?;
+        }
+        sqlx::query("INSERT INTO favorites(user_id,track_id,created_at) VALUES ($1,$2,now())")
+            .bind(user)
+            .bind(remove)
+            .execute(&db)
+            .await?;
+        sqlx::query("CREATE TABLE held_track (id uuid REFERENCES tracks(id))").execute(&db).await?;
+        sqlx::query("INSERT INTO held_track VALUES ($1)").bind(remove).execute(&db).await?;
+
+        let favorites = || sqlx::query_scalar::<_, Uuid>("SELECT track_id FROM favorites").fetch_all(&db);
+        assert!(reco.merge_duplicates(&storage, keep, &[remove]).await.is_err());
+        assert_eq!(favorites().await?, [remove]);
+
+        sqlx::query("DELETE FROM held_track").execute(&db).await?;
+        for _ in 0..2 {
+            reco.merge_duplicates(&storage, keep, &[keep, remove, remove]).await?;
+            assert_eq!(favorites().await?, [keep]);
+            assert_eq!(sqlx::query_scalar::<_, Uuid>("SELECT id FROM tracks").fetch_all(&db).await?, [keep]);
+        }
+        let missing = Uuid::now_v7();
+        let result = edit::delete_tracks(&db, &storage, &[missing, keep, missing, keep]).await?;
+        assert_eq!((result.deleted, result.missing), (1, vec![missing]));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
 }

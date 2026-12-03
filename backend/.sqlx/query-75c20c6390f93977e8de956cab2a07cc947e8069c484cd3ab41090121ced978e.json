@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM tracks WHERE id = ANY($1) RETURNING id, file_path, content_hash",
+  "query": "DELETE FROM tracks WHERE id = ANY($1) RETURNING id, file_path, COALESCE(media_cache_hash, content_hash) AS \"cache_hash!\"",
   "describe": {
     "columns": [
       {
@@ -27,14 +27,9 @@
       },
       {
         "ordinal": 2,
-        "name": "content_hash",
+        "name": "cache_hash!",
         "type_info": "Varchar",
-        "origin": {
-          "Table": {
-            "table": "tracks",
-            "name": "content_hash"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -45,8 +40,8 @@
     "nullable": [
       false,
       false,
-      false
+      null
     ]
   },
-  "hash": "976a23b02f3150190f378f26e459214035c4626ec020fc41cbbf2eedd8a2a2e3"
+  "hash": "75c20c6390f93977e8de956cab2a07cc947e8069c484cd3ab41090121ced978e"
 }

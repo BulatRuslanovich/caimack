@@ -3,7 +3,7 @@
 mod artwork;
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -95,6 +95,18 @@ struct Walked {
     files: Vec<DiskFile>,
     unsupported: u64,
     unusable: Vec<String>,
+    unreadable: HashSet<PathBuf>,
+}
+
+impl Walked {
+    fn could_inspect(&self, path: &str) -> bool {
+        Path::new(path).ancestors().all(|parent| !self.unreadable.contains(parent))
+    }
+
+    fn read_error(&mut self, root: &Path, path: &Path, error: impl std::fmt::Display) {
+        tracing::warn!(path = %path.display(), %error, "Could not inspect a music folder entry");
+        self.unreadable.insert(path.strip_prefix(root).unwrap_or(Path::new("")).to_owned());
+    }
 }
 
 enum Action {
@@ -271,6 +283,10 @@ impl LibraryScanner {
             self.failed(path, message("The file name contains ':', which the player cannot serve."));
         }
 
+        for path in &walked.unreadable {
+            self.failed(&path.to_string_lossy(), message("The file could not be read."));
+        }
+
         let mut known: HashMap<String, Known> = sqlx::query!(
             "SELECT path, size_bytes, modified_at, content_hash, track_id, status, missing_since FROM library_files"
         )
@@ -297,9 +313,10 @@ impl LibraryScanner {
         }
 
         let on_disk: HashSet<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
+        let missing = |path: &str| !on_disk.contains(path) && walked.could_inspect(path);
         let mut gone: HashMap<String, (String, Uuid)> = known
             .iter()
-            .filter(|(path, row)| !on_disk.contains(path.as_str()) && row.status == Status::Linked)
+            .filter(|(path, row)| missing(path) && row.status == Status::Linked)
             .filter_map(|(path, row)| Some((row.content_hash.clone()?, (path.clone(), row.track_id?))))
             .collect();
 
@@ -341,7 +358,7 @@ impl LibraryScanner {
                 }
                 Action::Unchanged { was_missing: false } => {}
                 Action::Removed { content_hash } => {
-                    self.remember(file, content_hash.as_deref(), None, Status::Removed, None).await?;
+                    Self::remember(&self.db, file, content_hash.as_deref(), None, Status::Removed, None).await?;
                 }
                 Action::Changed { track, content_hash } => {
                     self.changed(root, file, track, content_hash.as_deref()).await?;
@@ -352,7 +369,10 @@ impl LibraryScanner {
 
         let now = Utc::now();
         for (path, row) in &known {
-            if on_disk.contains(path.as_str()) {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
+            if !missing(path) {
                 continue;
             }
             let track = row.track_id.filter(|_| row.status == Status::Linked);
@@ -460,7 +480,7 @@ impl LibraryScanner {
     async fn changed(&self, root: &Path, file: &DiskFile, track: Uuid, previous: Option<&str>) -> anyhow::Result<()> {
         let Some((size, hash)) = self.hash(root, file).await else { return Ok(()) };
         if previous == Some(hash.as_str()) {
-            return self.remember(file, Some(&hash), Some(track), Status::Linked, None).await;
+            return Self::remember(&self.db, file, Some(&hash), Some(track), Status::Linked, None).await;
         }
 
         let old_cache: Option<String> =
@@ -484,12 +504,12 @@ impl LibraryScanner {
                 }
                 self.uploads.hashes.forget(track);
                 self.update(|progress| progress.status.updated += 1);
-                self.remember(file, Some(&hash), Some(track), Status::Linked, None).await
+                Self::remember(&self.db, file, Some(&hash), Some(track), Status::Linked, None).await
             }
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                 let reason = message("The file now has the same content as another track.");
                 self.failed(&file.path, reason.clone());
-                self.remember(file, Some(&hash), Some(track), Status::Linked, Some(&reason)).await
+                Self::remember(&self.db, file, Some(&hash), Some(track), Status::Linked, Some(&reason)).await
             }
             Err(error) => Err(error.into()),
         }
@@ -506,19 +526,24 @@ impl LibraryScanner {
         let Some((size, hash)) = self.hash(root, file).await else { return Ok(()) };
 
         if let Some((old_path, track)) = gone.remove(&hash) {
-            sqlx::query!(
+            let mut tx = self.db.begin().await?;
+            let moved = sqlx::query!(
                 "UPDATE tracks SET file_path = $2, original_file_name = $3 WHERE id = $1 AND file_path = $4",
                 track,
                 library_path(&file.path),
                 file_name(&file.path),
                 library_path(&old_path)
             )
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
-            sqlx::query!("DELETE FROM library_files WHERE path = $1", old_path).execute(&self.db).await?;
-            known.remove(&old_path);
-            self.update(|progress| progress.status.moved += 1);
-            return self.remember(file, Some(&hash), Some(track), Status::Linked, None).await;
+            if moved.rows_affected() == 1 {
+                sqlx::query!("DELETE FROM library_files WHERE path = $1", old_path).execute(&mut *tx).await?;
+                Self::remember(&mut *tx, file, Some(&hash), Some(track), Status::Linked, None).await?;
+                tx.commit().await?;
+                known.remove(&old_path);
+                self.update(|progress| progress.status.moved += 1);
+                return Ok(());
+            }
         }
 
         let stored =
@@ -533,11 +558,21 @@ impl LibraryScanner {
         match self.uploads.import(file_name(&file.path), &stored, format, cover).await {
             Ok(imported) => {
                 self.update(|progress| progress.status.added += 1);
-                self.remember(file, Some(&hash), Some(imported.id), Status::Linked, None).await
+                Self::remember(&self.db, file, Some(&hash), Some(imported.id), Status::Linked, None).await
             }
             Err(AppError::Conflict(reason)) => {
+                // A previous scan may have committed the import and stopped before linking the file.
+                let imported: Option<Uuid> =
+                    sqlx::query_scalar("SELECT id FROM tracks WHERE file_path=$1 AND content_hash=$2")
+                        .bind(&stored.relative_path)
+                        .bind(&hash)
+                        .fetch_optional(&self.db)
+                        .await?;
+                if let Some(track) = imported {
+                    return Self::remember(&self.db, file, Some(&hash), Some(track), Status::Linked, None).await;
+                }
                 self.update(|progress| progress.status.skipped += 1);
-                self.remember(file, Some(&hash), None, Status::Skipped, Some(&reason)).await
+                Self::remember(&self.db, file, Some(&hash), None, Status::Skipped, Some(&reason)).await
             }
             Err(error) => {
                 let reason = match error.message() {
@@ -548,7 +583,7 @@ impl LibraryScanner {
                     }
                 };
                 self.failed(&file.path, reason.clone());
-                self.remember(file, Some(&hash), None, Status::Failed, Some(&reason)).await
+                Self::remember(&self.db, file, Some(&hash), None, Status::Failed, Some(&reason)).await
             }
         }
     }
@@ -569,8 +604,8 @@ impl LibraryScanner {
         }
     }
 
-    async fn remember(
-        &self,
+    async fn remember<'e>(
+        db: impl sqlx::PgExecutor<'e>,
         file: &DiskFile,
         content_hash: Option<&str>,
         track: Option<Uuid>,
@@ -594,7 +629,7 @@ impl LibraryScanner {
             problem.map(|reason| reason.to_string().chars().take(300).collect::<String>()),
             Utc::now()
         )
-        .execute(&self.db)
+        .execute(db)
         .await?;
         Ok(())
     }
@@ -647,7 +682,14 @@ fn walk(root: &Path) -> Walked {
         .follow_links(true)
         .into_iter()
         .filter_entry(|entry| entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.'));
-    for entry in entries.filter_map(Result::ok) {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                walked.read_error(root, error.path().unwrap_or(root), &error);
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -664,16 +706,22 @@ fn walk(root: &Path) -> Walked {
             walked.unusable.push(path);
             continue;
         }
-        let Ok(metadata) = entry.metadata() else { continue };
-        let Some(modified) = metadata
-            .modified()
-            .ok()
-            .map(DateTime::<Utc>::from)
-            .and_then(|at| DateTime::from_timestamp_micros(at.timestamp_micros()))
-        else {
+        let modified_and_size = || -> anyhow::Result<_> {
+            let metadata = entry.metadata()?;
+            Ok((DateTime::<Utc>::from(metadata.modified()?), metadata.len()))
+        };
+        let (modified, size) = match modified_and_size() {
+            Ok(result) => result,
+            Err(error) => {
+                walked.read_error(root, entry.path(), error);
+                continue;
+            }
+        };
+        let Some(modified) = DateTime::from_timestamp_micros(modified.timestamp_micros()) else {
+            walked.read_error(root, entry.path(), "Invalid modification time");
             continue;
         };
-        walked.files.push(DiskFile { path, size: i64::try_from(metadata.len()).unwrap_or(i64::MAX), modified });
+        walked.files.push(DiskFile { path, size: i64::try_from(size).unwrap_or(i64::MAX), modified });
     }
     walked.files.sort_by(|a, b| a.path.cmp(&b.path));
     walked
@@ -682,7 +730,6 @@ fn walk(root: &Path) -> Walked {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn folder() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("caimack-library-{}", Uuid::now_v7().simple()));
@@ -715,6 +762,59 @@ mod tests {
         assert_eq!(walked.files[1].size, 2);
         assert_eq!(walked.unsupported, 1);
         std::fs::remove_dir_all(dir).unwrap_or_default();
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn a_scan_recovers_an_import_without_a_file_record_and_tracks_its_move(db: PgPool) -> anyhow::Result<()> {
+        let root = folder();
+        let storage = Storage::open(&root)?;
+        let library = root.join("library");
+        std::fs::create_dir(&library)?;
+        let original = library.join("song.flac");
+        assert!(
+            std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1"])
+                .arg(&original)
+                .status()?
+                .success()
+        );
+        let uploads = Uploads {
+            db: db.clone(),
+            storage: storage.clone(),
+            hashes: Default::default(),
+            transcodes: crate::transcode::TranscodeQueue::new().0,
+            enrichment: crate::integrations::enrichment::EnrichmentQueue::new().0,
+        };
+        let scanner = LibraryScanner::new(db.clone(), storage, uploads);
+        let cancel = CancellationToken::new();
+        scanner.run(&library, &cancel).await?;
+        let track: Uuid = sqlx::query_scalar("SELECT id FROM tracks").fetch_one(&db).await?;
+        sqlx::query("DELETE FROM library_files").execute(&db).await?;
+        scanner.run(&library, &cancel).await?;
+        std::fs::rename(original, library.join("renamed.flac"))?;
+        for _ in 0..2 {
+            scanner.run(&library, &cancel).await?;
+            let files: Vec<(Uuid, String, String)> =
+                sqlx::query_as("SELECT t.id,t.file_path,f.path FROM tracks t JOIN library_files f ON f.track_id=t.id")
+                    .fetch_all(&db)
+                    .await?;
+            assert_eq!(files, [(track, "library/renamed.flac".into(), "renamed.flac".into())]);
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_subtrees_cannot_be_treated_as_missing() {
+        let root = folder();
+        let mut walked = walk(&root.join("disconnected"));
+        assert!(!walked.could_inspect("Album/song.mp3"));
+        walked = walk(&root);
+        walked.read_error(&root, &root.join("Album"), "unreadable directory");
+        assert!(!walked.could_inspect("Album/disc/song.mp3"));
+        assert!(walked.could_inspect("Album Two/song.mp3"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

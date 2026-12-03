@@ -158,7 +158,7 @@ pub async fn by_ids(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<HashMap<
         return Ok(HashMap::new());
     }
     let mut query = select(user);
-    query.push(" WHERE t.id = ANY(").push_bind(ids.to_vec()).push(")");
+    query.push(" WHERE t.id = ANY(").push_bind(ids).push(")");
     Ok(fetch(db, query).await?.into_iter().map(|track| (track.id, track)).collect())
 }
 
@@ -332,6 +332,5 @@ pub async fn lookup(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<Vec<Trac
     }
 
     let mut found = by_ids(db, user, ids).await?;
-    let mut seen = std::collections::HashSet::new();
-    Ok(ids.iter().filter(|id| seen.insert(**id)).filter_map(|id| found.remove(id)).collect())
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }

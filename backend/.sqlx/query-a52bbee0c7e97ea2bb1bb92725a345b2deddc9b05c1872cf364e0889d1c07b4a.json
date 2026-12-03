@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT cover_path FROM playlists WHERE id = $1 AND user_id = $2",
+  "query": "SELECT cover_path FROM playlists WHERE id=$1 AND user_id=$2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       true
     ]
   },
-  "hash": "d61fd9ee3aad4af649243c8bf6817dff2b2b6fe52a7dd11b9bdd3b9dbcf42a23"
+  "hash": "a52bbee0c7e97ea2bb1bb92725a345b2deddc9b05c1872cf364e0889d1c07b4a"
 }

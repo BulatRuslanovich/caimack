@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::storage::Storage;
+use crate::storage::{COVER_DIRECTORY, Storage};
 use crate::upload::cover::PreparedCover;
 
 const MAX_COVER_BYTES: u64 = 20 * 1024 * 1024;
@@ -68,7 +68,7 @@ pub(super) async fn fill_missing(
         })
         .await?;
         let Some(set) = set else { continue };
-        let mut cover = PreparedCover::save(storage, &set).await?;
+        let mut cover = PreparedCover::save(storage, COVER_DIRECTORY, &set).await?;
         let updated = sqlx::query("UPDATE albums SET cover_path = $2 WHERE id = $1 AND cover_path IS NULL")
             .bind(id)
             .bind(cover.path())

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::Utc;
 use media::images::{self, ImageError, Rendition};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -9,6 +8,7 @@ use crate::catalog::dto::{AlbumDto, ArtistDto};
 use crate::catalog::{albums, artists};
 use crate::library::playlists::{self, PlaylistDto};
 use crate::storage::{ARTIST_IMAGE_DIRECTORY, COVER_DIRECTORY, PLAYLIST_COVER_DIRECTORY, Storage};
+use crate::upload::cover::PreparedCover;
 use crate::{AppError, AppResult};
 
 pub const MAX_IMAGE_BYTES: i64 = 8 * 1024 * 1024;
@@ -64,52 +64,104 @@ async fn renditions_for_edges(bytes: Vec<u8>, edges: &'static [u32]) -> AppResul
     })
 }
 
+#[derive(Clone, Copy)]
+enum Target {
+    Album(Uuid),
+    Artist(Uuid),
+    Playlist { id: Uuid, user: Uuid },
+}
+
+impl Target {
+    async fn lock_path<'e>(self, db: impl sqlx::PgExecutor<'e>) -> AppResult<Option<String>> {
+        let (row, missing) = match self {
+            Self::Album(id) => (
+                sqlx::query_scalar!("SELECT cover_path FROM albums WHERE id=$1 FOR UPDATE", id)
+                    .fetch_optional(db)
+                    .await?,
+                "Album not found.",
+            ),
+            Self::Artist(id) => (
+                sqlx::query_scalar!("SELECT image_path FROM artists WHERE id=$1 FOR UPDATE", id)
+                    .fetch_optional(db)
+                    .await?,
+                "Artist not found.",
+            ),
+            Self::Playlist { id, user } => (
+                sqlx::query_scalar!("SELECT cover_path FROM playlists WHERE id=$1 AND user_id=$2 FOR UPDATE", id, user)
+                    .fetch_optional(db)
+                    .await?,
+                "Playlist not found.",
+            ),
+        };
+        row.ok_or_else(|| AppError::not_found(missing))
+    }
+
+    async fn replace(self, db: &PgPool, storage: &Storage, image: Option<UploadedImage>) -> AppResult<()> {
+        let mut prepared = if let Some(image) = image {
+            // Check access before decoding, then recheck under the write lock.
+            self.lock_path(db).await?;
+            let set = accept(image).await?;
+            let directory = match self {
+                Self::Album(_) => COVER_DIRECTORY,
+                Self::Artist(_) => ARTIST_IMAGE_DIRECTORY,
+                Self::Playlist { .. } => PLAYLIST_COVER_DIRECTORY,
+            };
+            Some(PreparedCover::save(storage, directory, &set).await?)
+        } else {
+            None
+        };
+        let mut tx = db.begin().await?;
+        let old = self.lock_path(&mut *tx).await?;
+        let path = prepared.as_ref().map(PreparedCover::path);
+        if path.is_none() && old.is_none() {
+            return Ok(());
+        }
+        match self {
+            Self::Album(id) => {
+                sqlx::query!("UPDATE albums SET cover_path = $2 WHERE id = $1", id, path).execute(&mut *tx).await?
+            }
+            Self::Artist(id) => {
+                sqlx::query!("UPDATE artists SET image_path = $2 WHERE id = $1", id, path).execute(&mut *tx).await?
+            }
+            Self::Playlist { id, .. } => {
+                sqlx::query!(
+                    "UPDATE playlists SET cover_path = $2, updated_at = $3 WHERE id = $1",
+                    id,
+                    path,
+                    chrono::Utc::now()
+                )
+                .execute(&mut *tx)
+                .await?
+            }
+        };
+        // Once COMMIT is sent its outcome can be unknown to a cancelled request.
+        if let Some(cover) = &mut prepared {
+            cover.persist();
+        }
+        tx.commit().await?;
+        if let Some(old) = old {
+            storage.delete_cover(&old);
+        }
+        Ok(())
+    }
+}
+
 pub async fn set_album_cover(db: &PgPool, storage: &Storage, id: Uuid, image: UploadedImage) -> AppResult<AlbumDto> {
-    albums::get_summary(db, id).await?;
-    let set = accept(image).await?;
-    let path = storage.save_renditions(COVER_DIRECTORY, id, &set).await?;
-    sqlx::query!("UPDATE albums SET cover_path = $2 WHERE id = $1", id, path).execute(db).await?;
+    Target::Album(id).replace(db, storage, Some(image)).await?;
     albums::get_summary(db, id).await
 }
 
 pub async fn remove_album_cover(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult<()> {
-    let old = sqlx::query!("SELECT cover_path FROM albums WHERE id = $1", id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| AppError::not_found("Album not found."))?;
-    if let Some(path) = old.cover_path {
-        sqlx::query!("UPDATE albums SET cover_path = NULL WHERE id = $1", id).execute(db).await?;
-        storage.delete_cover(&path);
-    }
-    Ok(())
+    Target::Album(id).replace(db, storage, None).await
 }
 
 pub async fn set_artist_image(db: &PgPool, storage: &Storage, id: Uuid, image: UploadedImage) -> AppResult<ArtistDto> {
-    artists::get_summary(db, id).await?;
-    let set = accept(image).await?;
-    let path = storage.save_renditions(ARTIST_IMAGE_DIRECTORY, id, &set).await?;
-    sqlx::query!("UPDATE artists SET image_path = $2 WHERE id = $1", id, path).execute(db).await?;
+    Target::Artist(id).replace(db, storage, Some(image)).await?;
     artists::get_summary(db, id).await
 }
 
 pub async fn remove_artist_image(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult<()> {
-    let old = sqlx::query!("SELECT image_path FROM artists WHERE id = $1", id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| AppError::not_found("Artist not found."))?;
-    if let Some(path) = old.image_path {
-        sqlx::query!("UPDATE artists SET image_path = NULL WHERE id = $1", id).execute(db).await?;
-        storage.delete_cover(&path);
-    }
-    Ok(())
-}
-
-async fn require_own_playlist(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<Option<String>> {
-    sqlx::query!("SELECT cover_path FROM playlists WHERE id = $1 AND user_id = $2", id, user)
-        .fetch_optional(db)
-        .await?
-        .map(|row| row.cover_path)
-        .ok_or_else(|| AppError::not_found("Playlist not found."))
+    Target::Artist(id).replace(db, storage, None).await
 }
 
 pub async fn set_playlist_cover(
@@ -119,23 +171,53 @@ pub async fn set_playlist_cover(
     id: Uuid,
     image: UploadedImage,
 ) -> AppResult<PlaylistDto> {
-    require_own_playlist(db, user, id).await?;
-    let set = accept(image).await?;
-    let path = storage.save_renditions(PLAYLIST_COVER_DIRECTORY, id, &set).await?;
-    sqlx::query!("UPDATE playlists SET cover_path = $2, updated_at = $3 WHERE id = $1", id, path, Utc::now())
-        .execute(db)
-        .await?;
-    let mut query = playlists::select();
-    query.push(" WHERE p.id = ").push_bind(id);
-    playlists::fetch(db, query).await?.into_iter().next().ok_or_else(|| AppError::not_found("Playlist not found."))
+    Target::Playlist { id, user }.replace(db, storage, Some(image)).await?;
+    playlists::summary(db, user, id).await
 }
 
 pub async fn remove_playlist_cover(db: &PgPool, storage: &Storage, user: Uuid, id: Uuid) -> AppResult<()> {
-    if let Some(path) = require_own_playlist(db, user, id).await? {
-        sqlx::query!("UPDATE playlists SET cover_path = NULL, updated_at = $2 WHERE id = $1", id, Utc::now())
-            .execute(db)
+    Target::Playlist { id, user }.replace(db, storage, None).await
+}
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod tests {
+    use super::*;
+    use crate::library::playlists::PlaylistRequest;
+    use base64::Engine;
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn concurrent_playlist_covers_publish_one_complete_set_for_the_owner(db: PgPool) -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("caimack-playlist-art-{}", Uuid::now_v7()));
+        let storage = Storage::open(&root)?;
+        let owner = Uuid::now_v7();
+        sqlx::query("INSERT INTO users (id,username,password_hash,created_at) VALUES ($1,'owner','unused',now())")
+            .bind(owner)
+            .execute(&db)
             .await?;
-        storage.delete_cover(&path);
+        let playlist =
+            playlists::create(&db, owner, PlaylistRequest { name: "test".into(), description: None, is_public: true })
+                .await?;
+        let id = playlist.id;
+        let image = || UploadedImage {
+            bytes: base64::engine::general_purpose::STANDARD
+                .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+                .unwrap(),
+            content_type: Some("image/png".into()),
+            file_name: "cover.png".into(),
+        };
+        assert_eq!(set_playlist_cover(&db, &storage, Uuid::nil(), id, image()).await.unwrap_err().status(), 404);
+        tokio::try_join!(
+            set_playlist_cover(&db, &storage, owner, id, image()),
+            set_playlist_cover(&db, &storage, owner, id, image())
+        )?;
+        let path = Target::Playlist { id, user: owner }.lock_path(&db).await?.unwrap();
+        assert!(storage.existing(&path).is_some());
+        assert_eq!(remove_playlist_cover(&db, &storage, Uuid::nil(), id).await.unwrap_err().status(), 404);
+        for _ in 0..2 {
+            remove_playlist_cover(&db, &storage, owner, id).await?;
+        }
+        assert_eq!(std::fs::read_dir(root.join(PLAYLIST_COVER_DIRECTORY))?.count(), 0);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
-    Ok(())
 }

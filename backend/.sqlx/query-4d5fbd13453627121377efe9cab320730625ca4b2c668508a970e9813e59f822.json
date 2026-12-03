@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.codec, t.file_path, t.content_hash FROM tracks t\n         WHERE t.normalized_title = $1 AND t.duration_seconds BETWEEN $2 AND $3\n           AND EXISTS (SELECT 1 FROM track_artists ta JOIN artists a ON a.id = ta.artist_id\n                       WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))",
+  "query": "SELECT t.id, t.codec, t.file_path, t.content_hash, COALESCE(t.media_cache_hash,t.content_hash) AS \"cache_hash!\" FROM tracks t\n         WHERE t.normalized_title = $1 AND t.duration_seconds BETWEEN $2 AND $3\n           AND EXISTS (SELECT 1 FROM track_artists ta JOIN artists a ON a.id = ta.artist_id\n                       WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))\n         ORDER BY t.id FOR UPDATE OF t",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,12 @@
             "name": "content_hash"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "cache_hash!",
+        "type_info": "Varchar",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -60,8 +66,9 @@
       false,
       true,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "2f0367c7369d8c5e88b7c21d2ee5a8588073e50ad211f72c8d1b0a3db05ea6d3"
+  "hash": "4d5fbd13453627121377efe9cab320730625ca4b2c668508a970e9813e59f822"
 }

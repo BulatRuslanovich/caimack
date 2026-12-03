@@ -67,13 +67,6 @@ pub(super) async fn assemble(
         metadata.title = Some(title);
     }
 
-    let duplicate = sqlx::query_scalar!("SELECT id FROM tracks WHERE content_hash = $1", stored.content_hash)
-        .fetch_optional(&mut *conn)
-        .await?;
-    if duplicate.is_some() {
-        return Err(AppError::conflict("This file is already in the library."));
-    }
-
     let codec: &'static str = metadata.codec.unwrap_or_else(|| format.codec());
     let stem = Path::new(file_name).file_stem().and_then(|s| s.to_str()).unwrap_or(file_name);
     let title = metadata.title.clone().unwrap_or_else(|| stem.to_owned());
@@ -93,20 +86,24 @@ pub(super) async fn assemble(
         .into_iter()
         .collect();
 
-    if matches!(mode, UploadMode::KeepExisting) {
-        // Two import workers can resolve the same recording concurrently, even
-        // when the file hashes differ because the copies came from different sources.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 613983))")
-            .bind(&title_key)
-            .execute(&mut *conn)
-            .await?;
+    // All entry points must agree on the current copy, including when no track exists yet.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 613983))")
+        .bind(&title_key)
+        .execute(&mut *conn)
+        .await?;
+    let duplicate = sqlx::query_scalar!("SELECT id FROM tracks WHERE content_hash = $1", stored.content_hash)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if duplicate.is_some() {
+        return Err(AppError::conflict("This file is already in the library."));
     }
 
     let same_recording = sqlx::query!(
-        "SELECT t.id, t.codec, t.file_path, t.content_hash FROM tracks t
+        r#"SELECT t.id, t.codec, t.file_path, t.content_hash, COALESCE(t.media_cache_hash,t.content_hash) AS "cache_hash!" FROM tracks t
          WHERE t.normalized_title = $1 AND t.duration_seconds BETWEEN $2 AND $3
            AND EXISTS (SELECT 1 FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
-                       WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))",
+                       WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))
+         ORDER BY t.id FOR UPDATE OF t"#,
         title_key,
         metadata.duration_seconds - SAME_RECORDING_TOLERANCE_SECONDS,
         metadata.duration_seconds + SAME_RECORDING_TOLERANCE_SECONDS,
@@ -116,41 +113,34 @@ pub(super) async fn assemble(
     .await?;
 
     let lossless = formats::is_lossless(Some(codec));
-    let lossy =
-        match mode {
-            UploadMode::Default => {
-                if !lossless && same_recording.iter().any(|track| formats::is_lossless(track.codec.as_deref())) {
-                    return Err(AppError::conflict("A lossless version of this track is already in the library."));
-                }
-                same_recording.iter().find(|track| !formats::is_lossless(track.codec.as_deref()))
+    let lossy = match mode {
+        UploadMode::Default => {
+            if !lossless && same_recording.iter().any(|track| formats::is_lossless(track.codec.as_deref())) {
+                return Err(AppError::conflict("A lossless version of this track is already in the library."));
             }
-            UploadMode::KeepExisting => {
-                if !same_recording.is_empty() {
-                    return Err(AppError::conflict("This recording is already in the library."));
-                }
-                None
+            same_recording.iter().find(|track| !formats::is_lossless(track.codec.as_deref()))
+        }
+        UploadMode::KeepExisting => {
+            if !same_recording.is_empty() {
+                return Err(AppError::conflict("This recording is already in the library."));
             }
-            UploadMode::Replace { id, hash } => {
-                let existing = same_recording.iter().find(|track| track.id == id && track.content_hash == hash);
-                let locked = sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM tracks WHERE id=$1 AND content_hash=$2 AND codec IS DISTINCT FROM 'flac' FOR UPDATE",
-            ).bind(id).bind(&hash).fetch_optional(&mut *conn).await?;
-                if !lossless || existing.is_none() || locked.is_none() {
-                    return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
-                }
-                existing
+            None
+        }
+        UploadMode::Replace { id, hash } => {
+            let existing = same_recording.iter().find(|track| {
+                track.id == id && track.content_hash == hash && !formats::is_lossless(track.codec.as_deref())
+            });
+            if !lossless || existing.is_none() {
+                return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
             }
-        };
+            existing
+        }
+    };
 
     if lossless && let Some(lossy) = lossy {
-        let old_cache: String =
-            sqlx::query_scalar("SELECT COALESCE(media_cache_hash,content_hash) FROM tracks WHERE id=$1")
-                .bind(lossy.id)
-                .fetch_one(&mut *conn)
-                .await?;
         sqlx::query!(
             "UPDATE tracks SET file_path = $2, original_file_name = $3, mime_type = $4, file_size = $5, content_hash = $6,
-                               duration_seconds = $7, codec = $8, bitrate_kbps = $9, sample_rate_hz = $10, bits_per_sample = $11
+                               duration_seconds = $7, codec = $8, bitrate_kbps = $9, sample_rate_hz = $10, bits_per_sample = $11, media_cache_hash = NULL
              WHERE id = $1",
             lossy.id,
             stored.relative_path,
@@ -166,14 +156,12 @@ pub(super) async fn assemble(
         )
         .execute(&mut *conn)
         .await?;
-        // The catalog title/artist are retained on a lossless replacement.
-        sqlx::query("UPDATE tracks SET media_cache_hash=NULL WHERE id=$1").bind(lossy.id).execute(&mut *conn).await?;
         tracing::info!("Track {} ({title}) upgraded to {codec} from {file_name}", lossy.id);
         return Ok(Saved {
             id: lossy.id,
             codec,
             bitrate_kbps: metadata.bitrate_kbps,
-            replaced: Some((lossy.file_path.clone(), old_cache)),
+            replaced: Some((lossy.file_path.clone(), lossy.cache_hash.clone())),
             new_artists: vec![],
             album_without_cover: None,
         });
@@ -207,8 +195,8 @@ pub(super) async fn assemble(
     sqlx::query!(
         "INSERT INTO tracks (id, title, normalized_title, artist_id, album_id, genre_id, track_number, disc_number, year,
                              duration_seconds, file_path, original_file_name, mime_type, file_size, content_hash, codec,
-                             bitrate_kbps, sample_rate_hz, bits_per_sample, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
+                             bitrate_kbps, sample_rate_hz, bits_per_sample, created_at, file_name_verified)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
         id,
         title,
         title_key,
@@ -228,27 +216,20 @@ pub(super) async fn assemble(
         metadata.bitrate_kbps,
         metadata.sample_rate_hz,
         metadata.bits_per_sample,
-        Utc::now()
+        Utc::now(),
+        verified
     )
     .execute(&mut *conn)
     .await?;
 
-    sqlx::query("UPDATE tracks SET file_name_verified=$2 WHERE id=$1")
-        .bind(id)
-        .bind(verified)
-        .execute(&mut *conn)
-        .await?;
-
-    for (position, artist) in credits.iter().enumerate() {
-        sqlx::query!(
-            "INSERT INTO track_artists (track_id, artist_id, position) VALUES ($1, $2, $3)",
-            id,
-            artist,
-            i32::try_from(position).unwrap_or(i32::MAX)
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
+    sqlx::query!(
+        "INSERT INTO track_artists (track_id, artist_id, position)
+         SELECT $1, id, (ordinality-1)::int FROM unnest($2::uuid[]) WITH ORDINALITY AS credits(id, ordinality)",
+        id,
+        &credits
+    )
+    .execute(&mut *conn)
+    .await?;
 
     let parsed = lyrics::parse(metadata.lyrics.as_deref());
     if !parsed.is_empty() {
@@ -325,6 +306,36 @@ mod album_import_tests {
             ..AudioMetadata::default()
         };
         Ok(assemble(conn, "example.mp3", &stored, metadata, formats::MP3, UploadMode::Default).await?.id)
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn repeated_file_uploads_commit_once_and_report_a_conflict(db: PgPool) -> AppResult<()> {
+        let upload = || async {
+            let mut tx = db.begin().await?;
+            let metadata = AudioMetadata {
+                title: Some("Song".into()),
+                artists: vec!["Band".into(), "Guest".into()],
+                duration_seconds: 180,
+                ..AudioMetadata::default()
+            };
+            let stored = StoredFile {
+                relative_path: format!("music/{}.mp3", Uuid::now_v7()),
+                size_bytes: 100,
+                content_hash: "same".into(),
+            };
+            let saved = assemble(&mut tx, "Song.mp3", &stored, metadata, formats::MP3, UploadMode::Default).await?;
+            tx.commit().await?;
+            Ok::<_, AppError>(saved.id)
+        };
+        let (first, second) = tokio::join!(upload(), upload());
+        let id = match (first, second) {
+            (Ok(id), Err(AppError::Conflict(_))) | (Err(AppError::Conflict(_)), Ok(id)) => id,
+            result => panic!("unexpected upload results: {result:?}"),
+        };
+        let credits: Vec<String> = sqlx::query_scalar("SELECT a.name FROM track_artists ta JOIN artists a ON a.id=ta.artist_id WHERE ta.track_id=$1 ORDER BY ta.position")
+            .bind(id).fetch_all(&db).await?;
+        assert_eq!(credits, ["Band", "Guest"]);
+        Ok(())
     }
 
     async fn identity(conn: &mut PgConnection, id: Uuid) -> AppResult<(Uuid, String, String)> {

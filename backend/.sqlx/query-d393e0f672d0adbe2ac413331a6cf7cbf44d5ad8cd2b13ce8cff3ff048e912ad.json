@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.title AS \"title!\", t.artist_id AS \"artist_id!\", t.album_id, t.year, ar.name AS \"artist_name!\",\n                      al.title AS \"album_title?\", al.cover_path\n               FROM tracks t JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id\n               WHERE t.id = $1",
+  "query": "SELECT t.title AS \"title!\", t.artist_id AS \"artist_id!\", t.album_id, t.year, t.file_path, ar.name AS \"artist_name!\",\n                      al.title AS \"album_title?\", al.cover_path\n               FROM tracks t JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id\n               WHERE t.id = $1",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "file_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "file_path"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "artist_name!",
         "type_info": "Varchar",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "album_title?",
         "type_info": "Varchar",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "cover_path",
         "type_info": "Varchar",
         "origin": {
@@ -87,14 +98,15 @@
       ]
     },
     "nullable": [
-      true,
-      true,
-      true,
+      false,
+      false,
       true,
       true,
       false,
+      false,
+      true,
       true
     ]
   },
-  "hash": "633faed188724607946464c32a5f3880de35f7c2a20d1520581f5a12b3372ed5"
+  "hash": "d393e0f672d0adbe2ac413331a6cf7cbf44d5ad8cd2b13ce8cff3ff048e912ad"
 }

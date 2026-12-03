@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT album_id FROM tracks WHERE id = $1 FOR UPDATE",
+  "query": "SELECT image_path FROM artists WHERE id=$1 FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "album_id",
-        "type_info": "Uuid",
+        "name": "image_path",
+        "type_info": "Varchar",
         "origin": {
           "Table": {
-            "table": "tracks",
-            "name": "album_id"
+            "table": "artists",
+            "name": "image_path"
           }
         }
       }
@@ -24,5 +24,5 @@
       true
     ]
   },
-  "hash": "9d28ac9caf27f157b72d2e0e153de49c37f6d58fb79677203a1920492bf4d720"
+  "hash": "bce813c03145b415a0f07f758b2b5de30effa1a6510d07d8af41daebe3c06124"
 }
