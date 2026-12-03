@@ -127,7 +127,7 @@ class VisualReviewTest {
         container.connectionPreferences.setAllowLocalHttp(true)
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         if (android.os.Build.VERSION.SDK_INT >= 37) InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
@@ -187,7 +187,7 @@ class VisualReviewTest {
         shell("settings put system font_scale $originalFontScale")
         container.session.expire()
         container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.close()
     }
 
@@ -340,7 +340,7 @@ class VisualReviewTest {
                     return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
                 }
             }
-            Remote.cache.clear()
+            Remote.standalone.cache.clear()
             container.appearance.setLanguage("ru")
             container.appearance.setTheme(Appearance.DARK)
             container.appearance.setColorway(Colorway.Graphite)
@@ -660,7 +660,7 @@ class VisualReviewTest {
                 return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
             }
         }
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         container.appearance.setLanguage("ru")
         container.appearance.setTheme(Appearance.DARK)
         container.appearance.setLibraryDensity(LibraryDensity.Comfortable)

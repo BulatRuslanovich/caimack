@@ -69,14 +69,16 @@ fun RecapBanner() {
     if (!recommendationsEnabled()) return
     val palette = LocalPalette.current
     val container = LocalContainer.current
-    var recap by remember { mutableStateOf(Remote.cache[RECAP] as Recap?) }
+    val remote = LocalRemote.current
+    var recap by remember(remote) { mutableStateOf(remote.cache[RECAP] as? Recap) }
     var open by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         runCatching { withNetworkRetries { container.api.recap() } }.getOrNull()?.let { response ->
             if (!response.isSuccessful) return@let
             recap = response.body()?.takeIf { response.code() == 200 }
-            if (recap != null) Remote.cache[RECAP] = recap!! else Remote.cache.remove(RECAP)
+            val ready = recap
+            if (ready != null) remote.cache[RECAP] = ready else remote.cache.remove(RECAP)
         }
     }
 

@@ -118,7 +118,7 @@ class AudiobookSleepTimerDeviceTest {
                 container.sleepTimer.cancel()
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalHttp)
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
             }
         }
     }

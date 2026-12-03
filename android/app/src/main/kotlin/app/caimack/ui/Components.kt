@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.caimack.AppContainer
 import app.caimack.R
-import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -63,8 +62,14 @@ val LocalAvailableCollections = staticCompositionLocalOf<Set<Pair<String, String
 internal fun catalogApi() = LocalContainer.current.api
 
 val LocalSnackbar = staticCompositionLocalOf<androidx.compose.material3.SnackbarHostState> { error("No snackbar host") }
-object Remote {
-    val cache = ConcurrentHashMap<String, Any>()
+internal val LocalRemote = staticCompositionLocalOf { Remote.standalone }
+
+internal class Remote {
+    val cache: MutableMap<String, Any> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Any>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean = size > 64
+        },
+    )
     val updates = MutableSharedFlow<Pair<String, Any>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val invalidations = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -76,6 +81,10 @@ object Remote {
     fun invalidate(key: String) {
         cache.remove(key)
         invalidations.tryEmit(key)
+    }
+
+    companion object {
+        val standalone = Remote()
     }
 }
 @Composable
@@ -90,20 +99,21 @@ fun <T : Any> Load(
     revision: Long = 0,
     content: @Composable (T) -> Unit,
 ) {
+    val remote = LocalRemote.current
     val local = LocalOfflineLibrary.current
     val artworkRevision = if (local) LocalArtworkRevision.current else 0L
     @Suppress("UNCHECKED_CAST")
-    var value by remember(key, local) { mutableStateOf(if (local) null else Remote.cache[key] as T?) }
-    var failed by remember(key) { mutableStateOf(false) }
-    var attempt by remember(key) { mutableIntStateOf(0) }
+    var value by remember(remote, key, local) { mutableStateOf(if (local) null else remote.cache[key] as T?) }
+    var failed by remember(remote, key, local) { mutableStateOf(false) }
+    var attempt by remember(remote, key) { mutableIntStateOf(0) }
 
-    LaunchedEffect(key) {
-        Remote.invalidations.collect { if (it == key) attempt++ }
+    LaunchedEffect(remote, key) {
+        remote.invalidations.collect { if (it == key) attempt++ }
     }
 
-    LaunchedEffect(key, local) {
+    LaunchedEffect(remote, key, local) {
         if (local) return@LaunchedEffect
-        Remote.updates.collect { (updatedKey, updatedValue) ->
+        remote.updates.collect { (updatedKey, updatedValue) ->
             if (updatedKey == key) {
                 @Suppress("UNCHECKED_CAST")
                 value = updatedValue as T
@@ -111,18 +121,18 @@ fun <T : Any> Load(
         }
     }
 
-    LaunchedEffect(key, attempt, artworkRevision, local, revision) {
+    LaunchedEffect(remote, key, attempt, artworkRevision, local, revision) {
         failed = false
-        val cachedBeforeRequest = Remote.cache[key]
+        val cachedBeforeRequest = remote.cache[key]
         runCatching { withNetworkRetries(load) }
             .onSuccess {
                 // A completed edit takes precedence over an older in-flight read.
-                val edited = if (local) null else Remote.cache[key]
+                val edited = if (local) null else remote.cache[key]
                 if (edited != null && edited !== cachedBeforeRequest) {
                     @Suppress("UNCHECKED_CAST")
                     value = edited as T
                 } else {
-                    if (!local) Remote.cache[key] = it
+                    if (!local) remote.cache[key] = it
                     value = it
                 }
             }

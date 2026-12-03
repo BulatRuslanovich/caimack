@@ -12,6 +12,7 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.util.readText
 import androidx.core.util.writeText
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -144,6 +146,31 @@ class CarMediaSessionDeviceTest {
             controller.transportControls.playFromMediaId(radio.mediaId, null)
             await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs.first().id }
             assertTrue(container.radio.state.value.active)
+        } finally {
+            onMain { browser.disconnect() }
+        }
+    }
+
+    @Test fun pausedQueueEditsAreSavedBeforeTheServiceStops() = fixture {
+        val browser = legacyBrowser()
+        try {
+            val controller = legacyController(browser)
+            onMain { container.player.play(songs, 1) }
+            await { controller.playbackState?.state == PlaybackState.STATE_PLAYING && controller.queue?.size == songs.size }
+            controller.transportControls.pause()
+            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED && controller.queue?.size == songs.size }
+            val added = voice.first()
+            val expected = queueIds(controller) + added.id
+            onMain { container.player.enqueue(added, next = false) }
+            await {
+                val saved = runBlocking(container.queueIo) {
+                    runCatching { container.json.decodeFromString<SavedQueue>(container.queue.readText()) }.getOrNull()
+                }
+                saved != null && saved.tracks.map { it.id } == expected && saved.owner == container.accountKey
+            }
+            assertEquals(expected, queueIds(controller))
+            assertEquals(songs[1].id, controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+            assertEquals(PlaybackState.STATE_PAUSED, controller.playbackState?.state)
         } finally {
             onMain { browser.disconnect() }
         }
@@ -327,9 +354,13 @@ class CarMediaSessionDeviceTest {
             container.connectionPreferences.setAllowLocalHttp(true)
             try {
                 runBlocking { container.session.state.first { it !is SessionState.Restoring } }
-                container.queue.delete()
-                if (saved) container.queue.writeText(container.json.encodeToString(SavedQueue(songs, 1, 1_375L)))
-                runBlocking { assertNull(container.session.login(web.url("/").toString(), "car-fixture", "fixture")) }
+                runBlocking {
+                    withContext(container.queueIo) {
+                        container.queue.delete()
+                        if (saved) container.queue.writeText(container.json.encodeToString(SavedQueue(songs, 1, 1_375L)))
+                    }
+                    assertNull(container.session.login(web.url("/").toString(), "car-fixture", "fixture"))
+                }
                 test()
             } finally {
                 onMain { context.stopService(android.content.Intent().setComponent(service)) }

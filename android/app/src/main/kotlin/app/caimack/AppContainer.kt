@@ -383,14 +383,22 @@ class AppContainer(context: Context) {
                 val key = owner.server.toString()
                 var first = true
                 audiobookExperimentRefresh.trySend(Unit)
-                for (request in audiobookExperimentRefresh) {
+                for (signal in audiobookExperimentRefresh) {
                     if (audiobookExperimentStreamOwner == owner) continue
                     val remote = try {
-                        withTimeoutOrNull(4_000) { api.audiobookExperiment().enabled }
+                        withTimeoutOrNull(4_000) {
+                            val response = api.audiobookExperiment()
+                            when {
+                                response.code() == 404 -> false
+                                response.isSuccessful -> response.body()?.enabled
+                                else -> null
+                            }
+                        }
                     } catch (_: IOException) {
                         null
-                    } catch (error: retrofit2.HttpException) {
-                        if (error.code() == 404) false else null
+                    } catch (error: kotlinx.serialization.SerializationException) {
+                        android.util.Log.w("Caimack", "Invalid audiobook experiment response", error)
+                        null
                     }
                     if (audiobookAccount() != owner || audiobookExperimentStreamOwner == owner) continue
                     if (remote != null) audiobookExperimentPreferences.edit { putBoolean(key, remote) }
@@ -454,6 +462,7 @@ class AppContainer(context: Context) {
     }
 
     val queue = AtomicFile(File(context.filesDir, "queue.json"))
+    internal val queueIo = Dispatchers.IO.limitedParallelism(1)
 
     suspend fun flushSignals() {
         withTimeoutOrNull(SIGNALS_FLUSH_WAIT_MS) {

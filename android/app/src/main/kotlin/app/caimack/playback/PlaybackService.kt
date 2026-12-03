@@ -23,6 +23,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
@@ -48,6 +49,7 @@ import app.caimack.api.Track
 import app.caimack.api.ConnectCommand
 import app.caimack.api.ConnectState
 import app.caimack.api.ConnectSleep
+import app.caimack.session.SessionState
 import app.caimack.ui.Appearance
 import app.caimack.ui.withNetworkRetries
 import java.net.HttpURLConnection.HTTP_ACCEPTED
@@ -58,6 +60,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +72,7 @@ data class SavedQueue(
     val tracks: List<Track>, val index: Int, val positionMs: Long,
     val collection: app.caimack.api.PlaybackCollection? = null,
     val radio: app.caimack.api.ConnectRadio? = null,
+    val owner: String? = null,
 )
 
 @OptIn(UnstableApi::class)
@@ -85,7 +89,6 @@ class PlaybackService : MediaLibraryService() {
     private var listeningOffer: String? = null
     private var failures = 0
     private var reportTicks = 0
-    private val saving = Dispatchers.IO.limitedParallelism(1)
     private lateinit var signals: Signals
     private lateinit var exclusive: ExclusiveSession
     private var playbackLease = false
@@ -189,6 +192,11 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             private var audiobookHandoff: (() -> Unit)? = null
+            private var queueEdited = false
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueEdited = true
+            }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = showButtons(container)
 
@@ -197,6 +205,7 @@ class PlaybackService : MediaLibraryService() {
                     if (oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId) {
                         signals.tracker.reposition(newPosition.positionMs / 1000.0)
                     }
+                    queueEdited = true
                     if (!container.connect.isRemote) NowPlayingWidget.progress(this@PlaybackService, player.currentPosition, player.duration)
                 }
             }
@@ -214,17 +223,13 @@ class PlaybackService : MediaLibraryService() {
                     mediaItem != null && mediaItem.mediaId == listening &&
                     listeningOffer == mediaItem.radioEntry()?.impressionId &&
                     (listeningOffer != null || signals.hasSameSession(mediaItem.mediaId))
-                if (fallback) {
-                    save(container, player)
-                    return
-                }
+                if (fallback) return
 
                 val natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 signals.tracker.finish(if (natural) ListeningTracker.COMPLETED else ListeningTracker.INTERRUPTED)
                 listening = null
                 listeningOffer = null
                 if (player.isPlaying) listen(player)
-                save(container, player)
                 if (player.playWhenReady) report(container, player)
                 if (player.playWhenReady) continueWithRadio(container, player)
                 showButtons(container)
@@ -274,6 +279,10 @@ class PlaybackService : MediaLibraryService() {
                 nextTrackPreload.update(player)
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     for (index in 0 until player.mediaItemCount) player.getMediaItemAt(index).radioEntry()?.let(signals::accept)
+                }
+                if (queueEdited || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    queueEdited = false
+                    save(container, player)
                 }
                 container.connect.changed()
                 if (player.mediaItemCount == 0) {
@@ -397,11 +406,13 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         queueRestore = container.scope.launch(Dispatchers.Main) {
+            container.session.state.first { it !is SessionState.Restoring }
+            val owner = container.accountKey ?: return@launch
             val saved = withContext(Dispatchers.IO) { runCatching { tree.savedQueue() }.getOrNull() }
                 ?: return@launch
             ensureActive()
             queueRestore = null
-            if (player.mediaItemCount == 0) {
+            if (player.mediaItemCount == 0 && container.accountKey == owner) {
                 val (items, radio) = saved
                 radio?.let { container.radio.restore(it.restoredRadioState()) }
                 player.pause()
@@ -640,8 +651,14 @@ class PlaybackService : MediaLibraryService() {
             val previous = order.lastOrNull { it in retained }?.let { queued[it] }
             val request = RadioRequest(seed, excluded, sessionId = state.sessionId, focus = state.focus,
                 playlistId = state.playlistId, radioMode = state.mode, transitionFromTrackId = previous)
-            val batch = runCatching { withNetworkRetries { container.radio(request) } }.getOrNull()
-                ?: run { radioSeed = null; return@launch }
+            val batch = try {
+                withNetworkRetries { container.radio(request) }
+            } catch (_: Exception) {
+                ensureActive()
+                radioSeed = null
+                return@launch
+            }
+            ensureActive()
             val fresh = batch.tracks.map { it.track }.filter { it.id !in excluded }
             if (fresh.isEmpty()) return@launch
 
@@ -747,12 +764,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun save(container: AppContainer, player: Player) {
+        val owner = container.accountKey ?: return
         val ids = idsOf(player)
         val tracks = ids.mapNotNull { container.tracks[it] }
+        if (tracks.size != ids.size) return
         val saved = SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
-            radioState(container, player))
-            .takeIf { ids.isNotEmpty() && tracks.size == ids.size }
-        container.scope.launch(saving) {
+            radioState(container, player), owner).takeIf { tracks.isNotEmpty() }
+        container.scope.launch(container.queueIo) {
             if (saved == null) container.queue.delete() else container.queue.writeText(container.json.encodeToString(SavedQueue.serializer(), saved))
         }
     }
@@ -929,7 +947,6 @@ class PlaybackService : MediaLibraryService() {
         container.server.resolve("api/tracks/$trackId/stream").toString().toUri()
 
     companion object {
-
         private const val ORIGINAL = "Original"
         private const val NORMAL = "Normal"
         private const val TICK_MS = 1_000L

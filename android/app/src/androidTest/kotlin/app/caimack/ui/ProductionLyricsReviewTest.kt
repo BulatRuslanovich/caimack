@@ -37,7 +37,7 @@ class ProductionLyricsReviewTest {
         }
         val lyrics = runBlocking { container.api.lyrics(track.id).body()!! }
         assertTrue(lyrics.lines.any { it.words.isNotEmpty() })
-        Remote.update("lyrics:${track.id}", lyrics)
+        Remote.standalone.update("lyrics:${track.id}", lyrics)
         val player = container.player
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val originalVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)

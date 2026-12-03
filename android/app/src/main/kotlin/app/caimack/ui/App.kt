@@ -323,7 +323,6 @@ private fun AppContent(
         menu = {
             SettingsMenu(user, onClose = { focus.clearFocus(); account = false }, onSignOut = {
                 account = false
-                Remote.cache.clear()
                 container.audiobookPlayback.pauseForMusic()
                 container.player.stop()
                 scope.launch { container.session.logout() }

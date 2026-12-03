@@ -111,7 +111,7 @@ class OfflineHomeDeviceTest {
                 online.set(true)
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalHttp)
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
             }
         }
     }
@@ -199,7 +199,7 @@ class OfflineHomeDeviceTest {
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 awaitText(compose.activity.getString(R.string.home_quick_picks))
                 disconnect()
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
                 compose.activityRule.scenario.recreate()
                 awaitText(compose.activity.getString(R.string.home_daily_mix))
                 compose.onNodeWithText(missing.title).assertDoesNotExist()
@@ -224,7 +224,7 @@ class OfflineHomeDeviceTest {
                 online.set(true)
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalHttp)
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
             }
         }
     }

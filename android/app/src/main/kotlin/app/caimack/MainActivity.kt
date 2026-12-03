@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,7 +30,9 @@ import app.caimack.ui.App
 import app.caimack.ui.Appearance
 import app.caimack.ui.CaimackTheme
 import app.caimack.ui.LocalContainer
+import app.caimack.ui.LocalRemote
 import app.caimack.ui.LoginScreen
+import app.caimack.ui.Remote
 
 class MainActivity : ComponentActivity() {
     private val localNetworkPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
@@ -69,7 +72,12 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalContainer provides container) {
                 val current = state
                 if (current is SessionState.SignedIn) {
-                    App(current.user, dark, colorway, updateSystemBars)
+                    key(address, current.user.id) {
+                        val remote = remember { Remote() }
+                        CompositionLocalProvider(LocalRemote provides remote) {
+                            App(current.user, dark, colorway, updateSystemBars)
+                        }
+                    }
                 } else {
                     LaunchedEffect(dark) { applySystemBars(dark, dark) }
                     CaimackTheme(dark = dark, colorway = colorway) {

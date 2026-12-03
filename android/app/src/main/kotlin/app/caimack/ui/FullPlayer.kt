@@ -319,14 +319,15 @@ private fun MusicPlayerHeader(
     options: @Composable () -> Unit,
 ) {
     val api = catalogApi()
+    val remote = LocalRemote.current
     val navigate = LocalNavigate.current
     val offline = LocalOfflineLibrary.current
     val fallback = track.albumTitle?.takeIf { collection?.kind == "album" && collection.id == track.albumId }
     val name by key(collection, offline) {
         val cached = when {
             offline -> null
-            collection?.kind == "album" -> (Remote.cache["album:${collection.id}"] as? AlbumDetail)?.title
-            collection?.kind == "playlist" -> (Remote.cache["playlist:${collection.id}"] as? PlaylistDetail)?.name
+            collection?.kind == "album" -> (remote.cache["album:${collection.id}"] as? AlbumDetail)?.title
+            collection?.kind == "playlist" -> (remote.cache["playlist:${collection.id}"] as? PlaylistDetail)?.name
             else -> null
         }
         produceState(cached, api) {
@@ -702,6 +703,7 @@ internal fun RecordArtwork(
 internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durationMs: Long = track.durationSeconds * 1000L) {
     val palette = LocalPalette.current
     val container = LocalContainer.current
+    val remote = LocalRemote.current
     val offline = LocalOfflineLibrary.current
     val revision = if (offline) container.syncStore.catalogRevision.collectAsStateWithLifecycle().value else 0L
     val lyricsKey = "lyrics:${track.id}"
@@ -709,14 +711,14 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
         if (playing) while (true) withFrameNanos { value = container.player.position }
         else value = positionMs
     }
-    LaunchedEffect(lyricsKey, offline) {
+    LaunchedEffect(remote, lyricsKey, offline) {
         if (offline) return@LaunchedEffect
         if (!container.syncStore.active) delay(15_000)
         while (true) {
-            val current = Remote.cache[lyricsKey] as? Lyrics
+            val current = remote.cache[lyricsKey] as? Lyrics
             if (current?.source == "Manual" || (current?.lines?.isNotEmpty() == true && current.lines.all { it.text.isBlank() || it.words.isNotEmpty() })) break
             try {
-                Remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
+                remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Keep the last text while this source is unavailable. */ }
             delay(15_000)

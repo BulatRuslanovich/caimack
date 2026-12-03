@@ -317,12 +317,14 @@ class LibraryTree(
 
     suspend fun savedQueue(): Pair<MediaSession.MediaItemsWithStartPosition, app.caimack.api.ConnectRadio?>? {
         if (!signedIn()) return null
+        val owner = container.accountKey ?: return null
         val saved = try {
-            container.json.decodeFromString(SavedQueue.serializer(), container.queue.readText())
+            val stored = withContext(container.queueIo) { container.queue.readText() }
+            container.json.decodeFromString(SavedQueue.serializer(), stored)
         } catch (_: FileNotFoundException) {
             return null
         }
-        if (saved.tracks.isEmpty()) return null
+        if (saved.tracks.isEmpty() || (saved.owner != null && saved.owner != owner) || container.accountKey != owner) return null
         saved.tracks.forEach { container.tracks[it.id] = it }
         return MediaSession.MediaItemsWithStartPosition(
             preserveQueue(saved.tracks.mapIndexed { index, track ->

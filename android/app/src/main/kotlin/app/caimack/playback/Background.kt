@@ -20,10 +20,15 @@ import androidx.core.content.ContextCompat
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
+import app.caimack.api.CatalogRead.NetworkOnly
 import app.caimack.session.SessionState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -84,8 +89,15 @@ abstract class ContainerJob : JobService() {
         work = container.scope.launch {
             val session = container.session.state.first { it !is SessionState.Restoring }
             if (session is SessionState.SignedIn) {
-                runCatching { run() }.onFailure { Log.w("Caimack", "${javaClass.simpleName} failed", it) }
+                try {
+                    run()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w("Caimack", "${javaClass.simpleName} failed", error)
+                }
             }
+            ensureActive()
             jobFinished(params, false)
         }
         return true
@@ -101,22 +113,31 @@ class AutoDownloadJob : ContainerJob() {
     override suspend fun run() {
         val container = (application as CaimackApp).container
         val prefs = container.playbackPrefs
-        if (!prefs.autoDownloads.value || container.syncStore.enabled) return
+        val owner = container.accountKey ?: return
+        fun active() = container.accountKey == owner && prefs.autoDownloads.value && !container.syncStore.enabled
+        if (!active()) return
 
-        val settings = runCatching { container.api.settings() }.getOrDefault(container.settings.value)
-        val daily = runCatching { container.api.homeMix("daily").tracks }.getOrDefault(emptyList())
-        val liked = runCatching { container.api.favorites(1, Background.LIKED_LIMIT).items }.getOrDefault(emptyList())
+        val settings = runCatching { container.api.settings() }.getOrElse {
+            if (it is CancellationException) throw it
+            container.settings.value
+        }
+        val daily = container.api.homeMix("daily", NetworkOnly).tracks
+        val liked = container.api.favorites(1, Background.LIKED_LIMIT, NetworkOnly).items
         if (daily.isEmpty() && liked.isEmpty()) return
+        if (!active()) return
 
         val wanted = (daily + liked).distinctBy { it.id }
         val wantedIds = wanted.map { it.id }.toSet()
 
-        val stale = prefs.autoDownloaded - wantedIds
-        container.downloads.removeInBackground(stale)
-        val added = container.downloads.addInBackground(wanted, settings)
-        prefs.autoDownloaded = prefs.autoDownloaded - stale + added
+        val added = container.downloads.addInBackground(wanted, settings, ::active)
+        withContext(Dispatchers.Main) {
+            if (!active()) return@withContext
+            val stale = prefs.autoDownloaded - wantedIds
+            val removed = container.downloads.removeInBackground(stale)
+            prefs.autoDownloaded = prefs.autoDownloaded - removed.toSet() + added
+        }
 
-        container.downloads.awaitIdle()
+        if (active()) container.downloads.awaitIdle()
     }
 }
 

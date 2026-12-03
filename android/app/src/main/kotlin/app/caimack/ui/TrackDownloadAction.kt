@@ -49,16 +49,21 @@ internal fun TrackDownloadAction(track: Track, onDismiss: () -> Unit) {
         if (complete || pending) {
             container.downloads.remove(listOf(track.id))
         } else {
+            val owner = container.accountKey
             // The application scope keeps the request alive after the sheet closes.
             container.scope.launch {
-                if (container.syncStore.active) return@launch
+                if (container.accountKey != owner || container.syncStore.active) return@launch
                 try {
-                    container.downloads.add(listOf(track), container.settings.value)
-                    withContext(Dispatchers.Main) { Toast.makeText(context, queued, Toast.LENGTH_SHORT).show() }
+                    container.downloads.add(listOf(track), container.settings.value) { container.accountKey == owner }
+                    withContext(Dispatchers.Main) {
+                        if (container.accountKey == owner) Toast.makeText(context, queued, Toast.LENGTH_SHORT).show()
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    withContext(Dispatchers.Main) { Toast.makeText(context, failed, Toast.LENGTH_LONG).show() }
+                    withContext(Dispatchers.Main) {
+                        if (container.accountKey == owner) Toast.makeText(context, failed, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }

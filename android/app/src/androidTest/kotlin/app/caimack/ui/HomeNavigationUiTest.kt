@@ -72,7 +72,7 @@ class HomeNavigationUiTest {
             }
             web.start()
             container.connectionPreferences.setAllowLocalHttp(true)
-            Remote.cache.clear()
+            Remote.standalone.cache.clear()
             try {
                 runBlocking { check(container.session.login(web.url("/").toString(), user.username, "fixture") == null) }
                 compose.waitUntil(10_000) {
@@ -105,7 +105,7 @@ class HomeNavigationUiTest {
             } finally {
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
             }
         }
     }
@@ -142,7 +142,7 @@ class HomeNavigationUiTest {
             }
             web.start()
             container.connectionPreferences.setAllowLocalHttp(true)
-            Remote.cache.clear()
+            Remote.standalone.cache.clear()
             try {
                 runBlocking {
                     check(container.session.login(web.url("/").toString(), user.username, "fixture") == null)
@@ -185,7 +185,7 @@ class HomeNavigationUiTest {
             } finally {
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)
-                Remote.cache.clear()
+                Remote.standalone.cache.clear()
             }
         }
     }

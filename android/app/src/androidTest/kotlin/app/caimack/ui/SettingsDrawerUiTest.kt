@@ -42,7 +42,7 @@ class SettingsDrawerUiTest {
     ).getString(id)
 
     @Before fun start() = runBlocking {
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = when (request.url.encodedPath) {
@@ -69,7 +69,7 @@ class SettingsDrawerUiTest {
         shell("settings put system font_scale $originalFontScale")
         runBlocking { container.session.logout() }
         container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.close()
     }
 

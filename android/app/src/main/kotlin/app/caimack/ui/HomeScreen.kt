@@ -282,7 +282,14 @@ private fun HomeFeed(
 private fun Block(block: HomeBlock, nav: NavController, shown: Set<String>, seen: MutableSet<String>) {
     val source = "home:${block.baseKey}"
     val container = LocalContainer.current
-    val play: (List<Track>, Int) -> Unit = { tracks, index -> container.playable(tracks).takeIf { it.isNotEmpty() }?.let { ready -> container.player.play(ready, ready.indexOfFirst { it.id == tracks.getOrNull(index)?.id }.coerceAtLeast(0), source) }; Unit }
+    val play: (List<Track>, Int) -> Unit = { tracks, index ->
+        val ready = container.playable(tracks)
+        if (ready.isNotEmpty()) {
+            val selected = tracks.getOrNull(index)?.id
+            val start = ready.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+            container.player.play(ready, start, source)
+        }
+    }
     Shown(source, seen)
     val title = blockTitle(block)
     val note = when {

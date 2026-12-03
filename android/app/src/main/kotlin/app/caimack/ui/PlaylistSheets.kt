@@ -92,6 +92,7 @@ internal fun SelectionCount(count: Int, modifier: Modifier = Modifier) {
 @Composable
 internal fun PlaylistMembershipSheet(track: Track, api: CaimackApi = catalogApi(), onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val remote = LocalRemote.current
     val editedPlaylists = remember(track.id) { mutableSetOf<String>() }
     var rows by remember(track.id) { mutableStateOf<List<PlaylistMembership>?>(null) }
     var desired by remember(track.id) { mutableStateOf(emptyMap<String, Boolean>()) }
@@ -106,8 +107,8 @@ internal fun PlaylistMembershipSheet(track: Track, api: CaimackApi = catalogApi(
         onDispose {
             // A playlist row can host this sheet. Refreshing that playlist after
             // removing the row would close the sheet before the remaining edits.
-            editedPlaylists.forEach { Remote.invalidate("playlist:$it") }
-            if (editedPlaylists.isNotEmpty()) invalidatePlaylistLists()
+            editedPlaylists.forEach { remote.invalidate("playlist:$it") }
+            if (editedPlaylists.isNotEmpty()) remote.invalidatePlaylistLists()
         }
     }
 
@@ -204,7 +205,7 @@ internal fun PlaylistMembershipSheet(track: Track, api: CaimackApi = catalogApi(
                     PlaylistMembership(created, containsTrack = true, pendingSync = created.pendingSync)
                 saved += created.id
                 creationId = null
-                invalidatePlaylistLists()
+                remote.invalidatePlaylistLists()
             }
         }
     }

@@ -170,7 +170,6 @@ internal fun Actions(
     }
     val palette = LocalPalette.current
     val container = LocalContainer.current
-    val api = catalogApi()
     val scope = rememberCoroutineScope()
     val offline by container.downloads.state.collectAsStateWithLifecycle()
     val synchronization by container.syncStore.status.collectAsStateWithLifecycle()
@@ -187,9 +186,12 @@ internal fun Actions(
         if (!librarySync && !LocalOfflineLibrary.current) Box(
             Modifier.size(48.dp).clip(CircleShape).clickable {
                 if (pending || complete) container.downloads.remove(mine.mapNotNull { it.track?.id })
-                else scope.launch {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { beforeDownload() }
-                    container.downloads.add(tracks, container.settings.value)
+                else {
+                    val owner = container.accountKey
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { beforeDownload() }
+                        container.downloads.add(tracks, container.settings.value) { container.accountKey == owner }
+                    }
                 }
             },
             contentAlignment = Alignment.Center,

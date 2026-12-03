@@ -94,6 +94,7 @@ private fun LibraryStatus(account: @Composable () -> Unit, content: @Composable 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, order: Map<String, List<String>>, initialFilter: String = "all", account: @Composable () -> Unit = {}) {
     val container = LocalContainer.current
+    val remote = LocalRemote.current
     val local = LocalOfflineLibrary.current
     val api = catalogApi()
     val palette = LocalPalette.current
@@ -135,7 +136,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val downloadedTracks = availableTracks.takeIf { downloadedOnly }
     val favoriteCountKey = "library-favorite-count:$local:$downloadedOnly"
     var favoriteCount by remember(favoriteCountKey, downloadedTracks) {
-        val cached = Remote.cache[favoriteCountKey] as? CachedFavoriteCount
+        val cached = remote.cache[favoriteCountKey] as? CachedFavoriteCount
         mutableStateOf(cached?.takeIf { it.downloadedTracks == downloadedTracks }?.total)
     }
     LaunchedEffect(favoriteCountKey, downloadedTracks) {
@@ -143,7 +144,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             val total = if (downloadedTracks != null) {
                 collectionTracks { api.favorites(it, TRACK_PAGE_SIZE) }.count { it.id in downloadedTracks }
             } else api.favorites(1, 1).total
-            Remote.cache[favoriteCountKey] = CachedFavoriteCount(total, downloadedTracks)
+            remote.cache[favoriteCountKey] = CachedFavoriteCount(total, downloadedTracks)
             favoriteCount = total
         }
         catch (error: Exception) { if (error is CancellationException) throw error }
@@ -174,7 +175,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
         if (!local) scope.launch {
             libraryMutation.withLock {
                 try {
-                    refreshLibrary(container.api)
+                    remote.refreshLibrary(container.api)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     // Load retains cached content and exposes retry on the initial failure.
@@ -185,8 +186,8 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     if (creating) PlaylistDialog(stringResource(R.string.playlist_new), onDismiss = { creating = false }) { changes ->
         val created = container.api.createPlaylist(changes)
         if (folderId != null) container.api.organizeLibrary(LibraryChange("moveItem", created.id, kind = "playlist", folderId = folderId))
-        Remote.cache.remove("playlists:mine")
-        Remote.cache.remove(SAVED_LIBRARY)
+        remote.cache.remove("playlists:mine")
+        remote.cache.remove(SAVED_LIBRARY)
         withContext(Dispatchers.Main) {
             creating = false
             nav.navigate(PlaylistRoute(created.id))
@@ -293,13 +294,13 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 val previousSort = sort
                 when (request.operation) {
                     "reorder" -> {
-                        Remote.update(LIBRARY_ORDER, order + ((folderId ?: "root") to request.order.orEmpty()))
+                        remote.update(LIBRARY_ORDER, order + ((folderId ?: "root") to request.order.orEmpty()))
                         sort = "manual"
                     }
-                    "moveItem" -> Remote.update(SAVED_LIBRARY, library.map {
+                    "moveItem" -> remote.update(SAVED_LIBRARY, library.map {
                         if (it.id == request.id && it.kind == request.kind) it.copy(folderId = request.folderId) else it
                     })
-                    "moveFolder" -> Remote.update(LIBRARY_FOLDERS, folders.map {
+                    "moveFolder" -> remote.update(LIBRARY_FOLDERS, folders.map {
                         if (it.id == request.id) it.copy(parentId = request.folderId) else it
                     })
                 }
@@ -309,15 +310,15 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                         libraryMutation.withLock {
                             container.api.organizeLibrary(request)
                             committed = true
-                            refreshLibrary(container.api)
+                            remote.refreshLibrary(container.api)
                         }
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
                         if (!committed) {
                             when (request.operation) {
-                                "reorder" -> { Remote.update(LIBRARY_ORDER, order); sort = previousSort }
-                                "moveItem" -> Remote.update(SAVED_LIBRARY, library)
-                                "moveFolder" -> Remote.update(LIBRARY_FOLDERS, folders)
+                                "reorder" -> { remote.update(LIBRARY_ORDER, order); sort = previousSort }
+                                "moveItem" -> remote.update(SAVED_LIBRARY, library)
+                                "moveFolder" -> remote.update(LIBRARY_FOLDERS, folders)
                             }
                         }
                         snackbar.showSnackbar(failure)
@@ -456,22 +457,23 @@ private fun LibraryItemMenu(item: LibraryItem, library: List<LibraryItem>, folde
 internal fun LibrarySaveButton(kind: String, id: String) {
     if (LocalOfflineLibrary.current) return
     val api = LocalContainer.current.api
+    val remote = LocalRemote.current
     @Suppress("UNCHECKED_CAST")
-    var library by remember { mutableStateOf(Remote.cache[SAVED_LIBRARY] as? List<LibraryItem>) }
+    var library by remember(remote) { mutableStateOf(remote.cache[SAVED_LIBRARY] as? List<LibraryItem>) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        Remote.updates.collect { (key, value) ->
+    LaunchedEffect(remote) {
+        remote.updates.collect { (key, value) ->
             if (key == SAVED_LIBRARY) {
                 @Suppress("UNCHECKED_CAST")
                 library = value as List<LibraryItem>
             }
         }
     }
-    LaunchedEffect(attempt) {
+    LaunchedEffect(remote, attempt) {
         failed = false
         try {
-            libraryMutation.withLock { Remote.update(SAVED_LIBRARY, api.savedLibrary()) }
+            libraryMutation.withLock { remote.update(SAVED_LIBRARY, api.savedLibrary()) }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             failed = true
@@ -487,6 +489,7 @@ internal fun LibrarySaveButton(kind: String, id: String) {
 @Composable
 private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, modifier: Modifier = Modifier, menu: Boolean = false, onChanged: () -> Unit = {}) {
     val container = LocalContainer.current
+    val remote = LocalRemote.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbar.current
     var pending by remember(kind, id) { mutableStateOf(false) }
@@ -499,7 +502,7 @@ private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, 
             try {
                 libraryMutation.withLock {
                     if (saved) container.api.removeLibraryItem(kind, id) else container.api.saveLibraryItem(kind, id)
-                    Remote.update(SAVED_LIBRARY, container.api.savedLibrary())
+                    remote.update(SAVED_LIBRARY, container.api.savedLibrary())
                     onChanged()
                 }
             } catch (error: Exception) {

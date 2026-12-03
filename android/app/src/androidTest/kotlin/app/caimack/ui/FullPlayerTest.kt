@@ -87,7 +87,7 @@ class FullPlayerTest {
         )
         val state = mutableStateOf(PlayerState(queue = listOf(track), collection = PlaybackCollection("album", "source-album")))
         val playlist = PlaylistDetail(id = "source-playlist", name = "After Hours", tracks = listOf(track))
-        Remote.cache["playlist:${playlist.id}"] = playlist
+        Remote.standalone.cache["playlist:${playlist.id}"] = playlist
         var route: Any? = null
 
         try {
@@ -106,7 +106,7 @@ class FullPlayerTest {
             compose.onNodeWithText(context.getString(R.string.player_from_playlist, playlist.name)).performClick()
             compose.runOnIdle { assertEquals(PlaylistRoute(playlist.id), route) }
         } finally {
-            Remote.cache.remove("playlist:${playlist.id}")
+            Remote.standalone.cache.remove("playlist:${playlist.id}")
         }
     }
 

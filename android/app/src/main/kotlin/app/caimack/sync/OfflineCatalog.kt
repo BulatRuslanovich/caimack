@@ -2,6 +2,7 @@
 
 package app.caimack.sync
 
+import app.caimack.api.CatalogRead
 import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
@@ -30,6 +31,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                 bound == null ||
                 !request.url.toString().startsWith(bound) ||
                 request.header("X-Caimack-Sync") != null ||
+                request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly ||
                 path == "audiobooks" || path.startsWith("audiobooks/") || lyrics
         )
             return@Interceptor chain.proceed(request)

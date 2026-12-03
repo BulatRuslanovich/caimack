@@ -433,7 +433,7 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                 Panel(stringResource(R.string.settings_connection)) { LocalHttpSetting() }
             }
             if (SettingKey.SignOut in visible) {
-                TextButton(onClick = { scope.launch { Remote.cache.clear(); container.player.stop(); container.session.logout() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                TextButton(onClick = { scope.launch { container.player.stop(); container.session.logout() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text(stringResource(R.string.sign_out), color = palette.muted)
                 }
             }

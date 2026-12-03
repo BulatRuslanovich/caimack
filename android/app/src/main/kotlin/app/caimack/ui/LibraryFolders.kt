@@ -25,13 +25,13 @@ import kotlinx.coroutines.sync.withLock
 internal const val LIBRARY_ORDER = "library-order"
 internal const val LIBRARY_FOLDERS = "library-folders"
 
-internal suspend fun refreshLibrary(api: CaimackApi) {
+internal suspend fun Remote.refreshLibrary(api: CaimackApi) {
     val items = api.savedLibrary()
     val folders = api.libraryFolders()
     val order = api.libraryOrder()
-    Remote.update(LIBRARY_ORDER, order)
-    Remote.update(SAVED_LIBRARY, items)
-    Remote.update(LIBRARY_FOLDERS, folders)
+    update(LIBRARY_ORDER, order)
+    update(SAVED_LIBRARY, items)
+    update(LIBRARY_FOLDERS, folders)
 }
 
 internal fun folderTrail(folders: List<LibraryFolder>, id: String?): List<LibraryFolder> {
@@ -49,6 +49,7 @@ internal fun folderTrail(folders: List<LibraryFolder>, id: String?): List<Librar
 @Composable
 private fun LibraryChangeDialog(title: String, onDismiss: () -> Unit, ready: Boolean = true, confirmLabel: Int = R.string.action_save, change: () -> LibraryChange, content: @Composable () -> Unit) {
     val api = LocalContainer.current.api
+    val remote = LocalRemote.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -65,7 +66,7 @@ private fun LibraryChangeDialog(title: String, onDismiss: () -> Unit, ready: Boo
             val request = change()
             scope.launch {
                 try {
-                    libraryMutation.withLock { api.organizeLibrary(request); refreshLibrary(api) }
+                    libraryMutation.withLock { api.organizeLibrary(request); remote.refreshLibrary(api) }
                     onDismiss()
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error

@@ -95,22 +95,23 @@ class Downloads(
     fun tracks(): List<Track> = (libraryEntries() + current.value.values.filter(::visible))
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
-    suspend fun add(tracks: List<Track>, settings: UserSettings) {
+    suspend fun add(tracks: List<Track>, settings: UserSettings, active: () -> Boolean) {
         for (track in missing(tracks)) {
+            if (!active()) return
             val request = request(track, settings)
-            if (!canDownload()) return
+            if (!active() || !canDownload()) return
             DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
         }
     }
 
-    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings): List<String> {
-        if (!canDownload()) return emptyList()
-        withContext(Dispatchers.Main) { manager.resumeDownloads() }
+    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> {
+        withContext(Dispatchers.Main) { if (active() && canDownload()) manager.resumeDownloads() }
         val added = mutableListOf<String>()
         for (track in missing(tracks)) {
+            if (!active()) break
             val request = request(track, settings)
             withContext(Dispatchers.Main) {
-                if (canDownload()) {
+                if (active() && canDownload()) {
                     manager.addDownload(request)
                     added += track.id
                 }
@@ -120,7 +121,11 @@ class Downloads(
         return added
     }
 
-    fun removeInBackground(trackIds: Collection<String>) = trackIds.forEach { manager.removeDownload(it) }
+    fun removeInBackground(trackIds: Collection<String>): List<String> {
+        val owned = trackIds.filter { current.value[it]?.let(::visible) == true }
+        owned.forEach { manager.removeDownload(it) }
+        return owned
+    }
 
     suspend fun awaitIdle() = withContext(Dispatchers.Main) { awaitIdle(manager) }
 
