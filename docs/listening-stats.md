@@ -42,6 +42,17 @@ when the required metadata or ranking is unavailable.
 
 These statistics are private to the account.
 
+## Open your monthly recap
+
+With [recommendations enabled](mert.md), open your recap from Home during the
+first seven days of the month. It covers the previous month in your account's
+time zone and appears when you have qualifying plays.
+
+On the web and Android, use the arrows or swipe on a touchscreen to move through
+the stories. From the last chapter, you can play your top tracks and save a PNG
+of your highlights. Android saves it to **Pictures → Caimack** and can send it
+through the system share sheet.
+
 ## Recommendation metrics
 
 When [recommendations are enabled](mert.md), open **Settings → Recommendations**

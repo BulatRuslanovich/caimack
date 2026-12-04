@@ -88,20 +88,25 @@
     <string name="recap_title">Monthly recap</string>
     <string name="recap_banner">Your %1$s in music</string>
     <string name="recap_banner_note">%1$s of music — see your recap</string>
-    <string name="recap_pause">Pause</string>
-    <string name="recap_resume">Resume</string>
+    <string name="recap_pause">Pause autoplay</string>
+    <string name="recap_resume">Resume autoplay</string>
     <string name="recap_close">Close</string>
     <string name="recap_again">Watch again</string>
-    <string name="recap_intro_title">Your %1$s</string>
-    <string name="recap_intro_note">Let\'s see how it sounded</string>
+    <string name="recap_intro_label">Your month in music</string>
+    <string name="recap_position">Chapter %1$d of %2$d</string>
+    <string name="recap_previous">Previous chapter</string>
+    <string name="recap_next">Next chapter</string>
+    <string name="recap_repeat_label">On repeat</string>
+    <string name="recap_add_favorite">Add to favorites</string>
+    <string name="recap_favorited">In favorites</string>
+    <string name="recap_play_top">Play top tracks</string>
+    <string name="recap_save_png">Save PNG</string>
     <string name="recap_time_eyebrow">This month</string>
-    <string name="recap_time_of_music">of music</string>
     <string name="recap_time_more">%1$s more than the month before</string>
     <string name="recap_time_less">%1$s less than the month before</string>
     <string name="recap_artist_eyebrow">Artist of the month</string>
     <string name="recap_artist_together">%1$s together</string>
     <string name="recap_track_eyebrow">Track of the month</string>
-    <string name="recap_also_top">Also in your top</string>
     <string name="recap_day_eyebrow">Your busiest day</string>
     <string name="recap_day_note">%1$s of music in a single day</string>
     <string name="recap_hours_eyebrow">Your time</string>
@@ -109,7 +114,7 @@
     <string name="recap_hours_day">Daytime listener</string>
     <string name="recap_hours_evening">Evening listener</string>
     <string name="recap_hours_night">Night listener</string>
-    <string name="recap_hours_note">%1$d%% of your music played between %2$02d and %3$02d</string>
+    <string name="recap_hours_note">%1$d%% of your music played between %2$02d:00 and %3$02d:00</string>
     <string name="recap_sound_eyebrow">Sound of the month</string>
     <string name="recap_sound_note">The track closest to how the whole month sounded</string>
     <string name="recap_discoveries_eyebrow">Discoveries</string>
@@ -117,12 +122,22 @@
     <string name="recap_discoveries_none_note">Not a single new artist — only the tried and true</string>
     <string name="recap_summary_eyebrow">%1$s in numbers</string>
     <string name="recap_summary_time">Music</string>
-    <string name="recap_summary_artist">Artist</string>
-    <string name="recap_summary_track">Track</string>
     <string name="recap_summary_genre">Genre</string>
     <string name="unit_hours_minutes">%1$d h %2$d min</string>
     <string name="unit_hours">%1$d h</string>
     <string name="unit_minutes">%1$d min</string>
+    <plurals name="recap_time_minutes">
+        <item quantity="one">Minute of music</item>
+        <item quantity="other">Minutes of music</item>
+    </plurals>
+    <plurals name="recap_time_seconds">
+        <item quantity="one">Second of music</item>
+        <item quantity="other">Seconds of music</item>
+    </plurals>
+    <plurals name="recap_repeat_count">
+        <item quantity="one">%d play on repeat</item>
+        <item quantity="other">%d plays on repeat</item>
+    </plurals>
     <plurals name="recap_plays">
         <item quantity="one">%1$d play</item>
         <item quantity="other">%1$d plays</item>

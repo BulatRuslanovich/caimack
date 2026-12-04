@@ -4,291 +4,362 @@
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  XIcon,
+} from "lucide-react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { cn } from "@/lib/cn";
-import { artistImageUrl, trackCoverUrl } from "@/lib/media";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { queries } from "@/lib/queries";
-import { busiestDay, dominantDaypart, monthName } from "@/lib/recap";
-import type { Recap, Track } from "@/lib/types";
+import { busiestDay, capitalize, dominantDaypart, monthName } from "@/lib/recap";
+import type { Recap } from "@/lib/types";
 import { useI18n, useT } from "@/contexts/I18nContext";
-import { ArtBackdrop } from "@/components/ArtBackdrop";
 import { Loading } from "@/components/Loading";
 import {
   BusiestDay,
   Discoveries,
   Hours,
   Intro,
+  OnRepeat,
   Sound,
   Summary,
   Time,
   TopArtist,
   TopTrack,
 } from "@/components/recap/slides";
-import { Button } from "@/components/ui/button";
-
-const SLIDE_MS = 7000;
-
-const segment = "block h-full rounded-full bg-foreground";
 
 const HOLD_MS = 250;
+const interactive = "button, a, input, select, textarea, [contenteditable='true']";
 
 interface Slide {
   key: string;
-  art: string | null;
+  label: string;
+  seconds?: number;
   body: ReactNode;
 }
 
 export default function RecapPage() {
   const router = useRouter();
   const recap = useQuery(queries.recap());
-
   const missing = recap.isError || recap.data === null;
 
   useEffect(() => {
-    if (missing) router.replace("/");
-  }, [missing, router]);
+    if (missing && !recap.data) router.replace("/");
+  }, [missing, recap.data, router]);
+
+  if (recap.data) {
+    return (
+      <Story
+        key={`${recap.data.year}-${recap.data.month}`}
+        recap={recap.data}
+        onClose={() => router.push("/")}
+      />
+    );
+  }
 
   return (
-    <div className="fixed inset-0 z-95 overflow-hidden bg-background text-foreground">
-      {recap.data ? (
-        <Story recap={recap.data} onClose={() => router.push("/")} />
-      ) : (
-        <div className="grid h-full place-items-center">
-          <Loading />
-        </div>
-      )}
+    <div className="recap-stage grid place-items-center">
+      <Loading />
     </div>
   );
 }
 
 function Story({ recap, onClose }: { recap: Recap; onClose: () => void }) {
-  const t = useT();
-  const [index, setIndex] = useState(0);
-  const slides = useSlides(recap, onClose, () => setIndex(0));
-
-  const [paused, setPaused] = useState(false);
-  const [held, setHeld] = useState(false);
-  const hidden = useDocumentHidden();
-  const downAt = useRef(0);
-
-  const last = slides.length - 1;
-  const slide = slides[Math.min(index, last)];
-  const running = !paused && !held && !hidden;
-
-  const go = useCallback(
-    (step: number) => setIndex((current) => Math.min(Math.max(current + step, 0), last)),
-    [last],
+  const { locale, t } = useI18n();
+  const month = capitalize(monthName(recap.year, recap.month, locale));
+  const [repeatId] = useState(
+    () => recap.topTracks.find(({ track, plays }) => !track.isFavorite && plays >= 3)?.track.id,
   );
+  const [index, setIndex] = useState(0);
+  const [autoplay, setAutoplay] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [engaged, setEngaged] = useState(false);
+  const [held, setHeld] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const press = useRef<{ id: number; x: number; y: number; time: number } | null>(null);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "ArrowRight") go(1);
-      else if (event.key === "ArrowLeft") go(-1);
-      else if (event.key === " ") {
-        event.preventDefault();
-        setPaused((value) => !value);
-      }
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updateMotion = () => setAutoplay(!motion.matches);
+    const updateVisibility = () => setHidden(document.hidden);
+    updateMotion();
+    updateVisibility();
+    motion.addEventListener("change", updateMotion);
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => {
+      motion.removeEventListener("change", updateMotion);
+      document.removeEventListener("visibilitychange", updateVisibility);
     };
+  }, []);
 
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
+  const select = (position: number) => {
+    setEngaged(false);
+    setHeld(false);
+    press.current = null;
+    setIndex(position);
+  };
+  const slides = useSlides(recap, month, repeatId);
+  const last = slides.length - 1;
+  const current = Math.min(index, last);
+  const slide = slides[current];
+  const running = current < last && autoplay && !held && !hidden && !engaged;
+  const go = (step: number) => select(Math.max(0, Math.min(current + step, last)));
+  const count = t("recap.position", { current: current + 1, total: slides.length });
 
-  const zone = (step: number) => ({
-    onPointerDown: () => {
-      downAt.current = Date.now();
-      setHeld(true);
-    },
-    onPointerUp: () => setHeld(false),
-    onPointerLeave: () => setHeld(false),
-    onPointerCancel: () => setHeld(false),
-    onClick: () => {
-      if (Date.now() - downAt.current < HOLD_MS) go(step);
-    },
-  });
+  function startPress(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest(interactive))
+      return;
+    press.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      time: event.timeStamp,
+    };
+    setHeld(true);
+  }
+
+  function cancelPress() {
+    press.current = null;
+    setHeld(false);
+  }
+
+  function endPress(event: PointerEvent<HTMLDivElement>) {
+    const start = press.current;
+    if (!start || start.id !== event.pointerId) return;
+    cancelPress();
+    if (event.pointerType === "mouse") return;
+
+    const x = event.clientX - start.x;
+    const y = event.clientY - start.y;
+    if (Math.abs(x) > 48 && Math.abs(x) > Math.abs(y) * 1.4) {
+      go(x < 0 ? 1 : -1);
+    } else if (Math.abs(x) < 12 && Math.abs(y) < 12 && event.timeStamp - start.time < HOLD_MS) {
+      const bounds = event.currentTarget.getBoundingClientRect();
+      const position = (event.clientX - bounds.left) / bounds.width;
+      if (position < 0.22) go(-1);
+      if (position > 0.78) go(1);
+    }
+  }
 
   return (
-    <DialogPrimitive.Root open onOpenChange={(next) => !next && onClose()}>
-      <DialogPrimitive.Content asChild aria-describedby={undefined}>
-        <section className="h-full outline-none">
+    <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          ref={dialog}
+          className="recap-stage"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            dialog.current?.focus();
+          }}
+          aria-describedby={undefined}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              go(event.key === "ArrowLeft" ? -1 : 1);
+            } else if (event.key === " " && !(event.target as Element).closest(interactive)) {
+              event.preventDefault();
+              setAutoplay((value) => !value);
+            }
+          }}
+        >
           <DialogPrimitive.Title className="sr-only">{t("recap.title")}</DialogPrimitive.Title>
-          <ArtBackdrop src={slide.art} mode="stage" />
-
-          <div className="relative mx-auto flex h-full max-w-xl flex-col gap-4 px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <div className="flex gap-1" aria-hidden="true">
-              {slides.map((item, position) => (
-                <span
-                  key={item.key}
-                  className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/20"
-                >
-                  {position < index && <span className={segment} />}
-                  {position === index && (
-                    <span
-                      key={index}
-                      className={cn(segment, "recap-progress")}
-                      style={{
-                        animationDuration: `${SLIDE_MS}ms`,
-                        animationPlayState: running ? "running" : "paused",
-                      }}
-                      onAnimationEnd={() => go(1)}
-                    />
-                  )}
-                </span>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-muted-foreground">{t("recap.title")}</span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setPaused((value) => !value)}
-                  aria-label={paused ? t("recap.resume") : t("recap.pause")}
-                >
-                  {paused ? <PlayIcon size={18} /> : <PauseIcon size={18} />}
-                </Button>
-                <Button variant="ghost" size="icon" onClick={onClose} aria-label={t("recap.close")}>
-                  <XIcon size={20} />
-                </Button>
+          <div className="recap-layout">
+            <aside className="recap-index" aria-label={t("recap.chapters")}>
+              <div className="recap-index-heading">
+                <Image src="/logo-mark.svg" alt="Caimack" width={26} height={26} />
+                <span>{t("recap.title")}</span>
               </div>
-            </div>
+              <p className="recap-index-date">
+                {month} <span>{recap.year}</span>
+              </p>
+              <ol>
+                {slides.map(({ key, label }, position) => (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      aria-current={position === current ? "step" : undefined}
+                      onClick={() => select(position)}
+                    >
+                      <span>{String(position + 1).padStart(2, "0")}</span>
+                      {label}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </aside>
 
-            <div className="relative min-h-0 flex-1">
-              <button
-                type="button"
-                aria-label={t("recap.previous")}
-                className="absolute inset-y-0 left-0 w-1/3 cursor-w-resize outline-none"
-                {...zone(-1)}
-              />
-              <button
-                type="button"
-                aria-label={t("recap.next")}
-                className="absolute inset-y-0 right-0 w-2/3 cursor-e-resize outline-none"
-                {...zone(1)}
-              />
+            <div className="recap-poster" data-scene={slide.key}>
+              <header className="recap-poster-header">
+                <div className="recap-segments" aria-hidden="true">
+                  {slides.map(({ key }, position) => (
+                    <span key={key}>
+                      {position < current || (position === last && current === last) ? (
+                        <i />
+                      ) : position === current ? (
+                        <i
+                          className="recap-progress"
+                          style={{
+                            animationDuration: `${slide.seconds ?? 9}s`,
+                            animationPlayState: running ? "running" : "paused",
+                          }}
+                          onAnimationEnd={() => {
+                            if (running) go(1);
+                          }}
+                        />
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+                <div className="recap-header-row">
+                  <span>{t("recap.title")}</span>
+                  <div>
+                    <button
+                      type="button"
+                      className="recap-icon"
+                      aria-label={autoplay ? t("recap.pause") : t("recap.resume")}
+                      onClick={() => setAutoplay((value) => !value)}
+                    >
+                      {autoplay ? <PauseIcon size={17} /> : <PlayIcon size={17} />}
+                    </button>
+                    <DialogPrimitive.Close className="recap-icon" aria-label={t("recap.close")}>
+                      <XIcon size={20} />
+                    </DialogPrimitive.Close>
+                  </div>
+                </div>
+              </header>
 
               <div
+                className="recap-slide-scroll"
                 key={slide.key}
-                className={cn(
-                  "pointer-events-none relative flex h-full flex-col justify-center gap-6 overflow-y-auto",
-                  "animate-in duration-500 fade-in-0 slide-in-from-bottom-4 motion-reduce:animate-none",
-                  "[&_a]:pointer-events-auto [&_button]:pointer-events-auto",
-                )}
+                onPointerDown={startPress}
+                onPointerUp={endPress}
+                onPointerLeave={cancelPress}
+                onPointerCancel={cancelPress}
+                onFocus={() => setEngaged(true)}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) setEngaged(false);
+                }}
               >
-                {slide.body}
+                <div className="recap-slide">{slide.body}</div>
               </div>
+
+              <footer className="recap-poster-footer">
+                <p className="recap-position" role="status">
+                  <span className="sr-only">{count}</span>
+                  <span aria-hidden="true">
+                    {String(current + 1).padStart(2, "0")}{" "}
+                    <span>/ {String(slides.length).padStart(2, "0")}</span>
+                  </span>
+                </p>
+                <div>
+                  {current === last && (
+                    <button
+                      type="button"
+                      className="recap-icon recap-arrow"
+                      onClick={() => {
+                        dialog.current?.focus();
+                        select(0);
+                      }}
+                      aria-label={t("recap.again")}
+                      title={t("recap.again")}
+                    >
+                      <RotateCcwIcon size={17} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="recap-icon recap-arrow"
+                    aria-disabled={current === 0}
+                    onClick={() => go(-1)}
+                    aria-label={t("recap.previous")}
+                  >
+                    <ChevronLeftIcon size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    className="recap-icon recap-arrow"
+                    aria-disabled={current === last}
+                    onClick={() => go(1)}
+                    aria-label={t("recap.next")}
+                  >
+                    <ChevronRightIcon size={20} />
+                  </button>
+                </div>
+              </footer>
             </div>
           </div>
-
-          {index > 0 && (
-            <SideArrow side="left" label={t("recap.previous")} onClick={() => go(-1)} />
-          )}
-          {index < last && <SideArrow side="right" label={t("recap.next")} onClick={() => go(1)} />}
-        </section>
-      </DialogPrimitive.Content>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
 }
 
-function SideArrow({
-  side,
-  label,
-  onClick,
-}: {
-  side: "left" | "right";
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="secondary"
-      size="icon-lg"
-      onClick={onClick}
-      aria-label={label}
-      className={cn(
-        "absolute top-1/2 -translate-y-1/2 max-md:hidden",
-        side === "left"
-          ? "left-[max(1.5rem,calc(50%-22rem))]"
-          : "right-[max(1.5rem,calc(50%-22rem))]",
-      )}
-    >
-      {side === "left" ? <ChevronLeftIcon /> : <ChevronRightIcon />}
-    </Button>
-  );
-}
-
-function useDocumentHidden(): boolean {
-  const [hidden, setHidden] = useState(false);
-
-  useEffect(() => {
-    const update = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-
-  return hidden;
-}
-
-function useSlides(recap: Recap, onClose: () => void, onRestart: () => void): Slide[] {
-  const { locale } = useI18n();
-  const month = monthName(recap.year, recap.month, locale);
-
-  const artist = recap.topArtists[0]?.artist;
-  const track = recap.topTracks[0]?.track;
-  const artistArt = artist
-    ? artistImageUrl({ artistId: artist.id, hasImage: artist.hasImage, variant: "thumb" })
-    : null;
-  const trackArt = (item?: Track | null) => (item ? trackCoverUrl(item, "thumb") : null);
-  const fallbackArt = artistArt ?? trackArt(track);
+function useSlides(recap: Recap, month: string, repeatId: string | undefined): Slide[] {
+  const t = useT();
   const peak = busiestDay(recap.daySeconds);
   const hours = dominantDaypart(recap.hourSeconds);
-
+  const repeat = recap.topTracks.find(({ track }) => track.id === repeatId);
   const slides: Slide[] = [
     {
       key: "intro",
-      art: trackArt(track) ?? fallbackArt,
+      label: t("recap.chapter.intro"),
+      seconds: 7,
       body: <Intro recap={recap} month={month} />,
     },
-    { key: "time", art: fallbackArt, body: <Time recap={recap} /> },
+    { key: "time", label: t("recap.chapter.time"), body: <Time recap={recap} /> },
   ];
 
-  if (artist) slides.push({ key: "artist", art: artistArt, body: <TopArtist recap={recap} /> });
-  if (track)
+  if (recap.topArtists.length)
+    slides.push({
+      key: "artist",
+      label: t("recap.artist.eyebrow"),
+      seconds: 12,
+      body: <TopArtist recap={recap} />,
+    });
+  if (recap.topTracks.length)
     slides.push({
       key: "track",
-      art: trackArt(track) ?? fallbackArt,
+      label: t("recap.track.eyebrow"),
+      seconds: 12,
       body: <TopTrack recap={recap} />,
     });
+  if (repeat)
+    slides.push({ key: "repeat", label: t("recap.repeat.title"), body: <OnRepeat {...repeat} /> });
   if (peak)
-    slides.push({ key: "day", art: fallbackArt, body: <BusiestDay recap={recap} peak={peak} /> });
+    slides.push({
+      key: "day",
+      label: t("recap.day.eyebrow"),
+      body: <BusiestDay recap={recap} peak={peak} />,
+    });
   if (hours)
     slides.push({
       key: "hours",
-      art: fallbackArt,
+      label: t("recap.hours.eyebrow"),
       body: <Hours hourSeconds={recap.hourSeconds} {...hours} />,
     });
-  if (recap.soundOfMonth) {
+  if (recap.soundOfMonth)
     slides.push({
       key: "sound",
-      art: trackArt(recap.soundOfMonth) ?? fallbackArt,
+      label: t("recap.sound.eyebrow"),
       body: <Sound track={recap.soundOfMonth} />,
     });
-  }
   if (recap.newArtists != null)
     slides.push({
       key: "discoveries",
-      art: fallbackArt,
+      label: t("recap.discoveries.eyebrow"),
       body: <Discoveries count={recap.newArtists} picks={recap.newArtistPicks} />,
     });
 
   slides.push({
     key: "summary",
-    art: fallbackArt,
-    body: <Summary recap={recap} month={month} onClose={onClose} onRestart={onRestart} />,
+    label: t("recap.chapter.summary"),
+    body: <Summary recap={recap} month={month} />,
   });
-
   return slides;
 }

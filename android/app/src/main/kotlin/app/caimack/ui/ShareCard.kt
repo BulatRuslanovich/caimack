@@ -277,26 +277,40 @@ private fun fileName(title: String, artist: String) = "$title — $artist".repla
 
 fun shareCard(context: Context, card: Bitmap, title: String, artist: String) {
     val folder = File(context.cacheDir, "share").apply { mkdirs() }
-    folder.listFiles()?.forEach { it.delete() }
+    folder.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
     val file = File(folder, fileName(title, artist))
-    file.outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    context.startActivity(cardShareIntent(context, card, title, file))
+}
 
+internal fun cardShareIntent(context: Context, card: Bitmap, title: String, file: File): Intent {
+    check(file.outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) })
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-fun saveCard(context: Context, card: Bitmap, title: String, artist: String): Boolean {
+fun saveCard(context: Context, card: Bitmap, title: String, artist: String): Boolean =
+    saveNamedCard(context, card, fileName(title, artist))
+
+internal fun saveNamedCard(context: Context, card: Bitmap, name: String): Boolean {
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, fileName(title, artist))
+        put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
         put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Caimack")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    return resolver.openOutputStream(uri)?.use { card.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+    var published = false
+    try {
+        if (resolver.openOutputStream(uri)?.use { card.compress(Bitmap.CompressFormat.PNG, 100, it) } != true) return false
+        published = resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
+        return published
+    } finally {
+        if (!published) resolver.delete(uri, null, null)
+    }
 }
