@@ -168,6 +168,7 @@ export const ru: Dictionary = {
   "filter.nothingMatched": "Ничего не найдено.",
 
   "sort.label": "Сортировка",
+  "sort.albumYear": "Год",
   "sort.title": "Название",
   "sort.dateAdded": "Дата добавления",
   "sort.artist": "Исполнитель",

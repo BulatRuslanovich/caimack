@@ -232,7 +232,10 @@ struct AlbumListQuery {
     artist_id: Option<Uuid>,
     q: Option<String>,
     #[serde(default, deserialize_with = "optional_bool")]
+    #[serde(alias = "recentFirst")]
     filter_by_recent: Option<bool>,
+    sort: Option<albums::AlbumSort>,
+    direction: Option<SortDirection>,
 }
 
 async fn list_albums(
@@ -240,8 +243,12 @@ async fn list_albums(
     Query(query): Query<AlbumListQuery>,
 ) -> ApiResult<impl IntoResponse> {
     let page = query.paging.request();
-    let recent = query.filter_by_recent.unwrap_or(false);
-    Ok(Json(albums::list(&state.db, page, query.artist_id, recent, query.q.as_deref()).await?))
+    let sort = query.sort.unwrap_or(if query.filter_by_recent.unwrap_or(false) {
+        albums::AlbumSort::Recent
+    } else {
+        albums::AlbumSort::Title
+    });
+    Ok(Json(albums::list(&state.db, page, query.artist_id, sort, query.direction, query.q.as_deref()).await?))
 }
 
 async fn album_detail(

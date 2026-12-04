@@ -11,6 +11,7 @@ import type {
   HomeMixSlug,
   MapProjection,
   PageParams,
+  SortDirection,
   Paged,
   Track,
   TrackListParams,
@@ -138,7 +139,15 @@ export const queries = {
       placeholderData: keepPreviousData,
     }),
 
-  albums: (params: PageParams & { artistId?: string; recentFirst?: boolean; q?: string }) =>
+  albums: (
+    params: PageParams & {
+      artistId?: string;
+      recentFirst?: boolean;
+      sort?: "title" | "recent" | "release";
+      direction?: SortDirection;
+      q?: string;
+    },
+  ) =>
     queryOptions({
       queryKey: ["albums", params],
       queryFn: ({ signal }) => api.albums(params, signal),
@@ -148,11 +157,31 @@ export const queries = {
   album: (id: string) =>
     queryOptions({ queryKey: ["album", id], queryFn: ({ signal }) => api.album(id, signal) }),
 
-  albumsFeed: ({ recentFirst = false, q }: { recentFirst?: boolean; q?: string } = {}) =>
+  albumsFeed: ({
+    recentFirst = false,
+    sort,
+    direction,
+    q,
+  }: {
+    recentFirst?: boolean;
+    sort?: "title" | "recent" | "release";
+    direction?: SortDirection;
+    q?: string;
+  } = {}) =>
     infiniteQueryOptions({
-      queryKey: ["albums", "feed", { recentFirst, q }],
+      queryKey: ["albums", "feed", { recentFirst, sort, direction, q }],
       queryFn: ({ pageParam, signal }) =>
-        api.albums({ page: pageParam, pageSize: CARD_PAGE_SIZE, recentFirst, q }, signal),
+        api.albums(
+          {
+            page: pageParam,
+            pageSize: CARD_PAGE_SIZE,
+            recentFirst,
+            ...(sort ? { sort } : {}),
+            ...(direction ? { direction } : {}),
+            q,
+          },
+          signal,
+        ),
       initialPageParam: 1,
       getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
       placeholderData: keepPreviousData,
