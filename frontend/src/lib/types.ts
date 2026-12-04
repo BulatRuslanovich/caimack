@@ -94,6 +94,7 @@ export interface Artist {
 export type ArtistDetail = Omit<Artist, "albumCount" | "trackCount"> & {
   albums: Album[];
   tracks: Paged<Track>;
+  genres: string[];
 };
 
 export interface Album {
@@ -108,7 +109,10 @@ export interface Album {
   createdAt: string;
 }
 
-export type AlbumDetail = Omit<Album, "trackCount" | "createdAt"> & { tracks: Track[] };
+export type AlbumDetail = Omit<Album, "trackCount" | "createdAt"> & {
+  tracks: Track[];
+  genres: string[];
+};
 
 export interface Genre {
   id: string;

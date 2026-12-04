@@ -99,6 +99,7 @@ export function AlbumPage() {
               />
             }
             byline={<Link href={`/artists/${detail.artistId}`}>{detail.artistName}</Link>}
+            description={detail.genres?.join(" · ")}
             facts={[
               detail.year,
               t("count.tracks", { count: detail.tracks.length }),

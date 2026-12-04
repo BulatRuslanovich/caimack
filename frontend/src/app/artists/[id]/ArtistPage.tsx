@@ -75,6 +75,7 @@ export function ArtistPage() {
                 sizes="(min-width: 56.25rem) 280px, 128px"
               />
             }
+            description={detail.genres?.join(" · ")}
             facts={[
               detail.albums.length > 0 && t("count.albums", { count: detail.albums.length }),
               t("count.tracks", { count: detail.tracks.total }),
