@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -55,11 +55,39 @@ pub async fn get_summary(db: &PgPool, id: Uuid) -> AppResult<AlbumDto> {
     fetch(db, query).await?.into_iter().next().ok_or_else(|| AppError::not_found("Album not found."))
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AlbumSort {
+    #[default]
+    Title,
+    Recent,
+    Release,
+}
+
+impl AlbumSort {
+    fn order(self, direction: Option<tracks::SortDirection>) -> &'static str {
+        use tracks::SortDirection::{Asc, Desc};
+        let direction = direction.unwrap_or(match self {
+            Self::Title => Asc,
+            _ => Desc,
+        });
+        match (self, direction) {
+            (Self::Title, Asc) => "a.title, a.id",
+            (Self::Title, Desc) => "a.title DESC, a.id",
+            (Self::Recent, Asc) => "a.created_at, a.id",
+            (Self::Recent, Desc) => "a.created_at DESC, a.id",
+            (Self::Release, Asc) => "a.year ASC NULLS LAST, a.title, a.id",
+            (Self::Release, Desc) => "a.year DESC NULLS LAST, a.title, a.id",
+        }
+    }
+}
+
 pub async fn list(
     db: &PgPool,
     page_request: PageRequest,
     artist_id: Option<Uuid>,
-    filter_by_recent: bool,
+    sort: AlbumSort,
+    direction: Option<tracks::SortDirection>,
     search: Option<&str>,
 ) -> AppResult<Paged<AlbumDto>> {
     let term = SearchTerm::for_filter(search);
@@ -77,7 +105,7 @@ pub async fn list(
             }
         },
         |query| {
-            query.push(if filter_by_recent { "a.created_at DESC" } else { "a.title" });
+            query.push(sort.order(direction));
         },
         page_request,
     )

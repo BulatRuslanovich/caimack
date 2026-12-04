@@ -167,6 +167,7 @@ export const en = {
   "filter.nothingMatched": "Nothing matched that filter.",
 
   "sort.label": "Sort by",
+  "sort.albumYear": "Year",
   "sort.title": "Title",
   "sort.dateAdded": "Date added",
   "sort.artist": "Artist",

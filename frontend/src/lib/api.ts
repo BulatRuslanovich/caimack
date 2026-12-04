@@ -29,6 +29,7 @@ import type {
   LibraryOverview,
   Lyrics,
   PageParams,
+  SortDirection,
   Paged,
   PlaybackHandoff,
   PlaybackStateReport,
@@ -193,7 +194,13 @@ export const api = {
   artistTopTracks: (id: string) =>
     request<Track[]>(`/artists/${id}/top-tracks${qs({ limit: 10 })}`),
   albums: (
-    params: PageParams & { artistId?: string; recentFirst?: boolean; q?: string },
+    params: PageParams & {
+      artistId?: string;
+      recentFirst?: boolean;
+      sort?: "title" | "recent" | "release";
+      direction?: SortDirection;
+      q?: string;
+    },
     signal?: AbortSignal,
   ) => request<Paged<Album>>(`/albums${qs(params)}`, { signal }),
   album: (id: string, signal?: AbortSignal) => request<AlbumDetail>(`/albums/${id}`, { signal }),

@@ -15,6 +15,51 @@ import { CARD_PAGE_SIZE } from "./pageSizes";
 import type { Album, LibraryMap, Paged } from "./types";
 
 describe("library navigation cache", () => {
+  it.each(["asc", "desc"] as const)(
+    "keeps year sorting %s across album pages",
+    async (direction) => {
+      const client = new QueryClient();
+      const request = vi.spyOn(api, "albums").mockImplementation(async (params) => ({
+        items: [],
+        total: 120,
+        page: params.page ?? 1,
+        pageSize: CARD_PAGE_SIZE,
+        totalPages: 2,
+      }));
+      try {
+        const options = queries.albumsFeed({ sort: "release", direction, q: "example" });
+        await client.fetchInfiniteQuery({ ...options, pages: 2 });
+        expect(
+          request.mock.calls.map(([params]) => ({
+            page: params.page,
+            sort: params.sort,
+            direction: params.direction,
+            q: params.q,
+          })),
+        ).toEqual([
+          { page: 1, sort: "release", direction, q: "example" },
+          { page: 2, sort: "release", direction, q: "example" },
+        ]);
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({
+            sort: "release",
+            direction: direction === "asc" ? "desc" : "asc",
+            q: "example",
+          }).queryKey,
+        );
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({ sort: "title", q: "example" }).queryKey,
+        );
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({ sort: "recent", q: "example" }).queryKey,
+        );
+      } finally {
+        request.mockRestore();
+        client.clear();
+      }
+    },
+  );
+
   it("prefetches the filtered feed used by a Search category link", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 300_000 } } });
     const page = { items: [], total: 0, page: 1, pageSize: CARD_PAGE_SIZE, totalPages: 0 };
