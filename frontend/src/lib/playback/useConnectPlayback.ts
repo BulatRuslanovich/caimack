@@ -374,12 +374,7 @@ export function useConnectPlayback(
               return;
             }
             try {
-              const next = await api.connectCommand(
-                randomUuid(),
-                target,
-                command,
-                queueRevision,
-              );
+              const next = await api.connectCommand(randomUuid(), target, command, queueRevision);
               if (epoch === selectionEpoch.current) receive(next);
             } catch (reason) {
               if (!isFallback()) throw reason;
