@@ -90,6 +90,7 @@ pub struct ArtistDetailDto {
     pub name: String,
     pub has_image: bool,
     pub albums: Vec<AlbumDto>,
+    pub genres: Vec<String>,
     pub tracks: Paged<TrackDto>,
 }
 
@@ -119,7 +120,16 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid, track_page: PageRequest) 
     )
     .await?;
 
-    Ok(ArtistDetailDto { id: artist.id, name: artist.name, has_image: artist.has_image, albums, tracks })
+    let genres = sqlx::query_scalar::<_, String>(
+        "SELECT g.name FROM tracks t JOIN genres g ON g.id = t.genre_id
+         WHERE t.artist_id = $1 AND btrim(g.name) <> ''
+         GROUP BY g.name ORDER BY count(*) DESC, g.name",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(ArtistDetailDto { id: artist.id, name: artist.name, has_image: artist.has_image, albums, genres, tracks })
 }
 
 pub async fn top_tracks(db: &PgPool, user: Uuid, id: Uuid, limit: i64) -> AppResult<Vec<TrackDto>> {

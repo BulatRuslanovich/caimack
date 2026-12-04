@@ -95,6 +95,7 @@ pub struct AlbumDetailDto {
     pub year: Option<i32>,
     pub has_cover: bool,
     pub duration_seconds: i32,
+    pub genres: Vec<String>,
     pub tracks: Vec<TrackDto>,
 }
 
@@ -106,6 +107,15 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<AlbumDetailD
     query.push(" ORDER BY COALESCE(t.disc_number, 1), COALESCE(t.track_number, 2147483647), t.title");
     let tracks = tracks::fetch(db, query).await?;
 
+    let genres = sqlx::query_scalar::<_, String>(
+        "SELECT g.name FROM tracks t JOIN genres g ON g.id = t.genre_id
+         WHERE t.album_id = $1 AND btrim(g.name) <> ''
+         GROUP BY g.name ORDER BY count(*) DESC, g.name",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+
     Ok(AlbumDetailDto {
         id: album.id,
         title: album.title,
@@ -114,6 +124,7 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<AlbumDetailD
         year: album.year,
         has_cover: album.has_cover,
         duration_seconds: album.duration_seconds,
+        genres,
         tracks,
     })
 }
