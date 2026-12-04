@@ -143,7 +143,7 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         assert_eq!(retained.2, [1.0]);
         assert_eq!(retained.3.timestamp(), 1_577_836_800);
         let (queue, _) = TranscodeQueue::new();
-        let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low).await?;
+        let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low, false).await?;
         assert!(master.playlist.is_some());
         let segment =
             streaming::hls_asset(&db, &storage, &HashCache::default(), id, AudioQuality::Low, media::ffmpeg::HLS_MEDIA)

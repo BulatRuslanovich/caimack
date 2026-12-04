@@ -24,6 +24,7 @@ import {
 import { registerStreamWorker } from "@/lib/serviceWorker";
 import type { Track } from "@/lib/types";
 import { useInvalidate } from "@/lib/useInvalidate";
+import { useAutoQuality } from "./autoQuality";
 import { useSettings } from "@/lib/useSettings";
 import { useToast } from "@/lib/useToast";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -304,10 +305,11 @@ export function usePlaybackEngine({
   }, []);
 
   const quality = settings.quality;
+  const autoQuality = useAutoQuality();
 
   useEffect(() => {
     recovery.reset();
-  }, [recovery, quality]);
+  }, [recovery, quality, autoQuality]);
 
   useEffect(() => {
     const retryQuality = () => {
@@ -338,8 +340,8 @@ export function usePlaybackEngine({
     (track: Track, startAt: number) => {
       if (crossfader.active) return;
 
-      const forceAdaptive = recovery.forceAdaptive(quality, track.id);
-      const sourceKey = sourceKeyOf(track.id, quality, forceAdaptive, sourceRevision);
+      const forceAdaptive = autoQuality && recovery.forceAdaptive(quality, track.id);
+      const sourceKey = sourceKeyOf(track.id, quality, forceAdaptive, sourceRevision, autoQuality);
       if (standbyRef.current?.sourceKey === sourceKey) {
         standbyRef.current.playback.resumePreload();
         return;
@@ -369,6 +371,7 @@ export function usePlaybackEngine({
           trackId: track.id,
           quality,
           forceAdaptive,
+          autoQuality,
           startAt,
           play: false,
         })
@@ -383,6 +386,7 @@ export function usePlaybackEngine({
       crossfader,
       recovery,
       quality,
+      autoQuality,
       sourceRevision,
       normalizeVolume,
       dropStandby,
@@ -414,9 +418,17 @@ export function usePlaybackEngine({
 
     // Keep this track's delivery stable; recovery of Original happens between tracks.
     const forceAdaptive =
-      recovery.forceAdaptive(quality, currentTrack.id) ||
-      audio.dataset.sourceKey === sourceKeyOf(currentTrack.id, quality, true, sourceRevision);
-    const sourceKey = sourceKeyOf(currentTrack.id, quality, forceAdaptive, sourceRevision);
+      autoQuality &&
+      (recovery.forceAdaptive(quality, currentTrack.id) ||
+        audio.dataset.sourceKey ===
+          sourceKeyOf(currentTrack.id, quality, true, sourceRevision, autoQuality));
+    const sourceKey = sourceKeyOf(
+      currentTrack.id,
+      quality,
+      forceAdaptive,
+      sourceRevision,
+      autoQuality,
+    );
     if (audio.dataset.sourceKey === sourceKey) {
       if (listeningEntry.current !== queueEntryKey(currentTrack)) {
         tracker.finish("interrupted");
@@ -506,6 +518,7 @@ export function usePlaybackEngine({
         trackId: currentTrack.id,
         quality,
         forceAdaptive,
+        autoQuality,
         startAt,
         play: isPlaying,
       })
@@ -519,6 +532,7 @@ export function usePlaybackEngine({
     currentTrack,
     beginListening,
     quality,
+    autoQuality,
     sourceRevision,
     isPlaying,
     tracker,
@@ -680,6 +694,7 @@ export function usePlaybackEngine({
     currentTrack,
     isPlaying,
     quality,
+    autoQuality,
     positionRef,
     pendingSeekRef,
     recovery,
