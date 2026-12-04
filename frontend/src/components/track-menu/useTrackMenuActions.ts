@@ -116,6 +116,11 @@ export function useTrackMenuActions({
   const removeFromPlaylist = useMutation({
     mutationFn: (playlist: string) => api.removeFromPlaylist(playlist, track.id),
     onSuccess: (_, playlist) => {
+      const queue = player.snapshotQueue();
+      if (queue.collection?.kind === "playlist" && queue.collection.id === playlist) {
+        const index = queue.queue.findIndex((entry) => entry.id === track.id);
+        if (index >= 0 && index !== queue.index) player.removeFromQueue(index);
+      }
       recordEvent({ type: "trackRemovedFromPlaylist", trackId: track.id, entityId: playlist });
       notify(t("menu.removedFromPlaylist"), "success", {
         label: t("action.undo"),

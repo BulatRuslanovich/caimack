@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   reorderPlaylist: vi.fn().mockResolvedValue(undefined),
   invalidate: vi.fn(),
   notify: vi.fn(),
+  snapshotQueue: vi.fn(() => ({ queue: [], index: -1, collection: null })),
+  removeFromQueue: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: mocks }));
@@ -26,7 +28,7 @@ vi.mock("@/lib/useToast", () => ({
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAdmin: false }) }));
 vi.mock("@/contexts/I18nContext", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/contexts/PlayerContext", () => ({ usePlayerActions: () => ({}) }));
+vi.mock("@/contexts/PlayerContext", () => ({ usePlayerActions: () => mocks }));
 vi.mock("@/lib/useRecommendations", () => ({ useRecommendations: () => false }));
 vi.mock("../ui/alert-dialog", () => ({ useConfirm: () => [vi.fn(), null] }));
 
@@ -58,5 +60,33 @@ it("undoes a menu removal using the saved order and preserves newly added tracks
     expect(mocks.invalidate).toHaveBeenCalledTimes(2);
     expect(mocks.invalidate).toHaveBeenLastCalledWith("library", "playlists");
   });
+  client.clear();
+});
+
+it.each([
+  ["same playlist", { kind: "playlist", id: "playlist" }, 0, 1],
+  ["another playlist", { kind: "playlist", id: "other" }, 0, null],
+  ["album", { kind: "album", id: "playlist" }, 0, null],
+  ["current track", { kind: "playlist", id: "playlist" }, 1, null],
+])("removes a queued playlist track: %s", async (_, collection, index, removed) => {
+  mocks.removeFromQueue.mockClear();
+  mocks.snapshotQueue.mockReturnValueOnce({
+    queue: [{ id: "first" }, { id: "track" }, { id: "third" }],
+    index,
+    collection,
+  } as never);
+  const client = new QueryClient();
+  let actions!: ReturnType<typeof useTrackMenuActions>;
+  function Probe() {
+    actions = useTrackMenuActions({
+      track: { id: "track", artistId: "artist", artistName: "Artist" } as Track,
+      onOpenChange: vi.fn(),
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)));
+  await actions.removeFromPlaylist.mutateAsync("playlist");
+  if (removed === null) expect(mocks.removeFromQueue).not.toHaveBeenCalled();
+  else expect(mocks.removeFromQueue).toHaveBeenCalledWith(removed);
   client.clear();
 });
