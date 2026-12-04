@@ -12,12 +12,15 @@ import { SettingHelp } from "./SettingHelp";
 import { useSetAudiobookExperiment } from "@/lib/audiobookExperiment";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 
+import { useSettings } from "@/lib/useSettings";
+
 export function Experimental({ showAudiobooks }: { showAudiobooks: boolean }) {
   const t = useT();
   return (
     <Panel title={t("settings.experimental")}>
       {!isDesktop && <NewYearSetting />}
       {showAudiobooks && <AudiobookSetting />}
+      <AutoTransferSetting />
     </Panel>
   );
 }
@@ -57,6 +60,20 @@ function AudiobookSetting() {
           {t("settings.audiobooksHint")}
         </span>
       </span>
+    </label>
+  );
+}
+
+function AutoTransferSetting() {
+  const t = useT();
+  const settings = useSettings();
+  return (
+    <label className="flex cursor-pointer items-center gap-3">
+      <Switch
+        checked={settings.disableAutoTransfer ?? false}
+        onCheckedChange={(disableAutoTransfer) => settings.update({ disableAutoTransfer })}
+      />
+      <span className="font-medium">{t("settings.disableAutoTransfer")}</span>
     </label>
   );
 }

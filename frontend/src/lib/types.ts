@@ -477,6 +477,7 @@ export interface ClientConfig {
 export type AudioQuality = "Low" | "Normal" | "Original";
 
 export interface UserSettings {
+  disableAutoTransfer?: boolean;
   quality: AudioQuality;
   timeZone: string;
 }

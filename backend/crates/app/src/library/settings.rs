@@ -91,6 +91,7 @@ impl<'de> Deserialize<'de> for RequestedQuality {
 pub struct UserSettingsDto {
     pub quality: AudioQuality,
     pub time_zone: String,
+    pub disable_auto_transfer: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,18 +99,27 @@ pub struct UserSettingsDto {
 pub struct UpdateUserSettingsRequest {
     pub quality: Option<RequestedQuality>,
     pub time_zone: Option<String>,
+    pub disable_auto_transfer: Option<bool>,
 }
 
 pub async fn get(db: &PgPool, user: Uuid) -> AppResult<UserSettingsDto> {
-    let row = sqlx::query!("SELECT quality, time_zone FROM user_settings WHERE user_id = $1", user)
-        .fetch_optional(db)
-        .await?;
+    let row = sqlx::query_as::<_, (i32, String, bool)>(
+        "SELECT quality, time_zone, disable_auto_transfer FROM user_settings WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
     Ok(match row {
         Some(row) => UserSettingsDto {
-            quality: AudioQuality::from_db(row.quality).unwrap_or(AudioQuality::Normal),
-            time_zone: row.time_zone,
+            quality: AudioQuality::from_db(row.0).unwrap_or(AudioQuality::Normal),
+            time_zone: row.1,
+            disable_auto_transfer: row.2,
         },
-        None => UserSettingsDto { quality: AudioQuality::Normal, time_zone: DEFAULT_TIME_ZONE.to_owned() },
+        None => UserSettingsDto {
+            quality: AudioQuality::Normal,
+            time_zone: DEFAULT_TIME_ZONE.to_owned(),
+            disable_auto_transfer: false,
+        },
     })
 }
 
@@ -138,16 +148,20 @@ pub async fn update(db: &PgPool, user: Uuid, request: UpdateUserSettingsRequest)
         settings.time_zone = time_zone.to_owned();
     }
 
-    sqlx::query!(
-        "INSERT INTO user_settings (user_id, quality, time_zone, updated_at) VALUES ($1, $2, $3, $4)
+    settings.disable_auto_transfer = sqlx::query_scalar::<_, bool>(
+        "INSERT INTO user_settings (user_id, quality, time_zone, updated_at, disable_auto_transfer)
+         VALUES ($1, $2, $3, $4, COALESCE($5, false))
          ON CONFLICT (user_id) DO UPDATE SET quality = EXCLUDED.quality, time_zone = EXCLUDED.time_zone,
-                                             updated_at = EXCLUDED.updated_at",
-        user,
-        settings.quality.to_db(),
-        settings.time_zone,
-        Utc::now()
+             updated_at = EXCLUDED.updated_at,
+             disable_auto_transfer = COALESCE($5, user_settings.disable_auto_transfer)
+         RETURNING disable_auto_transfer",
     )
-    .execute(db)
+    .bind(user)
+    .bind(settings.quality.to_db())
+    .bind(&settings.time_zone)
+    .bind(Utc::now())
+    .bind(request.disable_auto_transfer)
+    .fetch_one(db)
     .await?;
     Ok(settings)
 }

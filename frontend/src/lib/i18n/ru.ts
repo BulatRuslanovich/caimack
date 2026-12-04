@@ -954,6 +954,7 @@ export const ru: Dictionary = {
   "settings.account": "Учётная запись",
   "settings.recommendations": "Рекомендации",
   "settings.music": "Источники музыки",
+  "settings.disableAutoTransfer": "Не переносить воспроизведение автоматически",
   "settings.experimental": "Эксперименты",
   "settings.newYear": "Новогодний режим",
   "settings.newYear.auto": "Автоматически",
