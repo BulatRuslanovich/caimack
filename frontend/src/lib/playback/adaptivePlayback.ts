@@ -14,6 +14,7 @@ interface PlaybackRequest {
   trackId: string;
   quality: AudioQuality;
   forceAdaptive: boolean;
+  autoQuality?: boolean;
   startAt: number;
   play: boolean;
 }
@@ -56,9 +57,9 @@ function adaptiveCap(quality: AudioQuality): AdaptiveQuality {
 }
 
 export function adaptiveWanted(
-  request: Pick<PlaybackRequest, "quality" | "forceAdaptive">,
+  request: Pick<PlaybackRequest, "quality" | "forceAdaptive" | "autoQuality">,
 ): boolean {
-  return request.forceAdaptive || request.quality !== "Original";
+  return (request.autoQuality !== false && request.forceAdaptive) || request.quality !== "Original";
 }
 
 export class AdaptivePlayback {
@@ -101,7 +102,11 @@ export class AdaptivePlayback {
     if (generation !== this.generation) return;
 
     if (adaptive) {
-      const url = mediaUrl.hls(request.trackId, adaptiveCap(request.quality));
+      const url = mediaUrl.hls(
+        request.trackId,
+        adaptiveCap(request.quality),
+        request.autoQuality === false,
+      );
       if (this.hlsApi?.default.isSupported()) {
         this.attachAdaptive(url, request.startAt);
         return;
@@ -115,7 +120,10 @@ export class AdaptivePlayback {
       }
     }
 
-    if (generation === this.generation) this.attachProgressive(request.startAt);
+    if (generation === this.generation) {
+      if (adaptive && request.autoQuality === false) this.callbacks.onFatalError();
+      else this.attachProgressive(request.startAt);
+    }
   }
 
   destroy(): void {
@@ -213,6 +221,15 @@ export class AdaptivePlayback {
       this.resumeAt(startAt);
     });
     hls.on(Events.ERROR, (_, data) => {
+      if (data.fatal && !this.manifestParsed && this.request?.autoQuality === false) {
+        if (
+          !this.scheduleRetry(() => {
+            if (this.hls === hls) hls.loadSource(url);
+          })
+        )
+          this.callbacks.onFatalError();
+        return;
+      }
       if (data.fatal && !this.manifestParsed) {
         queueMicrotask(() => {
           if (this.hls === hls) this.attachProgressive(startAt);

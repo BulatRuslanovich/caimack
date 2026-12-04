@@ -22,11 +22,13 @@ export function Choice<T extends string>({
   value,
   onChange,
   options,
+  trailing,
 }: {
   legend: React.ReactNode;
   value: T;
   onChange: (value: T) => void;
   options: { value: T; label: string; hint?: string; preview?: React.ReactNode }[];
+  trailing?: React.ReactNode;
 }) {
   const previews = options.some((option) => option.preview);
   const legendId = useId();
@@ -36,35 +38,46 @@ export function Choice<T extends string>({
     () => false,
   );
 
+  const controls = (
+    <RadioGroup.Root
+      aria-labelledby={legendId}
+      data-preview={previews}
+      className="settings-options gap-1"
+      value={value}
+      disabled={!hydrated}
+      onValueChange={(next) => onChange(next as T)}
+    >
+      {options.map((option) => (
+        <RadioGroup.Item
+          key={option.value}
+          value={option.value}
+          className={cn(
+            "settings-option flex cursor-pointer flex-col items-start gap-0.5 rounded-md border border-transparent text-left transition-colors",
+            previews ? "p-3" : "px-4 py-2.5",
+            "disabled:cursor-wait disabled:opacity-70",
+          )}
+        >
+          {option.preview}
+          <span className="font-medium">{option.label}</span>
+          {option.hint && <span className="text-xs text-muted-foreground">{option.hint}</span>}
+        </RadioGroup.Item>
+      ))}
+    </RadioGroup.Root>
+  );
+
   return (
     <div className="settings-choice" data-preview={previews}>
       <span id={legendId} className="font-medium">
         {legend}
       </span>
-      <RadioGroup.Root
-        aria-labelledby={legendId}
-        data-preview={previews}
-        className="settings-options gap-1"
-        value={value}
-        disabled={!hydrated}
-        onValueChange={(next) => onChange(next as T)}
-      >
-        {options.map((option) => (
-          <RadioGroup.Item
-            key={option.value}
-            value={option.value}
-            className={cn(
-              "settings-option flex cursor-pointer flex-col items-start gap-0.5 rounded-md border border-transparent text-left transition-colors",
-              previews ? "p-3" : "px-4 py-2.5",
-              "disabled:cursor-wait disabled:opacity-70",
-            )}
-          >
-            {option.preview}
-            <span className="font-medium">{option.label}</span>
-            {option.hint && <span className="text-xs text-muted-foreground">{option.hint}</span>}
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
+      {trailing === undefined ? (
+        controls
+      ) : (
+        <div className="flex min-w-0 items-center gap-2 [&>.settings-options]:min-w-0 [&>.settings-options]:flex-1">
+          {controls}
+          {trailing}
+        </div>
+      )}
     </div>
   );
 }

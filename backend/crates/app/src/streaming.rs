@@ -43,6 +43,7 @@ pub async fn hls_master(
     queue: &TranscodeQueue,
     id: Uuid,
     max_quality: AudioQuality,
+    fixed_quality: bool,
 ) -> AppResult<HlsMaster> {
     if max_quality == AudioQuality::Original {
         return Err(AppError::validation("Original is not an HLS quality cap."));
@@ -54,23 +55,27 @@ pub async fn hls_master(
             .await?
             .ok_or_else(|| AppError::not_found("Track not found."))?;
 
-    if !transcode::worthwhile(max_quality, codec.as_deref(), bitrate_kbps) {
+    if !fixed_quality && !transcode::worthwhile(max_quality, codec.as_deref(), bitrate_kbps) {
         return Ok(HlsMaster { playlist: None, etag: format!("\"{cache_hash}-original\"") });
     }
 
     let ready: Vec<AudioQuality> = transcode::WARMUP_QUALITIES
         .into_iter()
-        .filter(|&quality| quality <= max_quality && storage.hls_variant_ready(&cache_hash, quality))
+        .filter(|&quality| {
+            (if fixed_quality { quality == max_quality } else { quality <= max_quality })
+                && storage.hls_variant_ready(&cache_hash, quality)
+        })
         .collect();
 
     let request = |quality| TranscodeRequest { content_hash: cache_hash.clone(), quality };
     for quality in transcode::WARMUP_QUALITIES {
-        if !transcode::worthwhile(quality, codec.as_deref(), bitrate_kbps)
+        if (fixed_quality && quality != max_quality)
+            || (!fixed_quality && !transcode::worthwhile(quality, codec.as_deref(), bitrate_kbps))
             || storage.hls_variant_ready(&cache_hash, quality)
         {
             continue;
         }
-        if quality == AudioQuality::Low && ready.is_empty() {
+        if fixed_quality || (quality == AudioQuality::Low && ready.is_empty()) {
             queue.try_enqueue_urgent(request(quality));
         } else {
             queue.try_enqueue_warmup(request(quality));

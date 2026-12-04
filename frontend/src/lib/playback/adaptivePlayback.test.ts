@@ -19,6 +19,15 @@ vi.mock("hls.js", () => ({
 }));
 
 describe("adaptive playback selection", () => {
+  it("never downgrades a fixed Original even after a prior fallback", () => {
+    expect(adaptiveWanted({ quality: "Original", forceAdaptive: true, autoQuality: false })).toBe(
+      false,
+    );
+    expect(adaptiveWanted({ quality: "Normal", forceAdaptive: false, autoQuality: false })).toBe(
+      true,
+    );
+  });
+
   const original = {
     quality: "Original",
     forceAdaptive: false,

@@ -20,8 +20,9 @@ export function sourceKeyOf(
   quality: AudioQuality,
   forceAdaptive: boolean,
   revision: number,
+  autoQuality = true,
 ): string {
-  return `${trackId}:${quality}:${forceAdaptive ? "adaptive" : "direct"}:${revision}`;
+  return `${trackId}:${quality}:${forceAdaptive ? "adaptive" : "direct"}:${revision}${autoQuality ? "" : ":fixed"}`;
 }
 
 export function silence(audio: HTMLAudioElement, playback: AdaptivePlayback | null): void {

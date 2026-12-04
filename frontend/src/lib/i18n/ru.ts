@@ -914,6 +914,11 @@ export const ru: Dictionary = {
   "settings.colorway.cover": "По обложке трека",
   "settings.language": "Язык",
   "settings.playback": "Воспроизведение",
+  "settings.fixedQuality": "Не снижать качество автоматически",
+  "settings.lockQuality": "Зафиксировать качество",
+  "settings.unlockQuality": "Разрешить снижение качества",
+  "settings.help.fixedQuality":
+    "При медленном соединении плеер может заикаться или ждать буферизации",
   "settings.quality": "Качество звука",
   "settings.quality.Low": "Низкое",
   "settings.quality.Normal": "Обычное",

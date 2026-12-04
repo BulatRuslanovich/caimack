@@ -47,6 +47,8 @@ pub(super) async fn waveform(
 #[serde(rename_all = "camelCase")]
 pub(super) struct MasterQuery {
     max_quality: Option<String>,
+    #[serde(default)]
+    fixed_quality: bool,
 }
 
 fn quality(field: &str, value: Option<&str>, default: AudioQuality) -> Result<AudioQuality, Box<Response>> {
@@ -66,10 +68,11 @@ pub(super) async fn hls_master(
         Ok(max) => max,
         Err(rejection) => return *rejection,
     };
-    let master = match streaming::hls_master(&state.db, &state.storage, &state.transcodes, id, max).await {
-        Ok(master) => master,
-        Err(error) => return ApiError::from(error).into_response(),
-    };
+    let master =
+        match streaming::hls_master(&state.db, &state.storage, &state.transcodes, id, max, query.fixed_quality).await {
+            Ok(master) => master,
+            Err(error) => return ApiError::from(error).into_response(),
+        };
 
     let mut headers = HeaderMap::new();
     if let Ok(etag) = HeaderValue::from_str(&master.etag) {
