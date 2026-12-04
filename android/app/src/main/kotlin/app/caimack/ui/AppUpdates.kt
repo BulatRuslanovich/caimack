@@ -45,9 +45,9 @@ import app.caimack.updates.AppRelease
 import app.caimack.updates.UpdateState
 
 @Composable
-internal fun ServerVersionBanner(version: String?) {
+internal fun ServerVersionBanner(version: String, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
-    val unknown = version.isNullOrBlank()
+    val unknown = version.isEmpty()
     val title = stringResource(if (unknown) R.string.server_version_unknown_title else R.string.server_version_mismatch_title)
     val message = if (unknown) {
         stringResource(R.string.server_version_unknown, BuildConfig.VERSION_NAME)
@@ -58,15 +58,20 @@ internal fun ServerVersionBanner(version: String?) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
             .background(palette.warning.copy(alpha = 0.08f), Radius.panel)
             .border(1.dp, palette.warning.copy(alpha = 0.18f), Radius.panel)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(Lucide.TriangleAlert, null, Modifier.padding(top = 1.dp).size(18.dp), tint = palette.warning)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(title, style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = palette.warning)
             Text(message, style = Type.tiny, color = palette.muted)
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterVertically)) {
+            Icon(Lucide.X, stringResource(R.string.server_version_dismiss), tint = palette.muted)
         }
     }
 }

@@ -59,7 +59,7 @@ interface CaimackApi {
     suspend fun connectAck(@Path("id") id: String, @Body ack: ConnectAck)
 
     @GET("api/config")
-    suspend fun capabilities(): ServerCapabilities
+    suspend fun capabilities(): Response<ServerCapabilities>
 
     @GET("api/experiments/audiobooks")
     suspend fun audiobookExperiment(): Response<AudiobookExperiment>

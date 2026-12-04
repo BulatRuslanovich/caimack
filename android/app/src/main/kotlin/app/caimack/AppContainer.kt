@@ -21,7 +21,6 @@ import app.caimack.api.Media
 import app.caimack.api.PlaybackSignal
 import app.caimack.api.RadioRequest
 import app.caimack.api.RadioBatch
-import app.caimack.api.ServerCapabilities
 import app.caimack.api.Track
 import app.caimack.api.UserSettings
 import app.caimack.audiobooks.AudiobookAccount
@@ -44,6 +43,7 @@ import app.caimack.ui.RecentSearches
 import app.caimack.session.Server
 import app.caimack.session.Session
 import app.caimack.session.SessionAuthenticator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +59,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -76,8 +78,10 @@ import app.caimack.sync.SyncScheduler
 import app.caimack.session.SessionState
 import java.io.IOException
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
@@ -88,20 +92,35 @@ class AppContainer(context: Context) {
     private val audiobookExperimentRefresh = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var audiobookExperimentStreamOwner: AudiobookAccount? = null
     val audiobooksEnabled = audiobookExperiment.asStateFlow()
-    private val capabilitiesState = MutableStateFlow<ServerCapabilities?>(null)
-    val serverCapabilities = capabilitiesState.asStateFlow()
-    private var capabilitiesFor: String? = null
-    suspend fun refreshCapabilities() {
-        val address = server.url.value?.toString()
+    internal data class ServerVersion(val address: HttpUrl, val version: String?)
+
+    private val serverVersionState = MutableStateFlow<ServerVersion?>(null)
+    internal val serverVersion = serverVersionState.asStateFlow()
+    private val capabilitiesRefresh = Mutex()
+    private var capabilitiesFor: HttpUrl? = null
+
+    suspend fun refreshCapabilities() = capabilitiesRefresh.withLock {
+        val address = server.url.value ?: return@withLock
         if (address != capabilitiesFor) {
             recommendationsEnabled.value = false
-            capabilitiesState.value = null
+            serverVersionState.value = null
         }
-        val capabilities = api.capabilities()
-        if (server.url.value?.toString() == address) {
-            recommendationsEnabled.value = capabilities.recommendationsEnabled
-            capabilitiesFor = address
-            capabilitiesState.value = capabilities
+        try {
+            val response = api.capabilities()
+            val capabilities = response.body() ?: throw HttpException(response)
+            if (server.url.value == address) {
+                recommendationsEnabled.value = capabilities.recommendationsEnabled
+                capabilitiesFor = address
+                // Offline sync can synthesize a config response to preserve recommendations.
+                serverVersionState.value = if (response.raw().networkResponse != null) {
+                    ServerVersion(address, capabilities.version?.trim())
+                } else null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (server.url.value == address) serverVersionState.value = null
+            throw error
         }
     }
 

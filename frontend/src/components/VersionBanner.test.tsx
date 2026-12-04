@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/contexts/I18nContext";
 import { en } from "@/lib/i18n/en";
-import { queries } from "@/lib/queries";
 import { VersionBanner } from "./VersionBanner";
+
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQuery: vi.fn(),
+}));
 
 beforeEach(() => vi.stubEnv("APP_VERSION", "1.2.4"));
 afterEach(() => vi.unstubAllEnvs());
 
-function render(config?: { version?: string }) {
-  const client = new QueryClient();
-  if (config) {
-    client.setQueryData(queries.config().queryKey, {
-      maxUploadBytes: 0,
-      maxImageUploadBytes: 0,
-      accessTokenMinutes: 60,
-      ...config,
-    });
-  }
+function render(config?: { version?: string }, { fresh = true, failed = false } = {}) {
+  vi.mocked(useQuery, { partial: true }).mockReturnValue({
+    data: config,
+    isFetchedAfterMount: config !== undefined && fresh,
+    isSuccess: config !== undefined && !failed,
+    failureCount: failed ? 1 : 0,
+  });
   return renderToStaticMarkup(
     <I18nProvider initialLocale="en" initialDictionary={en}>
-      <QueryClientProvider client={client}>
-        <VersionBanner />
-      </QueryClientProvider>
+      <VersionBanner />
     </I18nProvider>,
   );
 }
@@ -35,6 +34,7 @@ it("shows both installed versions when they differ", () => {
   expect(markup).toContain('role="status"');
   expect(markup).toContain("Versions don’t match");
   expect(markup).toContain("App 1.2.4, server 1.2.5.");
+  expect(markup).toContain('aria-label="Close"');
 });
 
 it("reports a connected server that did not return a version", () => {
@@ -46,4 +46,13 @@ it("reports a connected server that did not return a version", () => {
 it("stays hidden before the server responds and when versions match", () => {
   expect(render()).toBe("");
   expect(render({ version: "1.2.4" })).toBe("");
+});
+
+it("hides a cached warning when the server check fails", () => {
+  expect(render({ version: "1.2.5" }, { failed: true })).toBe("");
+  expect(render({}, { failed: true })).toBe("");
+});
+
+it("waits for a fresh server check after mounting with cached config", () => {
+  expect(render({ version: "1.2.5" }, { fresh: false })).toBe("");
 });

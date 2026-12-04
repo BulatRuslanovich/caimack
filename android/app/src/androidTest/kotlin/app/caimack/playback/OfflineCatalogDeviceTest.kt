@@ -16,10 +16,62 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import mockwebserver3.*
+import org.junit.Assert.*
 import org.junit.Test
 
 class OfflineCatalogDeviceTest {
+    @Test fun offlineConfigPreservesRecommendationsWithoutReportingAServerVersion() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".uitest"))
+        val container = (context.applicationContext as CaimackApp).container
+        withTimeout(5_000) { container.session.state.first { it !is SessionState.Restoring } }
+        val originalHttp = container.connectionPreferences.allowLocalHttp.value
+        val user = User("offline-config", "Offline listener")
+        val store = container.syncStore
+        val web = MockWebServer()
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/api/auth/login", "/api/auth/me" -> MockResponse.Builder()
+                    .body(container.json.encodeToString(user)).build()
+                "/api/config" -> MockResponse.Builder().body("""{"version":"9.0.0"}""").build()
+                else -> MockResponse.Builder().code(404).build()
+            }
+        }
+        web.start()
+        try {
+            container.connectionPreferences.setAllowLocalHttp(true)
+            assertNull(container.session.login(web.url("/").toString(), user.username, "fixture"))
+            store.configure(user)
+            store.accept(buildJsonObject {
+                put("protocol", 1)
+                put("serverId", "config-test")
+                put("user", container.json.encodeToJsonElement(user))
+                put("tracks", JsonArray(emptyList()))
+                put("files", JsonArray(emptyList()))
+                put("recommendationsEnabled", true)
+            })
+            store.enable(true)
+            container.refreshCapabilities()
+            assertEquals("9.0.0", container.serverVersion.value?.version)
+            assertFalse(container.recommendationsEnabled.value)
+
+            web.close()
+            container.refreshCapabilities()
+            assertNull(container.serverVersion.value)
+            assertTrue(container.recommendationsEnabled.value)
+        } finally {
+            store.enable(false)
+            container.session.logout()
+            container.connectionPreferences.setAllowLocalHttp(originalHttp)
+            web.close()
+        }
+    }
+
     @Test fun cachedCollectionsOpenWhileTheServerProbeIsStillWaiting() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName.endsWith(".uitest"))

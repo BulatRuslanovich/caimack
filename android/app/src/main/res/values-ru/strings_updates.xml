@@ -8,6 +8,7 @@
     <string name="server_version_unknown_title">Версия сервера неизвестна</string>
     <string name="server_version_mismatch">Приложение %1$s, сервер %2$s.\nИспользуйте одинаковые версии.</string>
     <string name="server_version_unknown">Для этого приложения нужен сервер %1$s.</string>
+    <string name="server_version_dismiss">Закрыть предупреждение о версиях</string>
     <string name="update_check">Проверить обновления</string>
     <string name="update_checking">Проверяем обновления…</string>
     <string name="update_current">У вас последняя версия</string>

@@ -8,6 +8,7 @@
     <string name="server_version_unknown_title">Server version unknown</string>
     <string name="server_version_mismatch">App %1$s, server %2$s.\nUse the same version on both.</string>
     <string name="server_version_unknown">This app needs server version %1$s.</string>
+    <string name="server_version_dismiss">Close version warning</string>
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_current">You have the latest version</string>

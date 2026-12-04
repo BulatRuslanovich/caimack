@@ -53,6 +53,19 @@ class AndroidPolishUiTest {
         }
     }
 
+    @Test fun versionWarningCanBeDismissed() {
+        val close = context.getString(app.caimack.R.string.server_version_dismiss)
+        compose.setContent {
+            var visible by remember { mutableStateOf(true) }
+            CaimackTheme {
+                if (visible) ServerVersionBanner("9.0.0", onDismiss = { visible = false })
+            }
+        }
+
+        compose.onNodeWithContentDescription(close).assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription(close).assertDoesNotExist()
+    }
+
     @Test fun veryLongTitlesKeepControlsVisibleAndGiveArtworkItsSpaceBack() {
         val tracks = listOf("Short title", "Очень длинное название композиции с дополнительным описанием, именами исполнителей и названием концертной версии записи")
             .mapIndexed { index, title -> Track("title-$index", title, "artist", "Artist", durationSeconds = 200) }

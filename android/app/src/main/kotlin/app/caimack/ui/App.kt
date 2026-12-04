@@ -88,6 +88,8 @@ import app.caimack.api.User
 import app.caimack.audiobooks.Audiobook
 import app.caimack.playback.PlayerState
 import kotlin.reflect.KClass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -225,10 +227,20 @@ private fun AppContent(
     var homeDownloads by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val serverAddress by container.server.url.collectAsStateWithLifecycle()
-    val serverCapabilities by container.serverCapabilities.collectAsStateWithLifecycle()
-    val warnVersion = serverCapabilities?.let { it.version != BuildConfig.VERSION_NAME } == true
-    LifecycleStartEffect(serverAddress) {
-        val refresh = scope.launch { runCatching { container.refreshCapabilities() } }
+    val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
+    val serverVersion by container.serverVersion.collectAsStateWithLifecycle()
+    val version = serverVersion?.takeIf { it.address == serverAddress }
+    val versionLabel = version?.version.orEmpty()
+    var dismissedVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    val warnVersion = !offlineLibrary && version != null &&
+        versionLabel != BuildConfig.VERSION_NAME && versionLabel != dismissedVersion
+    LifecycleStartEffect(serverAddress, offlineLibrary) {
+        val refresh = scope.launch {
+            while (isActive) {
+                runCatching { container.refreshCapabilities() }
+                delay(30_000)
+            }
+        }
         onStopOrDispose { refresh.cancel() }
     }
     val snackbar = remember { SnackbarHostState() }
@@ -236,7 +248,6 @@ private fun AppContent(
     val focus = LocalFocusManager.current
     val openAccount: () -> Unit = { focus.clearFocus(); account = true }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
     val audiobookPlayback by container.audiobookPlayback.state.collectAsStateWithLifecycle()
     val openAudiobook by container.audiobookPlayback.openFromNotification.collectAsStateWithLifecycle()
@@ -354,7 +365,7 @@ private fun AppContent(
                 if (!collectionPage && !primaryPage) NavigationToolbar(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
                 if (warnVersion || appUpdate.showBanner) {
                     Column {
-                        if (warnVersion) ServerVersionBanner(serverCapabilities?.version)
+                        if (warnVersion) ServerVersionBanner(versionLabel, onDismiss = { dismissedVersion = versionLabel })
                         if (appUpdate.showBanner) {
                             UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
                         }
