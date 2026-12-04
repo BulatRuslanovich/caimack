@@ -2,6 +2,7 @@
 
 import { api } from "@/lib/api";
 import type { RadioSessionState } from "@/lib/playback/playerTypes";
+import { randomUuid } from "@/lib/randomUuid";
 import type {
   QueueSignals,
   RadioMode,
@@ -23,7 +24,7 @@ export async function loadPlaylistRadio(
   members: Track[],
   signal?: AbortSignal,
 ) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = randomUuid();
   const batch = await api.radio(
     { playlistId, sessionId, seedTrackId: null, exclude: [], limit: 6, radioMode: "playlist" },
     signal,

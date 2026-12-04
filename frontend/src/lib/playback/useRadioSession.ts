@@ -8,6 +8,7 @@ import { useRecommendations } from "@/lib/useRecommendations";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { api } from "@/lib/api";
+import { randomUuid } from "@/lib/randomUuid";
 import {
   loadPlaylistRadio,
   mergeRadioBatch,
@@ -199,7 +200,7 @@ export function useRadioSession({
       }
       const generation = ++generationRef.current;
       const mode = seedTrack ? "track" : "personal";
-      const sessionId = crypto.randomUUID();
+      const sessionId = randomUuid();
       radioRef.current = { inFlight: false, seed: null };
       setStarting(true);
 

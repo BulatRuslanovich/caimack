@@ -4,6 +4,7 @@
 
 import { deviceId } from "@/lib/events";
 import { api } from "@/lib/api";
+import { randomUuid } from "@/lib/randomUuid";
 import { useConnect } from "@/lib/playback/useConnectPlayback";
 import type { AudiobookHandoff } from "@/lib/playback/connect";
 import {
@@ -564,7 +565,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     playing,
   });
   const remoteAction = async (command: AudiobookHandoff, device = remoteTarget) => {
-    if (device) await api.connectCommand(crypto.randomUUID(), device, command);
+    if (device) await api.connectCommand(randomUuid(), device, command);
     else if (online) await receiveBook(command, AbortSignal.timeout(12_000));
     else if (remoteBook) await start(remoteBook, command.chapterId, false, command);
   };
@@ -598,7 +599,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
       : clock.getSnapshot().positionMs;
     audio.pause();
     try {
-      await api.connectCommand(crypto.randomUUID(), device, {
+      await api.connectCommand(randomUuid(), device, {
         type: "playAudiobook",
         bookId: session.book.id,
         chapterId: session.book.chapters[session.chapterIndex].id,

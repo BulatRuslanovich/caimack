@@ -2,6 +2,7 @@
 
 import { recordEvent } from "@/lib/events";
 import { playSessionOf, sourceOf } from "@/lib/playback/playSource";
+import { randomUuid } from "@/lib/randomUuid";
 import type { Track } from "@/lib/types";
 import { radioEntry, radioSourceFor, type RadioEntry } from "./radioEntries";
 
@@ -72,8 +73,8 @@ export function createListeningTracker(record = recordEvent): ListeningTracker {
     played.active = true;
     const entry = played.entry;
     if (entry) {
-      entry.attemptId ??= crypto.randomUUID();
-      played.segmentId = crypto.randomUUID();
+      entry.attemptId ??= randomUuid();
+      played.segmentId = randomUuid();
     }
     record({
       type: "trackStarted",

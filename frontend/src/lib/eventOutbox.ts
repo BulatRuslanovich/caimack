@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { randomUuid } from "@/lib/randomUuid";
+
 export interface EventOutboxEntry<T> {
   id: string;
   payload: T;
@@ -21,7 +23,7 @@ interface EventOutboxOptions<T> {
 }
 
 function monotonicId(): string {
-  return `${Date.now().toString(36).padStart(9, "0")}-${crypto.randomUUID()}`;
+  return `${Date.now().toString(36).padStart(9, "0")}-${randomUuid()}`;
 }
 
 export interface EventOutbox<T> {

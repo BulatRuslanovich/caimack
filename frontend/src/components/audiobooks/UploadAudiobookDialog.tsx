@@ -9,6 +9,7 @@ import { TextField } from "@/components/ui/form";
 import { useT } from "@/contexts/I18nContext";
 import { audiobookApi } from "@/lib/audiobooks";
 import { extensionOf } from "@/lib/playback/audioFormats";
+import { randomUuid } from "@/lib/randomUuid";
 import { limits } from "@/lib/schemas";
 
 const extensions = [".mp3", ".flac", ".m4a", ".m4b", ".ogg", ".oga", ".opus", ".wav"];
@@ -39,7 +40,7 @@ export function UploadAudiobookDialog({
       successMessage={t("audiobooks.uploaded")}
       errorMessage={t("audiobooks.uploadFailed")}
       onSubmit={async ({ title, files }) => {
-        const id = uploadId ?? crypto.randomUUID();
+        const id = uploadId ?? randomUuid();
         setUploadId(id);
         try {
           await audiobookApi.upload(id, title.trim(), Array.from(files), setProgress);

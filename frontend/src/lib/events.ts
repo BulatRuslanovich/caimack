@@ -3,6 +3,7 @@
 import { API_BASE, fetchWithSession } from "@/lib/http";
 import { BrowserEventOutboxStorage } from "@/lib/browserEventOutbox";
 import { createEventOutbox, type EventOutbox } from "@/lib/eventOutbox";
+import { randomUuid } from "@/lib/randomUuid";
 import { readStored, writeStored } from "@/lib/storage";
 
 export type PlaybackEventType =
@@ -64,7 +65,7 @@ export function deviceId(): string {
 
   currentDeviceId ??= readStored(SESSION_STORAGE_KEY, "session");
   if (!currentDeviceId) {
-    currentDeviceId = crypto.randomUUID();
+    currentDeviceId = randomUuid();
     writeStored(SESSION_STORAGE_KEY, currentDeviceId, "session");
   }
 
@@ -91,7 +92,7 @@ export function recordEvent(event: PlaybackEventInput): void {
 
   const eventWithContext: QueuedEvent = {
     ...event,
-    eventId: event.eventId ?? crypto.randomUUID(),
+    eventId: event.eventId ?? randomUuid(),
     occurredAt: new Date().toISOString(),
     sessionId: event.sessionId ?? deviceId(),
   };

@@ -4,6 +4,7 @@
 
 import { useT } from "@/contexts/I18nContext";
 import { api } from "@/lib/api";
+import { randomUuid } from "@/lib/randomUuid";
 import type { Track } from "@/lib/types";
 import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
@@ -374,7 +375,7 @@ export function useConnectPlayback(
             }
             try {
               const next = await api.connectCommand(
-                crypto.randomUUID(),
+                randomUuid(),
                 target,
                 command,
                 queueRevision,
