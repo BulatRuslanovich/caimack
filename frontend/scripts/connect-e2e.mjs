@@ -24,6 +24,7 @@ const browserPath =
     "/usr/bin/google-chrome",
   ].find(existsSync);
 assert(browserPath, "Set CAIMACK_TEST_BROWSER to a Chromium browser executable");
+let disableAutoTransfer = false;
 const user = { id: randomUUID(), username: "connect-test", isAdmin: false };
 const albumId = randomUUID();
 const artistId = randomUUID();
@@ -249,7 +250,7 @@ const backend = createServer(async (request, response) => {
         recommendationsEnabled: false,
       });
     if (path === "/api/me/settings")
-      return json(response, { quality: "Original", timeZone: "UTC" });
+      return json(response, { quality: "Original", timeZone: "UTC", disableAutoTransfer });
     if (path === "/api/home/feed") return json(response, { blocks: [] });
     if (path === "/api/library/overview")
       return json(response, {
@@ -1124,6 +1125,8 @@ try {
 
   const lastTrack = playback.trackIds[playback.index];
   const lastPosition = playback.positionSeconds;
+  disableAutoTransfer = true;
+  await delay(6000);
   const disconnectedAt = performance.now();
   await browserSession.send("Target.closeTarget", { targetId: renderer.targetId });
   await until(() => devices.size === 1, "renderer disconnected");
@@ -1137,6 +1140,14 @@ try {
     true,
     "a remote command cannot bypass the grace period",
   );
+  await delay(32_000);
+  assert.equal(await playing(controller.page), false, "disabled transfer keeps local audio paused");
+  assert.equal(
+    await rendererUnavailable(),
+    true,
+    "disabled transfer keeps the remote device selected",
+  );
+  disableAutoTransfer = false;
   await until(
     () =>
       controller.page.eval(`[...document.querySelectorAll('audio')].some(audio =>
@@ -1199,6 +1210,8 @@ try {
         "fullscreen cleanup",
         "recovery after a brief renderer disconnect",
         "30-second grace period before local playback after renderer disconnect",
+        "account setting prevents automatic transfer after renderer disconnect",
+        "disabling the experiment restores automatic transfer",
       ],
       screenshot: join(artifacts, "controller.png"),
     }),

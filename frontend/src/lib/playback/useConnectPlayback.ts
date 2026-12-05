@@ -20,6 +20,8 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { queries } from "@/lib/queries";
 import { CommandQueue } from "./commandQueue";
 import type {
   ActiveBook,
@@ -91,6 +93,16 @@ export function useConnectPlayback(
   receiveAudiobookExperiment: (enabled: boolean) => void,
 ) {
   const t = useT();
+  const transferSettings = useQuery({
+    ...queries.settings(),
+    enabled: userId !== null,
+    refetchInterval: 5000,
+  });
+  const disableAutoTransfer = transferSettings.data?.disableAutoTransfer ?? true;
+  const disableAutoTransferRef = useRef(disableAutoTransfer);
+  useLayoutEffect(() => {
+    disableAutoTransferRef.current = disableAutoTransfer;
+  }, [disableAutoTransfer]);
   const { notifyError } = useToast();
   const [snapshot, setSnapshot] = useState<ConnectSnapshot>({
     epoch: "",
@@ -283,6 +295,7 @@ export function useConnectPlayback(
     connected &&
     (selectedId === null || snapshot.devices.some((device) => device.id === selectedId));
   const takeLocal = useCallback((automatic: boolean) => {
+    if (automatic && disableAutoTransferRef.current) return;
     const value = latest.current;
     const target = value.selectedId;
     if (!target) return;
@@ -319,7 +332,7 @@ export function useConnectPlayback(
   }, []);
 
   useEffect(() => {
-    if (!userId || !selectedId || available) return;
+    if (!userId || !selectedId || available || disableAutoTransfer) return;
     const epoch = selectionEpoch.current;
     const timer = window.setTimeout(() => {
       if (epoch !== selectionEpoch.current || latest.current.selectedId !== selectedId) return;
@@ -330,7 +343,7 @@ export function useConnectPlayback(
         takeLocal(true);
     }, DEVICE_FALLBACK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [userId, selectedId, available, takeLocal]);
+  }, [userId, selectedId, available, disableAutoTransfer, takeLocal]);
 
   const send = useCallback(
     (

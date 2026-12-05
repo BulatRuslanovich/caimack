@@ -907,6 +907,7 @@ export const en = {
   "settings.account": "Account",
   "settings.recommendations": "Recommendations",
   "settings.music": "Music sources",
+  "settings.disableAutoTransfer": "Do not transfer playback automatically",
   "settings.experimental": "Experimental",
   "settings.newYear": "New Year mode",
   "settings.newYear.auto": "Automatic",
