@@ -119,7 +119,7 @@ export function DailyMix<T extends string>({
                   )}
                   className="daily-preview-track group"
                 >
-                  <span className="relative size-8 overflow-hidden rounded-xs shadow-art">
+                  <span className="relative size-10 overflow-hidden rounded-sm">
                     <TrackCover track={track} />
                     <PlayBadge
                       size={8}

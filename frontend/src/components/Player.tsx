@@ -88,17 +88,20 @@ export function Player() {
           {currentTrack.albumId ? (
             <Link
               href={`/albums/${currentTrack.albumId}`}
-              className="truncate text-sm font-medium hover:underline"
+              className="truncate text-body font-semibold hover:underline"
               title={currentTrack.title}
             >
               {currentTrack.title}
             </Link>
           ) : (
-            <span className="truncate text-sm font-medium" title={currentTrack.title}>
+            <span className="truncate text-body font-semibold" title={currentTrack.title}>
               {currentTrack.title}
             </span>
           )}
-          <ArtistLinks track={currentTrack} className="truncate text-sm text-muted-foreground" />
+          <ArtistLinks
+            track={currentTrack}
+            className="truncate text-sm text-muted-foreground max-md:text-xs"
+          />
           <PlaybackDeviceStatus />
           {reason && (
             <span className="truncate text-2xs text-faint max-md:hidden">
@@ -109,7 +112,7 @@ export function Player() {
       }
       mobileControls={
         <>
-          {favoriteButton("relative shrink-0 md:hidden")}
+          {favoriteButton("relative shrink-0")}
           <div className="relative flex items-center gap-0.5 md:hidden">
             <PlayPauseButton
               playing={state.isPlaying}
@@ -138,11 +141,10 @@ export function Player() {
             <PlayerOptionsMenu track={currentTrack} />
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            {favoriteButton("max-lg:hidden")}
             <Button
               variant="ghost"
               size="icon"
-              className={cn(queueOpen && "text-primary")}
+              className={cn(queueOpen && "bg-primary-soft text-primary")}
               onClick={() => setQueueOpen((open) => !open)}
               aria-label={t("queue.label")}
               aria-pressed={queueOpen}

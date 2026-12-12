@@ -18,7 +18,7 @@ import { Checkbox } from "./checkbox";
 const labelClass = "text-sm leading-none font-medium text-muted-foreground select-none";
 
 const controlClass = cn(
-  "flex w-full rounded-md border border-control-border bg-raised px-3 py-2 text-base transition-colors",
+  "flex w-full rounded-md border border-control-border bg-card px-3 py-2 text-base transition-colors focus-visible:border-primary focus-visible:outline-primary",
   "placeholder:text-faint",
   "autofill:shadow-[inset_0_0_0_100px_var(--surface-raised)] autofill:[-webkit-text-fill-color:var(--foreground)]",
   "aria-invalid:border-destructive",
@@ -82,7 +82,7 @@ export function TextField({
           <input
             id={fieldId}
             aria-invalid={error ? true : undefined}
-            className={cn(controlClass, "h-10", secret && "pr-11 [&::-ms-reveal]:hidden")}
+            className={cn(controlClass, "h-11", secret && "pr-11 [&::-ms-reveal]:hidden")}
             {...registration}
             {...props}
             type={secret && revealed ? "text" : props.type}

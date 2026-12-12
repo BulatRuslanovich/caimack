@@ -17,11 +17,6 @@
   opacity: 0.18;
 }
 
-.player-shell {
-  background: linear-gradient(100deg, var(--tone-wash), transparent 60%), var(--card);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 7%, transparent);
-}
-
 .card-art,
 .card-art-overlay {
   transition: translate 200ms var(--ease);

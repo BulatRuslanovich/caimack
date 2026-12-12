@@ -51,7 +51,7 @@ export function Shelf<T extends string, U extends string>({
     const update = () => {
       const furthest = element.scrollWidth - element.clientWidth;
       const atStart = element.scrollLeft <= 1;
-      const atEnd = element.scrollLeft >= furthest - 1;
+      const atEnd = element.scrollLeft >= furthest - 2;
       setEdges((edges) =>
         edges.atStart === atStart && edges.atEnd === atEnd ? edges : { atStart, atEnd },
       );
@@ -105,7 +105,7 @@ export function Shelf<T extends string, U extends string>({
           !(edges.atStart && edges.atEnd) && (
             <div
               className={cn(
-                "flex gap-1",
+                "flex gap-1 max-sm:gap-0 max-sm:pointer-coarse:hidden",
                 !wholeCards &&
                   "opacity-0 transition-opacity duration-150 ease-brand group-focus-within/section:opacity-100 group-hover/section:opacity-100 max-md:hidden",
               )}

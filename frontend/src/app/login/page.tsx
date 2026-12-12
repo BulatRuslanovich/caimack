@@ -45,18 +45,18 @@ export default function LoginPage() {
   const submitting = form.formState.isSubmitting;
 
   return (
-    <div className="relative grid min-h-dvh justify-items-center bg-background p-6 [align-items:safe_center]">
+    <div className="relative grid h-dvh overflow-y-auto justify-items-center bg-background px-6 pt-16 pb-8 [align-items:safe_center]">
       <div className="absolute top-4 right-4 flex items-center gap-1">
         <LocaleSwitcher />
         <ThemeSwitcher />
       </div>
 
-      <div className="w-[min(24rem,100%)] rounded-lg bg-card p-5">
-        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-4" noValidate>
-          <div className="mb-2 flex flex-col items-center gap-2 text-center">
-            <BrandMark className="size-18" />
+      <div className="w-full max-w-[21rem]">
+        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-5" noValidate>
+          <div className="mb-4 flex items-center justify-center gap-3 text-center">
+            <BrandMark className="size-12" />
             <h1>
-              <BrandWordmark className="text-xl" />
+              <BrandWordmark className="text-4xl" />
             </h1>
           </div>
 

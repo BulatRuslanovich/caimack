@@ -129,6 +129,12 @@ function Blocks({
       blocks.flatMap((block) => block.tracks ?? []).map((track) => [track.id, track]),
     ).values(),
   ];
+  const recentAlbums = new Set(
+    quick.flatMap((block) => [
+      ...(block.albums ?? []).map((album) => album.id),
+      ...(block.tracks ?? []).map((track) => track.albumId ?? track.id),
+    ]),
+  );
   const shown = new Set(
     blocks
       .filter((block) => block.zone !== "Browse" && block.layout !== "Tile")
@@ -180,7 +186,11 @@ function Blocks({
   return (
     <div className="home-page [&_h2]:line-clamp-2 [&_h2]:whitespace-normal">
       <div className="home-listening-stage">
-        <RadioHero tracks={localRadio ?? radioTracks} offline={offline} />
+        <RadioHero
+          tracks={localRadio ?? radioTracks}
+          recentAlbums={recentAlbums}
+          offline={offline}
+        />
         {quick.length > 0 && <QuickTiles blocks={quick} />}
         {lead.length > 0 && (
           <div className="home-daily-selection">
@@ -266,7 +276,14 @@ function BlockBody({ block, shown }: { block: HomeBlock; shown: Set<string> }) {
       }
 
       return (
-        <Shelf title={title} titleHref={titleHref} note={note} href={href} className={section}>
+        <Shelf
+          wholeCards
+          title={title}
+          titleHref={titleHref}
+          note={note}
+          href={href}
+          className={section}
+        >
           <ShelfItems block={block} />
         </Shelf>
       );

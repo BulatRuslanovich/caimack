@@ -2,6 +2,7 @@
 
 import type Hls from "hls.js";
 import type { ErrorData, HlsConfig } from "hls.js";
+import { preparePlaybackAudio } from "./equalizer";
 import { createSessionAwareLoader } from "@/lib/playback/hlsSessionLoader";
 import { fetchWithSession } from "@/lib/http";
 import { mediaUrl } from "@/lib/media";
@@ -168,6 +169,7 @@ export class AdaptivePlayback {
     }
 
     const generation = this.generation;
+    preparePlaybackAudio(this.audio);
     void this.audio.play().catch((error: unknown) => {
       // Source errors are handled by the media recovery path.
       if (

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { WINTER_KEY } from "./winter";
+
 export const THEME_STORAGE_KEY = "music-streaming.theme";
 
 export const COLORWAY_STORAGE_KEY = "music-streaming.colorway";
@@ -71,6 +73,9 @@ export const NO_FLASH_THEME_SCRIPT = `try {
   var colorway = readThemePreference("${COLORWAY_STORAGE_KEY}");
   if (!${JSON.stringify(COLORWAYS)}.includes(colorway)) colorway = "${DEFAULT_COLORWAY}";
   var newYearMode = readThemePreference("${NEW_YEAR_MODE_STORAGE_KEY}");
+  var winter = readThemePreference("${WINTER_KEY}");
+  if (winter && /^(minimal|cozy|festive)( no-garland)?( no-snow)?( no-vinyl)?( no-drifts)?$/.test(winter))
+    document.documentElement.dataset.winter = winter;
   var today = new Date();
   var season = ${JSON.stringify(NEW_YEAR_SEASON)};
   var month = today.getMonth();

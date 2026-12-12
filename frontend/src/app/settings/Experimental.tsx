@@ -5,10 +5,8 @@
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/contexts/I18nContext";
 import { isDesktop } from "@/desktop/runtime";
-import { setNewYearMode, useNewYearMode } from "@/lib/theme";
-import { NEW_YEAR_MODES } from "@/lib/themeScript";
-import { Choice, Panel } from "./Panel";
-import { SettingHelp } from "./SettingHelp";
+import { WinterSettings } from "./WinterSettings";
+import { Panel } from "./Panel";
 import { useSetAudiobookExperiment } from "@/lib/audiobookExperiment";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 
@@ -18,26 +16,10 @@ export function Experimental({ showAudiobooks }: { showAudiobooks: boolean }) {
   const t = useT();
   return (
     <Panel title={t("settings.experimental")}>
-      {!isDesktop && <NewYearSetting />}
+      {!isDesktop && <WinterSettings />}
       {showAudiobooks && <AudiobookSetting />}
       <AutoTransferSetting />
     </Panel>
-  );
-}
-
-function NewYearSetting() {
-  const t = useT();
-  const mode = useNewYearMode();
-  return (
-    <Choice
-      legend={<SettingHelp hint={t("settings.newYear.hint")}>{t("settings.newYear")}</SettingHelp>}
-      value={mode}
-      onChange={setNewYearMode}
-      options={NEW_YEAR_MODES.map((value) => ({
-        value,
-        label: t(`settings.newYear.${value}`),
-      }))}
-    />
   );
 }
 

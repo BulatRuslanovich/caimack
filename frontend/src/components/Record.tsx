@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 "use client";
+import { pressingFilter } from "@/lib/winter";
+import type { CSSProperties } from "react";
 
 import { usePlayerActions, usePlayerClock, usePlayerState } from "@/contexts/PlayerContext";
 import { cn } from "@/lib/cn";
@@ -143,6 +145,12 @@ export function Record({
   return (
     <div
       className={cn("record", className)}
+      style={
+        {
+          "--pressing-filter": pressingFilter(track),
+          viewTransitionName: transitionCover ? "player-record" : undefined,
+        } as CSSProperties
+      }
       data-out={out}
       data-spinning={spinning}
       data-scratchable={scratchable}
@@ -221,7 +229,7 @@ export function Record({
 
         <div ref={spinElement} className="record-spin">
           <div className="record-label">
-            <TrackCover track={track} />
+            <TrackCover track={track} className="grid-cols-1 grid-rows-1" />
           </div>
         </div>
         <div className="record-sheen" />
@@ -241,9 +249,9 @@ export function Record({
         onPointerUp={sleeveTouchFeedback ? releaseSleeve : undefined}
         onPointerCancel={sleeveTouchFeedback ? releaseSleeve : undefined}
         onLostPointerCapture={sleeveTouchFeedback ? releaseSleeve : undefined}
-        style={{ viewTransitionName: transitionCover ? "player-artwork" : undefined }}
       >
         <TrackCover
+          className="grid-cols-1 grid-rows-1"
           track={track}
           variant={sizes ? "full" : "thumb"}
           sizes={sizes}

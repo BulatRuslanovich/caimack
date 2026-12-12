@@ -80,10 +80,15 @@
   --elevation-pop: 0 18px 40px -14px rgb(60 40 20 / 30%);
 
   color-scheme: light;
+  --side-panel: var(--card);
 }
 
 :root {
-  --sidebar-width: 232px;
+  --sidebar-width: clamp(13rem, 16vw, 15.5rem);
+  --section-space: clamp(1.5rem, 2.5vw, 2.5rem);
+  --side-panel: color-mix(in oklab, var(--background) 78%, black);
+  --player-surface: color-mix(in oklab, var(--card) 86%, var(--popover));
+  --label-size: 0.6875rem;
   --player-height: 88px;
   --player-cover: 64px;
   --mobile-nav-height: 62px;
@@ -160,9 +165,9 @@
   --text-title--letter-spacing: -0.015em;
   --text-title--font-weight: 500;
 
-  --text-heading: 1.25rem;
+  --text-heading: clamp(1.125rem, 1rem + 0.5vw, 1.5rem);
   --text-heading--line-height: 1.4;
-  --text-heading--letter-spacing: -0.01em;
+  --text-heading--letter-spacing: -0.025em;
   --text-heading--font-weight: 500;
 
   --text-section: 1.125rem;

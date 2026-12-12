@@ -97,6 +97,17 @@ describe("New Year decorations at runtime", () => {
     expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].light);
   });
 
+  it("restores the previous palette when the winter palette is switched off", async () => {
+    const { theme, dataset, preferences } = await setupTheme(new Date(2026, 11, 12));
+    theme.setColorway("plum");
+    theme.setWinterColorway(true);
+    expect(dataset.colorway).toBe(NEW_YEAR_COLORWAY);
+    theme.setNewYearMode("off");
+    theme.setWinterColorway(false);
+    expect(dataset.colorway).toBe("plum");
+    expect(preferences.get(COLORWAY_STORAGE_KEY)).toBe("plum");
+  });
+
   it("keeps the desktop palette during the season", async () => {
     const { theme, dataset, preferences } = await setupTheme(new Date(2026, 11, 1), true);
     preferences.set(NEW_YEAR_MODE_STORAGE_KEY, "on");

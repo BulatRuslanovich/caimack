@@ -12,6 +12,7 @@ import {
   COVER_TONE_STORAGE_KEY,
   DEFAULT_COLORWAY,
   isNewYearModeActive,
+  NEW_YEAR_COLORWAY,
   NEW_YEAR_MODE_STORAGE_KEY,
   PALETTES,
   THEME_COLORS,
@@ -20,6 +21,7 @@ import {
   type NewYearMode,
   type Palette,
 } from "./themeScript";
+import { parseWinter, preset, WINTER_KEY, winterTokens, type Winter } from "./winter";
 import { backdropRgb } from "./visuals/playerBackdrop";
 
 export const THEME_CHOICES = ["system", ...PALETTES] as const;
@@ -33,6 +35,23 @@ let choice: ThemeChoice | null = null;
 let colorway: Colorway | null = null;
 
 let newYearMode: NewYearMode | null = null;
+
+const defaultWinter = preset("cozy");
+let winter: Winter | null = null;
+function getWinter() {
+  return (winter ??= parseWinter(readStored(WINTER_KEY)));
+}
+
+export function useWinter() {
+  return useSyncExternalStore(subscribe, getWinter, () => defaultWinter);
+}
+
+export function setWinter(next: Winter) {
+  winter = next;
+  writeStored(WINTER_KEY, winterTokens(next));
+  apply();
+  notify();
+}
 
 let coverTone: boolean | null = null;
 
@@ -65,6 +84,9 @@ function apply(date = new Date()): void {
 
   root.dataset.theme = palette;
   root.dataset.colorway = colorway;
+  const tokens = winterTokens(getWinter());
+  if (tokens !== "cozy") root.dataset.winter = tokens;
+  else delete root.dataset.winter;
   if (decorationsActive(date)) root.dataset.newYear = "on";
   else delete root.dataset.newYear;
   if (getCoverTone()) delete root.dataset.coverTone;
@@ -105,8 +127,9 @@ export function watchNewYearTheme(): () => void {
     const now = new Date();
     if ((document.documentElement.dataset.newYear === "on") !== decorationsActive(now)) {
       apply(now);
-      notify();
     }
+    // January 1 falls inside the season, even when the decorations stay on.
+    notify();
 
     const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     window.clearTimeout(midnightTimer);
@@ -173,6 +196,20 @@ export function setTheme(next: ThemeChoice): void {
   notify();
 }
 
+const PRE_WINTER_COLORWAY_KEY = "music-streaming.pre-winter-colorway";
+
+export function setWinterColorway(enabled: boolean): void {
+  const current = getColorway();
+  if (enabled === (current === NEW_YEAR_COLORWAY)) return;
+  if (enabled) {
+    writeStored(PRE_WINTER_COLORWAY_KEY, current);
+    setColorway(NEW_YEAR_COLORWAY);
+  } else {
+    const saved = readStored(PRE_WINTER_COLORWAY_KEY);
+    setColorway(isColorway(saved) && saved !== NEW_YEAR_COLORWAY ? saved : DEFAULT_COLORWAY);
+  }
+}
+
 export function setColorway(next: Colorway): void {
   colorway = next;
   apply();
@@ -237,6 +274,17 @@ export function useNewYearActive(): boolean {
     subscribe,
     () => document.documentElement.dataset.newYear === "on",
     () => false,
+  );
+}
+
+export function useGreetingYear() {
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      const now = new Date();
+      return now.getMonth() === 0 && now.getDate() === 1 ? now.getFullYear() - 1 : null;
+    },
+    () => null,
   );
 }
 

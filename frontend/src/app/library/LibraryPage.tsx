@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Route } from "next";
 import { isDesktop } from "@/desktop/api";
@@ -17,6 +17,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { LibraryDragList, type LibraryDragEntry } from "@/components/LibraryDragList";
 import { orderedKeys, mergeVisibleOrder } from "@/lib/libraryOrder";
+import { readStored, writeStored } from "@/lib/storage";
 import { api } from "@/lib/api";
 import { folderTrail } from "@/lib/libraryFolders";
 import {
@@ -37,7 +38,7 @@ import { useInvalidate } from "@/lib/useInvalidate";
 import { Query, RefreshError } from "@/components/Query";
 import { Card, SavedLibraryCard } from "@/components/MediaCard";
 import { FolderCover } from "@/components/collection/FolderCover";
-import { PageHeader } from "@/components/PageHeader";
+import { CardGridSkeleton, PageHeader } from "@/components/PageHeader";
 import { SortSelect } from "@/components/PageToolbar";
 import { SearchField } from "@/components/SearchField";
 import { ToggleGroup, ToggleGroupButton } from "@/components/ui/toggle-group";
@@ -47,6 +48,13 @@ import { Button } from "@/components/ui/button";
 import { LibraryAudiobookCard } from "@/components/audiobooks/AudiobookViews";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 import { filterAudiobooks } from "@/lib/audiobooks";
+
+const viewKey = "music-streaming.library-view";
+
+function subscribeView(listener: () => void) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
 
 function groupByFolder<T>(items: T[], parent: (item: T) => string | null) {
   const groups = new Map<string | null, T[]>();
@@ -96,7 +104,14 @@ export default function LibraryPage() {
     setSearchExpanded(false);
   };
   const [sort, setSort] = useState<"manual" | "recent" | "name">("manual");
-  const [grid, setGrid] = useState(false);
+  const storedGrid = useSyncExternalStore(
+    subscribeView,
+    () => readStored(viewKey) !== "list",
+    () => true,
+  );
+  // Keep the control usable even when the browser blocks storage.
+  const [selectedGrid, setGrid] = useState<boolean | null>(null);
+  const grid = selectedGrid ?? storedGrid;
   const [creating, setCreating] = useState(false);
   const filters = [
     ["all", t("collection.all")],
@@ -199,7 +214,7 @@ export default function LibraryPage() {
                   }
                   cover={
                     <div className="grid size-full place-items-center bg-primary-soft text-primary">
-                      <HeartIcon size={32} />
+                      <HeartIcon className="size-1/3 fill-current" />
                     </div>
                   }
                 />
@@ -341,6 +356,7 @@ export default function LibraryPage() {
       </>
     );
   };
+  const skeleton = grid ? <CardGridSkeleton /> : undefined;
   return (
     <section className="saved-library space-y-5 max-md:space-y-3">
       <div>
@@ -438,7 +454,7 @@ export default function LibraryPage() {
           ))}
         </nav>
       )}
-      <div className="space-y-1">
+      <div className={grid ? "space-y-5" : "space-y-1"}>
         <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 shadow-[inset_0_-1px_0_var(--border)] max-md:flex-col max-md:flex-nowrap max-md:items-stretch max-md:shadow-none">
           <ToggleGroup
             aria-label={t("nav.mediaLibrary")}
@@ -472,7 +488,10 @@ export default function LibraryPage() {
               size="icon"
               className="size-10 pointer-coarse:size-11"
               aria-label={t(grid ? "collection.list" : "collection.grid")}
-              onClick={() => setGrid(!grid)}
+              onClick={() => {
+                writeStored(viewKey, grid ? "list" : "grid");
+                setGrid(!grid);
+              }}
             >
               {grid ? <ListIcon /> : <Grid2X2Icon />}
             </Button>
@@ -494,8 +513,12 @@ export default function LibraryPage() {
             {renderCollection(result.data ?? [])}
           </>
         ) : (
-          <Query result={folderResult}>
-            {() => <Query result={result}>{renderCollection}</Query>}
+          <Query result={folderResult} skeleton={skeleton}>
+            {() => (
+              <Query result={result} skeleton={skeleton}>
+                {renderCollection}
+              </Query>
+            )}
           </Query>
         )}
       </div>

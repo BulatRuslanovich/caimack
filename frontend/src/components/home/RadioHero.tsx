@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 "use client";
+import { pressingFilter } from "@/lib/winter";
+import type { CSSProperties } from "react";
 
 import { useRecommendations } from "@/lib/useRecommendations";
 import { useMutation } from "@tanstack/react-query";
@@ -16,7 +18,13 @@ import { VINYL_TURN_SECONDS } from "@/lib/playback/vinylDeck";
 import type { Track } from "@/lib/types";
 import { useCoverLight } from "@/lib/useCoverTone";
 
-function EnabledRadioHero({ tracks, offline = false }: { tracks: Track[]; offline?: boolean }) {
+type RadioProps = {
+  tracks: Track[];
+  offline?: boolean;
+  recentAlbums?: ReadonlySet<string>;
+};
+
+function EnabledRadioHero({ tracks, offline = false, recentAlbums }: RadioProps) {
   const t = useT();
   const state = usePlayerState();
   const player = usePlayerActions();
@@ -25,24 +33,19 @@ function EnabledRadioHero({ tracks, offline = false }: { tracks: Track[]; offlin
   const playing = active && state.isPlaying;
   const current = active ? state.currentTrack : null;
   const next = active ? state.nextTrack : null;
-  const featured = tracks.find((track) => track.hasCover) ?? tracks[0];
+  const featured =
+    tracks.find((track) => track.hasCover && !recentAlbums?.has(track.albumId ?? track.id)) ??
+    tracks.find((track) => track.hasCover) ??
+    tracks[0];
   const art = current ?? featured;
-  const sleeves = tracks
-    .filter(
-      (track, index, all) =>
-        track.hasCover &&
-        (track.albumId ?? track.id) !== (featured?.albumId ?? featured?.id) &&
-        all.findIndex((other) => (other.albumId ?? other.id) === (track.albumId ?? track.id)) ===
-          index,
-    )
-    .slice(0, 2);
-  const artists = [
-    ...new Set(
-      [...sleeves, ...(featured?.hasCover ? [featured] : [])].map(formatArtists).filter(Boolean),
-    ),
-  ].join(", ");
-  const lightTrack = sleeves[0] ?? featured;
-  const light = useCoverLight(lightTrack ? trackCoverUrl(lightTrack, "thumb") : null);
+  const names = new Set<string>();
+  if (featured) names.add(formatArtists(featured));
+  for (const track of tracks) {
+    if (names.size >= 3) break;
+    names.add(formatArtists(track));
+  }
+  const artists = [...names].filter(Boolean).join(", ");
+  const light = useCoverLight(art ? trackCoverUrl(art, "thumb") : null);
   const action = start.isPending
     ? t("menu.radioStarting")
     : playing
@@ -115,7 +118,10 @@ function EnabledRadioHero({ tracks, offline = false }: { tracks: Track[]; offlin
       </div>
 
       <div className="radio-scene" aria-hidden="true">
-        <div className="radio-platter">
+        <div
+          className="radio-platter"
+          style={{ "--pressing-filter": pressingFilter(art) } as CSSProperties}
+        >
           <div className="record-spin" style={{ animationDuration: `${VINYL_TURN_SECONDS}s` }}>
             <div className="record-label">
               <TrackCover track={art} />
@@ -123,22 +129,15 @@ function EnabledRadioHero({ tracks, offline = false }: { tracks: Track[]; offlin
           </div>
           <div className="record-sheen" />
         </div>
-        <div className="radio-sleeves">
-          {sleeves.map((track, index) => (
-            <span key={track.id} className={`radio-sleeve radio-sleeve-${index}`}>
-              <TrackCover track={track} />
-            </span>
-          ))}
+        <div className="radio-sleeve">
+          <TrackCover track={art} />
         </div>
       </div>
     </section>
   );
 }
 
-export function RadioHero({
-  offline = false,
-  ...props
-}: import("react").ComponentProps<typeof EnabledRadioHero> & { offline?: boolean }) {
+export function RadioHero({ offline = false, ...props }: RadioProps) {
   const enabled = useRecommendations();
   return offline || enabled ? <EnabledRadioHero {...props} offline={offline} /> : null;
 }

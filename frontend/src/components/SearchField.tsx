@@ -78,12 +78,12 @@ export function SearchField({
         if (!event.currentTarget.contains(event.relatedTarget)) onBlur?.(input.trim());
       }}
       className={cn(
-        "search-field flex max-w-xl items-center gap-2.5 rounded-full border border-control-border bg-card px-3.5 text-muted-foreground transition-colors duration-150 motion-reduce:transition-none",
-        "hover:border-ring focus-within:bg-raised focus-within:text-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
+        "search-field flex max-w-xl items-center gap-3 rounded-lg border border-control-border bg-card px-3.5 text-muted-foreground transition-colors duration-150 motion-reduce:transition-none",
+        "hover:border-ring focus-within:border-transparent focus-within:bg-card focus-within:text-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary",
         className,
       )}
     >
-      <SearchIcon size={16} />
+      <SearchIcon size={19} />
       <label htmlFor={inputId} className="sr-only">
         {placeholder}
       </label>

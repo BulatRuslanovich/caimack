@@ -67,6 +67,7 @@ export function FullPlayerLayout({
         >
           <div
             data-player-fullscreen="true"
+            data-art={artworkShown}
             data-aura-host
             onTouchStart={(event) => {
               const target = event.target as Element;
@@ -93,6 +94,7 @@ export function FullPlayerLayout({
           >
             <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
             {backdrop}
+            {artworkShown && <div aria-hidden="true" className="winter-lights" />}
             <header
               className={cn(
                 "relative z-1 grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 max-sm:flex max-sm:justify-between max-sm:gap-0",

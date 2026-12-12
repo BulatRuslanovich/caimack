@@ -1,0 +1,7 @@
+services:
+  backend:
+    environment:
+      APP_ENV: development
+  frontend:
+    image: caimack-frontend:1.3.0-lan-http
+    pull_policy: never

@@ -26,13 +26,13 @@
 
 .detail-header,
 .detail-backdrop-host {
-  --art: clamp(15rem, 20vw, 18rem);
+  --art: clamp(12rem, 19vw, 18rem);
 }
 
 @media (width < 48rem) {
   .detail-header,
   .detail-backdrop-host {
-    --art: 12rem;
+    --art: clamp(10rem, 48vw, 13rem);
   }
 }
 

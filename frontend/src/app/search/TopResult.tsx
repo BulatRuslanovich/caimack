@@ -146,14 +146,13 @@ function Card<T extends string>({
       {...tone}
       className={cn(
         "listening-panel search-top-result grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg p-3",
-        !compact &&
-          "lg:flex lg:flex-1 lg:flex-col lg:items-start lg:justify-between lg:gap-5 lg:p-6",
+        !compact && "lg:flex-1 lg:gap-4 lg:p-5",
       )}
     >
       <span
         className={cn(
           "block size-16 shrink-0 overflow-hidden rounded-xs shadow-art",
-          !compact && "lg:size-32",
+          !compact && "lg:size-24",
           round && "rounded-full",
         )}
       >
@@ -171,7 +170,7 @@ function Card<T extends string>({
           <h3
             className={cn(
               "wrap-anywhere text-lg leading-tight font-semibold",
-              !compact && "lg:font-display lg:text-[clamp(1.75rem,2.4vw,2.5rem)]",
+              !compact && "lg:text-heading",
             )}
           >
             {href ? <Link href={href}>{title}</Link> : title}

@@ -157,7 +157,7 @@ export function PlayerBar({
           setSwipeX(0);
         }}
       >
-        <div className="grid h-full grid-cols-[minmax(0,1fr)_clamp(15rem,32vw,28rem)_minmax(0,1fr)] items-center gap-5 max-lg:gap-3 max-md:h-auto max-md:grid-cols-1 max-md:gap-0">
+        <div className="grid h-full grid-cols-[minmax(0,1fr)_clamp(15rem,34vw,34rem)_minmax(0,1fr)] items-center gap-5 max-lg:gap-3 max-md:h-auto max-md:grid-cols-1 max-md:gap-0">
           <div
             className={cn(
               "relative flex min-w-0 items-center gap-3 max-md:gap-2.5 max-[23.75rem]:gap-1",
@@ -188,7 +188,7 @@ export function PlayerBar({
             {mobileControls}
           </div>
 
-          <div className="flex min-w-0 flex-col items-center gap-1.5 max-md:hidden">
+          <div className="flex min-w-0 flex-col items-center gap-1 max-md:hidden">
             {transport}
             {progress}
           </div>

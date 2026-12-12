@@ -113,7 +113,7 @@ it("attaches replacement player elements exactly once after a session remount", 
   expect(graph.sources).toEqual([original, replacement]);
 });
 
-it("adds scratch processing without reconnecting media sources and restores dry audio on processor failure", async () => {
+it("keeps the original playback path connected while scratching and on processor failure", async () => {
   const worklet = {
     ...node(),
     port: { postMessage: vi.fn() },
@@ -124,12 +124,14 @@ it("adds scratch processing without reconnecting media sources and restores dry 
   });
   vi.stubGlobal("AudioWorkletNode", constructor);
   const audio = {
+    paused: true,
     dataset: { trackId: "track" },
     volume: 0.6,
     muted: false,
   } as unknown as HTMLMediaElement;
   const eq = await import("./equalizer");
   eq.connectEqualizer([audio]);
+  eq.preparePlaybackAudio(audio);
   eq.enableVinylScratch(true);
   expect(await eq.prepareVinylScratch()).toBe(true);
   expect(await eq.prepareVinylScratch()).toBe(true);
@@ -157,8 +159,15 @@ it("adds scratch processing without reconnecting media sources and restores dry 
   eq.enableVinylScratch(false);
   expect(eq.startVinylScratch("track", 12)).toBe(false);
   worklet.onprocessorerror?.();
-  expect(graph.input.disconnect).toHaveBeenCalledWith(worklet);
-  expect(graph.input.connect).toHaveBeenLastCalledWith(graph.filters[0]);
+  expect(worklet.disconnect).toHaveBeenCalledOnce();
+  expect(worklet.connect).toHaveBeenCalledWith(graph.input);
+  expect(constructor).toHaveBeenCalledWith(graph, "vinyl-deck", {
+    numberOfInputs: 0,
+    outputChannelCount: [2],
+  });
+  expect(graph.input.disconnect).not.toHaveBeenCalled();
+  expect(graph.input.connect).toHaveBeenCalledOnce();
+  expect(graph.input.connect).toHaveBeenCalledWith(graph.filters[0]);
 });
 
 it("leaves the dry output connected when loading the scratch processor fails", async () => {
@@ -178,4 +187,37 @@ it("does not initialize Web Audio for scratching on unsupported browsers", async
   eq.connectEqualizer([{} as HTMLMediaElement]);
   expect(await eq.prepareVinylScratch()).toBe(false);
   expect(AudioContext).not.toHaveBeenCalled();
+});
+
+it("attaches both decks once before playback and reuses them for fullscreen analysis", async () => {
+  const eq = await import("./equalizer");
+  const a = { paused: true } as HTMLMediaElement;
+  const b = { paused: true } as HTMLMediaElement;
+  eq.connectEqualizer([a, b]);
+  eq.preparePlaybackAudio(a);
+  expect(graph.sources).toEqual([a, b]);
+  eq.preparePlaybackAudio(b);
+  expect(eq.audioAnalyser()).not.toBeNull();
+  expect(eq.audioAnalyser("transients")).not.toBeNull();
+  expect(graph.sources).toEqual([a, b]);
+  expect(graph.input.disconnect).not.toHaveBeenCalled();
+});
+
+it("does not reroute a native stream already playing when fullscreen opens", async () => {
+  vi.stubGlobal(
+    "AudioWorkletNode",
+    vi.fn(function () {
+      return { ...node(), port: { postMessage: vi.fn() } };
+    }),
+  );
+  vi.stubGlobal("navigator", { userActivation: { isActive: true, hasBeenActive: true } });
+  const eq = await import("./equalizer");
+  const audio = { paused: false } as HTMLMediaElement;
+  eq.connectEqualizer([audio]);
+  eq.preparePlaybackAudio(audio);
+  expect(eq.audioAnalyser()).toBeNull();
+  expect(AudioContext).not.toHaveBeenCalled();
+  expect(await eq.prepareVinylScratch()).toBe(true);
+  expect(graph.sources).toHaveLength(0);
+  expect(eq.audioAnalyser()).toBeNull();
 });

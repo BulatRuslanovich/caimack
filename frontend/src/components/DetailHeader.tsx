@@ -33,20 +33,18 @@ export function DetailHeader({
   record?: boolean;
   backdrop?: string | null;
 }) {
-  const shown = [kind, ...facts].filter(
-    (fact) => fact !== null && fact !== undefined && fact !== false,
-  );
+  const shown = facts.filter((fact) => fact !== null && fact !== undefined && fact !== false);
 
   return (
     <header
       data-detail-backdrop={backdrop ? "" : undefined}
-      className="detail-header grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-end gap-8 pt-2 max-md:grid-cols-1 max-md:gap-4"
+      className="detail-header grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-8 pt-2 max-sm:grid-cols-1 max-sm:gap-5"
     >
       <ArtBackdrop src={backdrop} mode="header" />
 
       <div
         className={cn(
-          "grid size-(--art) shrink-0 place-items-center overflow-hidden rounded-xs bg-accent text-faint shadow-art",
+          "grid size-(--art) max-sm:justify-self-center shrink-0 place-items-center overflow-hidden rounded-xs bg-accent text-faint shadow-art",
           round && "rounded-full shadow-none",
           record && "mr-[calc(var(--art)*0.3)] overflow-visible bg-transparent shadow-none",
         )}
@@ -56,6 +54,9 @@ export function DetailHeader({
 
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
+          <p className="mb-1 text-(length:--label-size) font-bold tracking-widest uppercase">
+            {kind}
+          </p>
           <h1
             className={cn(
               displayTitleClass(title),
@@ -70,9 +71,12 @@ export function DetailHeader({
           <p className="max-w-[62ch] text-muted-foreground max-md:text-sm">{description}</p>
         )}
         {shown.length > 0 && (
-          <p className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+          <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
             {shown.map((fact, index) => (
-              <span key={index} className="min-w-0 wrap-anywhere">
+              <span
+                key={index}
+                className="min-w-0 wrap-anywhere not-first:before:mr-3 not-first:before:content-['·']"
+              >
                 {fact}
               </span>
             ))}

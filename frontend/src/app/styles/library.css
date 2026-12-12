@@ -12,14 +12,14 @@
   --library-surface: color-mix(in oklab, var(--card) 65%, var(--background));
   --library-edge: color-mix(in oklab, var(--foreground) 5%, transparent);
   --library-lift: 0 8px 24px -18px rgb(0 0 0 / 48%);
-  --library-art-shadow: 0 1px 3px rgb(0 0 0 / 22%), 0 10px 20px -12px rgb(0 0 0 / 65%);
+  --library-art-shadow: none;
   --library-art-hover: 0 16px 28px -14px rgb(0 0 0 / 65%);
 }
 
 :root[data-theme="light"] {
   --library-edge: color-mix(in oklab, var(--foreground) 7%, transparent);
   --library-lift: 0 8px 24px -18px rgb(45 31 20 / 22%);
-  --library-art-shadow: 0 1px 3px rgb(45 31 20 / 10%), 0 10px 20px -12px rgb(45 31 20 / 35%);
+  --library-art-shadow: none;
   --library-art-hover: 0 16px 28px -14px rgb(45 31 20 / 35%);
 }
 
@@ -100,19 +100,10 @@
   box-shadow: var(--library-lift);
 }
 
-.quick-tile {
-  box-shadow: var(--library-lift);
-}
-
-.quick-tile-art,
 .ranked-track-art,
 .library-track-cover {
   border-radius: 3px;
   box-shadow: 0 3px 6px -3px rgb(0 0 0 / 30%);
-}
-
-.quick-tile-art {
-  margin-left: 0.25rem;
 }
 
 .library-track-list {
@@ -121,8 +112,8 @@
 
 .library-track-list > .library-track-list-header {
   margin-bottom: 0.5rem;
-  padding-block: 0.75rem;
-  border-color: var(--library-edge);
+  padding-block: 0.5rem;
+  border-color: var(--border);
 }
 
 .library-track-row[data-striped] {
@@ -131,7 +122,7 @@
 
 .library-track-row:hover,
 .library-track-row:focus-within {
-  background: var(--library-surface);
+  background: var(--card);
 }
 
 .library-track-row.track-row-current {
@@ -441,7 +432,7 @@
 }
 
 .queue-panel-docked {
-  background: color-mix(in oklab, var(--background) 88%, var(--card));
+  background: var(--side-panel);
 }
 
 .queue-row[data-current="true"] {
@@ -471,7 +462,7 @@
     min-height: 2.75rem;
     padding: 0 0.875rem;
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--radius-md);
     background: var(--card);
   }
 
@@ -568,10 +559,27 @@
   }
 }
 
+:root[data-player-transition="true"]::view-transition-group(player-record),
 :root[data-player-transition="true"]::view-transition-group(player-artwork) {
   animation-duration: 440ms;
   animation-timing-function: cubic-bezier(0.22, 0.7, 0.2, 1);
   z-index: 2;
+}
+
+/* Scale the full-size record as one image. Crossfading two independently
+   spinning discs would leave a ghost image inside a cut-out sleeve. */
+:root[data-player-transition="true"]::view-transition-old(player-record),
+:root[data-player-transition="true"]::view-transition-new(player-record) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root[data-player-transition="true"]:has([data-player-fullscreen])::view-transition-old(
+    player-record
+  ),
+:root[data-player-transition="true"]:not(:has([data-player-fullscreen]))::view-transition-new(
+    player-record
+  ) {
+  opacity: 0;
 }
 
 :root[data-player-transition="true"]::view-transition-old(player-artwork),

@@ -16,7 +16,8 @@ import {
 } from "@/lib/shareCard";
 import { useCoverTone } from "@/lib/useCoverTone";
 import { useToast } from "@/lib/useToast";
-import { useNewYearActive } from "@/lib/theme";
+import { pressingFilter } from "@/lib/winter";
+import { useWinter, useNewYearActive } from "@/lib/theme";
 import type { Track } from "@/lib/types";
 import { saveFile } from "@/lib/download";
 import { useT } from "@/contexts/I18nContext";
@@ -40,7 +41,8 @@ export function ShareCardDialog({
 }) {
   const t = useT();
   const { notify, notifyError } = useToast();
-  const festiveVinyl = useNewYearActive();
+  const winter = useWinter();
+  const festiveVinyl = useNewYearActive() && winter.vinyl;
   const backdropTone = useCoverTone(trackCoverUrl(track, "thumb"), "player");
   const [format, setFormat] = useState<ShareCardFormat>("story");
   const [withLyric, setWithLyric] = useState(true);
@@ -72,7 +74,7 @@ export function ShareCardDialog({
       artist: formatArtists(track),
       album: track.albumTitle,
       coverUrl: trackCoverUrl(track, "full"),
-      festiveVinyl,
+      festiveVinyl: festiveVinyl ? pressingFilter(track) : undefined,
       backdropTone,
       lyric: withLyric ? lyric : null,
       peaks: waveform.data,

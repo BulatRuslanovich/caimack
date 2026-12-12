@@ -22,18 +22,15 @@ export function EmptyState({
     <div
       className={cn(
         "empty-state flex flex-col items-center gap-2 px-6 py-10 text-center",
-        !bare && "rounded-lg bg-card",
+        !bare && "my-auto py-16",
       )}
     >
       {icon && (
-        <span
-          aria-hidden="true"
-          className="mb-1 grid size-14 place-items-center rounded-full bg-raised text-faint"
-        >
+        <span aria-hidden="true" className="mb-1 grid size-14 place-items-center text-primary">
           {icon}
         </span>
       )}
-      <h3 className="text-section font-semibold">{title}</h3>
+      <h3 className="text-heading font-semibold wrap-anywhere">{title}</h3>
       {description && <p className="max-w-md text-muted-foreground">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>

@@ -65,7 +65,7 @@ const ANALYSER_BIN_HZ = 12;
 let elements: HTMLMediaElement[] = [];
 const attached = new WeakSet<HTMLMediaElement>();
 
-function ensureGraph(): void {
+function ensureGraph(attachMedia = true): void {
   if (!equalizerSupported() || elements.length === 0) return;
 
   if (!context) {
@@ -86,14 +86,33 @@ function ensureGraph(): void {
     filters[filters.length - 1].connect(preamp).connect(context.destination);
   }
 
-  for (const element of elements) {
-    if (attached.has(element)) continue;
-    context.createMediaElementSource(element).connect(inputMix!);
-    attached.add(element);
+  if (attachMedia) {
+    for (const element of elements) {
+      if (attached.has(element)) continue;
+      context.createMediaElementSource(element).connect(inputMix!);
+      attached.add(element);
+    }
   }
 
   void context.resume().catch(() => {});
   apply();
+}
+
+// Moving an already playing element to Web Audio can interrupt its output.
+// Attach both decks before the first local play, never when the artwork opens.
+export function preparePlaybackAudio(element: HTMLMediaElement): void {
+  if (!elements.includes(element) || !equalizerSupported()) return;
+  if (attached.has(element)) {
+    if (context?.state === "suspended") void context.resume().catch(() => {});
+    return;
+  }
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+  if (elements.some((media) => !media.paused)) return;
+  try {
+    ensureGraph();
+  } catch {
+    // A browser may refuse a new context. Keep native playback available.
+  }
 }
 
 function vinylScratchSupported(): boolean {
@@ -107,7 +126,7 @@ export function prepareVinylScratch(): Promise<boolean> {
     return Promise.resolve(true);
   }
   if (scratchLoading) return scratchLoading;
-  ensureGraph();
+  if (!context) ensureGraph(false);
   const graph = context;
   const input = inputMix;
   if (!graph?.audioWorklet || !input) return Promise.resolve(false);
@@ -115,17 +134,17 @@ export function prepareVinylScratch(): Promise<boolean> {
   scratchLoading = graph.audioWorklet
     .addModule("/audio/vinyl-deck.js")
     .then(() => {
-      const node = new AudioWorkletNode(graph, "vinyl-deck", { outputChannelCount: [2] });
-      // Keep dry audio connected until the processor is ready. Reuse the existing
-      // media sources so the equalizer and scratch effect can coexist.
-      input.disconnect(filters[0]);
-      input.connect(node).connect(filters[0]);
+      // holdScrub pauses the media element. Mix the decoded scratch as a
+      // separate source so loading or losing the processor never cuts the song.
+      const node = new AudioWorkletNode(graph, "vinyl-deck", {
+        numberOfInputs: 0,
+        outputChannelCount: [2],
+      });
+      node.connect(input);
       scratch = node;
       node.port.postMessage({ type: "enabled", enabled: scratchEnabled });
       node.onprocessorerror = () => {
-        input.disconnect(node);
         node.disconnect();
-        input.connect(filters[0]);
         scratch = null;
         scratchTrackId = null;
         scratchLoading = null;
@@ -198,10 +217,7 @@ function apply(): void {
 export function audioAnalyser(profile: "ambient" | "transients" = "ambient"): AnalyserNode | null {
   if (!equalizerSupported() || elements.length === 0) return null;
 
-  if (!context) {
-    if (!navigator.userActivation?.isActive) return null;
-    ensureGraph();
-  }
+  if (!context || !elements.some((media) => attached.has(media))) return null;
 
   let selected = profile === "transients" ? transientAnalyser : analyser;
   if (!selected && context && preamp) {

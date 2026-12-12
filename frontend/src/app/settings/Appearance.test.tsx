@@ -6,6 +6,7 @@ import { I18nProvider } from "@/contexts/I18nContext";
 import { en } from "@/lib/i18n/en";
 import type { NewYearMode } from "@/lib/themeScript";
 import { Appearance } from "./Appearance";
+import { WinterSettings } from "./WinterSettings";
 
 const preferences = vi.hoisted(() => ({ newYearMode: "auto" as NewYearMode }));
 vi.mock("@/desktop/runtime", () => ({ isDesktop: false }));
@@ -18,7 +19,7 @@ it.each([
   ["off", false],
   ["on", true],
   ["auto", true],
-] as const)("sets the New Year palette availability in %s mode", (mode, offered) => {
+] as const)("keeps seasonal controls in the experiment in %s mode", (mode, offered) => {
   preferences.newYearMode = mode;
   const markup = renderToStaticMarkup(
     <I18nProvider initialLocale="en" initialDictionary={en}>
@@ -26,6 +27,15 @@ it.each([
     </I18nProvider>,
   );
 
-  expect(/<button\b[^>]*\bvalue="new-year"/.test(markup)).toBe(offered);
+  expect(markup).not.toContain('value="new-year"');
+  expect(markup).not.toContain(en["settings.newYear"]);
   expect(markup).toContain('data-colorway-preview="midnight"');
+  const experiment = renderToStaticMarkup(
+    <I18nProvider initialLocale="en" initialDictionary={en}>
+      <WinterSettings />
+    </I18nProvider>,
+  );
+  expect(experiment).toContain(en["settings.newYear"]);
+  expect(experiment.includes('data-colorway-preview="new-year"')).toBe(offered);
+  expect(experiment.includes(en["settings.newYear.intensity"])).toBe(offered);
 });

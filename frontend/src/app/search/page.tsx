@@ -18,7 +18,7 @@ import { SearchField } from "@/components/SearchField";
 import { Query } from "@/components/Query";
 import { TrackList } from "@/components/TrackList";
 import { SearchIcon } from "lucide-react";
-import { hiddenScrollbar } from "@/components/Shelf";
+import { hiddenScrollbar, Shelf } from "@/components/Shelf";
 import { useAuth } from "@/contexts/AuthContext";
 import { isMusicLink } from "@/integrations/music";
 import {
@@ -140,7 +140,7 @@ function SearchView() {
           : "search.placeholder";
 
   return (
-    <div className="search-page flex min-w-0 flex-col gap-3">
+    <div className="search-page flex min-w-0 flex-col gap-5">
       <PageHeader title={t("nav.search")} className="max-md:[&_h1]:text-[1.5rem]" />
 
       <div className="search-controls flex min-w-0 flex-col gap-3 max-md:sticky max-md:top-0 max-md:z-20 max-md:-mx-4 max-md:gap-2 max-md:border-b max-md:border-border max-md:bg-background max-md:px-4 max-md:py-2">
@@ -150,7 +150,7 @@ function SearchView() {
             onChange={(next) => navigate(next, tab)}
             onDraftChange={playlistLink ? (value) => setDraft({ query, value }) : undefined}
             placeholder={t(searchPlaceholder)}
-            className="min-w-0 basis-64 grow max-md:max-w-none max-md:basis-36 max-md:rounded-xl max-md:bg-raised"
+            className="min-w-0 basis-64 grow max-md:max-w-none max-md:basis-36 max-md:bg-raised"
             autoFocus
           />
           {unified && (
@@ -371,6 +371,7 @@ function seeAll(query: string, tab: CatalogTab, shown: number): Route | undefine
 function SearchStart() {
   const t = useT();
   const genres = useQuery(queries.genres());
+  const popular = useQuery({ ...queries.searchPopular(), staleTime: 60_000 });
   const top = useMemo(
     () =>
       [...(genres.data ?? [])].sort((a, b) => b.trackCount - a.trackCount).slice(0, START_GENRES),
@@ -386,11 +387,18 @@ function SearchStart() {
         empty={{ title: t("search.browseEmpty"), description: t("search.browseEmptyHint") }}
       >
         {() => (
-          <Section title={t("search.browseGenres")} className="gap-2.5">
+          <Section title={t("search.browseGenres")} href="/search?tab=genres" className="gap-2.5">
             <GenreCategories genres={top} />
           </Section>
         )}
       </Query>
+      {!!popular.data?.albums.length && (
+        <Shelf title={t("search.mostPlayedAlbums")} href="/search?tab=albums" wholeCards>
+          {popular.data.albums.map((album) => (
+            <AlbumCard key={album.id} album={album} />
+          ))}
+        </Shelf>
+      )}
     </>
   );
 }

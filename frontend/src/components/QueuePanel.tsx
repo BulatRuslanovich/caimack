@@ -41,13 +41,13 @@ export function QueuePanel({ onClose, docked = false }: { onClose: () => void; d
           : "fixed right-4 bottom-[calc(var(--player-height)+0.75rem)] z-50 max-h-[min(60vh,32.5rem)] w-[min(22.5rem,calc(100vw-2rem))] rounded-lg bg-popover shadow-pop animate-in duration-200 fade-in-0 slide-in-from-bottom-3 max-md:inset-x-3 max-md:bottom-[calc(var(--player-height)+var(--mobile-nav-height)+env(safe-area-inset-bottom)+0.625rem)] max-md:max-h-[min(52dvh,26rem)] max-md:w-auto",
       )}
     >
-      <header className="mb-2 flex shrink-0 items-center justify-between">
+      <header className="mb-3 flex shrink-0 items-center justify-between border-b border-border pb-2">
         <h3 className="text-section font-semibold">{t("queue.title")}</h3>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
-            className="max-lg:hidden"
+            className="aria-pressed:text-primary max-lg:hidden"
             onClick={() => setQueuePinned(!queuePinned)}
             aria-label={queuePinned ? t("queue.unpin") : t("queue.pin")}
             title={queuePinned ? t("queue.unpin") : t("queue.pin")}

@@ -520,6 +520,52 @@ try {
   await renderer.page.send("Page.bringToFront");
   await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "first track playing");
+  // The fixture uses tracks without cover images. The sleeve and the spinning
+  // disc must travel together, without restarting the current media element.
+  const opening = await renderer.page.eval(`(() => {
+    const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
+    const events = [];
+    const capture = event => events.push(event.type);
+    const types = ["pause", "seeking", "emptied", "waiting"];
+    for (const type of types) audio.addEventListener(type, capture);
+    const start = audio.currentTime;
+    window.finishPlayerCheck = () => {
+      for (const type of types) audio.removeEventListener(type, capture);
+      delete window.finishPlayerCheck;
+      return {events, advanced: !audio.paused && audio.currentTime > start};
+    };
+    const artwork = document.querySelector('.player-artwork');
+    const name = getComputedStyle(artwork.querySelector('.record')).viewTransitionName;
+    artwork.click();
+    return name;
+  })()`);
+  await until(
+    () =>
+      renderer.page.eval(
+        "!!document.querySelector('.fullscreen-player-art .record') && !document.documentElement.dataset.playerTransition",
+      ),
+    "fullscreen record finished opening",
+  );
+  assert.equal(opening, "player-record");
+  assert.equal(
+    await renderer.page.eval(
+      "getComputedStyle(document.querySelector('.fullscreen-player-art .record')).viewTransitionName",
+    ),
+    opening,
+  );
+  await click(renderer.page, "Close the full player");
+  await until(
+    () =>
+      renderer.page.eval(
+        "!document.querySelector('[data-player-fullscreen]') && !document.documentElement.dataset.playerTransition",
+      ),
+    "fullscreen record returned to the player bar",
+  );
+  assert.deepEqual(await renderer.page.eval("window.finishPlayerCheck()"), {
+    events: [],
+    advanced: true,
+  });
+
   for (const track of tracks.slice(1)) {
     await click(renderer.page, "Next track");
     await until(
@@ -1184,6 +1230,7 @@ try {
     JSON.stringify({
       passed: true,
       checks: [
+        "fullscreen record transitions keep playback running",
         "queued pause/play events settle without feedback",
         "automatic track advance keeps playing",
         "pausing with Next on the last track preserves listening telemetry",

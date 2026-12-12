@@ -17,7 +17,7 @@ export interface ShareCardInput {
   album?: string | null;
   coverUrl: string | null;
   backdropTone: BackdropTone | null;
-  festiveVinyl?: boolean;
+  festiveVinyl?: string;
   lyric?: string | null;
   peaks?: number[] | null;
   progress?: number;
@@ -125,6 +125,7 @@ function drawRecord(
   image: HTMLImageElement | null,
   palette: Palette,
   pressing: HTMLImageElement | null,
+  tint = "none",
 ) {
   context.save();
   context.beginPath();
@@ -138,7 +139,9 @@ function drawRecord(
   context.save();
   if (pressing) {
     context.clip();
+    context.filter = tint;
     context.drawImage(pressing, centreX - radius, centreY - radius, radius * 2, radius * 2);
+    context.filter = "none";
   }
   context.lineWidth = 1.2;
   for (let groove = radius * 0.36; groove < radius * 0.97; groove += 5) {
@@ -226,6 +229,7 @@ export async function renderShareCard(
     image,
     palette,
     pressing,
+    input.festiveVinyl,
   );
 
   context.save();
