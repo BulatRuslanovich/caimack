@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::library::settings::AudioQuality;
-use crate::storage::Storage;
+use crate::storage::{AudioSource, Storage};
 
 const URGENT_CAPACITY: usize = 128;
 const WARMUP_CAPACITY: usize = 512;
@@ -161,38 +161,42 @@ async fn transcode(
 
     let outcome = async {
         let Some(bitrate) = request.quality.hls_kbps() else { return Ok(()) };
-        let _permit = tokio::select! {
+        let permit = tokio::select! {
             () = cancel.cancelled() => return Ok(()),
             permit = crate::background::permit() => permit?,
-        };
-        // Pin the current path until ffmpeg finishes reading it. Renames and
-        // replacements take an exclusive row lock.
-        let mut reading = db.begin().await?;
-        // Requests may have waited in the queue across a file rename. Resolve by
-        // content hash so a reused old filename cannot transcode another recording.
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT file_path FROM readable_tracks WHERE content_hash=$1 OR media_cache_hash=$1 LIMIT 1 FOR SHARE",
-        )
-        .bind(&request.content_hash)
-        .fetch_optional(&mut *reading)
-        .await?;
-        let Some(source) = current.as_deref().and_then(|path| storage.existing(path)) else {
-            tracing::warn!("HLS transcoding skipped: source file is missing; check the music folder mount");
-            return Ok(());
         };
         if storage.hls_variant_ready(&request.content_hash, request.quality) {
             return Ok(());
         }
-
         let target = storage.hls_variant_dir(&request.content_hash, request.quality)?;
-        if let Some(parent) = target.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
+        // The request may have waited across a rename. Resolve by audio identity,
+        // then pin the actual file and remember its exact version for publication.
+        let mut reading = db.begin().await?;
+        let current: Option<(Uuid, String, String, i32)> = sqlx::query_as(
+            "SELECT id,file_path,content_hash,duration_seconds FROM readable_tracks
+             WHERE content_hash=$1 OR media_cache_hash=$1 LIMIT 1 FOR SHARE",
+        )
+        .bind(&request.content_hash)
+        .fetch_optional(&mut *reading)
+        .await?;
+        let Some((id, path, hash, duration)) = current else { return Ok(()) };
+        let source = AudioSource::open(storage, &path, reading).await?;
+        let Some(file) = source.reader()? else {
+            tracing::warn!("HLS transcoding skipped: source file is missing; check the music folder mount");
+            return Ok(());
+        };
         let started = Instant::now();
         tracing::debug!(bitrate_kbps = bitrate, "HLS transcoding started");
-        let done = media::ffmpeg::transcode_to_hls(&source, &target, bitrate, cancel).await?;
-        reading.rollback().await?;
-        if done {
+        let result = media::ffmpeg::prepare_hls(file, &target, bitrate, duration, cancel).await?;
+        drop(permit);
+        if let media::ffmpeg::HlsOutcome::Ready(prepared) = result {
+            let mut writing = db.begin().await?;
+            if !source.lock_current(&mut writing, id, &hash).await? || cancel.is_cancelled() {
+                tracing::debug!(%id, "Discarding stale or cancelled HLS rendition");
+                return Ok(());
+            }
+            prepared.publish(&target).await?;
+            writing.commit().await?;
             tracing::debug!(elapsed_ms = started.elapsed().as_millis() as u64, "HLS rendition prepared");
         }
         anyhow::Ok(())

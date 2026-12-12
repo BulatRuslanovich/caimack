@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::Context;
 use tokio::io::AsyncReadExt;
@@ -30,7 +32,7 @@ pub async fn is_present() -> bool {
     }
 }
 
-struct PartialHls(PathBuf);
+pub struct PartialHls(PathBuf);
 
 impl Drop for PartialHls {
     fn drop(&mut self) {
@@ -64,83 +66,106 @@ pub fn cleanup_partial_hls(root: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub async fn transcode_to_hls(
-    source: &Path,
+pub enum HlsOutcome {
+    Ready(PartialHls),
+    Cancelled,
+    TimedOut,
+    Failed,
+}
+
+impl PartialHls {
+    /// The caller verifies the source version before making the rendition visible.
+    pub async fn publish(self, target: &Path) -> anyhow::Result<()> {
+        if tokio::fs::try_exists(target).await? {
+            tokio::fs::remove_dir_all(target)
+                .await
+                .with_context(|| format!("Could not replace {}", target.display()))?;
+        }
+        tokio::fs::rename(&self.0, target)
+            .await
+            .with_context(|| format!("Could not move HLS into {}", target.display()))
+    }
+}
+
+fn hls_timeout(duration_seconds: i32) -> Duration {
+    let seconds = u64::try_from(duration_seconds).unwrap_or_default();
+    Duration::from_secs((30 + seconds * 2).clamp(60, 30 * 60))
+}
+
+const STDERR_LIMIT: usize = 8 * 1024;
+
+async fn read_tail(mut pipe: impl tokio::io::AsyncRead + Unpin, tail: &mut Vec<u8>) -> std::io::Result<()> {
+    let mut buffer = [0; STDERR_LIMIT];
+    loop {
+        let n = pipe.read(&mut buffer).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        tail.drain(..(tail.len() + n).saturating_sub(STDERR_LIMIT));
+        tail.extend_from_slice(&buffer[..n]);
+    }
+}
+
+pub async fn prepare_hls(
+    source: File,
     target: &Path,
     bitrate_kbps: u32,
+    duration_seconds: i32,
     cancel: &CancellationToken,
-) -> anyhow::Result<bool> {
-    let partial = PartialHls(target.with_extension(format!("{}.part", uuid::Uuid::now_v7().simple())));
-    tokio::fs::create_dir_all(&partial.0).await.with_context(|| format!("Could not create {}", partial.0.display()))?;
-
-    let result = run_hls(source, &partial.0, target, bitrate_kbps, cancel).await;
-
-    if let Err(error) = tokio::fs::remove_dir_all(&partial.0).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(directory = %partial.0.display(), %error, "Cannot remove incomplete HLS rendition");
-    }
-    result
+) -> anyhow::Result<HlsOutcome> {
+    run_hls(command(), source, target, bitrate_kbps, hls_timeout(duration_seconds), cancel).await
 }
 
 async fn run_hls(
-    source: &Path,
-    partial: &Path,
+    mut command: Command,
+    source: File,
     target: &Path,
     bitrate_kbps: u32,
+    timeout: Duration,
     cancel: &CancellationToken,
-) -> anyhow::Result<bool> {
-    let mut child = command()
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(source)
+) -> anyhow::Result<HlsOutcome> {
+    if cancel.is_cancelled() {
+        return Ok(HlsOutcome::Cancelled);
+    }
+    let partial = PartialHls(target.with_extension(format!("{}.part", uuid::Uuid::now_v7().simple())));
+    tokio::fs::create_dir_all(&partial.0).await.with_context(|| format!("Could not create {}", partial.0.display()))?;
+
+    // Pass the already-open MP3/FLAC as stdin. Reopening its name can pick up a replacement.
+    let mut child = command
+        .stdin(Stdio::from(source))
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0"])
         .args(["-vn", "-map_metadata", "-1", "-map", "0:a:0", "-threads", "1", "-c:a", "aac", "-profile:a", "aac_low"])
         .args(["-b:a", &format!("{bitrate_kbps}k"), "-ac", "2", "-ar", "48000", "-f", "hls"])
         .args(["-hls_time", HLS_SEGMENT_SECONDS, "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4"])
         .args(["-hls_flags", "independent_segments+single_file", "-hls_segment_filename"])
-        .arg(partial.join(HLS_MEDIA))
+        .arg(partial.0.join(HLS_MEDIA))
         .arg("-y")
-        .arg(partial.join(HLS_INDEX))
+        .arg(partial.0.join(HLS_INDEX))
         .spawn()
         .context("ffmpeg could not be started")?;
 
-    let mut stderr = Vec::new();
-    let mut pipe = child.stderr.take();
+    let mut stderr = Vec::with_capacity(STDERR_LIMIT);
+    let pipe = child.stderr.take().context("Missing ffmpeg stderr pipe")?;
     let status = tokio::select! {
         biased;
         () = cancel.cancelled() => {
-            // Reap the writer before removing its files, including on Windows.
             child.kill().await.context("Could not stop ffmpeg")?;
-            return Ok(false);
+            return Ok(HlsOutcome::Cancelled);
         }
-        result = async {
-            let read = async {
-                if let Some(pipe) = &mut pipe {
-                    pipe.read_to_end(&mut stderr).await?;
-                }
-                std::io::Result::Ok(())
-            };
-            let (status, ()) = tokio::try_join!(child.wait(), read)?;
-            std::io::Result::Ok(status)
-        } => result?,
+        () = tokio::time::sleep(timeout) => {
+            child.kill().await.context("Could not stop timed-out ffmpeg")?;
+            tracing::warn!(timeout_secs = timeout.as_secs(), bitrate_kbps,
+                stderr = String::from_utf8_lossy(&stderr).trim(), "HLS transcoding timed out");
+            return Ok(HlsOutcome::TimedOut);
+        }
+        result = async { tokio::try_join!(child.wait(), read_tail(pipe, &mut stderr)) } => result?.0,
     };
-
-    let complete = status.success() && partial.join(HLS_INDEX).exists() && partial.join(HLS_MEDIA).exists();
-    if !complete {
-        tracing::warn!(
-            file = %source.display(), exit_status = %status, bitrate_kbps,
-            stderr = String::from_utf8_lossy(&stderr).trim(),
-            "ffmpeg failed to prepare HLS rendition"
-        );
-        return Ok(false);
+    if !status.success() || !partial.0.join(HLS_INDEX).is_file() || !partial.0.join(HLS_MEDIA).is_file() {
+        tracing::warn!(exit_status = %status, bitrate_kbps,
+            stderr = String::from_utf8_lossy(&stderr).trim(), "ffmpeg failed to prepare HLS rendition");
+        return Ok(HlsOutcome::Failed);
     }
-
-    if tokio::fs::try_exists(target).await.unwrap_or(false) {
-        tokio::fs::remove_dir_all(target).await.with_context(|| format!("Could not replace {}", target.display()))?;
-    }
-    tokio::fs::rename(partial, target)
-        .await
-        .with_context(|| format!("Could not move HLS into {}", target.display()))?;
-    Ok(true)
+    Ok(HlsOutcome::Ready(partial))
 }
 
 pub async fn remux_flac(source: &Path, target: &Path) -> anyhow::Result<bool> {
@@ -249,6 +274,62 @@ pub async fn verify_import_audio(path: &Path) -> anyhow::Result<bool> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn hls_deadline_scales_with_the_track_and_has_hard_bounds() {
+        assert_eq!(hls_timeout(-1), Duration::from_secs(60));
+        assert_eq!(hls_timeout(180), Duration::from_secs(390));
+        assert_eq!(hls_timeout(i32::MAX), Duration::from_secs(1800));
+    }
+
+    #[tokio::test]
+    async fn stderr_is_drained_but_only_its_tail_is_kept() -> anyhow::Result<()> {
+        let mut data = vec![b'x'; 10 * STDERR_LIMIT];
+        data.extend_from_slice(b"last message");
+        let mut tail = Vec::new();
+        read_tail(data.as_slice(), &mut tail).await?;
+        assert_eq!(tail.as_slice(), &data[data.len() - STDERR_LIMIT..]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_encoder_is_reaped_on_timeout_or_cancellation() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("caimack-stall-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&root)?;
+        let source = root.join("source");
+        std::fs::write(&source, b"fixture")?;
+        let target = root.join("low");
+        for interrupt in [false, true] {
+            let mut stub = Command::new("sh");
+            stub.current_dir(&root)
+                .args(["-c", "echo $$ > started; exec sleep 30"])
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let cancel = CancellationToken::new();
+            let deadline = if interrupt { Duration::from_secs(10) } else { Duration::from_millis(500) };
+            let work = run_hls(stub, File::open(&source)?, &target, 64, deadline, &cancel);
+            let marker = root.join("started");
+            let interrupt_task = async {
+                if interrupt {
+                    while !marker.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    cancel.cancel();
+                }
+            };
+            let (result, ()) =
+                tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(work, interrupt_task) }).await?;
+            assert!(matches!((interrupt, result?), (true, HlsOutcome::Cancelled) | (false, HlsOutcome::TimedOut)));
+            assert!(!target.exists());
+            #[cfg(target_os = "linux")]
+            assert!(!Path::new("/proc").join(std::fs::read_to_string(&marker)?.trim()).exists());
+            std::fs::remove_file(marker)?;
+            assert_eq!(std::fs::read_dir(&root)?.count(), 1);
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn converts_aac_files_with_a_trailing_index() -> anyhow::Result<()> {
         if !is_present().await {
@@ -352,11 +433,19 @@ mod tests {
         assert!(output.status.success());
         let target = root.join("low");
         let cancel = CancellationToken::new();
-        assert!(transcode_to_hls(&source, &target, 64, &cancel).await?);
+        let HlsOutcome::Ready(prepared) = prepare_hls(File::open(&source)?, &target, 64, 1, &cancel).await? else {
+            anyhow::bail!("Expected a complete rendition");
+        };
+        assert!(!target.exists());
+        prepared.publish(&target).await?;
         let original = std::fs::read(target.join(HLS_INDEX))?;
         cancel.cancel();
-        assert!(!transcode_to_hls(&source, &target, 64, &cancel).await?);
-        assert!(!transcode_to_hls(&root.join("missing.wav"), &target, 64, &CancellationToken::new()).await?);
+        assert!(matches!(prepare_hls(File::open(&source)?, &target, 64, 1, &cancel).await?, HlsOutcome::Cancelled));
+        std::fs::write(&source, b"not audio")?;
+        assert!(matches!(
+            prepare_hls(File::open(&source)?, &target, 64, 1, &CancellationToken::new()).await?,
+            HlsOutcome::Failed
+        ));
         assert_eq!(std::fs::read(target.join(HLS_INDEX))?, original);
         assert_eq!(std::fs::read_dir(&root)?.count(), 2, "only the source and ready rendition remain");
         std::fs::remove_dir_all(root)?;

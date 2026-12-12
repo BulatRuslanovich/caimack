@@ -2,8 +2,8 @@
 
 //! Metadata envelopes let clients replace ID3/FLAC metadata without transferring
 //! the audio again. The reconstructed file is checked against its full SHA-256.
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 
 use anyhow::{bail, ensure};
 use base64::Engine;
@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{AppError, AppResult, storage::Storage};
+use crate::storage::{AudioSource, Storage};
+use crate::{AppError, AppResult};
 
 const MAX_TAGS: u64 = 32 * 1024 * 1024;
 
@@ -78,8 +79,7 @@ pub fn boundaries(file: &mut (impl Read + Seek), size: u64) -> anyhow::Result<(u
     Ok((prefix, suffix))
 }
 
-fn read(path: &Path, audio_version: String, file_hash: String) -> anyhow::Result<Envelope> {
-    let mut file = std::fs::File::open(path)?;
+fn read(mut file: File, audio_version: String, file_hash: String) -> anyhow::Result<Envelope> {
     let size = file.metadata()?.len();
     // Some imported files have an .mp3 name but contain MP4 or another
     // container. Preserve those bytes as an opaque payload, never guess tags.
@@ -113,9 +113,13 @@ pub async fn get(db: &PgPool, storage: &Storage, id: Uuid, version: &str) -> App
     if version != hash {
         return Err(AppError::conflict("The audio file changed. Refresh the library snapshot."));
     }
-    let path = storage.resolve(&path)?;
-    let envelope =
-        tokio::task::spawn_blocking(move || read(&path, audio, hash)).await.map_err(AppError::internal)??;
+    let source = AudioSource::open(storage, &path, tx).await?;
+    let file = source.reader()?.ok_or_else(|| AppError::not_found("Track not found."))?;
+    let envelope = tokio::task::spawn_blocking(move || read(file, audio, hash)).await.map_err(AppError::internal)??;
+    let mut tx = db.begin().await?;
+    if !source.lock_current(&mut tx, id, version).await? {
+        return Err(AppError::conflict("The audio file changed. Refresh the library snapshot."));
+    }
     tx.commit().await?;
     Ok(envelope)
 }
@@ -137,12 +141,9 @@ pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()>
                 .fetch_optional(&mut *tx)
                 .await?;
         let Some((path, source)) = row else { continue };
-        let path = storage.resolve(&path)?;
-        if !path.is_file() {
-            continue;
-        }
+        let opened = AudioSource::open(storage, &path, tx).await?;
+        let Some(mut file) = opened.reader()? else { continue };
         let audio = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-            let mut file = std::fs::File::open(path)?;
             let size = file.metadata()?.len();
             let parsed = boundaries(&mut file, size);
             let opaque = parsed.is_err();
@@ -158,11 +159,16 @@ pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()>
                 }
                 hash.update(&buffer[..n]);
             }
+            ensure!(payload.limit() == 0, "Audio file was truncated during hashing");
             let digest = crate::text::hex_lower(&hash.finalize());
             Ok(if opaque { format!("opaque:{digest}") } else { digest })
         })
         .await
         .map_err(AppError::internal)??;
+        let mut tx = db.begin().await?;
+        if !opened.lock_current(&mut tx, id, &source).await? {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO sync_audio_payloads(track_id,source_hash,audio_hash) VALUES($1,$2,$3)
             ON CONFLICT(track_id) DO UPDATE SET source_hash=EXCLUDED.source_hash,audio_hash=EXCLUDED.audio_hash",

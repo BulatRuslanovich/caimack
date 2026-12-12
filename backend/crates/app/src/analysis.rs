@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::mert::{MertClient, TrackEmbedding};
 use crate::recommendations::index::EmbeddingIndex;
-use crate::storage::Storage;
+use crate::storage::{AudioSource, Storage};
 
 const STARTUP_DELAY: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_secs(30);
@@ -177,6 +177,7 @@ async fn run_pass(
             }
         }
 
+        let mut retry_later = false;
         for track in batch {
             if cancel.is_cancelled() {
                 return Ok(analysed);
@@ -193,7 +194,6 @@ async fn run_pass(
                 permit = crate::background::permit() => permit?,
             };
             // Batch paths can become stale while earlier tracks are being analysed.
-            // Hold a shared row lock while reading; the renamer takes FOR UPDATE.
             let mut reading = db.begin().await?;
             let source: Option<String> =
                 sqlx::query_scalar("SELECT file_path FROM readable_tracks WHERE id=$1 AND content_hash=$2 FOR SHARE")
@@ -201,25 +201,31 @@ async fn run_pass(
                     .bind(&track.content_hash)
                     .fetch_optional(&mut *reading)
                     .await?;
-            let Some(source) = source else {
+            let Some(path) = source else {
                 continue;
             };
-            let analysis = analyze(storage, embedder, &source, track.embed, permit, cancel.clone())
-                .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %source));
+            let source = match AudioSource::open(storage, &path, reading).await {
+                Ok(source) => source,
+                Err(error) => {
+                    tracing::warn!(track_id = %track.id, %error, "Cannot open track for analysis; deferring");
+                    retry_later = true;
+                    continue;
+                }
+            };
+            let analysis = analyze(source.reader()?, embedder, &path, track.embed, permit, cancel.clone())
+                .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %path));
             let outcome = tokio::select! {
+                biased;
                 () = cancel.cancelled() => return Ok(analysed),
                 outcome = analysis => outcome?,
             };
-            reading.rollback().await?;
             if outcome.embedding_unavailable {
                 embedder = None;
             }
-            match save(db, track.id, &track.content_hash, &outcome).await {
-                Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => {
-                    tracing::debug!(track_id = %track.id, "Track deleted during analysis; discarding results");
-                    continue;
-                }
-                other => other?,
+            if !save(db, track.id, &track.content_hash, &source, &outcome).await? {
+                tracing::debug!(track_id = %track.id, "Source changed during analysis; discarding results");
+                retry_later = true;
+                continue;
             }
             analysed += 1;
             progress.record(&outcome);
@@ -240,6 +246,11 @@ async fn run_pass(
             );
         }
         index.request_reload();
+        // A changed or inaccessible source still matches the batch query.
+        // Do not immediately decode it again under the same catalog version.
+        if retry_later {
+            return Ok(analysed);
+        }
     }
 }
 
@@ -267,20 +278,21 @@ impl Outcome {
 }
 
 async fn analyze(
-    storage: &Storage,
+    file: Option<std::fs::File>,
     embedder: Option<&MertClient>,
     file_path: &str,
     embed: bool,
     permit: tokio::sync::OwnedSemaphorePermit,
     cancel: CancellationToken,
 ) -> anyhow::Result<Outcome> {
-    let Some(source) = storage.existing(file_path) else {
+    let Some(file) = file else {
         tracing::warn!(
             retry_after_days = RETRY_FAILED_AFTER.num_days(),
             "Cannot analyse track: source file is missing; check the music folder mount"
         );
         return Ok(Outcome::failed(embed, "source_missing"));
     };
+    let path = std::path::PathBuf::from(file_path);
     let span = tracing::Span::current();
     let (tx, rx) = mpsc::channel(mert::windows::MAX_WINDOWS);
     let work = tokio::task::spawn_blocking(move || -> anyhow::Result<Analysis> {
@@ -288,7 +300,7 @@ async fn analyze(
         let _permit = permit;
         let mut emit = |samples| tx.blocking_send(samples).is_ok();
         let sink: Option<&mut dyn FnMut(Vec<f32>) -> bool> = if embed { Some(&mut emit) } else { None };
-        media::analysis::analyze_cancelable(&source, sink, || cancel.is_cancelled())
+        media::analysis::analyze_file(file, &path, sink, || cancel.is_cancelled())
     });
 
     let mut embedding_unavailable = false;
@@ -337,23 +349,30 @@ fn hundredths(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
 }
 
-async fn save(db: &PgPool, track: Uuid, content_hash: &str, outcome: &Outcome) -> Result<(), sqlx::Error> {
+async fn save(
+    db: &PgPool,
+    track: Uuid,
+    content_hash: &str,
+    source: &AudioSource,
+    outcome: &Outcome,
+) -> anyhow::Result<bool> {
     let now = Utc::now();
     let cues = outcome.cues.as_ref();
     let mut tx = db.begin().await?;
 
     // Only the current file or its stable audio identity can reuse this result.
     // Historical export hashes can belong to audio replaced since that export.
-    let current: Option<String> = sqlx::query_scalar(
-        "SELECT content_hash FROM tracks WHERE id=$1 AND (content_hash=$2 OR media_cache_hash=$2) FOR UPDATE",
+    let current: Option<(String, String)> = sqlx::query_as(
+        "SELECT content_hash,file_path FROM readable_tracks WHERE id=$1 AND (content_hash=$2 OR media_cache_hash=$2) FOR UPDATE",
     )
     .bind(track)
     .bind(content_hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(current) = current else {
-        return Ok(());
-    };
+    let Some((current, path)) = current else { return Ok(false) };
+    if !source.matches(&path).await? {
+        return Ok(false);
+    }
     let content_hash = current.as_str();
     let loudness = outcome.loudness.as_ref();
     sqlx::query!(
@@ -407,7 +426,7 @@ async fn save(db: &PgPool, track: Uuid, content_hash: &str, outcome: &Outcome) -
 
     let Some(vector) = &outcome.vector else {
         tx.commit().await?;
-        return Ok(());
+        return Ok(true);
     };
     let (vector, sections, error) = match vector {
         Ok(embedding) => (embedding.vector.as_slice(), Some(embedding.sections.as_slice()), None),
@@ -439,7 +458,7 @@ async fn save(db: &PgPool, track: Uuid, content_hash: &str, outcome: &Outcome) -
     .await?;
 
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -635,6 +654,56 @@ mod tests {
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn reading_survives_rename_but_a_replaced_file_cannot_publish(db: PgPool) -> anyhow::Result<()> {
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("caimack-source-{}", Uuid::now_v7()));
+        let storage = Storage::open(&root)?;
+        let original = "music/old.mp3";
+        let renamed = "music/renamed.mp3";
+        fs::write(storage.resolve(original)?, b"original")?;
+        let track = insert_track(&db, original, Utc::now()).await?;
+        let mut reading = db.begin().await?;
+        let path: String = sqlx::query_scalar("SELECT file_path FROM readable_tracks WHERE id=$1 FOR SHARE")
+            .bind(track)
+            .fetch_one(&mut *reading)
+            .await?;
+        let source = AudioSource::open(&storage, &path, reading).await?;
+        let reader = source.reader()?.context("Missing fixture")?;
+
+        let mut update = db.begin().await?;
+        sqlx::query("SELECT id FROM tracks WHERE id=$1 FOR UPDATE NOWAIT").bind(track).execute(&mut *update).await?;
+        fs::rename(storage.resolve(original)?, storage.resolve(renamed)?)?;
+        fs::write(storage.resolve(original)?, b"replaced")?;
+        sqlx::query("UPDATE tracks SET file_path=$2 WHERE id=$1")
+            .bind(track)
+            .bind(renamed)
+            .execute(&mut *update)
+            .await?;
+        update.commit().await?;
+        assert_eq!(std::io::read_to_string(reader)?, "original");
+        let mut writing = db.begin().await?;
+        assert!(source.lock_current(&mut writing, track, original).await?);
+        assert!(!source.lock_current(&mut writing, track, "unrelated").await?);
+        writing.rollback().await?;
+
+        // Even before the next scan updates the database, a new file at the
+        // same path and of the same size must not receive the old results.
+        fs::remove_file(storage.resolve(renamed)?)?;
+        fs::rename(storage.resolve(original)?, storage.resolve(renamed)?)?;
+        assert!(!save(&db, track, original, &source, &Outcome::failed(false, "test")).await?);
+        let mut writing = db.begin().await?;
+        assert!(!source.lock_current(&mut writing, track, original).await?);
+        writing.rollback().await?;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM track_cues WHERE track_id=$1").bind(track).fetch_one(&db).await?;
+        assert_eq!(count, 0);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
     async fn historical_exports_cannot_rebase_analysis_of_replaced_audio(db: PgPool) -> anyhow::Result<()> {
         let artist = Uuid::now_v7();
         let track = Uuid::now_v7();
@@ -646,8 +715,11 @@ mod tests {
             .bind(track).bind(artist).execute(&db).await?;
         sqlx::query("INSERT INTO file_metadata_exports(id,track_id,source_path,old_hash,new_hash,files,completed_at) VALUES($1,$2,'music/song.mp3','old-audio','old-exported','[]'::jsonb,now())")
             .bind(Uuid::now_v7()).bind(track).execute(&db).await?;
-        save(&db, track, "old-audio", &Outcome::failed(false, "test")).await?;
-        save(&db, track, "old-exported", &Outcome::failed(false, "test")).await?;
+        let root = std::env::temp_dir().join(format!("caimack-rebase-{track}"));
+        let storage = Storage::open(&root)?;
+        let source = AudioSource::open(&storage, "music/song.mp3", db.begin().await?).await?;
+        save(&db, track, "old-audio", &source, &Outcome::failed(false, "test")).await?;
+        save(&db, track, "old-exported", &source, &Outcome::failed(false, "test")).await?;
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM track_cues WHERE track_id=$1")
                 .bind(track)
@@ -655,12 +727,13 @@ mod tests {
                 .await?,
             0
         );
-        save(&db, track, "replacement", &Outcome::failed(false, "test")).await?;
+        save(&db, track, "replacement", &source, &Outcome::failed(false, "test")).await?;
         let hash: String = sqlx::query_scalar("SELECT source_hash FROM track_cues WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
             .await?;
         assert_eq!(hash, "replacement-exported");
+        std::fs::remove_dir_all(root)?;
         Ok(())
     }
 

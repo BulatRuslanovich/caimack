@@ -58,9 +58,18 @@ pub fn analyze_cancelable(
     emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
     cancelled: impl Fn() -> bool,
 ) -> anyhow::Result<Analysis> {
+    let file = File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
+    analyze_file(file, path, emit, cancelled)
+}
+
+pub fn analyze_file(
+    file: File,
+    path: &Path,
+    emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
+    cancelled: impl Fn() -> bool,
+) -> anyhow::Result<Analysis> {
     const _: () = assert!(key::SAMPLE_RATE == cues::SAMPLE_RATE && fingerprint::SAMPLE_RATE == cues::SAMPLE_RATE);
 
-    let file = File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {

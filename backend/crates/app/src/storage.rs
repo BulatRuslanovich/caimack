@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod reconcile;
+mod source;
+pub(crate) use source::AudioSource;
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
