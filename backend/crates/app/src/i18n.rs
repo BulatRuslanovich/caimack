@@ -174,6 +174,10 @@ fn russian(template: &str) -> Option<&'static str> {
         "The file is not a readable {0} file." => "Файл {0} не читается.",
         "The file is not a {0} file despite its name." => "Это не {0}, хотя так назван.",
         "The uploaded file could not be read back." => "Загруженный файл не читается.",
+        "The file could not be read." => "Не удалось прочитать файл.",
+        "The file changed while it was being read." => "Файл изменился во время чтения.",
+        "The file is waiting for another scan." => "После ошибки файл ожидает повторной проверки.",
+        "The file now has the same content as another track." => "Теперь содержимое файла совпадает с другим треком.",
         "The file could not be processed." => "Файл не удалось обработать.",
         "Artwork and lyrics could not be exported. Check write permissions and the server log." => {
             "Не удалось сохранить обложку и текст рядом с музыкой. Проверьте права записи и журнал сервера."

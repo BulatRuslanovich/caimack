@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT path, size_bytes, modified_at, content_hash, track_id, status, missing_since FROM library_files",
+  "query": "SELECT f.path, f.size_bytes, f.modified_at, f.content_hash, f.track_id, f.status, f.missing_since,\n                      f.next_attempt_at,\n                      CASE WHEN f.status = $1 THEN\n                               t.id IS NOT NULL AND t.id = f.track_id AND t.file_path = 'library/' || f.path\n                               AND t.file_size = f.size_bytes AND f.problem IS NULL\n                           WHEN f.status = $2 THEN\n                               t.id IS NOT NULL AND t.file_path <> 'library/' || f.path\n                           ELSE false END AS \"consistent!\"\n               FROM library_files f LEFT JOIN tracks t ON t.content_hash = f.content_hash",
   "describe": {
     "columns": [
       {
@@ -79,10 +79,30 @@
             "name": "missing_since"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "next_attempt_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "library_files",
+            "name": "next_attempt_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "consistent!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int2",
+        "Int2"
+      ]
     },
     "nullable": [
       false,
@@ -91,8 +111,10 @@
       true,
       true,
       false,
-      true
+      true,
+      true,
+      null
     ]
   },
-  "hash": "11f9aa89937613d254309c60f9c1ce6d321c37f32d511e53f16daeabcc52d38b"
+  "hash": "8ab389138b7f9fd34746f12f54902949fcf86326cbf2370db911c964039f226b"
 }

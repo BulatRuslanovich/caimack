@@ -104,7 +104,7 @@ pub async fn get(db: &PgPool, storage: &Storage, id: Uuid, version: &str) -> App
     let mut tx = db.begin().await?;
     let (path, audio, hash): (String, String, String) = sqlx::query_as(
         "SELECT file_path,COALESCE(s.audio_hash,t.media_cache_hash,t.content_hash),content_hash
-         FROM tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id AND s.source_hash=t.content_hash WHERE t.id=$1 FOR SHARE OF t",
+         FROM readable_tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id AND s.source_hash=t.content_hash WHERE t.id=$1 FOR SHARE OF t",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -124,7 +124,7 @@ pub async fn get(db: &PgPool, storage: &Storage, id: Uuid, version: &str) -> App
 /// source_hash transactionally, keeping later cover updates inexpensive.
 pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT t.id FROM tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id
+        "SELECT t.id FROM readable_tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id
          WHERE s.source_hash IS DISTINCT FROM t.content_hash ORDER BY t.id",
     )
     .fetch_all(db)
@@ -132,7 +132,7 @@ pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()>
     for id in ids {
         let mut tx = db.begin().await?;
         let row: Option<(String, String)> =
-            sqlx::query_as("SELECT file_path,content_hash FROM tracks WHERE id=$1 FOR SHARE")
+            sqlx::query_as("SELECT file_path,content_hash FROM readable_tracks WHERE id=$1 FOR SHARE")
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;

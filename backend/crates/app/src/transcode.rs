@@ -171,7 +171,7 @@ async fn transcode(
         // Requests may have waited in the queue across a file rename. Resolve by
         // content hash so a reused old filename cannot transcode another recording.
         let current: Option<String> = sqlx::query_scalar(
-            "SELECT file_path FROM tracks WHERE content_hash=$1 OR media_cache_hash=$1 LIMIT 1 FOR SHARE",
+            "SELECT file_path FROM readable_tracks WHERE content_hash=$1 OR media_cache_hash=$1 LIMIT 1 FOR SHARE",
         )
         .bind(&request.content_hash)
         .fetch_optional(&mut *reading)
@@ -228,8 +228,9 @@ async fn schedule_warmup(
     let mut after = None;
     let mut scheduled = 0;
     while !cancel.is_cancelled() {
-        let mut query =
-            QueryBuilder::new("SELECT id, COALESCE(media_cache_hash,content_hash), codec, bitrate_kbps FROM tracks");
+        let mut query = QueryBuilder::new(
+            "SELECT id, COALESCE(media_cache_hash,content_hash), codec, bitrate_kbps FROM readable_tracks",
+        );
         if let Some(after) = after {
             query.push(" WHERE id > ").push_bind(after);
         }

@@ -162,21 +162,8 @@ impl Uploads {
             .existing(&stored.relative_path)
             .ok_or_else(|| AppError::validation("The uploaded file could not be read back."))?;
 
-        let sniff_path = path.clone();
-        let actual = tokio::task::spawn_blocking(move || formats::sniff_container(&sniff_path))
-            .await
-            .map_err(AppError::internal)?;
-        if actual.is_some_and(|actual| actual != format.extension) {
-            return Err(AppError::validation("The file is not a {0} file despite its name.").arg(format.label()));
-        }
-
-        let mut metadata = tokio::task::spawn_blocking(move || media::tags::read(&path))
-            .await
-            .map_err(AppError::internal)?
-            .ok_or_else(|| AppError::validation("The file is not a readable {0} file.").arg(format.label()))?;
-        if metadata.duration_seconds <= 0 {
-            return Err(AppError::validation("The file contains no audio stream."));
-        }
+        let mut metadata =
+            tokio::task::spawn_blocking(move || read_metadata(&path, format)).await.map_err(AppError::internal)??;
         let artwork = cover.or(metadata.cover.take());
         let mut tx = self.db.begin().await?;
         let saved = assemble(&mut tx, file_name, stored, metadata, format, mode).await?;
@@ -202,4 +189,16 @@ impl Uploads {
         tx.commit().await?;
         Ok(saved)
     }
+}
+
+pub(crate) fn read_metadata(path: &std::path::Path, format: AudioFormat) -> AppResult<media::tags::AudioMetadata> {
+    if formats::sniff_container(path).is_some_and(|actual| actual != format.extension) {
+        return Err(AppError::validation("The file is not a {0} file despite its name.").arg(format.label()));
+    }
+    let metadata = media::tags::read(path)
+        .ok_or_else(|| AppError::validation("The file is not a readable {0} file.").arg(format.label()))?;
+    if metadata.duration_seconds <= 0 {
+        return Err(AppError::validation("The file contains no audio stream."));
+    }
+    Ok(metadata)
 }

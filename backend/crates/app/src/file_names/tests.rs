@@ -326,6 +326,14 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
         .bind(size)
         .execute(&db)
         .await?;
+    // The generated MP3 replaces the placeholder in both scanner and catalog state.
+    sqlx::query("UPDATE library_files SET content_hash=$2,size_bytes=$3,modified_at=$4 WHERE track_id=$1")
+        .bind(track.id)
+        .bind(&hash)
+        .bind(size)
+        .bind(chrono::DateTime::<chrono::Utc>::from(fs::metadata(&source)?.modified()?))
+        .execute(&db)
+        .await?;
     assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.renamed, 1);
     put(&storage, &track.file_path, b"a different recording now occupies the old name")?;
     let (queue, receivers) = TranscodeQueue::new();

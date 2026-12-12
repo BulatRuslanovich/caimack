@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE library_files SET status = $2, track_id = NULL, next_attempt_at = NULL, problem = NULL WHERE path = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "356dca90f94f7e1a7f591ac2248039d0edada0772673a0253329b91e82f51a27"
+}

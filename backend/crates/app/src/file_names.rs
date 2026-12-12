@@ -374,7 +374,7 @@ pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationTok
         "Pending metadata exports must be recovered before renaming"
     );
     let mut report = recover(db, storage).await?;
-    let tracks: Vec<Track> = sqlx::query_as("SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,t.file_name_verified FROM tracks t JOIN artists a ON a.id=t.artist_id WHERE NOT EXISTS(SELECT 1 FROM file_renames r WHERE r.track_id=t.id AND r.completed_at IS NULL) ORDER BY t.created_at,t.id")
+    let tracks: Vec<Track> = sqlx::query_as("SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,t.file_name_verified FROM readable_tracks t JOIN artists a ON a.id=t.artist_id WHERE NOT EXISTS(SELECT 1 FROM file_renames r WHERE r.track_id=t.id AND r.completed_at IS NULL) ORDER BY t.created_at,t.id")
         .fetch_all(db).await?;
     for track in tracks {
         if cancel.is_cancelled() {

@@ -19,6 +19,21 @@ If the move fails, check the server log for the original path. To recover
 the recording as a separate track, upload the saved file again. Backups
 use disk space until an administrator removes them.
 
+## Retry a failed scan
+
+After a read or import failure, the scanner retries the file on the first
+scheduled scan at least five minutes later. A change in size or modification
+time makes it eligible sooner. Start a scan from **Upload** to retry
+immediately, including when periodic scans are disabled. Files removed from
+the catalog stay excluded at their original paths.
+
+If a file changes to an exact copy of another track, the scan reports a
+conflict. The affected track keeps its ID, playlist entries and catalog
+edits. Playback and downloads pause for that track until the scanner can
+verify the file. Restore the original or put a distinct recording at that
+path and scan again. The server refreshes duration and audio properties
+without overwriting edited titles, artists or albums.
+
 ## Enable file changes
 
 Set `RENAME_MUSIC_FILES=true` for names derived from catalog artist and title,

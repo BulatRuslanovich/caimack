@@ -131,11 +131,11 @@ async fn run_pass(
     loop {
         let retry_before = Utc::now() - RETRY_FAILED_AFTER;
         let batch = sqlx::query!(
-            r#"SELECT t.id, t.file_path, t.content_hash,
+            r#"SELECT t.id AS "id!", t.file_path AS "file_path!", t.content_hash AS "content_hash!",
                     ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash
                      OR (e.succeeded AND e.dimension <> $6)
                      OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS "embed!"
-             FROM tracks t
+             FROM readable_tracks t
              LEFT JOIN track_cues c ON c.track_id = t.id
              LEFT JOIN track_embeddings e ON e.track_id = t.id
              WHERE c.track_id IS NULL OR c.version <> $1 OR c.source_hash <> t.content_hash
@@ -196,7 +196,7 @@ async fn run_pass(
             // Hold a shared row lock while reading; the renamer takes FOR UPDATE.
             let mut reading = db.begin().await?;
             let source: Option<String> =
-                sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1 AND content_hash=$2 FOR SHARE")
+                sqlx::query_scalar("SELECT file_path FROM readable_tracks WHERE id=$1 AND content_hash=$2 FOR SHARE")
                     .bind(track.id)
                     .bind(&track.content_hash)
                     .fetch_optional(&mut *reading)

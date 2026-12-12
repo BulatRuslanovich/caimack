@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO library_files (path, size_bytes, modified_at, content_hash, track_id, status, problem,\n                                        missing_since, scanned_at, next_attempt_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9)\n             ON CONFLICT (path) DO UPDATE SET\n                 size_bytes = EXCLUDED.size_bytes, modified_at = EXCLUDED.modified_at,\n                 content_hash = EXCLUDED.content_hash, track_id = EXCLUDED.track_id, status = EXCLUDED.status,\n                 problem = EXCLUDED.problem, missing_since = NULL, scanned_at = EXCLUDED.scanned_at,\n                 next_attempt_at = EXCLUDED.next_attempt_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Varchar",
+        "Uuid",
+        "Int2",
+        "Varchar",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28d30083cf3e8f1f542fd274686d0b7eefd9608c021a820a6bff6f418a4955db"
+}

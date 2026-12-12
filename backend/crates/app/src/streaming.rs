@@ -19,10 +19,14 @@ pub struct TrackFile {
 }
 
 pub async fn open_track(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult<TrackFile> {
-    let track = sqlx::query!("SELECT file_path, mime_type, content_hash FROM tracks WHERE id = $1", id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| AppError::not_found("Track not found."))?;
+    let track = sqlx::query!(
+        r#"SELECT file_path AS "file_path!", mime_type AS "mime_type!", content_hash AS "content_hash!"
+           FROM readable_tracks WHERE id = $1"#,
+        id
+    )
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Track not found."))?;
 
     let Some(path) = storage.existing(&track.file_path) else {
         tracing::error!("Track {id} is registered at {} but the file is missing from storage", track.file_path);
@@ -48,12 +52,13 @@ pub async fn hls_master(
     if max_quality == AudioQuality::Original {
         return Err(AppError::validation("Original is not an HLS quality cap."));
     }
-    let (cache_hash, codec, bitrate_kbps): (String, Option<String>, Option<i32>) =
-        sqlx::query_as("SELECT COALESCE(media_cache_hash,content_hash),codec,bitrate_kbps FROM tracks WHERE id=$1")
-            .bind(id)
-            .fetch_optional(db)
-            .await?
-            .ok_or_else(|| AppError::not_found("Track not found."))?;
+    let (cache_hash, codec, bitrate_kbps): (String, Option<String>, Option<i32>) = sqlx::query_as(
+        "SELECT COALESCE(media_cache_hash,content_hash),codec,bitrate_kbps FROM readable_tracks WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Track not found."))?;
 
     if !fixed_quality && !transcode::worthwhile(max_quality, codec.as_deref(), bitrate_kbps) {
         return Ok(HlsMaster { playlist: None, etag: format!("\"{cache_hash}-original\"") });
@@ -137,7 +142,7 @@ pub async fn hls_asset(
         Some(hash) => hash,
         None => {
             let hash: String =
-                sqlx::query_scalar("SELECT COALESCE(media_cache_hash,content_hash) FROM tracks WHERE id = $1")
+                sqlx::query_scalar("SELECT COALESCE(media_cache_hash,content_hash) FROM readable_tracks WHERE id = $1")
                     .bind(id)
                     .fetch_optional(db)
                     .await?
