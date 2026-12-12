@@ -138,7 +138,7 @@ pub async fn check(db: &PgPool, token: &str) -> AppResult<InvitationInfoDto> {
 
 impl AuthService {
     pub async fn register(&self, request: RegisterRequest, client: &Client) -> AppResult<AuthResult> {
-        self.throttle.check_registration(client.address)?;
+        let reservation = self.throttle.registration(client.address)?;
         let username = normalize_username(&request.username);
         if !valid_username(&username) {
             return Err(AppError::validation(
@@ -147,6 +147,16 @@ impl AuthService {
         }
         password::validate(&request.password)?;
 
+        // Avoid bcrypt for invalid links and keep the pool and row lock free while hashing.
+        if let Err(error) = check(&self.db, &request.token).await {
+            if matches!(error, AppError::NotFound(_)) {
+                reservation.failed();
+            }
+            return Err(error);
+        }
+        let hash = password::hash(request.password).await?;
+
+        // The invitation may have expired, been revoked or been consumed during hashing.
         let mut tx = self.db.begin().await?;
         let invitation = sqlx::query!(
             "SELECT id, is_admin FROM invitations
@@ -156,11 +166,11 @@ impl AuthService {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(invitation) = invitation else {
-            self.throttle.registration_failed(client.address);
+            reservation.failed();
             return Err(AppError::not_found("The invitation link is invalid or has expired."));
         };
 
-        let hash = password::hash(request.password).await?;
+        reservation.succeeded();
         let id = Uuid::now_v7();
         let now = Utc::now();
         let created = sqlx::query!(

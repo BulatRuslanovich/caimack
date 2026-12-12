@@ -4,9 +4,44 @@
 
 mod common;
 
-use app::AppResult;
 use app::auth::Client;
+use app::auth::invitations::{self, RegisterRequest};
+use app::{AppError, AppResult};
 use sqlx::PgPool;
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn parallel_logins_keep_independent_sessions(db: PgPool) -> AppResult<()> {
+    common::user(&db, "alice", false).await?;
+    common::user(&db, "boris", false).await?;
+    let auth = common::auth(&db);
+    let client = Client { address: Some([192, 0, 2, 1].into()), ..Default::default() };
+    let (alice, boris) =
+        tokio::try_join!(auth.login("alice", "password", &client), auth.login("boris", "password", &client))?;
+    auth.logout(Some(&alice.refresh_token)).await?;
+    assert!(!auth.session_alive(&common::principal(&auth, &alice)?).await?);
+    assert!(auth.session_alive(&common::principal(&auth, &boris)?).await?);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn concurrent_registration_still_consumes_an_invitation_only_once(db: PgPool) -> AppResult<()> {
+    let admin = common::user(&db, "admin", true).await?;
+    let auth = common::auth(&db);
+    let invitation = invitations::create(&db, admin, Default::default()).await?;
+    let request = |name: &str| RegisterRequest {
+        token: invitation.token.clone(),
+        username: name.to_owned(),
+        password: "example password".to_owned(),
+        device_name: None,
+    };
+    let client = Client::default();
+    let results = tokio::join!(auth.register(request("alice"), &client), auth.register(request("boris"), &client));
+    assert!(matches!(results, (Ok(_), Err(AppError::NotFound(_))) | (Err(AppError::NotFound(_)), Ok(_))));
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE username IN ('alice','boris')").fetch_one(&db).await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
 
 #[sqlx::test(migrations = "../../../db/migrations")]
 async fn logout_revokes_cached_access_from_every_rotation_but_preserves_other_devices(db: PgPool) -> AppResult<()> {

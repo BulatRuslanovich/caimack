@@ -150,11 +150,14 @@ impl AuthService {
             method: Method::Password,
             failure,
         };
-        if let Err(error) = self.throttle.check_login(&username, address) {
-            tracing::warn!(username, address = ?address, "Sign-in throttled after repeated failures");
-            journal::record(&self.db, attempt(None, Some("throttled")), client).await;
-            return Err(error);
-        }
+        let reservation = match self.throttle.login(&username, address) {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                tracing::warn!(username, address = ?address, "Sign-in throttled");
+                journal::record(&self.db, attempt(None, Some("throttled")), client).await;
+                return Err(error);
+            }
+        };
 
         let user = sqlx::query!(
             "SELECT id, username, password_hash, is_admin, is_active FROM users WHERE username = $1",
@@ -164,15 +167,15 @@ impl AuthService {
         .await?;
 
         let hash = user.as_ref().map(|u| u.password_hash.clone());
-        let password_ok = password::verify(password.to_owned(), hash).await;
+        let password_ok = password::verify(password.to_owned(), hash).await?;
 
         let Some(user) = user.filter(|_| password_ok) else {
             tracing::warn!(username, address = ?address, "Sign-in rejected: invalid credentials");
-            self.throttle.login_failed(&username, address);
+            reservation.failed();
             journal::record(&self.db, attempt(None, Some("wrong_password")), client).await;
             return Err(AppError::authentication("Invalid username or password."));
         };
-        self.throttle.login_succeeded(&username);
+        reservation.succeeded();
 
         if !user.is_active {
             tracing::warn!(user_id = %user.id, "Sign-in rejected: account is deactivated");
@@ -387,12 +390,12 @@ impl AuthService {
             .await?
             .ok_or_else(|| AppError::not_found("User not found."))?;
 
-        self.throttle.check_password_change(user_id)?;
-        if !password::verify(current.to_owned(), Some(user.password_hash.clone())).await {
-            self.throttle.password_change_failed(user_id);
+        let reservation = self.throttle.password_change(user_id)?;
+        if !password::verify(current.to_owned(), Some(user.password_hash.clone())).await? {
+            reservation.failed();
             return Err(AppError::forbidden("The current password is not correct."));
         }
-        self.throttle.password_changed(user_id);
+        reservation.succeeded();
 
         let new_hash = password::hash(new.to_owned()).await?;
 
