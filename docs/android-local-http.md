@@ -16,9 +16,10 @@ your home network. Addresses entered without a scheme use HTTPS.
 ## Enable the LAN endpoint on the server
 
 Use the [Compose overlay](../compose.lan.yml) from a checkout containing
-this guide. Set `LAN_HTTP_HOST` to an IPv4 address assigned to the Docker
-host and `LAN_HTTP_CIDR` to the client subnet. For example, add these values
-to the deployment `.env` and replace them with your network settings.
+this guide. Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
+address assigned to the Docker host. Set `LAN_HTTP_CIDR` to the client
+subnet. Add the following values to the deployment `.env` and replace them
+with your network settings.
 
 ```dotenv
 LAN_HTTP_HOST=192.168.10.5
@@ -47,7 +48,10 @@ source-build workflow to include that fix.
 The example endpoint is `http://192.168.10.5:8082`. Compose publishes the
 port only on the configured host address. Caddy checks the connecting
 IP against the configured subnet. Keep that port on your trusted LAN.
-The regular HTTPS endpoint stays available and uses secure session cookies.
+The backend stays in production mode. Only HTTP requests forwarded by a
+trusted proxy for the configured LAN address receive cookies without
+`Secure`. The regular HTTPS endpoint keeps secure session cookies. Use a
+backend built with LAN host support together with this overlay.
 If you used the old LAN overlay on port 80, update the saved server address
 to include the new LAN port. A different address creates its own offline binding.
 To disable LAN HTTP, remove the overlay from the file list and run the

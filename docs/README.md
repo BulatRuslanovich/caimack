@@ -52,7 +52,14 @@ from the selected sources. Expand the status beside the track or playlist
 link to retry missing tracks or choose a match manually.
 
 The backend Docker image includes FFmpeg, the standalone yt-dlp executable
-for YouTube and SoundCloud, and headless Chromium for long Spotify playlists.
+for YouTube and SoundCloud, and headless Chromium. Spotify imports read
+the embedded playlist by default. To let Chromium try to complete the list,
+set `MUSIC_SPOTIFY_BROWSER_ENABLED=true` and reapply your Compose configuration
+or restart the native backend. The browser
+requires a working sandbox, which some container runtimes restrict. If it
+cannot start, the preview marks any available tracks as a partial playlist.
+The old `MUSIC_CHROMIUM_NO_SANDBOX` setting has no effect.
+
 A local backend looks for yt-dlp on PATH and next to the server executable.
 Use `MUSIC_EXTRACTOR` or `MUSIC_CHROMIUM` to set a custom executable path.
 SoundCloud search is available without yt-dlp. Its audio downloads need it.

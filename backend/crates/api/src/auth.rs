@@ -88,7 +88,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Admin {
 }
 
 pub fn require_secure(state: &AppState, client: Option<&ClientInfo>) -> bool {
-    !state.config.is_development() || client.is_some_and(|client| client.https)
+    client.copied().unwrap_or_default().secure_cookies(state.config.is_development(), state.config.lan_http_host)
 }
 
 pub struct SetCookies(Vec<Cookie<'static>>);

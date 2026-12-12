@@ -139,6 +139,14 @@ impl Spotify {
             parse_embed(&page(response).await?)
         }
         .await;
+        self.complete_playlist(id, embed).await
+    }
+
+    async fn complete_playlist(
+        &self,
+        id: &str,
+        embed: AppResult<(PlaylistSnapshot, Option<usize>)>,
+    ) -> AppResult<PlaylistSnapshot> {
         if let Ok((snapshot, expected)) = &embed
             && !snapshot.tracks.is_empty()
             && expected.map_or(snapshot.tracks.len() < EMBED_LIMIT, |count| snapshot.tracks.len() >= count)
@@ -163,6 +171,9 @@ impl Spotify {
     }
 
     async fn spotify_browser(&self, address: &str) -> AppResult<PlaylistSnapshot> {
+        if !self.transport.config.spotify_browser_enabled {
+            return Err(AppError::validation("The Spotify browser is disabled."));
+        }
         let _permit = self.browser.try_acquire().map_err(|_| AppError::validation("The Spotify reader is busy."))?;
         let profile = Scratch::new().await?;
         let chromium = browser_binary(&self.transport.config.chromium)
@@ -185,11 +196,11 @@ impl Spotify {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        if self.transport.config.chromium_no_sandbox {
-            command.arg("--no-sandbox");
-        }
         let mut child = command.arg("about:blank").spawn().map_err(AppError::internal)?;
-        let socket = self.spotify_socket(&profile).await;
+        let socket = tokio::select! {
+            socket = self.spotify_socket(&profile) => socket,
+            _ = child.wait() => return Err(AppError::validation("The Spotify browser did not start.")),
+        };
         let result = match socket {
             Ok(mut socket) => scan(&mut socket, address).await,
             Err(error) => Err(error),
@@ -432,6 +443,22 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn browser_is_disabled_by_default_and_incomplete_embeds_stay_readable() -> AppResult<()> {
+        let source = Spotify::new(Transport::new(Default::default())?);
+        let _permit = source.browser.acquire().await.map_err(AppError::internal)?;
+        assert!(matches!(
+            source.spotify_browser("about:blank").await,
+            Err(AppError::Validation(message)) if message.template == "The Spotify browser is disabled."
+        ));
+        let html = r#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"state":{"data":{"entity":{"totalCount":3,"trackList":[{"title":"First","subtitle":"Artist"}]}}}}}}</script>"#;
+        let snapshot = source.complete_playlist("fixture", parse_embed(html)).await?;
+        assert_eq!(snapshot.tracks.len(), 1);
+        assert_eq!(snapshot.omitted, 2);
+        assert!(snapshot.partial);
+        Ok(())
+    }
+
+    #[tokio::test]
     #[ignore = "fetches a public playlist from Spotify"]
     async fn live_public_playlist_uses_the_native_reader() -> AppResult<()> {
         let source = browser_source()?;
@@ -491,7 +518,7 @@ mod tests {
     fn browser_source() -> AppResult<Spotify> {
         Transport::new(crate::config::MusicSourcesConfig {
             chromium: std::env::var_os("MUSIC_CHROMIUM").unwrap_or_else(|| "chromium-headless-shell".into()).into(),
-            chromium_no_sandbox: std::env::var("MUSIC_CHROMIUM_NO_SANDBOX").is_ok_and(|value| value == "true"),
+            spotify_browser_enabled: true,
             ..Default::default()
         })
         .map(Spotify::new)

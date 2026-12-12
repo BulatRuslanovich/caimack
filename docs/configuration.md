@@ -37,6 +37,7 @@ directory.
 | `RENAME_MUSIC_FILES`, `EXPORT_MUSIC_METADATA` | `false` | Independently enable [changes to music files](library-files.md). |
 | `MAX_UPLOAD_BODY_BYTES` | `268435456` | Caddy request size limit in bytes. Audiobook upload routes use a separate fixed 2 GiB proxy limit. |
 | `BETTER_LYRICS_API_KEY` | Unset | Optional key for uncached Better Lyrics requests. |
+| `MUSIC_SPOTIFY_BROWSER_ENABLED` | `false` | Allow sandboxed Chromium to read Spotify playlists when the embedded track list is incomplete or unavailable. Also applies to native deployments. |
 | `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
 | `BACKGROUND_HEAVY_JOBS` | Half available CPU threads, bounded to 1–4 | Shared analysis/FFmpeg concurrency. Explicit integers are clamped to 1–16. |
 | `RUST_LOG` | `info` | Level or tracing filter directives. |
@@ -56,7 +57,7 @@ PostgreSQL initialization values apply to an empty volume. Editing them in
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LAN_HTTP_HOST` | Required by `compose.lan.yml` | Host IPv4 address for the opt-in port binding and HTTP site. |
+| `LAN_HTTP_HOST` | Required by `compose.lan.yml` | Private, loopback or link-local IPv4 address for the HTTP site and its cookie policy. |
 | `LAN_HTTP_CIDR` | Required by `compose.lan.yml` | Allowed client subnet in CIDR notation. |
 | `LAN_HTTP_PORT` | `8082` | Published port for the LAN endpoint. |
 
@@ -97,7 +98,6 @@ parameters keep the meanings above.
 | `LRCLIB_BASE_URL`, `DEEZER_BASE_URL` | `https://lrclib.net`, `https://api.deezer.com` | Optional nonempty provider URL overrides. |
 | `YANDEX_MUSIC_BASE_URL`, `YANDEX_MUSIC_CLIENT`, `YANDEX_MUSIC_SIGN_KEY` | Built-in Yandex endpoint, client identifier and protocol signing value | Optional nonempty provider overrides. Normal setup uses the provider defaults and connects a user token in the app. |
 | `MUSIC_EXTRACTOR`, `MUSIC_CHROMIUM` | `yt-dlp`, `chromium-headless-shell` | Executable paths for supported provider imports. |
-| `MUSIC_CHROMIUM_NO_SANDBOX` | `false` | Enables the no-sandbox option for headless Chromium. The backend image sets it to `true`. |
 | `NO_COLOR` | Unset | If present, disables colour in backend text logs. |
 | `BACKEND_INTERNAL_URL` | `http://127.0.0.1:5199` | Backend target for the Next.js development proxy. The base Compose frontend container sets its internal backend address. |
 | `NEXT_DISABLE_API_PROXY` | Unset | Set to `1` to disable Next.js development rewrites to the backend. |
