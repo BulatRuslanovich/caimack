@@ -27,7 +27,7 @@ const TRACK_FROM: &str = "
 pub const POPULARITY: &str = "COALESCE(s.popularity_score, 0)";
 
 #[derive(FromRow)]
-struct TrackRow {
+pub(crate) struct TrackRow {
     id: Uuid,
     title: String,
     artist_id: Uuid,

@@ -145,7 +145,14 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         "Content-Type": "application/json",
         ...extra,
       });
-      response.end(JSON.stringify(value));
+      const body = JSON.stringify(value);
+      if (path === "/api/sync/snapshot" && state.truncated) {
+        const partial = body.slice(0, -1);
+        if (state.truncated === "disconnect")
+          return response.write(partial, () => response.destroy());
+        return response.end(partial);
+      }
+      response.end(body);
     };
     const bytes = (buffer, list, type) => {
       const etag = '"' + sha(buffer) + '"';

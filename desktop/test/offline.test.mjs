@@ -285,6 +285,13 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
   assert.match(await readFile(media, "utf8"), /new tags/);
   state.present = false;
   state.malformed = false;
+  for (const failure of ["disconnect", "incomplete-json"]) {
+    state.truncated = failure;
+    assert.ok((await run()).error);
+    assert.match(await readFile(media, "utf8"), /new tags/);
+    assert.equal(client().status().localTracks[track.id], "original");
+  }
+  state.truncated = false;
   assert.equal((await run()).error, null);
   await assert.rejects(readFile(media), { code: "ENOENT" });
   assert.equal(

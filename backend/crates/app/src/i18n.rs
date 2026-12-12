@@ -201,6 +201,9 @@ fn russian(template: &str) -> Option<&'static str> {
         "Radio limit must be between 1 and {0}." => "Радио берёт от 1 до {0} треков.",
         "Days must be between 1 and {0}." => "Период — от 1 до {0} дней.",
         "Unknown audio quality." => "Неизвестное качество звука.",
+        "The offline export exceeds the server size limit." => {
+            "Размер данных для офлайн-синхронизации превышает лимит сервера."
+        }
         "The time zone name is not valid." => "Неверный часовой пояс.",
         "Unknown time zone '{0}'." => "Неизвестный часовой пояс «{0}».",
 

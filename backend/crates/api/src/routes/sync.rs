@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use app::recommendations::home::MixKind;
 use app::sync;
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::Body;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{
     Router,
     extract::State,
     routing::{get, post},
 };
+use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::auth::CurrentUser;
@@ -34,34 +41,55 @@ async fn identity(State(state): State<AppState>, CurrentUser(user): CurrentUser)
     Ok(([("Cache-Control", "private, no-store")], Json(json!({"serverId":server_id,"userId":user.user_id}))))
 }
 
-async fn snapshot(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<impl IntoResponse> {
-    let mut snapshot = sync::snapshot(&state.db, &state.storage, user.user_id).await?;
-    let reco = &state.recommendations;
-    snapshot["recommendationsEnabled"] = json!(reco.enabled);
-    if reco.enabled {
-        let mut mixes = serde_json::Map::new();
-        for kind in [MixKind::Daily, MixKind::New, MixKind::Top] {
-            mixes.insert(
-                format!("{kind:?}").to_lowercase(),
-                serde_json::to_value(reco.mix(user.user_id, kind).await?).map_err(app::AppError::internal)?,
-            );
-        }
-        snapshot["mixes"] = Value::Object(mixes);
-        snapshot["radio"] =
-            serde_json::to_value(reco.offline_radio(user.user_id).await?).map_err(app::AppError::internal)?;
-    } else {
-        snapshot["mixes"] = json!({});
-        snapshot["radio"] = json!({"tracks":[]});
-    }
-    snapshot["feed"] = serde_json::to_value(reco.feed(&state.storage, &state.stats, user.user_id, 20).await?)
-        .map_err(app::AppError::internal)?;
-    snapshot["settings"] = serde_json::to_value(app::library::settings::get(&state.db, user.user_id).await?)
-        .map_err(app::AppError::internal)?;
-    Ok(([("Cache-Control", "private, no-store")], Json(snapshot)))
+// Bound temporary disk use even when readers are slow or disconnected.
+static EXPORTS: Semaphore = Semaphore::const_new(2);
+
+fn reserve_export() -> ApiResult<SemaphorePermit<'static>> {
+    EXPORTS.try_acquire().map_err(|_| {
+        app::AppError::too_many_requests("Too many attempts. Try again in {0} s.", Duration::from_secs(5)).arg(5).into()
+    })
 }
 
-async fn vectors(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(([("Cache-Control", "private, no-store")], Json(sync::vectors(&state.db).await?)))
+fn download(export: sync::Export, permit: SemaphorePermit<'static>) -> Response {
+    let stream = ReaderStream::with_capacity(export.file, 64 * 1024).map(move |chunk| {
+        let _keep_until_body_drops = &permit;
+        chunk
+    });
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store".to_owned()),
+            (header::CONTENT_TYPE, "application/json".to_owned()),
+            (header::CONTENT_LENGTH, export.length.to_string()),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+async fn snapshot(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Response> {
+    let permit = reserve_export()?;
+    let mut snapshot = sync::snapshot(&state.db, &state.storage, user.user_id).await?;
+    let reco = &state.recommendations;
+    snapshot.field("recommendationsEnabled", &reco.enabled).await?;
+    if reco.enabled {
+        let mut mixes = BTreeMap::new();
+        for kind in [MixKind::Daily, MixKind::New, MixKind::Top] {
+            mixes.insert(format!("{kind:?}").to_lowercase(), reco.mix(user.user_id, kind).await?);
+        }
+        snapshot.field("mixes", &mixes).await?;
+        snapshot.field("radio", &reco.offline_radio(user.user_id).await?).await?;
+    } else {
+        snapshot.field("mixes", &json!({})).await?;
+        snapshot.field("radio", &json!({"tracks":[]})).await?;
+    }
+    snapshot.field("feed", &reco.feed(&state.storage, &state.stats, user.user_id, 20).await?).await?;
+    snapshot.field("settings", &app::library::settings::get(&state.db, user.user_id).await?).await?;
+    Ok(download(snapshot.finish().await?, permit))
+}
+
+async fn vectors(State(state): State<AppState>) -> ApiResult<Response> {
+    let permit = reserve_export()?;
+    Ok(download(sync::vectors(&state.db).await?, permit))
 }
 
 async fn actions(
@@ -106,4 +134,27 @@ async fn audio(
     }
     .send(&headers)
     .await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropping_an_unfinished_download_frees_an_export_slot() -> anyhow::Result<()> {
+        let file = tokio::fs::File::open("Cargo.toml").await?;
+        let length = file.metadata().await?.len();
+        let response = download(sync::Export { file, length }, reserve_export().unwrap());
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], length.to_string());
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        let body = response.into_body();
+        let _second = reserve_export().unwrap();
+        let busy = reserve_export().unwrap_err().into_response();
+        assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(busy.headers()[header::RETRY_AFTER], "5");
+        drop(body);
+        assert!(reserve_export().is_ok());
+        Ok(())
+    }
 }

@@ -27,21 +27,19 @@ pub enum Change {
     MoveItem { id: Uuid, kind: Kind, folder_id: Option<Uuid> },
 }
 
+pub(crate) const LIST: &str =
+    "SELECT id,name,parent_id,created_at FROM library_folders WHERE user_id=$1 ORDER BY created_at DESC,id";
+pub(crate) const ORDER: &str = "SELECT scope,item_keys FROM library_order WHERE user_id=$1";
+
 pub async fn list<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid) -> AppResult<Vec<Folder>> {
-    Ok(sqlx::query_as(
-        "SELECT id,name,parent_id,created_at FROM library_folders WHERE user_id=$1 ORDER BY created_at DESC,id",
-    )
-    .bind(user)
-    .fetch_all(db)
-    .await?)
+    Ok(sqlx::query_as(LIST).bind(user).fetch_all(db).await?)
 }
 
 pub async fn order<'e>(
     db: impl sqlx::PgExecutor<'e>,
     user: Uuid,
 ) -> AppResult<std::collections::BTreeMap<String, Vec<String>>> {
-    let rows: Vec<(String, sqlx::types::Json<Vec<String>>)> =
-        sqlx::query_as("SELECT scope,item_keys FROM library_order WHERE user_id=$1").bind(user).fetch_all(db).await?;
+    let rows: Vec<(String, sqlx::types::Json<Vec<String>>)> = sqlx::query_as(ORDER).bind(user).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(scope, keys)| (scope, keys.0)).collect())
 }
 

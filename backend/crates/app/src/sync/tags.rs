@@ -124,51 +124,72 @@ pub async fn get(db: &PgPool, storage: &Storage, id: Uuid, version: &str) -> App
     Ok(envelope)
 }
 
-/// Changed sources are hashed once. Metadata exports advance the cached
-/// source_hash transactionally, keeping later cover updates inexpensive.
-pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT t.id FROM readable_tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id
-         WHERE s.source_hash IS DISTINCT FROM t.content_hash ORDER BY t.id",
-    )
-    .fetch_all(db)
-    .await?;
-    for id in ids {
-        let mut tx = db.begin().await?;
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT file_path,content_hash FROM readable_tracks WHERE id=$1 FOR SHARE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((path, source)) = row else { continue };
-        let opened = AudioSource::open(storage, &path, tx).await?;
-        let Some(mut file) = opened.reader()? else { continue };
-        let audio = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-            let size = file.metadata()?.len();
-            let parsed = boundaries(&mut file, size);
-            let opaque = parsed.is_err();
-            let (prefix, suffix) = parsed.unwrap_or((0, 0));
-            file.seek(SeekFrom::Start(prefix))?;
-            let mut payload = file.take(size - prefix - suffix);
-            let mut hash = Sha256::new();
-            let mut buffer = [0_u8; 128 * 1024];
-            loop {
-                let n = payload.read(&mut buffer)?;
-                if n == 0 {
-                    break;
-                }
-                hash.update(&buffer[..n]);
+/// Called under the process-wide manifest builder permit. Page by ID so a
+/// missing file cannot trap the next batch on the same uncached records.
+pub(super) async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()> {
+    let mut after: Option<Uuid> = None;
+    let mut hashed = 0;
+    let mut bytes = 0;
+    loop {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT t.id FROM readable_tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id
+             WHERE ($1::uuid IS NULL OR t.id > $1) AND s.source_hash IS DISTINCT FROM t.content_hash
+             ORDER BY t.id LIMIT 256",
+        )
+        .bind(after)
+        .fetch_all(db)
+        .await?;
+        let Some(last) = ids.last() else { break };
+        after = Some(*last);
+        for id in ids {
+            if let Some(size) = prepare_identity(db, storage, id).await? {
+                hashed += 1;
+                bytes += size;
             }
-            ensure!(payload.limit() == 0, "Audio file was truncated during hashing");
-            let digest = crate::text::hex_lower(&hash.finalize());
-            Ok(if opaque { format!("opaque:{digest}") } else { digest })
-        })
-        .await
-        .map_err(AppError::internal)??;
-        let mut tx = db.begin().await?;
-        if !opened.lock_current(&mut tx, id, &source).await? {
-            continue;
         }
+    }
+    tracing::debug!(hashed, bytes, "Offline audio identities prepared");
+    Ok(())
+}
+
+async fn prepare_identity(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult<Option<u64>> {
+    let mut tx = db.begin().await?;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT t.file_path,t.content_hash FROM readable_tracks t WHERE t.id=$1
+         AND NOT EXISTS (SELECT 1 FROM sync_audio_payloads s WHERE s.track_id=t.id AND s.source_hash=t.content_hash)
+         FOR SHARE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((path, source)) = row else { return Ok(None) };
+    let opened = AudioSource::open(storage, &path, tx).await?;
+    let Some(mut file) = opened.reader()? else { return Ok(None) };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let _stop = cancel.clone().drop_guard();
+    let (audio, size) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let size = file.metadata()?.len();
+        let parsed = boundaries(&mut file, size);
+        let opaque = parsed.is_err();
+        let (prefix, suffix) = parsed.unwrap_or((0, 0));
+        file.seek(SeekFrom::Start(prefix))?;
+        let size = size - prefix - suffix;
+        let mut payload = file.take(size);
+        let mut hash = Sha256::new();
+        let mut buffer = [0_u8; 128 * 1024];
+        while payload.limit() > 0 {
+            ensure!(!cancel.is_cancelled(), "Offline hashing cancelled");
+            let n = payload.read(&mut buffer)?;
+            ensure!(n > 0, "Audio file was truncated during hashing");
+            hash.update(&buffer[..n]);
+        }
+        let digest = crate::text::hex_lower(&hash.finalize());
+        Ok((if opaque { format!("opaque:{digest}") } else { digest }, size))
+    })
+    .await
+    .map_err(AppError::internal)??;
+    let mut tx = db.begin().await?;
+    if opened.lock_current(&mut tx, id, &source).await? {
         sqlx::query(
             "INSERT INTO sync_audio_payloads(track_id,source_hash,audio_hash) VALUES($1,$2,$3)
             ON CONFLICT(track_id) DO UPDATE SET source_hash=EXCLUDED.source_hash,audio_hash=EXCLUDED.audio_hash",
@@ -178,9 +199,9 @@ pub async fn prepare_identities(db: &PgPool, storage: &Storage) -> AppResult<()>
         .bind(audio)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
     }
-    Ok(())
+    tx.commit().await?;
+    Ok(Some(size))
 }
 
 #[cfg(test)]

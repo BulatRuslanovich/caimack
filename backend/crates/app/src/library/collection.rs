@@ -2,6 +2,7 @@
 
 use crate::{AppError, AppResult};
 use chrono::{DateTime, Utc};
+use futures_util::{Stream, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
@@ -36,9 +37,16 @@ pub struct LibraryItem {
     pub saved_at: DateTime<Utc>,
 }
 
-pub async fn list<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid) -> AppResult<Vec<LibraryItem>> {
+pub async fn list<'e>(db: impl sqlx::PgExecutor<'e> + 'e, user: Uuid) -> AppResult<Vec<LibraryItem>> {
+    Ok(stream(db, user).try_collect().await?)
+}
+
+pub(crate) fn stream<'e>(
+    db: impl sqlx::PgExecutor<'e> + 'e,
+    user: Uuid,
+) -> impl Stream<Item = sqlx::Result<LibraryItem>> + 'e {
     // The interpolated subquery is static; the user ID is bound separately.
-    Ok(sqlx::query_as(AssertSqlSafe(format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT 'album' AS kind, a.id, a.title, ar.name AS subtitle,
         a.cover_path IS NOT NULL AS has_image, NULL::uuid AS cover_track_id, NULL::jsonb[] AS cover_tracks,
         l.folder_id, l.saved_at,
@@ -65,8 +73,7 @@ pub async fn list<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid) -> AppResult<Ve
         ORDER BY saved_at DESC, kind, id",
     )))
     .bind(user)
-    .fetch_all(db)
-    .await?)
+    .fetch(db)
 }
 
 /// INSERT ... SELECT checks visibility in the same statement as the write.

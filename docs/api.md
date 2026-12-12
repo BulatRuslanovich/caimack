@@ -54,6 +54,16 @@ individual-download activity without a full snapshot. Offline mutations carry
 stable action UUIDs
 and server/account identity. Submit up to 100 per batch and use the
 per-action receipts to decide which changes can be cleared or retried.
+
+Each server process builds one snapshot or vector export at a time. It
+accepts up to two requests including ongoing downloads. Further requests
+receive `429` with `Retry-After: 5`. Each export uses up to 1 GiB in the
+system temporary directory and fails with `413` if it exceeds that limit.
+The server releases the database connection before sending the file and
+discards the file when the download finishes or the client disconnects.
+Clients must validate the entire response before replacing a local catalog
+or deleting files.
+
 See the [sync router](../backend/crates/api/src/routes/sync.rs) and
 [Android sync guide](android-library-sync.md#protocol-and-verification).
 Folder modifications use `libraryOrganize` actions with the shape of
