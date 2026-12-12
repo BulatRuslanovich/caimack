@@ -299,6 +299,10 @@ fn default_storage_root() -> PathBuf {
     PathBuf::from("/storage")
 }
 
+pub fn storage_root_from_env() -> PathBuf {
+    std::env::var_os("STORAGE_ROOT").map_or_else(default_storage_root, PathBuf::from)
+}
+
 fn default_owner_username() -> String {
     "admin".to_owned()
 }

@@ -67,6 +67,60 @@ a pre-upgrade backup into a fresh database. Starting an older API against a
 newer schema can fail schema verification. See
 [legacy migration handling](../db/README.md) for recognized fork histories.
 
+## Check managed files after an interruption
+
+Run `caimack storage-report` with the deployment's `DATABASE_URL` and
+`STORAGE_ROOT`. The command reads the catalog and filesystem and writes JSON
+to standard output. It does not initialize storage, run migrations, recover
+journals, or clean up caches. The report can run while the backend serves
+requests. Uploads and edits can change the result during a scan.
+
+```bash
+docker compose exec -T backend caimack storage-report > storage-report.json
+```
+
+Keep the report private because paths can contain titles and artist names.
+Paths are relative to the storage root. Check the command's exit status
+before using the output. A failed scan can leave an incomplete output file.
+
+| Field | Meaning |
+| --- | --- |
+| `checked` | Number of managed files inspected on disk, excluding pending operations. |
+| `missing`, `sizeMismatches` | A catalog path is missing or the audio length in bytes differs from the stored size. Check the mount and backups. |
+| `unreferenced` | Managed audio, artwork or export staging files with no known reference, last modified at least 24 hours ago. Each entry includes its size and SHA-256. |
+| `recent` | Unreferenced files too new to quarantine, including possible uploads in progress. |
+| `pending` | Paths reserved by unfinished rename or metadata export journals. Allow recovery to finish and check again. |
+| `audiobookRemnants` | Top-level `.upload-<UUID>` and `.delete-<UUID>` entries. Check for active operations before investigating these manually. |
+| `skipped` | Symbolic links the report did not follow. |
+
+The report covers `music`, `covers`, `artists` and `playlists`. It recognizes
+optional image sizes. It excludes external music, ordinary book folders,
+HLS, backup directories and quarantine. It checks the size of cataloged
+tracks without rehashing them. A clean report cannot establish that all
+bytes survived a power loss.
+
+### Quarantine a reviewed file
+
+Back up the volume and check that it belongs to the selected database.
+Stop all backend instances and other writers. Leave PostgreSQL running.
+Repeat the report with the backend stopped. Choose a single file that
+still appears in `unreferenced`, then use its exact path and SHA-256.
+
+```bash
+docker compose stop backend
+docker compose run --rm --no-deps -T backend storage-report > storage-report-offline.json
+docker compose run --rm --no-deps -T backend storage-quarantine '<path>' '<sha256>'
+docker compose start backend
+```
+
+The command rechecks the file age, hash, catalog and pending journals.
+It refuses to proceed when the backend holds the storage lock or a
+database writer holds a conflicting lock. It moves only the selected file
+to `.quarantine/<operation UUID>/<original path>` and prints the destination.
+There is no automatic deletion. To undo the move, stop writers and move
+the file back to its original path if the path is still free. Quarantine
+requires a same-filesystem rename and does not free disk space.
+
 ## Stop or remove
 
 `./caimack.sh stop` stops the managed services. `docker compose down` with
