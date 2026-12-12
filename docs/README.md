@@ -15,18 +15,14 @@ of the app.
 | [Windows and Linux desktop apps](desktop.md) | Connect, download music, synchronize a folder, and keep playback running in the tray. |
 | [Listening stats](listening-stats.md) | Read weekly rankings, listening time, and recommendation metrics. |
 
-In the web and Android apps, use **Settings → Experimental → New Year mode** to control the
-holiday lights, occasional snowfall, frosted players, and cherry vinyl on any palette.
-Choose **Settings → Appearance → Palette → New Year** for the optional seasonal colors. Automatic mode
-runs every year from December 1 through January 14 in your device’s local time.
-
 ## Run a server
 
 | Guide | What you'll find |
 | --- | --- |
 | [Server manager](server-manager.md) | Installation, upgrades, backup locations, and owner password recovery. |
 | [Optional recommendations module](mert.md) | Enable MERT on NVIDIA or AMD and diagnose the worker. |
-| [Backend logging](backend-logging.md) | Follow logs, configure severity filters, and trace requests by ID. |
+| [Configuration](configuration.md) | Environment variables, defaults and Compose overrides. |
+| [Operations](operations.md) | Back up, restore and diagnose a server. |
 | [LAN monitoring](../deploy/monitoring/README.md) | Monitor the Linux server from a Windows PC using Grafana. |
 | [Database migrations](../db/README.md) | Apply the schema, upgrade older deployments, and run database tests. |
 
@@ -36,8 +32,7 @@ runs every year from December 1 through January 14 in your device’s local time
 | --- | --- |
 | [Audiobooks](audiobooks.md) | Add books, choose artwork, and sync listening progress. |
 | [Lyrics lookup and synchronization](lyrics.md) | Understand lyric matching, karaoke timing, and provider settings. |
-| [Music file naming](file-names.md) | Rename registered files from accepted catalog metadata. |
-| [Artwork and lyric export](metadata-export.md) | Embed covers and save lyric files beside your music. |
+| [Music files and metadata](library-files.md) | Rename music and write artwork or lyrics to disk. |
 | [Library map](library-map.md) | Explore sound similarity and understand why points appear or move. |
 
 ### Import from music services
@@ -71,5 +66,6 @@ the source layout and registration contract.
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | What to include in a pull request and how contributions are licensed. |
 | [Development](development.md) | Run the app locally, find the relevant source directory, and run checks. |
+| [Architecture](architecture.md) and [API conventions](api.md) | Follow media, account and client data through the system. |
 | [Releases](releases.md) | Bump versions, create a tag, and publish Docker images and app packages. |
 | [Android release automation](android-release.md) | Configure signing and update checks, publish the APK, and retry a release. |

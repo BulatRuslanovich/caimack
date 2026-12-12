@@ -46,6 +46,11 @@ the workflow to finish before deploying the tag.
 
 ## Release notes
 
+[GitHub Releases](https://github.com/BulatRuslanovich/caimack/releases) holds
+the published release history. Use the preview command below for changes after the last stable tag. Review
+breaking changes, configuration changes and required upgrade steps before
+publishing or deploying a version.
+
 GitHub release descriptions are generated from the commits since the highest
 earlier stable tag in the release's history. Use Conventional Commit subjects
 such as `feat(search): add genre filters` and `fix(android): restore playback`

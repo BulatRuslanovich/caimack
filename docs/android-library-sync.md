@@ -78,22 +78,6 @@ After an update from a version that exported to a selected folder, Caimack
 plays those copies while the next sync downloads them into private storage.
 The old exports stay in the folder originally selected.
 
-## Browsing individual downloads
-
-The main **Library** keeps your saved albums, artists, playlists, and folders.
-**Library → Downloads** lists available offline audio. The
-[individual downloads guide](android-downloads.md#browse-and-play-offline)
-describes how cached pages and offline playback work.
-
-Downloaded playlist/artist metadata and artwork are isolated by server and account.
-Legacy server-only metadata is not reused across accounts. On launch/resume,
-artwork older than one hour is conditionally revalidated with its ETag when one
-is available. Changed images receive a new local URI so image loaders see the
-replacement; failed requests keep the last complete offline copy.
-
-Snapshots retain the same cleaned lyrics, word intervals, provider attribution
-and synchronization type as the online lyrics API.
-
 ## Recommendations and changes made offline
 
 ### Radio and mixes
@@ -103,8 +87,6 @@ and a general radio station of up to 100 distinct eligible tracks. The latest
 daily mix replaces the previous one. Offline general radio uses this saved
 station and stops when its queue ends.
 Track-seeded radio and the library map are not part of this offline feature.
-Existing online device selection and playback transfer remain unchanged;
-joining Wi-Fi does not initiate a transfer.
 
 ### Activity and playlist edits
 
@@ -125,40 +107,16 @@ includes them, including across a crash between acknowledgement and refresh.
 
 ### Saved library and folders
 
-The personal Library contains saved albums, artists and playlists. Its membership
-is included in `savedLibrary` in each snapshot. Album/artist saves are independent
-of track favourites and do not automatically download audio. Offline `library`
-actions carry the entity ID and `{kind: "album" | "artist" | "playlist", value: boolean}`;
-they use the same durable journal and receipts as playlist edits. New playlists
-are saved automatically. Removing a saved playlist only removes its shortcut,
-not the playlist or its tracks.
-
-Personal library folders can contain saved albums, artists, playlists and nested
-folders. `libraryFolders` in the snapshot stores `{id,name,parentId,createdAt}`;
-each saved item has a nullable `folderId`. Creating, renaming, moving and deleting
-folders works offline through `libraryOrganize` actions. Their payload matches
-`POST /api/me/library/organize`: `operation` is `create`, `rename`, `moveFolder`,
-`delete` or `moveItem`, with `id`, and the relevant `name`, nullable `folderId`,
-and item `kind`. Clients generate folder UUIDs so subsequent offline actions can
-refer to them before uploading. The server serializes changes per account and
-rejects cross-account destinations and cycles. Deleting a folder moves its direct
-contents to its parent; it never deletes saved music or playlists. Rejected
-changes use the existing rejection journal. `GET /api/me/library/folders` lists
-the signed-in account's folders.
+Library folders and saved collections also sync. Saving an album or artist
+does not download its audio. Removing a saved playlist deletes the shortcut.
+Deleting a folder moves its direct contents to its parent. Folder changes
+use client-generated IDs and the server rejects cross-account moves and
+cycles.
 
 ## Protocol and verification
 
-Apply [database migrations](../db/README.md) before starting the updated
-backend. All sync routes require authentication.
-
-| Route | Purpose |
-| --- | --- |
-| `GET /api/sync/snapshot` | MVCC catalog, file and asset manifests, lyrics, waveforms, server-prepared mixes/radio |
-| `GET /api/sync/identity` | Server and account identity for syncing individual-download activity without a full snapshot |
-| `GET /api/sync/vectors` | Embeddings and their model/strategy/source metadata |
-| `POST /api/sync/actions` | Up to 100 actions with stable UUIDs, account/server identity and per-action receipts |
-| `GET /api/sync/tracks/{id}/tags?version=…` | Version-checked ID3/FLAC metadata envelope |
-| `GET /api/sync/tracks/{id}/audio?version=…` | Original bytes with Range support; a changed version returns 412 |
+See [sync contracts](api.md#synchronization-and-compatibility) for
+authentication, versioned media and offline action receipts.
 
 The first snapshot computes encoded-audio hashes for uncached sources. Later
 snapshots reuse them; the metadata exporter advances cache source hashes without

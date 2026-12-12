@@ -1,0 +1,51 @@
+# Music files and metadata on disk
+
+Caimack scans MP3 and FLAC files from the mounted library. Uploads go to
+the separate writable storage directory. The default library mount is
+read-only. Two independent options let the server write to registered files.
+Back up originals before enabling either option.
+
+## Enable file changes
+
+Set `RENAME_MUSIC_FILES=true` for names derived from catalog artist and title,
+or `EXPORT_MUSIC_METADATA=true` to save artwork and lyrics. In Compose, set
+`MUSIC_LIBRARY_ACCESS=rw` for changes to source music. The backend user needs
+write access to the parent directories. Recreate the API using the server
+manager or your Compose file list. For a native backend set the flags in
+`backend/.env` and restart. See [configuration](configuration.md).
+
+Eligible existing files are processed at startup, and background passes
+handle new uploads or catalog changes independently of recurring scans.
+Check the **Upload** page for result counts and errors. Disabling an option
+stops new work. Journaled operations can still be recovered before a scan.
+
+## Rename from catalog metadata
+
+Names use the primary artist and title in the existing directory, as in
+`Artist - Title.flac`. Embedded tags or accepted catalog edits qualify.
+Name guesses from the original filename and external enrichment alone do
+not qualify. Conflicts receive stable numeric suffixes without overwriting
+another file. Same-stem lyric and image companions move together, including
+language suffixes. Shared cover files stay in place. Ambiguous companions
+shared across formats cause the rename to be skipped.
+
+The database journal links old and new paths. Renames reserve destination
+names with hard links before updating the catalog and removing old entries.
+The filesystem must support hard links. The audio and identity remain intact.
+Paths outside the library root are excluded.
+
+## Export artwork and lyrics
+
+Artwork is stored as a JPEG front cover in the MP3 or FLAC tags. Lyrics are
+written beside the audio as UTF-8 `.lrc` for timed text or `.txt` for plain
+text. Shared stems across audio formats are skipped. The export can replace
+an existing companion at the target path after backing it up. It removes an
+obsolete companion only if it still matches an earlier export.
+
+Tag changes update the full file hash without re-encoding audio. Caimack
+preserves the track ID, analysis, recommendations and stream cache for
+app-managed changes. The export journal records source paths and hashes for
+recovery. Replaced files are retained under
+`MUSIC_STORAGE_PATH/.metadata-backups/<operation UUID>/` until an administrator
+removes them. Include these files in your [backup](operations.md#back-up-before-updating)
+while you need their original versions.

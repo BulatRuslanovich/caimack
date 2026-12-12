@@ -74,14 +74,7 @@ Connect handoff.
 
 Metrics refresh every 30 minutes or on demand. The signed-in account's
 `GET /api/recommendations/stats?days=30` response includes the
-request client, radio policy version, and model revision. Check delivery from
-both web and Android in the first week. Use the first complete 30-day window as
-the measurement baseline. Compare later windows by mode for the same active
-profiles and inspect early skips, near-complete listens, seconds per start, and
-the share of starts with a measured outcome. Wait for at least 200 measured
-attempts per mode in each window before drawing conclusions.
-
-Investigate a rise of 3 percentage points in early skips, a drop of 2 points
-in near-complete listens, or a 5% drop in seconds per start. Compare the
-started and measured counts as well, so delivery or playback problems are
-visible before changing selection.
+request client, radio policy version and model revision. Compare the same
+mode and cohort across time windows, and check how many offers reached the
+queue and how many starts produced a measured outcome before interpreting
+skip or completion rates.
