@@ -128,13 +128,14 @@ impl Uploads {
 
     async fn finish_import(&self, stored: &StoredFile, saved: Saved) -> Imported {
         if let Some((old_path, old_hash)) = &saved.replaced {
-            self.storage.delete(old_path);
             self.storage.delete_transcodes(old_hash);
             self.hashes.forget(saved.id);
-            if Storage::is_library(old_path)
-                && let Err(error) = library_scan::release(&self.db, old_path).await
-            {
-                tracing::error!("Could not release {old_path} after a lossless replacement: {error}");
+            if Storage::is_library(old_path) {
+                if let Err(error) = library_scan::release(&self.db, old_path).await {
+                    tracing::error!("Could not release {old_path} after a lossless replacement: {error}");
+                }
+            } else if let Err(error) = self.storage.archive_replaced_track(saved.id, old_path).await {
+                tracing::error!(track_id = %saved.id, %old_path, %error, "Could not archive replaced audio, leaving it in place");
             }
         }
         for request in transcode::warmup_for(&stored.content_hash, Some(saved.codec), saved.bitrate_kbps) {

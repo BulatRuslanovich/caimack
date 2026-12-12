@@ -100,6 +100,18 @@ impl Storage {
         self.root.join(AUDIOBOOKS_DIRECTORY)
     }
 
+    pub(crate) async fn archive_replaced_track(&self, track: Uuid, relative: &str) -> anyhow::Result<()> {
+        let source = self.resolve(relative)?;
+        let name = source.file_name().context("Missing audio file name")?;
+        let backups = self.root.join(".track-backups").join(track.to_string());
+        tokio::fs::create_dir_all(&backups).await?;
+        // Reserve a fresh directory so a later replacement can never overwrite an earlier backup.
+        let target = backups.join(Uuid::now_v7().to_string());
+        tokio::fs::create_dir(&target).await?;
+        tokio::fs::rename(&source, target.join(name)).await?;
+        Ok(())
+    }
+
     pub fn delete(&self, relative: &str) {
         if relative.trim().is_empty() {
             return;

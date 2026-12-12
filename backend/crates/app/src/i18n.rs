@@ -182,7 +182,6 @@ fn russian(template: &str) -> Option<&'static str> {
             "Не удалось переименовать файл. Проверьте права записи в папку и журнал сервера."
         }
         "This file is already in the library." => "Этот файл уже есть в библиотеке.",
-        "A lossless version of this track is already in the library." => "Этот трек уже есть в библиотеке в lossless.",
 
         "The audio file for this track is missing from storage." => "Аудиофайл трека пропал из хранилища.",
         "HLS asset not found." => "Поток не найден.",

@@ -765,6 +765,119 @@ mod tests {
     }
 
     #[cfg(feature = "integration-tests")]
+    fn uploads(db: &PgPool, storage: &Storage) -> Uploads {
+        Uploads {
+            db: db.clone(),
+            storage: storage.clone(),
+            hashes: Default::default(),
+            transcodes: crate::transcode::TranscodeQueue::new().0,
+            enrichment: crate::integrations::enrichment::EnrichmentQueue::new().0,
+        }
+    }
+
+    #[cfg(feature = "integration-tests")]
+    fn tone(path: &Path, frequency: u32, album: &str) -> anyhow::Result<Vec<u8>> {
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("sine=frequency={frequency}:duration=8"))
+            .args(["-metadata", "artist=Band", "-metadata", "title=Song", "-metadata"])
+            .arg(format!("album={album}"))
+            .arg(path)
+            .status()?;
+        anyhow::ensure!(status.success());
+        Ok(std::fs::read(path)?)
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn matching_tags_preserve_both_recordings_across_scans_and_uploads(db: PgPool) -> anyhow::Result<()> {
+        let root = folder();
+        let storage = Storage::open(&root)?;
+        let library = root.join("library");
+        std::fs::create_dir(&library)?;
+        let mp3 = tone(&root.join("one.mp3"), 440, "One")?;
+        let flac = tone(&library.join("two.flac"), 880, "Two")?;
+        let client = uploads(&db, &storage);
+        let result = client.upload(Uuid::nil(), "one.mp3", None, &mp3[..], Lang::En).await;
+        let original = result.uploaded[0].id;
+        let original_path: String =
+            sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1").bind(original).fetch_one(&db).await?;
+
+        let cancel = CancellationToken::new();
+        let scanner = LibraryScanner::new(db.clone(), storage.clone(), client.clone());
+        let other = tone(&root.join("other.flac"), 660, "One")?;
+        let (scan, upload) = tokio::join!(
+            scanner.run(&library, &cancel),
+            client.upload(Uuid::nil(), "other.flac", None, &other[..], Lang::En)
+        );
+        scan?;
+        let uploaded = upload.uploaded[0].id;
+        let scanned: Uuid =
+            sqlx::query_scalar("SELECT track_id FROM library_files WHERE path='two.flac'").fetch_one(&db).await?;
+        assert_ne!(original, scanned);
+        assert_ne!(original, uploaded);
+
+        scanner.run(&library, &cancel).await?;
+        let reopened = Storage::open(&root)?;
+        LibraryScanner::new(db.clone(), reopened.clone(), uploads(&db, &reopened)).run(&library, &cancel).await?;
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tracks").fetch_one(&db).await?, 3);
+        for (id, expected, album) in [(original, mp3, "One"), (scanned, flac, "Two"), (uploaded, other, "One")] {
+            let (path, hash, title): (String, String, String) = sqlx::query_as(
+                "SELECT t.file_path,t.content_hash,a.title FROM tracks t JOIN albums a ON a.id=t.album_id WHERE t.id=$1",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
+            if id == original {
+                assert_eq!(path, original_path);
+            } else if id == scanned {
+                assert_eq!(path, "library/two.flac");
+            }
+            let file = storage.resolve(&path)?;
+            assert_eq!(title, album);
+            assert_eq!(storage::hash_file(&file)?.1, hash);
+            assert!(std::fs::read(file)? == expected);
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn only_a_confirmed_replacement_archives_the_original(db: PgPool) -> anyhow::Result<()> {
+        use crate::upload::UploadMode;
+
+        let root = folder();
+        let storage = Storage::open(&root)?;
+        let client = uploads(&db, &storage);
+        let mp3 = tone(&root.join("song.mp3"), 440, "One")?;
+        let flac = tone(&root.join("song.flac"), 440, "One")?;
+        let id = client.upload(Uuid::nil(), "song.mp3", None, &mp3[..], Lang::En).await.uploaded[0].id;
+        let (path, hash): (String, String) =
+            sqlx::query_as("SELECT file_path,content_hash FROM tracks WHERE id=$1").bind(id).fetch_one(&db).await?;
+        let original = storage.resolve(&path)?;
+        let replace = |mode| client.upload_single(Uuid::nil(), "song.flac", None, &flac[..], mode);
+        for mode in [
+            UploadMode::KeepExisting,
+            UploadMode::Replace { id, hash: "stale".into() },
+            UploadMode::Replace { id: Uuid::now_v7(), hash: hash.clone() },
+        ] {
+            assert!(matches!(replace(mode).await, Err(AppError::Conflict(_))));
+            assert!(std::fs::read(&original)? == mp3);
+        }
+
+        let upgraded = replace(UploadMode::Replace { id, hash }).await?;
+        assert_eq!(upgraded.id, id);
+        assert_eq!(upgraded.codec.as_deref(), Some("flac"));
+        assert!(!original.exists());
+        let backups = root.join(".track-backups").join(id.to_string());
+        let backup = std::fs::read_dir(backups)?.next().ok_or_else(|| anyhow::anyhow!("missing backup"))??;
+        assert!(std::fs::read(backup.path().join(original.file_name().unwrap()))? == mp3);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
     async fn a_scan_recovers_an_import_without_a_file_record_and_tracks_its_move(db: PgPool) -> anyhow::Result<()> {
         let root = folder();
@@ -779,13 +892,7 @@ mod tests {
                 .status()?
                 .success()
         );
-        let uploads = Uploads {
-            db: db.clone(),
-            storage: storage.clone(),
-            hashes: Default::default(),
-            transcodes: crate::transcode::TranscodeQueue::new().0,
-            enrichment: crate::integrations::enrichment::EnrichmentQueue::new().0,
-        };
+        let uploads = uploads(&db, &storage);
         let scanner = LibraryScanner::new(db.clone(), storage, uploads);
         let cancel = CancellationToken::new();
         scanner.run(&library, &cancel).await?;

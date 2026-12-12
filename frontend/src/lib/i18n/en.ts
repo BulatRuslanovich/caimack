@@ -640,7 +640,7 @@ export const en = {
   },
   "upload.checking": "Checking your library…",
   "upload.duplicate": "Already in your library",
-  "upload.upgrade": "Replaces a lower-quality copy",
+  "upload.upgrade": "Will be added as a separate track",
   "upload.notChecked": "Not checked",
   "upload.notCompared": "Nothing to compare",
   "upload.tagsOnly": "Compared by tags only",

@@ -77,14 +77,6 @@ pub(super) async fn assemble(
     };
     let title_key = normalize_key(&title);
     let names = if metadata.artists.is_empty() { &metadata.album_artists } else { &metadata.artists };
-    let artist_keys: Vec<String> = names
-        .iter()
-        .cloned()
-        .chain(names.iter().flat_map(|name| split_artist_names(name)))
-        .map(|name| normalize_key(&name))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
 
     // All entry points must agree on the current copy, including when no track exists yet.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 613983))")
@@ -98,46 +90,43 @@ pub(super) async fn assemble(
         return Err(AppError::conflict("This file is already in the library."));
     }
 
-    let same_recording = sqlx::query!(
-        r#"SELECT t.id, t.codec, t.file_path, t.content_hash, COALESCE(t.media_cache_hash,t.content_hash) AS "cache_hash!" FROM tracks t
+    // Tags and duration can match unrelated recordings. Only an explicit replacement
+    // may change the audio behind an existing track ID.
+    let candidates = if matches!(mode, UploadMode::Default) {
+        Vec::new()
+    } else {
+        let artist_keys: Vec<String> = names
+            .iter()
+            .cloned()
+            .chain(names.iter().flat_map(|name| split_artist_names(name)))
+            .map(|name| normalize_key(&name))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        sqlx::query!(
+            r#"SELECT t.id, t.codec, t.file_path, t.content_hash, COALESCE(t.media_cache_hash,t.content_hash) AS "cache_hash!" FROM tracks t
          WHERE t.normalized_title = $1 AND t.duration_seconds BETWEEN $2 AND $3
            AND EXISTS (SELECT 1 FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
                        WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))
          ORDER BY t.id FOR UPDATE OF t"#,
-        title_key,
-        metadata.duration_seconds - SAME_RECORDING_TOLERANCE_SECONDS,
-        metadata.duration_seconds + SAME_RECORDING_TOLERANCE_SECONDS,
-        &artist_keys
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-
-    let lossless = formats::is_lossless(Some(codec));
-    let lossy = match mode {
-        UploadMode::Default => {
-            if !lossless && same_recording.iter().any(|track| formats::is_lossless(track.codec.as_deref())) {
-                return Err(AppError::conflict("A lossless version of this track is already in the library."));
-            }
-            same_recording.iter().find(|track| !formats::is_lossless(track.codec.as_deref()))
-        }
-        UploadMode::KeepExisting => {
-            if !same_recording.is_empty() {
-                return Err(AppError::conflict("This recording is already in the library."));
-            }
-            None
-        }
-        UploadMode::Replace { id, hash } => {
-            let existing = same_recording.iter().find(|track| {
-                track.id == id && track.content_hash == hash && !formats::is_lossless(track.codec.as_deref())
-            });
-            if !lossless || existing.is_none() {
-                return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
-            }
-            existing
-        }
+            title_key,
+            metadata.duration_seconds - SAME_RECORDING_TOLERANCE_SECONDS,
+            metadata.duration_seconds + SAME_RECORDING_TOLERANCE_SECONDS,
+            &artist_keys
+        )
+        .fetch_all(&mut *conn)
+        .await?
     };
-
-    if lossless && let Some(lossy) = lossy {
+    if matches!(mode, UploadMode::KeepExisting) && !candidates.is_empty() {
+        return Err(AppError::conflict("This recording is already in the library."));
+    }
+    if let UploadMode::Replace { id, hash } = mode {
+        let lossy = candidates.into_iter().find(|track| {
+            track.id == id && track.content_hash == hash && !formats::is_lossless(track.codec.as_deref())
+        });
+        let Some(lossy) = lossy.filter(|_| formats::is_lossless(Some(codec))) else {
+            return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
+        };
         sqlx::query!(
             "UPDATE tracks SET file_path = $2, original_file_name = $3, mime_type = $4, file_size = $5, content_hash = $6,
                                duration_seconds = $7, codec = $8, bitrate_kbps = $9, sample_rate_hz = $10, bits_per_sample = $11, media_cache_hash = NULL
@@ -161,7 +150,7 @@ pub(super) async fn assemble(
             id: lossy.id,
             codec,
             bitrate_kbps: metadata.bitrate_kbps,
-            replaced: Some((lossy.file_path.clone(), lossy.cache_hash.clone())),
+            replaced: Some((lossy.file_path, lossy.cache_hash)),
             new_artists: vec![],
             album_without_cover: None,
         });

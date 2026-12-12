@@ -5,6 +5,20 @@ the separate writable storage directory. The default library mount is
 read-only. Two independent options let the server write to registered files.
 Back up originals before enabling either option.
 
+## Matching recordings and FLAC upgrades
+
+The scanner and ordinary uploads keep files with different SHA-256 hashes
+as separate tracks, even when artist, title and duration match. An exact
+file duplicate does not create another track.
+
+Choosing **Replace with FLAC** keeps the track ID. The server checks the
+selected ID and file hash again before replacing the audio. Files in the
+mounted library stay in place. The server moves a replaced managed original
+to `MUSIC_STORAGE_PATH/.track-backups/<track UUID>/<operation UUID>/`.
+If the move fails, check the server log for the original path. To recover
+the recording as a separate track, upload the saved file again. Backups
+use disk space until an administrator removes them.
+
 ## Enable file changes
 
 Set `RENAME_MUSIC_FILES=true` for names derived from catalog artist and title,
