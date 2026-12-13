@@ -306,7 +306,12 @@ class PlaybackService : MediaLibraryService() {
                         }
                     }
                 }
-                if (playbackState == Player.STATE_ENDED) signals.tracker.finish(ListeningTracker.COMPLETED)
+                if (playbackState == Player.STATE_ENDED) {
+                    signals.tracker.finish(ListeningTracker.COMPLETED)
+                    // Seeking back after the final item can restart without a transition.
+                    listening = null
+                    listeningOffer = null
+                }
             }
 
             override fun onEvents(ignored: Player, events: Player.Events) {
