@@ -44,21 +44,28 @@ export function startPlaybackQueue(
   return materializeQueue(queue, buildOrder(queue.length, true, index, random), index);
 }
 
+export function queueRanks(queue: Track[]): ReadonlyMap<string, number> {
+  const ranks = new Map<string, number>();
+  queue.forEach((track, position) => ranks.set(queueEntryKey(track), position));
+  return ranks;
+}
+
 export function restorePlaybackOrder(
   queue: Track[],
   index: number,
-  original: Track[],
+  ranks = queueRanks(queue),
 ): QueuePlayback {
-  const ranks = new Map(original.map((track, position) => [queueEntryKey(track), position]));
   const start = queue[index] ? (ranks.get(queueEntryKey(queue[index])) ?? -1) : -1;
-  const rank = (position: number) => {
-    const value = ranks.get(queueEntryKey(queue[position]));
-    return value === undefined || original.length === 0
-      ? original.length + position
-      : (value - start - 1 + original.length) % original.length;
-  };
   const order = [...queue.keys()];
-  const tail = order.slice(index + 1).sort((a, b) => rank(a) - rank(b));
+  // Removed entries can leave gaps. Wrap after the current entry, then keep
+  // manual additions in their visible order after all original entries.
+  const tail = order.slice(index + 1).sort((a, b) => {
+    const left = ranks.get(queueEntryKey(queue[a]));
+    const right = ranks.get(queueEntryKey(queue[b]));
+    if (left === undefined) return right === undefined ? 0 : 1;
+    if (right === undefined) return -1;
+    return Number(left <= start) - Number(right <= start) || left - right;
+  });
   return materializeQueue(queue, order.slice(0, index + 1).concat(tail), index);
 }
 

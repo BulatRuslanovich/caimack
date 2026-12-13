@@ -17,7 +17,7 @@ export function useQueueState() {
   const [collection, setCollection] = useState<PlaybackCollection | null>(null);
   const queueRef = useRef<Track[]>([]);
   const orderRef = useRef<number[]>([]);
-  const originalQueueRef = useRef<Track[]>([]);
+  const [originalRanks, setOriginalRanks] = useState<ReadonlyMap<string, number>>();
   const [editRevision, setEditRevision] = useState(0);
 
   const updateQueue = useCallback((tracks: Track[], nextOrder: number[]) => {
@@ -46,7 +46,7 @@ export function useQueueState() {
         saved.queue,
         saved.queue.map((_, index) => index),
       );
-      originalQueueRef.current = queueRef.current;
+      setOriginalRanks(saved.originalRanks);
       if (saved.index >= 0) setCurrentIndex(saved.index);
       setShuffle(saved.shuffle);
       setRepeat(saved.repeat);
@@ -72,7 +72,8 @@ export function useQueueState() {
     setCollection,
     queueRef,
     orderRef,
-    originalQueueRef,
+    originalRanks,
+    setOriginalRanks,
     updateQueue,
     applyQueue,
     editRevision,

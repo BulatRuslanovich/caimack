@@ -2,6 +2,7 @@
 
 import "fake-indexeddb/auto";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { queueRanks, restorePlaybackOrder } from "./playerQueue";
 import { queueEntries, queueEntryKey } from "./queueEntries";
 import { radioEntry, withRadioEntry } from "./radioEntries";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -98,6 +99,44 @@ it("merges only the preference edited by a non-owner and retains the current che
   expect((await read())?.position).toBe(23);
 });
 
+it("keeps the same unshuffle order across reload with duplicates, removals and insertions", async () => {
+  const snapshot = await sharedStorage();
+  const entries = queueEntries(
+    ["a", "b", "a", "c", "d", "e", "extra", "a"].map((id) => ({
+      ...snapshot.queue[0],
+      id,
+    })),
+  );
+  const originalRanks = queueRanks(entries.slice(0, 6));
+  const [a, b, copy, c, , e, extra, extraCopy] = entries;
+  const queue = [c, copy, extra, b, a, extraCopy, e];
+  const index = 1;
+  const before = restorePlaybackOrder(queue, index, originalRanks);
+  expect(before.queue.map(queueEntryKey)).toEqual(
+    [c, copy, e, a, b, extra, extraCopy].map(queueEntryKey),
+  );
+  await createSessionWriter("alice").save(
+    { ...snapshot, queue, shuffle: true, index, originalRanks },
+    "claim",
+  );
+  const saved = (await read())!;
+  expect(saved.originalRanks?.size).toBe(5);
+  const after = restorePlaybackOrder(saved.queue, saved.index, saved.originalRanks!);
+  expect(after.index).toBe(index);
+  expect(after.queue.map(queueEntryKey)).toEqual(before.queue.map(queueEntryKey));
+});
+
+it("uses the visible order for old shuffled chunks without ranks", async () => {
+  const snapshot = await sharedStorage();
+  const queue = queueEntries(["a", "d", "b", "c"].map((id) => ({ ...snapshot.queue[0], id })));
+  await createSessionWriter("alice").save({ ...snapshot, queue, shuffle: true }, "claim");
+  const saved = (await read())!;
+  expect(saved.originalRanks).toEqual(queueRanks(queue));
+  expect(
+    restorePlaybackOrder(saved.queue, 0, saved.originalRanks!).queue.map(queueEntryKey),
+  ).toEqual(queue.map(queueEntryKey));
+});
+
 it("round-trips 100,000 occurrences and never clones queue chunks for cursor updates", async () => {
   const snapshot = await sharedStorage();
   const writer = createSessionWriter("alice");
@@ -113,7 +152,8 @@ it("round-trips 100,000 occurrences and never clones queue chunks for cursor upd
     })),
   );
   const warn = vi.fn();
-  const saved = { ...snapshot, queue };
+  const originalRanks = queueRanks(queue);
+  const saved = { ...snapshot, queue: queue.slice().reverse(), shuffle: true, originalRanks };
   await writer.save(saved, "claim");
   const put = vi.spyOn(IDBObjectStore.prototype, "put");
   await writer.save({ ...saved, volume: 0.3 }, "update", ["volume"]);
@@ -126,7 +166,9 @@ it("round-trips 100,000 occurrences and never clones queue chunks for cursor upd
   const restored = await createSessionWriter("alice", warn).restore();
   expect(warn).not.toHaveBeenCalled();
   expect(restored?.queue.length).toBe(queue.length);
-  expect(restored?.queue[99_999]).toMatchObject({
+  expect(restored?.originalRanks?.get(queueEntryKey(queue[0]))).toBe(0);
+  expect(restored?.originalRanks?.get(queueEntryKey(queue[99_999]))).toBe(99_999);
+  expect(restored?.queue[0]).toMatchObject({
     title: "Track 99999",
     artistName: "Artist",
     albumTitle: "Album",

@@ -12,6 +12,7 @@ import type { TrackEndReason } from "@/lib/playback/playbackEngineTypes";
 import {
   advanceIn,
   materializeQueue,
+  queueRanks,
   restorePlaybackOrder,
   selectQueueEntry,
   startPlaybackQueue,
@@ -109,7 +110,8 @@ function PlayerSessionProvider({
     setCollection,
     queueRef,
     orderRef,
-    originalQueueRef,
+    originalRanks,
+    setOriginalRanks,
     updateQueue,
     applyQueue,
     editRevision,
@@ -210,6 +212,7 @@ function PlayerSessionProvider({
     userId,
     {
       queue,
+      originalRanks,
       index: currentIndex,
       position,
       volume,
@@ -254,9 +257,10 @@ function PlayerSessionProvider({
 
       resetRadio();
       if (session) restoreRadioSession(session);
-      originalQueueRef.current = queueEntries(tracks);
-      startQueue(originalQueueRef.current[safeIndex]);
-      const next = startPlaybackQueue(originalQueueRef.current, safeIndex, shuffled);
+      const original = queueEntries(tracks);
+      setOriginalRanks(shuffled ? queueRanks(original) : undefined);
+      startQueue(original[safeIndex]);
+      const next = startPlaybackQueue(original, safeIndex, shuffled);
       applyQueue(next.queue, next.order);
       setCollection(sourceCollection ?? null);
       setShuffle(shuffled);
@@ -265,7 +269,7 @@ function PlayerSessionProvider({
     },
     [
       applyQueue,
-      originalQueueRef,
+      setOriginalRanks,
       resetRadio,
       restoreRadioSession,
       setCollection,
@@ -458,14 +462,14 @@ function PlayerSessionProvider({
     const { currentIndex, shuffle } = live.current;
     const nowShuffled = !shuffle;
 
-    if (nowShuffled) originalQueueRef.current = queueRef.current;
+    setOriginalRanks(nowShuffled ? queueRanks(queueRef.current) : undefined);
     const next = nowShuffled
       ? startPlaybackQueue(queueRef.current, currentIndex, true)
-      : restorePlaybackOrder(queueRef.current, currentIndex, originalQueueRef.current);
+      : restorePlaybackOrder(queueRef.current, currentIndex, originalRanks);
     applyQueue(next.queue, next.order);
     setCurrentIndex(next.index);
     setShuffle(nowShuffled);
-  }, [applyQueue, originalQueueRef, queueRef, setCurrentIndex, setShuffle]);
+  }, [applyQueue, originalRanks, setOriginalRanks, queueRef, setCurrentIndex, setShuffle]);
 
   const setShuffleMode = useCallback(
     (enabled: boolean) => {
@@ -492,6 +496,7 @@ function PlayerSessionProvider({
   const snapshotQueue = useCallback(
     (): QueueSnapshot => ({
       queue: queueRef.current,
+      originalRanks,
       order: [...orderRef.current],
       index: live.current.currentIndex,
       position: trackedPosition(),
@@ -499,7 +504,7 @@ function PlayerSessionProvider({
       radioSession: live.current.radioSession,
       collection: live.current.collection,
     }),
-    [orderRef, queueRef, radioFrom, trackedPosition],
+    [orderRef, originalRanks, queueRef, radioFrom, trackedPosition],
   );
 
   const restoreQueue = useCallback(
@@ -509,10 +514,11 @@ function PlayerSessionProvider({
 
       const next = materializeQueue(snapshot.queue, snapshot.order, snapshot.index);
       applyQueue(next.queue, next.order);
+      setOriginalRanks(live.current.shuffle ? snapshot.originalRanks : undefined);
       setCollection(next.queue.length ? (snapshot.collection ?? null) : null);
       setCurrentIndex(next.index);
     },
-    [applyQueue, restoreRadioSession, resumeAt, setCollection, setCurrentIndex],
+    [applyQueue, restoreRadioSession, resumeAt, setCollection, setCurrentIndex, setOriginalRanks],
   );
 
   const clearQueue = useCallback(() => {
@@ -521,14 +527,14 @@ function PlayerSessionProvider({
     resetRadio();
 
     applyQueue([], []);
-    originalQueueRef.current = [];
+    setOriginalRanks(undefined);
     setCurrentIndex(-1);
     setIsPlaying(false);
     resetProgress();
   }, [
     applyQueue,
     interruptCurrent,
-    originalQueueRef,
+    setOriginalRanks,
     resetProgress,
     resetRadio,
     setCurrentIndex,
@@ -564,10 +570,12 @@ function PlayerSessionProvider({
       if (session) restoreRadioSession(session);
       startQueue(target, positionSeconds);
 
-      originalQueueRef.current = original;
       applyQueue(
         tracks,
         tracks.map((_, position) => position),
+      );
+      setOriginalRanks(
+        handoff.shuffle ? queueRanks(original === tracks ? queueRef.current : original) : undefined,
       );
       setShuffle(handoff.shuffle);
       setCollection(sourceCollection ?? null);
@@ -578,7 +586,8 @@ function PlayerSessionProvider({
     },
     [
       applyQueue,
-      originalQueueRef,
+      queueRef,
+      setOriginalRanks,
       resetRadio,
       restoreRadioSession,
       setCollection,

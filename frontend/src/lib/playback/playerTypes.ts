@@ -43,6 +43,7 @@ export function samePlaybackCollection(
 
 export interface QueueSnapshot {
   queue: Track[];
+  originalRanks?: ReadonlyMap<string, number>;
   order: number[];
   index: number;
   position: number;

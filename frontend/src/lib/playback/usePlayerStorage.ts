@@ -10,6 +10,7 @@ import type { Track } from "@/lib/types";
 import { randomUuid } from "@/lib/randomUuid";
 import { useEffect, useRef } from "react";
 import { loadSession, replaceQueue, updateSession, type Cursor } from "./playerDatabase";
+import { queueRanks } from "./playerQueue";
 import { queueEntries } from "./queueEntries";
 import { radioEntry, type RadioEntry } from "./radioEntries";
 
@@ -19,6 +20,7 @@ const POSITION_SAVE_INTERVAL_MS = 10_000;
 
 export interface PersistedPlayer {
   queue: Track[];
+  originalRanks?: ReadonlyMap<string, number>;
   index: number;
   position: number;
   volume: number;
@@ -46,12 +48,14 @@ function readLegacy(userId: string): PersistedPlayer | null {
     saved.owner && checkpoint?.owner === saved.owner && checkpoint.revision === saved.revision
       ? checkpoint.position
       : saved.position;
-  const queue = Array.isArray(saved.queue) ? saved.queue : [];
+  const queue = queueEntries(Array.isArray(saved.queue) ? saved.queue : []);
   const index = typeof saved.index === "number" ? saved.index : 0;
   const collection = saved.collection;
 
   return {
-    queue: queueEntries(queue),
+    queue,
+    // Legacy snapshots only know the visible order.
+    originalRanks: saved.shuffle === true ? queueRanks(queue) : undefined,
     index: index >= 0 && index < queue.length ? index : -1,
     position: typeof position === "number" ? position : 0,
     volume: typeof saved.volume === "number" ? saved.volume : 1,
@@ -141,7 +145,7 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
       const cursor = await updateSession(userId, async (tx, previous) => {
         if (mode === "migrate" && previous) return;
         const sessions = tx.objectStore("sessions");
-        const { queue, radioSession, ...settings } = snapshot;
+        const { queue, originalRanks, radioSession, ...settings } = snapshot;
         const owns = previous?.owner === owner && previous.revision === committed?.cursor.revision;
         if (mode === "update" && !owns) {
           if (changed.length) {
@@ -166,9 +170,10 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
         const sameQueue =
           previous &&
           committed?.cursor.queueRevision === previous.queueRevision &&
-          committed.snapshot.queue === queue;
+          committed.snapshot.queue === queue &&
+          committed.snapshot.originalRanks === originalRanks;
         if (!sameQueue) {
-          await replaceQueue(tx, userId, queue);
+          await replaceQueue(tx, userId, queue, originalRanks);
         } else if (committed && committed.cursor.index !== snapshot.index) {
           // The tracker mutates the outgoing radio attempt in place.
           const index = committed.cursor.index;
@@ -197,7 +202,7 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
     try {
       const saved = await loadSession(userId);
       if (saved) {
-        const { queue, radioSession, ...cursor } = saved;
+        const { queue, originalRanks, radioSession, ...cursor } = saved;
         const mark = readStoredJson(positionKey(userId)) as Checkpoint | null;
         if (mark?.owner === cursor.owner && mark.revision === cursor.revision) {
           if (Number.isFinite(mark.position)) cursor.position = mark.position;
@@ -205,7 +210,7 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
           if (entry && mark.radio?.impressionId === entry.impressionId)
             Object.assign(entry, mark.radio);
         }
-        const snapshot = { ...cursor, queue, radioSession };
+        const snapshot = { ...cursor, queue, originalRanks, radioSession };
         committed = { cursor, snapshot };
         return snapshot;
       }
@@ -263,6 +268,7 @@ export function usePersistedPlayer(
       claim ||
       changed.length ||
       snapshot.queue !== before.queue ||
+      snapshot.originalRanks !== before.originalRanks ||
       snapshot.index !== before.index ||
       snapshot.shuffle !== before.shuffle ||
       snapshot.radioSession !== before.radioSession ||

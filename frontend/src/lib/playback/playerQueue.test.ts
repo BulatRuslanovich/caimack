@@ -9,6 +9,7 @@ import {
   indexAfterRemoval,
   insertAfter,
   moveInQueue,
+  queueRanks,
   materializeQueue,
   restorePlaybackOrder,
   selectQueueEntry,
@@ -257,7 +258,7 @@ describe("visible playback queue", () => {
     const shuffled = startPlaybackQueue(queue, 2, true, mulberry(13));
     expect(shuffled.queue[0]).toBe(queue[2]);
     expect(new Set(shuffled.queue.map(queueEntryKey)).size).toBe(5);
-    const restored = restorePlaybackOrder(shuffled.queue, 0, queue);
+    const restored = restorePlaybackOrder(shuffled.queue, 0, queueRanks(queue));
     expect(restored.queue.map(queueEntryKey)).toEqual(
       [2, 3, 4, 0, 1].map((index) => queueEntryKey(queue[index])),
     );

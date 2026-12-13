@@ -518,10 +518,11 @@ try {
       ["ms_locale", "en"],
     ])
       await page.send("Network.setCookie", { name, value, url: frontendUrl });
-    if (savedPlayer)
-      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    const seed =
+      savedPlayer &&
+      (await page.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `localStorage.setItem("music-streaming.player:${user.id}", JSON.stringify(${JSON.stringify(savedPlayer)}));`,
-      });
+      }));
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
       // The controller may already have received the renderer's playing state.
@@ -531,6 +532,8 @@ try {
         ),
       "track list hydration",
     );
+    if (seed)
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: seed.identifier });
     return { page, targetId, browserContextId };
   };
   const cursor = (tab) =>
@@ -545,6 +548,55 @@ try {
       db.close();
     };
   })`);
+  {
+    const queue = [...tracks, { ...tracks[0], id: randomUUID(), title: "Fourth tone" }];
+    const profile = await page({ queue, index: 0, autoplay: false });
+    const tab = profile.page;
+    await tab.send("Page.bringToFront");
+    const shuffle = 'footer.player-shell button[aria-label="Shuffle"]';
+    await until(() => tab.eval(`!!document.querySelector('${shuffle}')`), "restored queue ready");
+    // Fix the permutation to A,D,B,C for this click only.
+    await tab.eval(`(() => {
+      const random = Math.random;
+      try {
+        Math.random = () => 0.6;
+        document.querySelector('${shuffle}').click();
+      } finally { Math.random = random; }
+    })()`);
+    await until(async () => (await cursor(tab))?.shuffle, "shuffled queue saved");
+    const timeOrigin = await tab.eval("performance.timeOrigin");
+    await tab.send("Page.reload");
+    await until(
+      () =>
+        tab.eval(
+          `performance.timeOrigin !== ${timeOrigin} && document.querySelector('${shuffle}')?.getAttribute("aria-pressed") === "true"`,
+        ),
+      "shuffle restored after reload",
+    );
+    await click(tab, "Playback queue");
+    const titles = () =>
+      tab.eval(
+        `[...document.querySelectorAll('[data-queue-panel] .queue-row .font-semibold')].map(row => row.textContent)`,
+      );
+    await until(async () => (await titles()).length === 4, "restored queue visible");
+    assert.deepEqual(
+      await titles(),
+      [0, 3, 1, 2].map((i) => queue[i].title),
+    );
+    await tab.eval(`document.querySelector('${shuffle}').click()`);
+    await until(async () => (await cursor(tab))?.shuffle === false, "shuffle disabled");
+    assert.deepEqual(
+      await titles(),
+      queue.map((track) => track.title),
+      "original order after reload",
+    );
+    await browserSession.send("Target.disposeBrowserContext", {
+      browserContextId: profile.browserContextId,
+    });
+    sessions.splice(sessions.indexOf(tab), 1);
+    await until(() => devices.size === 0, "shuffle profile disconnected");
+    console.log("Shuffle order after reload passed");
+  }
   if (process.env.CAIMACK_TEST_LARGE_QUEUE) {
     largePlaylist = true;
     const profile = await page();

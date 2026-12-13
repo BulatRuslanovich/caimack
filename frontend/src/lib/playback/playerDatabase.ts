@@ -7,7 +7,7 @@ import { CHUNK_SIZE, packChunk, unpackChunk, type QueueChunk } from "./queueChun
 import { radioEntry, type RadioEntry } from "./radioEntries";
 import type { PersistedPlayer } from "./usePlayerStorage";
 
-export interface Cursor extends Omit<PersistedPlayer, "queue" | "radioSession"> {
+export interface Cursor extends Omit<PersistedPlayer, "queue" | "originalRanks" | "radioSession"> {
   owner: string;
   revision: number;
   queueRevision: number;
@@ -41,10 +41,11 @@ export async function loadSession(userId: string) {
     const cursor = await tx.objectStore("sessions").get(userId);
     if (!cursor) return null;
     const queue: Track[] = [];
+    const originalRanks = cursor.shuffle ? new Map<string, number>() : undefined;
     for (let i = 0; i < cursor.length; i += CHUNK_SIZE) {
       const chunk = await tx.objectStore("chunks").get([userId, i]);
       if (!chunk) throw new Error("Missing playback queue chunk");
-      unpackChunk(chunk, queue);
+      unpackChunk(chunk, queue, originalRanks);
     }
     if (queue.length !== cursor.length) throw new Error("Incomplete playback queue");
     let progress = await tx.objectStore("progress").openCursor(range(userId));
@@ -55,18 +56,23 @@ export async function loadSession(userId: string) {
     }
     const radioSession = await tx.objectStore("radio").get(userId);
     await tx.done;
-    return { ...cursor, queue, radioSession };
+    return { ...cursor, queue, originalRanks, radioSession };
   } finally {
     db.close();
   }
 }
 
-export async function replaceQueue(tx: Transaction, userId: string, queue: Track[]) {
+export async function replaceQueue(
+  tx: Transaction,
+  userId: string,
+  queue: Track[],
+  originalRanks?: ReadonlyMap<string, number>,
+) {
   const chunks = tx.objectStore("chunks");
   await chunks.delete(range(userId));
   await tx.objectStore("progress").delete(range(userId));
   for (let i = 0; i < queue.length; i += CHUNK_SIZE) {
-    await chunks.put(packChunk(queue, i), [userId, i]);
+    await chunks.put(packChunk(queue, i, originalRanks), [userId, i]);
   }
 }
 

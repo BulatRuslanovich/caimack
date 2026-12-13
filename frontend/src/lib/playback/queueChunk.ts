@@ -14,10 +14,14 @@ export interface QueueChunk {
   artists: Artist[];
   albums: Album[];
   tracks: (Omit<Track, keyof Artist | keyof Album> & { artist: number; album: number })[];
-  entries: { key: string; track: number; radio?: RadioEntry }[];
+  entries: { key: string; track: number; radio?: RadioEntry; originalRank?: number }[];
 }
 
-export function packChunk(queue: Track[], start: number): QueueChunk {
+export function packChunk(
+  queue: Track[],
+  start: number,
+  originalRanks?: ReadonlyMap<string, number>,
+): QueueChunk {
   const chunk: QueueChunk = { artists: [], albums: [], tracks: [], entries: [] };
   const tracks = new Map<string, number>();
   const artists = new Map<string, number>();
@@ -44,12 +48,22 @@ export function packChunk(queue: Track[], start: number): QueueChunk {
       track = chunk.tracks.push({ ...metadata, artist, album }) - 1;
       tracks.set(item.id, track);
     }
-    chunk.entries.push({ key: queueEntryKey(item), track, radio: radioEntry(item) });
+    const key = queueEntryKey(item);
+    chunk.entries.push({
+      key,
+      track,
+      radio: radioEntry(item),
+      ...(originalRanks && { originalRank: originalRanks.get(key) ?? -1 }),
+    });
   }
   return chunk;
 }
 
-export function unpackChunk(chunk: QueueChunk, queue: Track[]) {
+export function unpackChunk(
+  chunk: QueueChunk,
+  queue: Track[],
+  originalRanks?: Map<string, number>,
+) {
   for (const entry of chunk.entries) {
     const { artist, album, ...metadata } = chunk.tracks[entry.track];
     const track = {
@@ -58,6 +72,9 @@ export function unpackChunk(chunk: QueueChunk, queue: Track[]) {
       ...chunk.albums[album],
       ...(entry.radio && { radioEntry: entry.radio }),
     };
+    // Missing ranks predate shuffle persistence. -1 denotes a later insertion.
+    if (originalRanks && entry.originalRank !== -1)
+      originalRanks.set(entry.key, entry.originalRank ?? queue.length);
     queue.push(restoreQueueEntry(track, entry.key));
   }
 }
