@@ -99,10 +99,16 @@ internal class PlaybackSync(
     @Synchronized
     fun enqueue(account: Owner, action: SyncAction): Boolean {
         if (account != owner()) return false
-        val current = read(account.key)
-        save(account.key, current.copy(pending = current.pending + action))
-        request()
+        append(account, listOf(action))
         return true
+    }
+
+    // Late events belong to the account that produced them, even after logout.
+    @Synchronized
+    fun append(account: Owner, events: List<SyncAction>) {
+        val current = read(account.key)
+        save(account.key, current.copy(pending = current.pending + events))
+        request()
     }
 
     @Synchronized

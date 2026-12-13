@@ -239,17 +239,18 @@ class AppContainer(context: Context) {
 
     val listeningSession: String = UUID.randomUUID().toString()
 
-    val signals = Signals(api, scope, listeningSession) { kind,payload,occurredAt ->
-        val action = SyncAction(kind = kind, occurredAt = occurredAt, payload = payload)
-        try {
-            if (syncStore.enqueue(action)) {
-                SyncScheduler.schedule(context, soon = true)
-                true
-            } else playbackOwner()?.let { playbackSync.enqueue(it, action) } ?: false
-        } catch (error: IOException) {
-            android.util.Log.w("Caimack", "Could not save playback activity", error)
-            false
+    private val activityWriter = app.caimack.sync.ActivityWriter(scope) { owner, batch ->
+        val key = app.caimack.sync.sha256((owner.address.toString() + "\n" + owner.userId).encodeToByteArray())
+        if (syncStore.append(batch, key)) SyncScheduler.schedule(context, soon = true)
+        else playbackSync.append(owner, batch)
+    }
+
+    val signals = Signals(api, scope, listeningSession) { kind, payload, occurredAt ->
+        playbackOwner()?.let { owner ->
+            activityWriter.offer(owner, SyncAction(kind = kind, occurredAt = occurredAt, payload = payload))
         }
+        // Never send an unowned event with the credentials of a later session.
+        true
     }
 
     val favorites = Favorites(api, scope, signals, identity = { accountKey }, savedPreference = playbackSync::favorite)
@@ -496,6 +497,7 @@ class AppContainer(context: Context) {
 
     suspend fun flushSignals() {
         withTimeoutOrNull(SIGNALS_FLUSH_WAIT_MS) {
+            activityWriter.drain()
             signals.send()
             playbackSync.flush()
         }

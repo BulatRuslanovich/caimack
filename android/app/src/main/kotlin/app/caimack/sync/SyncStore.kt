@@ -275,7 +275,14 @@ class SyncStore(private val context: Context, val json: Json, private val server
     fun enqueue(action: SyncAction): Boolean {
         checkJournals()
         if (!active || snapshot == null) return false
-        val updated = actions + action
+        return append(listOf(action), downloadOwner)
+    }
+
+    @Synchronized
+    internal fun append(batch: List<SyncAction>, owner: String?): Boolean {
+        if (owner == null || downloadOwner != owner || !active || snapshot == null) return false
+        checkJournals()
+        val updated = actions + batch
         write(
             actionsFile,
             updated,
