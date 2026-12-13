@@ -11,7 +11,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useT } from "@/contexts/I18nContext";
 import { useToast } from "@/lib/useToast";
 import { AppVersion } from "@/components/AppVersion";
-import { BrandMark, BrandWordmark } from "@/components/Brand";
+import { BrandWordmark } from "@/components/Brand";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { Button } from "@/components/ui/button";
@@ -53,12 +53,9 @@ export default function LoginPage() {
 
       <div className="w-full max-w-[21rem]">
         <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-5" noValidate>
-          <div className="mb-4 flex items-center justify-center gap-3 text-center">
-            <BrandMark className="size-12" />
-            <h1>
-              <BrandWordmark className="text-4xl" />
-            </h1>
-          </div>
+          <h1 className="mb-4 text-center">
+            <BrandWordmark className="h-12" />
+          </h1>
 
           <TextField
             label={t("field.username")}

@@ -11,7 +11,7 @@ import { inviteSchema, limits, type InviteValues } from "@/lib/schemas";
 import { useAuth } from "@/contexts/AuthContext";
 import { useI18n } from "@/contexts/I18nContext";
 import { useToast } from "@/lib/useToast";
-import { BrandMark, BrandWordmark } from "@/components/Brand";
+import { BrandWordmark } from "@/components/Brand";
 import { AppVersion } from "@/components/AppVersion";
 import { LocaleSwitcher } from "@/components/LocaleSwitcher";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
@@ -58,9 +58,8 @@ export default function InvitePage() {
 
       <div className="w-[min(24rem,100%)] rounded-lg bg-card p-5">
         <div className="mb-4 flex flex-col items-center gap-2 text-center">
-          <BrandMark className="size-18" />
           <h1>
-            <BrandWordmark className="text-xl" />
+            <BrandWordmark className="h-10" />
           </h1>
           <p className="font-medium">{t("invite.title")}</p>
         </div>

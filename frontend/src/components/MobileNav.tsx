@@ -12,7 +12,7 @@ import { isActivePath, libraryTabs, primaryNav, serviceNav } from "@/lib/navigat
 import { useAuth } from "@/contexts/AuthContext";
 import { useUpload } from "@/contexts/UploadContext";
 import { useT } from "@/contexts/I18nContext";
-import { BrandMark, BrandWordmark } from "./Brand";
+import { BrandWordmark } from "./Brand";
 import { Pin } from "./Pin";
 import { AccountRow, NavLink } from "./Sidebar";
 import { Sheet, SheetContent, SheetTitle } from "./ui/sheet";
@@ -41,15 +41,10 @@ export function MobileHeader() {
         paddingTop: "calc(env(safe-area-inset-top) + var(--garland-inset, 0px))",
       }}
     >
-      <Link
-        href="/"
-        aria-label={t("nav.home")}
-        className="flex items-center gap-2 hover:no-underline"
-      >
+      <Link href="/" aria-label={t("nav.home")} className="flex items-center hover:no-underline">
         <Pin>
-          <BrandMark className="size-7" />
+          <BrandWordmark />
         </Pin>
-        <BrandWordmark />
       </Link>
 
       <button

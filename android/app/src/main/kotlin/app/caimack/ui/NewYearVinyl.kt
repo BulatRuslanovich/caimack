@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +74,7 @@ internal fun CherryRecordLabel(cover: String?, title: String, modifier: Modifier
                 0.57f to Color(0xFF29453E), 0.58f to CherryLabel,
                 0.65f to Color(0xFF98613F), 0.67f to CherryLabel,
             ))) {
-                BrandWordmark(CherryLabel, Modifier.align(BiasAlignment(0f, -0.55f)).fillMaxWidth(0.65f).fillMaxHeight(0.19f))
+                BrandWordmark(CherryLabel, Modifier.align(BiasAlignment(0f, -0.55f)).fillMaxWidth(0.65f))
             }
         }
         Box(Modifier.fillMaxSize(0.11f).clip(CircleShape).background(CherrySpindle))

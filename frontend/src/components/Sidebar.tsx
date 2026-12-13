@@ -170,12 +170,12 @@ export function Sidebar() {
       <Link
         href="/"
         aria-label={t("nav.home")}
-        className="sidebar-brand flex items-center gap-2.5 px-3 hover:no-underline"
+        className="sidebar-brand flex items-center px-3 hover:no-underline"
       >
         <Pin>
-          <BrandMark className="size-7" />
+          <BrandMark className="sidebar-mark hidden size-7" />
+          <BrandWordmark className="sidebar-label" />
         </Pin>
-        <BrandWordmark className="sidebar-label" />
       </Link>
 
       <nav

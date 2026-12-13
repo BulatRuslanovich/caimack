@@ -8,7 +8,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { BrandMark, BrandWordmark } from "@/components/Brand";
+import { BrandWordmark } from "@/components/Brand";
 import { EmptyState } from "@/components/EmptyState";
 import { Loading } from "@/components/Loading";
 import { TrackCover } from "@/components/Cover";
@@ -121,12 +121,9 @@ export function ConnectionForm({ locale, initial }: { locale: Locale; initial?: 
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6">
       <div className="w-[min(26rem,100%)] rounded-lg bg-card p-6">
-        <div className="mb-6 flex items-center justify-center gap-3">
-          <BrandMark className="size-10" />
-          <h1>
-            <BrandWordmark className="text-xl" />
-          </h1>
-        </div>
+        <h1 className="mb-6 text-center">
+          <BrandWordmark className="h-8" />
+        </h1>
         {form}
       </div>
     </main>

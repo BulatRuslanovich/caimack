@@ -169,17 +169,21 @@ try {
   );
   const setup = await evaluate(`(() => {
     const main = document.querySelector("main");
-    const logo = main.querySelector("svg");
+    const logo = main.querySelector('h1 svg[aria-label="Caimack"]').getBoundingClientRect();
     const button = main.querySelector("button").getBoundingClientRect();
     return {
       layout: getComputedStyle(main).display,
-      logoWidth: logo.getBoundingClientRect().width,
+      logoWidth: logo.width,
+      logoHeight: logo.height,
+      formWidth: main.querySelector("form").getBoundingClientRect().width,
       submitInView: button.width > 0 && button.top >= 0 && button.bottom <= innerHeight,
     };
   })()`);
   assert.equal(setup.layout, "grid");
   assert.ok(
-    setup.logoWidth > 0 && setup.logoWidth <= 64,
+    setup.logoHeight > 0 &&
+      setup.logoWidth > setup.logoHeight * 4 &&
+      setup.logoWidth <= setup.formWidth,
     "The setup logo must fit the form",
   );
   assert.ok(setup.submitInView, "The connection button must be visible");
@@ -246,6 +250,13 @@ try {
     "popular tracks, albums and artists on Home",
   );
   await checkWidths(async (width) => {
+    assert.deepEqual(
+      await evaluate(`[...document.querySelectorAll(".brand-pin svg")]
+        .filter(svg => svg.getClientRects().length)
+        .map(svg => svg.getAttribute("aria-label"))`),
+      ["Caimack"],
+      "One complete wordmark in the navigation at " + width,
+    );
     assert.equal(
       await evaluate(`getComputedStyle(${popularSection}).backgroundColor`),
       "rgba(0, 0, 0, 0)",

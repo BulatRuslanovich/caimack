@@ -533,6 +533,10 @@
     scrollbar-width: none;
   }
 
+  .app-shell[data-queue-open="true"] .app-sidebar .sidebar-mark {
+    display: block;
+  }
+
   .app-shell[data-queue-open="true"] .app-sidebar .sidebar-label {
     display: none;
   }

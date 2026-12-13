@@ -128,10 +128,6 @@ a.github,
   font-weight: 550;
   letter-spacing: -0.02em;
 }
-.brand {
-  gap: 0.55rem;
-  filter: brightness(0.08);
-}
 .bar nav:not(.languages) {
   gap: clamp(1.25rem, 2.7vw, 2.75rem);
   margin-inline: auto;
@@ -994,14 +990,8 @@ footer .bar nav:not(.languages) {
   .bar {
     gap: 0.75rem;
   }
-  .brand {
-    gap: 0.35rem;
-  }
-  .brand img:first-child {
-    width: 1.95rem;
-  }
-  .brand img:last-child {
-    width: 5.8rem;
+  .brand img {
+    width: 8rem;
   }
   a.github {
     display: none;
