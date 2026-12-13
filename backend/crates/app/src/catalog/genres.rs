@@ -83,7 +83,7 @@ pub async fn tracks(db: &PgPool, user: Uuid, id: Uuid, page_request: PageRequest
             query.push(" WHERE t.genre_id = ").push_bind(id);
         },
         |query| {
-            query.push("ar.name, t.title");
+            query.push("ar.name, t.title, t.id");
         },
         page_request,
     )

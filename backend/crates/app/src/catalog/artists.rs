@@ -114,7 +114,7 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid, track_page: PageRequest) 
         user,
         |query| credited(query, id),
         |query| {
-            query.push("t.title");
+            query.push("t.title, t.id");
         },
         track_page,
     )

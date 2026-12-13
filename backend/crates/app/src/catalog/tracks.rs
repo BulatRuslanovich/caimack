@@ -16,9 +16,7 @@ use media::key::MusicalKey;
 pub const MAX_SHUFFLE_TRACKS: i64 = 200;
 pub const MAX_LOOKUP: usize = 500;
 
-const TRACK_FROM: &str = "
-    FROM tracks t
-    JOIN artists ar ON ar.id = t.artist_id
+const TRACK_JOINS: &str = "
     LEFT JOIN albums al ON al.id = t.album_id
     LEFT JOIN genres g ON g.id = t.genre_id
     LEFT JOIN track_cues c ON c.track_id = t.id
@@ -122,13 +120,19 @@ pub fn select(user: Uuid) -> QueryBuilder<Postgres> {
             c.outro_start_seconds, c.tempo_bpm, c.loudness_lufs, c.true_peak_db, c.loudness_range_lu,
             c.musical_key",
     );
-    query.push(TRACK_FROM);
+    query.push(" FROM tracks t JOIN artists ar ON ar.id = t.artist_id").push(TRACK_JOINS);
     query
 }
 
 pub async fn fetch<'e>(db: impl sqlx::PgExecutor<'e>, mut query: QueryBuilder<Postgres>) -> AppResult<Vec<TrackDto>> {
     let rows: Vec<TrackRow> = query.build_query_as().fetch_all(db).await?;
     Ok(rows.into_iter().map(TrackDto::from).collect())
+}
+
+fn push_page_from(query: &mut QueryBuilder<Postgres>) {
+    // tracks.artist_id is a required foreign key. A left join lets PostgreSQL
+    // skip artists entirely when counting or sorting without artist fields.
+    query.push(" FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id").push(TRACK_JOINS);
 }
 
 pub async fn page(
@@ -139,18 +143,38 @@ pub async fn page(
     page: PageRequest,
 ) -> AppResult<Paged<TrackDto>> {
     let mut count = QueryBuilder::new("SELECT count(*)");
-    count.push(TRACK_FROM);
+    push_page_from(&mut count);
     filter(&mut count);
-    let total: i64 = count.build_query_scalar().fetch_one(db).await?;
 
+    // Keep the exact total and the page on the same snapshot during imports.
+    let mut tx = db.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY").await?;
+    let total: i64 = count.build_query_scalar().fetch_one(&mut *tx).await?;
+    let offset = page.offset();
+    if offset >= total {
+        tx.commit().await?;
+        return Ok(Paged::new(Vec::new(), total, page));
+    }
+
+    // The first page has no skipped rows. For deeper pages, apply OFFSET
+    // to IDs only, before computing the artist credits and other DTO fields.
     let mut query = select(user);
+    if offset > 0 {
+        query.push(" JOIN unnest(ARRAY(SELECT t.id");
+        push_page_from(&mut query);
+    }
     filter(&mut query);
     query.push(" ORDER BY ");
     order(&mut query);
     query.push(" LIMIT ").push_bind(page.limit());
-    query.push(" OFFSET ").push_bind(page.offset());
+    if offset > 0 {
+        query.push(" OFFSET ").push_bind(offset);
+        // Preserve the inner order even for sort keys available only there, e.g. fav.created_at.
+        query.push(")) WITH ORDINALITY AS page(id, position) ON page.id = t.id ORDER BY page.position");
+    }
 
-    Ok(Paged::new(fetch(db, query).await?, total, page))
+    let items = fetch(&mut *tx, query).await?;
+    tx.commit().await?;
+    Ok(Paged::new(items, total, page))
 }
 
 pub async fn by_ids(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<HashMap<Uuid, TrackDto>> {
@@ -335,3 +359,6 @@ pub async fn lookup(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<Vec<Trac
     let mut found = by_ids(db, user, ids).await?;
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod tests;

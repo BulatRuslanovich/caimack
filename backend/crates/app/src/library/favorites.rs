@@ -17,7 +17,7 @@ pub async fn list(db: &PgPool, user: Uuid, page: PageRequest) -> AppResult<Paged
             query.push(" JOIN favorites fav ON fav.track_id = t.id WHERE fav.user_id = ").push_bind(user);
         },
         |query| {
-            query.push("fav.created_at DESC");
+            query.push("fav.created_at DESC, t.id");
         },
         page,
     )
