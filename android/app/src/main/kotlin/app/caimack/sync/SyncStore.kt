@@ -91,7 +91,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private var cachedTracks = emptyList<Track>()
     private var sourceRevision = 0L
     private var viewRevision = -1L
-    private var projectedCatalog: JsonObject? = null
+    private var projectedCatalog: CatalogView? = null
     private var decodedRevision = -1L
     private var decodedTracks = emptyList<Track>()
     private fun catalogChanged(metadata: Boolean = false) {
@@ -455,14 +455,16 @@ class SyncStore(private val context: Context, val json: Json, private val server
     }
 
     @Synchronized
-    internal fun catalogView(): JsonObject? {
+    internal fun catalogIndex(): CatalogView? {
         if (!active) return null
         if (viewRevision != sourceRevision) {
-            projectedCatalog = snapshot?.let { OfflineCatalog.view(it, edits()) }
+            projectedCatalog = snapshot?.let { OfflineCatalog.project(it, edits()) }
             viewRevision = sourceRevision
         }
         return projectedCatalog
     }
+
+    internal fun catalogView(): JsonObject? = catalogIndex()?.data
 
     /** The legacy index keeps previously exported audio playable while local downloads are prepared. */
     @Synchronized fun audioBytes(): Long = if (active) index.files.values.sumOf { it.sizeBytes } else 0L

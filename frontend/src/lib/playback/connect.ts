@@ -12,6 +12,8 @@ import type { SleepTimer } from "./useSleepTimer";
 import type { RadioFocus, Track } from "@/lib/types";
 import { radioSource, sourceOf } from "./playSource";
 import { packRadioEntries } from "./radioEntries";
+import { nextRepeat } from "./playerTypes";
+import { advanceIn } from "./playerQueue";
 import { loadPlaylistRadio } from "./radioSession";
 
 export interface ConnectDevice {
@@ -110,15 +112,13 @@ export interface ConnectEnvelope {
 export type SendCommand = (command: ConnectCommand, queueRevision?: number) => Promise<void>;
 
 export function remoteState(active: ConnectPlayback, tracks: Track[]): PlayerState {
-  const next =
-    active.order[active.order.indexOf(active.index) + 1] ??
-    (active.repeat === "all" ? active.order[0] : -1);
+  const next = advanceIn(active.order, active.index, 1, active.repeat === "all");
   return {
     queue: tracks,
     queueOrder: active.order,
     currentIndex: active.index,
     currentTrack: tracks[active.index] ?? null,
-    nextTrack: tracks[next] ?? null,
+    nextTrack: next.kind === "play" ? (tracks[next.index] ?? null) : null,
     isPlaying: active.isPlaying,
     buffering: active.buffering,
     volume: active.volume,
@@ -194,7 +194,7 @@ export function remoteActions(
     cycleRepeat: () =>
       sendNow({
         type: "setRepeat",
-        repeat: state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off",
+        repeat: nextRepeat(state.repeat),
       }),
     setCrossfade: (seconds) => sendNow({ type: "setCrossfade", seconds }),
     setSmartTransitions: (enabled) => sendNow({ type: "setSmartTransitions", enabled }),

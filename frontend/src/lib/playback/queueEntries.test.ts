@@ -34,6 +34,17 @@ describe("queue occurrence identity", () => {
     expect(JSON.parse(JSON.stringify(original))).toEqual([track("a"), track("a"), track("b")]);
   });
 
+  it("keeps a reserved occurrence and consumes each free key only once at the queue limit", () => {
+    const repeated = Array<Track>(10_000).fill(track("a"));
+    const previous = queueEntries(repeated);
+    const fresh = [...repeated];
+    fresh[0] = previous.at(-1)!;
+    fresh[1] = fresh[0];
+    const next = queueEntries(fresh, previous);
+    expect(next[0]).toBe(fresh[0]);
+    expect(keys(next.slice(1))).toEqual(keys(previous.slice(0, -1)));
+  });
+
   it("reconciles fresh server metadata and returns unchanged stamped arrays", () => {
     const original = queueEntries([track("a"), track("b"), track("a")]);
     expect(queueEntries(original, original)).toBe(original);

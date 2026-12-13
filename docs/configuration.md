@@ -31,6 +31,8 @@ directory.
   work. Large playlists can be partial even if the old browser could complete
   them. Existing imports are unchanged.
 - Production Compose filenames and saved `COMPOSE_FILE` lists stay valid.
+  If adopting the manager for a manual source build, set
+  `COMPOSE_FILE=docker-compose.yml` and keep any custom overrides.
   See [development](development.md) for the relocated MERT helpers.
 - Docker builds exclude local `.env*` files in both application directories.
   If a custom frontend build relied on one, pass its build settings explicitly.

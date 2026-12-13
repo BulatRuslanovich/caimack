@@ -25,6 +25,18 @@ take `page` and `pageSize`, with defaults of 1 and 50 and a maximum page size
 of 200. Follow the envelope's `items`, `total`, `page`, `pageSize` and
 `totalPages`. Collection-specific endpoints may use a different contract.
 
+## Looking up a playback queue
+
+`POST /api/tracks/lookup` takes `{"ids": [...]}` with at most 500 IDs per
+request, counting duplicates. The response is an array of available tracks
+in first-occurrence order. It omits missing IDs and returns each track once.
+The Android and desktop offline catalogs follow the same contract.
+
+Connect supports up to 10,000 queue entries. Clients can fetch unique IDs
+in batches, then use the original list to reconstruct repeated plays.
+The current index, shuffle order and radio metadata refer to positions in
+that list. Preserve those positions when transferring playback.
+
 ## Audio and uploads
 
 `GET /api/tracks/{id}/stream` serves original audio with byte ranges and ETags.
@@ -109,6 +121,12 @@ Playback sessions and device Connect use server-sent events. Keep
 `/api/playback/session` and `/api/playback/connect/events` open through the
 proxy. The Connect router also handles state reporting, heartbeat, commands
 and acknowledgements. Devices must be signed in to the same account.
+
+When the selected output disappears, Android waits 30 seconds for it to
+return. After that, the phone restores the queue **paused**. If the server
+is unreachable, only downloaded tracks are available. When the current
+track is available, tap Play to resume from the last known position.
+Selecting the phone manually can transfer active playback immediately.
 
 Offline sync has a private catalog snapshot, optional vector exports and a
 versioned file manifest. Clients fetch original bytes and tags using the

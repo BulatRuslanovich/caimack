@@ -365,6 +365,11 @@ pub async fn lookup(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<Vec<Trac
         return Err(AppError::validation("At most {0} tracks can be looked up at once.").arg(MAX_LOOKUP));
     }
 
+    ordered_unique(db, user, ids).await
+}
+
+/// Return each available track at its first position. Internal pages can exceed the HTTP lookup limit.
+pub(crate) async fn ordered_unique(db: &PgPool, user: Uuid, ids: &[Uuid]) -> AppResult<Vec<TrackDto>> {
     let mut found = by_ids(db, user, ids).await?;
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }

@@ -5,7 +5,11 @@ import type { QueueSignals, RadioFocus, RecommendationReason, Track } from "@/li
 import type { RadioEntry } from "./radioEntries";
 import type { RadioMode } from "@/lib/types";
 
-export type RepeatMode = "off" | "all" | "one";
+export const repeatModes = ["off", "all", "one"] as const;
+export type RepeatMode = (typeof repeatModes)[number];
+export function nextRepeat(mode: RepeatMode): RepeatMode {
+  return repeatModes[(repeatModes.indexOf(mode) + 1) % repeatModes.length];
+}
 
 export type RadioState = "idle" | "loading" | "empty" | "failed";
 

@@ -4,7 +4,10 @@
 
 Audiobooks have their own catalog and keep a listening position for each book.
 An administrator can enable **Audiobooks** in **Settings → Experimental** on the
-web.
+web. The API reads the saved setting at startup. Changes made in Settings
+apply immediately to the catalog, the scanner and connected clients. If you
+edit the database directly, restart the API to reload the setting. Turning
+the experiment off keeps the files and saved progress.
 
 ## Listen and download
 

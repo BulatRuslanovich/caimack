@@ -22,8 +22,25 @@ internal fun preserveQueue(items: List<MediaItem>): List<MediaItem> = items.mapI
     ).build()
 }
 
+// Shuffle is materialized in the timeline, so both local and Connect commands can remove one range.
+internal fun Player.clearUpcomingItems() {
+    val first = currentMediaItemIndex + 1
+    if (first in 1 until mediaItemCount) removeMediaItems(first, mediaItemCount)
+}
+
+internal fun List<Int>.isQueueOrder(size: Int): Boolean {
+    if (this.size != size) return false
+    val seen = BooleanArray(size)
+    for (index in this) {
+        if (index !in seen.indices || seen[index]) return false
+        seen[index] = true
+    }
+    return true
+}
+
 internal fun orderedQueue(items: List<MediaItem>, index: Int, order: List<Int>?): Pair<List<MediaItem>, Int> {
-    val valid = order?.takeIf { it.sorted() == items.indices.toList() }
+    if (order == null) return items to index
+    val valid = order.takeIf { it.isQueueOrder(items.size) }
     return preserveQueue(valid?.map(items::get) ?: items) to (valid?.indexOf(index) ?: index)
 }
 
@@ -86,7 +103,7 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
     }
 
     fun restoreOrder(order: List<Int>) {
-        if (order.sorted() == windows.indices.toList()) original = order.map(windows::get)
+        if (order.isQueueOrder(windows.size)) original = order.map(windows::get)
     }
 
     fun replaceSources(start: Int, items: List<MediaItem>) {
@@ -134,7 +151,7 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
     }
 
     private fun reorder(order: List<Int>) {
-        if (order == order.indices.toList()) {
+        if (order.indices.all { order[it] == it }) {
             useVisibleOrder()
             return
         }

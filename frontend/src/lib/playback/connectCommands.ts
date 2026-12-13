@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { repeatModes } from "./playerTypes";
 import { api } from "@/lib/api";
 import { withinConnectLimit } from "./connectReports";
 import { tagSource } from "./playSource";
@@ -9,8 +10,11 @@ import type { Track } from "@/lib/types";
 
 export async function lookupQueue(ids: string[], signal?: AbortSignal): Promise<Track[]> {
   const known = new Map<string, Track>();
-  for (let offset = 0; offset < ids.length; offset += 200) {
-    for (const track of await api.lookupTracks(ids.slice(offset, offset + 200), signal))
+  const unique = [...new Set(ids)];
+  const limit = 500;
+  for (let offset = 0; offset < unique.length; offset += limit) {
+    signal?.throwIfAborted();
+    for (const track of await api.lookupTracks(unique.slice(offset, offset + limit), signal))
       known.set(track.id, track);
   }
   return ids.map((id) => {
@@ -54,8 +58,11 @@ export async function applyConnectCommand(
       actions.setShuffle(command.shuffle);
       break;
     case "setRepeat": {
-      const modes = ["off", "all", "one"];
-      const steps = (modes.indexOf(command.repeat) - modes.indexOf(state.repeat) + 3) % 3;
+      const steps =
+        (repeatModes.indexOf(command.repeat) -
+          repeatModes.indexOf(state.repeat) +
+          repeatModes.length) %
+        repeatModes.length;
       for (let i = 0; i < steps; i++) actions.cycleRepeat();
       break;
     }
@@ -92,19 +99,10 @@ export async function applyConnectCommand(
       break;
     case "clearUpcoming": {
       const snapshot = actions.snapshotQueue();
-      const keep = new Set(
-        state.queueOrder.slice(0, state.queueOrder.indexOf(state.currentIndex) + 1),
-      );
-      const positions = state.queue.map((_, index) => index).filter((index) => keep.has(index));
-      const remap = new Map(positions.map((index, next) => [index, next]));
-      actions.restoreQueue({
-        ...snapshot,
-        queue: positions.map((index) => state.queue[index]),
-        order: state.queueOrder
-          .filter((index) => keep.has(index))
-          .map((index) => remap.get(index)!),
-        index: remap.get(state.currentIndex) ?? -1,
-      });
+      const current = snapshot.order.indexOf(snapshot.index);
+      if (current < 0 || current === snapshot.order.length - 1) break;
+      const queue = snapshot.order.slice(0, current + 1).map((index) => snapshot.queue[index]);
+      actions.restoreQueue({ ...snapshot, queue, order: [...queue.keys()], index: current });
       break;
     }
     case "startRadio": {

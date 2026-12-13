@@ -20,6 +20,12 @@ export class Storage {
     `);
     this.read = this.db.prepare("SELECT value FROM state WHERE key=?");
     this.write = this.db.prepare("INSERT OR REPLACE INTO state VALUES (?, ?)");
+    this.insert = this.db.prepare(
+      "INSERT INTO state VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+    );
+    this.countRange = this.db.prepare(
+      "SELECT count(*) AS total FROM state WHERE key >= ? AND key < ?",
+    );
     this.remove = this.db.prepare("DELETE FROM state WHERE key=?");
   }
 
@@ -30,6 +36,14 @@ export class Storage {
 
   set(key, value) {
     this.write.run(key, JSON.stringify(value));
+  }
+
+  insertOnce(key, value) {
+    return this.insert.run(key, JSON.stringify(value)).changes > 0;
+  }
+
+  count(prefix) {
+    return this.countRange.get(prefix, prefix + "\uffff").total;
   }
 
   delete(key) {

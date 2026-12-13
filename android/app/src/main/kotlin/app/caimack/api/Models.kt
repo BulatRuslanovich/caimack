@@ -354,6 +354,8 @@ data class Recap(
     val newArtistPicks: List<Artist> = emptyList(),
 )
 
+internal const val TRACK_LOOKUP_LIMIT = 500
+
 @Serializable
 data class TrackLookup(val ids: List<String>)
 

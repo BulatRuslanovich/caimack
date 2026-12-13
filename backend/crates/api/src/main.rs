@@ -160,13 +160,8 @@ async fn run() -> anyhow::Result<()> {
         .with_file_renaming(config.rename_music_files)
         .with_metadata_export(config.export_music_metadata);
     workers.push(library.clone().spawn(config.library_scan_interval, background.clone()));
-    let audiobooks = Audiobooks::default();
-    workers.push(audiobooks.spawn(
-        db.clone(),
-        storage.audiobooks_root(),
-        config.library_scan_interval,
-        background.clone(),
-    ));
+    let audiobooks = Audiobooks::open(&db).await?;
+    workers.push(audiobooks.spawn(storage.audiobooks_root(), config.library_scan_interval, background.clone()));
 
     let music = app::integrations::music::Music::new(
         uploads.clone(),

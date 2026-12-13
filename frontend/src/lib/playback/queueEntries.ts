@@ -30,25 +30,28 @@ export function queueEntries(tracks: Track[], previous: Track[] = []): Track[] {
     if (key) reserved.add(key);
   }
   if (reserved.size === tracks.length) return tracks;
+  // Pop in original order so even a queue of one repeated song takes a single pass.
   const available = new Map<string, string[]>();
-  for (const track of previous) {
-    const keys = available.get(track.id) ?? [];
-    keys.push(queueEntryKey(track));
-    available.set(track.id, keys);
+  for (let i = previous.length - 1; i >= 0; i--) {
+    const track = previous[i];
+    const key = queueEntryKey(track);
+    if (reserved.has(key)) continue;
+    const keys = available.get(track.id);
+    if (keys) keys.push(key);
+    else available.set(track.id, [key]);
   }
   const used = new Set<string>();
-  let changed = false;
-  const entries = tracks.map((track) => {
+  return tracks.map((track) => {
     const own = (track as Entry)[ENTRY];
-    const key =
-      own && !used.has(own)
-        ? own
-        : (available.get(track.id)?.find((key) => !used.has(key) && !reserved.has(key)) ??
-          `entry-${++sequence}`);
+    if (own && !used.has(own)) {
+      used.add(own);
+      return track;
+    }
+    const keys = available.get(track.id);
+    let key = keys?.pop();
+    while (key && used.has(key)) key = keys?.pop();
+    key ??= `entry-${++sequence}`;
     used.add(key);
-    if (own === key) return track;
-    changed = true;
     return { ...track, [ENTRY]: key };
   });
-  return changed ? entries : tracks;
 }

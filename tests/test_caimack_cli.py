@@ -167,6 +167,19 @@ fi
         self.run_cli("install", "--yes", success=False)
         self.assertEqual(self.configuration(), original)
 
+    def test_invalid_version_does_not_publish_partial_configuration(self):
+        self.run_cli("install", "--version", "bad/version", "--yes", success=False)
+        self.assertFalse((self.root / ".env").exists())
+
+    def test_missing_compose_list_uses_the_same_image_defaults_for_update_and_start(self):
+        self.install()
+        lines = [line for line in self.configuration().splitlines() if not line.startswith("COMPOSE_FILE=")]
+        (self.root / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.log.write_text("", encoding="utf-8")
+        self.run_cli("update", "--yes")
+        self.assertTrue(any("docker-compose.images.yml\tpull" in call for call in self.calls()))
+        self.assertTrue(any("docker-compose.images.yml\tup" in call for call in self.calls()))
+
     def test_update_preserves_secrets_and_custom_keys_and_normalizes_version(self):
         self.install()
         with (self.root / ".env").open("a", encoding="utf-8") as stream:

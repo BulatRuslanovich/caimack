@@ -86,6 +86,12 @@ Update the full checkout before rebuilding. Source builds use `backend/`,
 `frontend/` and `db/migrations/`. Enabling recommendations from source also
 requires the new `mert/` directory. Image deployments need no source directories.
 
+When switching from manual commands to the manager, save the files you
+used in the root `.env`. For a source build, set `COMPOSE_FILE=docker-compose.yml`
+and append any overrides separated by colons. Without this setting the
+manager selects the base and image files and pulls the published images.
+Plain `docker compose` without `-f` or `COMPOSE_FILE` uses the base file alone.
+
 ### Library scans
 
 Caimack scans the music folder every hour by default. Set

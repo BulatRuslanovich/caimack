@@ -68,8 +68,7 @@ impl Recommendations {
         )
         .fetch_all(&self.db)
         .await?;
-        let mut found = tracks::by_ids(&self.db, user, &ids).await?;
-        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+        tracks::ordered_unique(&self.db, user, &ids).await
     }
 
     pub(super) async fn daily_mix_for(&self, user: Uuid, listener: &Arc<Listener>) -> AppResult<Vec<TrackDto>> {
@@ -103,8 +102,7 @@ impl Recommendations {
             }
         };
 
-        let mut found = tracks::by_ids(&self.db, user, &ids).await?;
-        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+        tracks::ordered_unique(&self.db, user, &ids).await
     }
 
     async fn stored_daily_mix(&self, user: Uuid, day: i32) -> AppResult<Option<Vec<Uuid>>> {

@@ -165,7 +165,11 @@ when upgrading. The old manifest and filename discovery steps are gone.
   then run `make apk` for
   `android/app/build/outputs/apk/release/app-release.apk`.
 - **Desktop.** See [build and test](desktop.md#build-and-test) for the Electron
-  commands and platform packages.
+  commands and platform packages. Frontend CI checks the desktop catalog and
+  builds the shared renderer on web or desktop changes. With web dependencies
+  installed, the desktop CI step needs only production npm dependencies
+  (`npm ci --omit=dev --ignore-scripts` in a clean `desktop/` checkout).
+  Install all desktop dependencies before running Electron locally.
 
 Run connected Android tests in the separate `app.caimack.uitest` app so test
 cleanup leaves the installed application, account, and downloads intact.

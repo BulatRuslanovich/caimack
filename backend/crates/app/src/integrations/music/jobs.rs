@@ -348,21 +348,20 @@ impl Music {
                     () = shutdown.cancelled() => break,
                     claim = self.claim() => claim,
                 };
-                match claim {
-                    Ok(Some(claim)) => self.run_claim(&claim, &shutdown).await,
-                    Ok(None) => {
-                        tokio::select! {
-                            () = shutdown.cancelled() => break,
-                            () = tokio::time::sleep(Duration::from_secs(1)) => (),
-                        }
+                let delay = match claim {
+                    Ok(Some(claim)) => {
+                        self.run_claim(&claim, &shutdown).await;
+                        continue;
                     }
+                    Ok(None) => 1,
                     Err(error) => {
                         tracing::warn!(%error, "Could not claim a music import");
-                        tokio::select! {
-                            () = shutdown.cancelled() => break,
-                            () = tokio::time::sleep(Duration::from_secs(5)) => (),
-                        }
+                        5
                     }
+                };
+                tokio::select! {
+                    () = shutdown.cancelled() => break,
+                    () = tokio::time::sleep(Duration::from_secs(delay)) => (),
                 }
             }
         })

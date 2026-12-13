@@ -310,7 +310,7 @@ export class Client {
     this.changing = true;
     try {
       const account = this.currentAccount();
-      if (server !== this.settings.server && account?.catalog.outbox().length) {
+      if (server !== this.settings.server && account?.catalog.pendingCount) {
         throw new Error(
           "Synchronize pending changes before switching servers.",
         );
@@ -546,6 +546,8 @@ export class Client {
     const { catalog, sync, downloads, assets } = account;
     let ready;
     const localRead = () => {
+      if (path === "/api/tracks/lookup" && data?.ids?.length > 500)
+        return problem("At most 500 tracks can be looked up at once.", 400);
       const result = catalog.read(
         path,
         url.searchParams,

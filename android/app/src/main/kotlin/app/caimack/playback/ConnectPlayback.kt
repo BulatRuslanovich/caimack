@@ -336,7 +336,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         if (current.value.selectedId != device.id) return
         val selectedAtLookup = selection
         val tracks = if (current.value.playback?.queueRevision == active.queueRevision &&
-            remoteTracks.map { it.id } == active.trackIds) remoteTracks else lookup(active.trackIds, refresh = true)
+            remoteTracks.size == active.trackIds.size && remoteTracks.indices.all { remoteTracks[it].id == active.trackIds[it] }) remoteTracks else lookup(active.trackIds, refresh = true)
         if (selection != selectedAtLookup || !current.value.available || snapshot.playback != active) return
         if (current.value.playback?.reportedAt != active.reportedAt) receivedAt = SystemClock.elapsedRealtime()
         remoteTracks = tracks
@@ -370,9 +370,14 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
 
     suspend fun lookup(ids: List<String>, refresh: Boolean = false): List<Track> {
         val owner = container.accountKey
-        val found = ids.distinct().mapNotNull { container.tracks[it] }.associateBy { it.id }.toMutableMap()
-        val missing = ids.distinct().filter { it !in found || (refresh && !container.libraryCache.offline.value) }
-        for (part in missing.chunked(200)) {
+        val unique = ids.toSet()
+        val found = mutableMapOf<String, Track>()
+        val reload = refresh && !container.libraryCache.offline.value
+        val missing = unique.filter { id ->
+            container.tracks[id]?.let { found[id] = it }
+            reload || id !in found
+        }
+        for (part in missing.chunked(TRACK_LOOKUP_LIMIT)) {
             val result = container.api.lookupTracks(TrackLookup(part))
             if (owner != container.accountKey) throw CancellationException("Account changed")
             for (track in result) {
@@ -476,7 +481,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         if (!isRemote) return
         val transfer = current.value.playback?.let { active ->
             val handoff = active.handoff(position() / 1000.0)
-            if (offline) handoff?.downloaded() else handoff
+            if (offline) handoff?.availableQueue(container::locallyAvailable) else handoff
         }
         selectPhone()
         val render = renderer ?: return
@@ -485,25 +490,6 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         render(transfer.copy(playing = false))
         // The controller lets Media3 bring the service to the foreground before requesting audio focus.
         if (!automatic && transfer.playing && snapshot.audiobook == null && selection == phoneSelection) container.player.resume()
-    }
-
-    private fun ConnectState.handoff(position: Double) = takeIf { trackIds.isNotEmpty() }?.let {
-        ConnectCommand.Play(
-            trackIds, index, position, isPlaying, shuffle, repeat,
-            order = order, radio = radio, collection = collection,
-        )
-    }
-
-    private fun ConnectCommand.Play.downloaded(): ConnectCommand.Play? {
-        val saved = trackIds.indices.filter { container.locallyAvailable(trackIds[it]) }
-        val localIndex = saved.indexOf(index)
-        if (localIndex < 0) return null
-        val positions = saved.withIndex().associate { (new, old) -> old to new }
-        val entries = radio?.entries?.mapNotNull { (position, entry) ->
-            positions[position.toIntOrNull()]?.let { it.toString() to entry }
-        }?.toMap().orEmpty()
-        return copy(trackIds = saved.map { trackIds[it] }, index = localIndex,
-            order = order?.mapNotNull(positions::get), radio = radio?.copy(entries = entries))
     }
 
     suspend fun select(device: String?) {
@@ -516,6 +502,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         check(current.value.connected)
         val targetDevice = checkNotNull(current.value.devices.find { it.id == target })
         val source = if (isRemote) current.value.playback else rendererState?.invoke()
+        check(source == null || source.trackIds.size <= CONNECT_QUEUE_LIMIT) { "Remote queue is full" }
         val command = source?.handoff(if (isRemote) position() / 1000.0 else source.positionSeconds)
         val selectedAtLookup = ++selection
         wantsLocal = false
@@ -580,6 +567,11 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         }
     }
 
+    private fun remember(id: String) {
+        executed.add(id)
+        if (executed.size > 128) executed.remove(executed.first())
+    }
+
     private suspend fun execute(envelope: ConnectEnvelope) {
         if (envelope.connectionId != connectionId) return
         var failure: String? = null
@@ -591,8 +583,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                     check(container.audiobooksEnabled.value)
                     container.audiobookPlayback.receiveHandoff(envelope.command)
                     reportBook()
-                    executed.add(envelope.id)
-                    if (executed.size > 128) executed.remove(executed.first())
+                    remember(envelope.id)
                     return@withTimeout
                 }
                 if (envelope.queueRevision != null) report()
@@ -603,8 +594,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                 container.player.connect()
                 while (renderer == null) delay(20)
                 renderer!!.invoke(envelope.command)
-                executed.add(envelope.id)
-                if (executed.size > 128) executed.remove(executed.first())
+                remember(envelope.id)
                 // A new renderer may still be claiming the exclusive playback session.
                 var last: Exception? = null
                 repeat(10) {
@@ -625,6 +615,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         val id = connectionId ?: return@withLock
         if (isRemote || !hasPeer) return@withLock
         val value = rendererState?.invoke() ?: return@withLock
+        if (value.trackIds.size > CONNECT_QUEUE_LIMIT) return@withLock
         if (value.trackIds.isEmpty() && snapshot.playback?.deviceId != container.deviceId) return@withLock
         val next = container.api.connectReport(ConnectReport(container.deviceId, id, value))
         if (id == connectionId && !isRemote) accept(next)

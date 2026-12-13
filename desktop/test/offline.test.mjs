@@ -99,6 +99,69 @@ async function context(t) {
   };
 }
 
+test("offline lookup matches server limits and resolves distinct tracks in request order", async (t) => {
+  const { client, request, state } = await context(t);
+  const catalog = client().account.catalog;
+  const second = {
+    ...track,
+    id: "c413da5a-6c2b-4d61-90c9-cc188375154b",
+    title: "Second",
+  };
+  catalog.rememberTrack(track);
+  catalog.rememberTrack(second);
+  state.online = false;
+  const lookup = (ids) => request("/api/tracks/lookup", { ids });
+  const result = await lookup([second.id, user.id, track.id, second.id]);
+  assert.deepEqual(
+    (await result.json()).map((item) => item.id),
+    [second.id, track.id],
+  );
+  assert.equal((await lookup(Array(501).fill(track.id))).status, 400);
+  const search = await request("/api/search/tracks?q=second");
+  assert.deepEqual(
+    (await search.json()).items.map((item) => item.id),
+    [second.id],
+  );
+  assert.deepEqual(
+    catalog
+      .view()
+      .lists.tracks.map((item) => item.id)
+      .sort(),
+    [track.id, second.id].sort(),
+  );
+});
+
+test("sync status counts pending actions without decoding them or rebuilding the catalog for playback signals", async (t) => {
+  const { client, database } = await context(t);
+  const { catalog } = client().account;
+  catalog.accept({ tracks: [track] }, []);
+  const initial = catalog.view();
+  const event = { trackId: track.id, occurredAt: "2026-01-02T03:04:05Z" };
+  for (let i = 0; i < 2; i++)
+    catalog.mutation("POST", "/api/playback/signals", { events: [event] });
+  assert.equal(catalog.view(), initial);
+  assert.deepEqual(
+    catalog.outbox().map((entry) => entry.payload),
+    [event],
+  );
+  const entries = database.entries.bind(database);
+  database.entries = (key) => {
+    assert.notEqual(key, catalog.scope + "outbox:");
+    return entries(key);
+  };
+  assert.equal(client().status().sync.pending, 1);
+  database.entries = entries;
+  catalog.mutation("POST", "/api/tracks/" + track.id + "/favorite", {});
+  assert.notEqual(catalog.view(), initial);
+  assert.equal(catalog.view().tracks.get(track.id).isFavorite, true);
+  assert.equal(catalog.pendingCount, 2);
+  catalog.accept(
+    { tracks: [track] },
+    catalog.outbox().map((entry) => entry.id),
+  );
+  assert.equal(catalog.pendingCount, 0);
+});
+
 for (const count of [1000, 100000]) {
   test(
     "idle status reuses the mirror index for " + count + " tracks",

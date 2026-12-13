@@ -500,7 +500,7 @@ export class LibrarySync {
       Object.hasOwn(changes, "folder") &&
       this.config.folder !== changes.folder
     ) {
-      if (this.catalog.outbox().length)
+      if (this.catalog.pendingCount)
         throw new Error(
           "Synchronize pending changes before switching folders.",
         );
@@ -522,7 +522,7 @@ export class LibrarySync {
       ...this.progress,
       running: !!this.work,
       size: this.mirror?.audioIndex().size ?? 0,
-      pending: this.catalog.outbox().length,
+      pending: this.catalog.pendingCount,
       rejected: this.catalog.rejections(),
     };
   }
@@ -569,7 +569,7 @@ export class LibrarySync {
     this.lastAttempt = Date.now();
     this.work = this.run(signal)
       .then(() => {
-        if (this.catalog.outbox().length) this.schedule();
+        if (this.catalog.pendingCount) this.schedule();
       })
       .catch((reason) => {
         if (!signal.aborted) this.progress.error = reason.message;

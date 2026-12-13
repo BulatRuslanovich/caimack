@@ -35,6 +35,15 @@ Client Connect maintains live device state for an account in the backend
 process. Listening progress, saved items and offline action receipts live in
 PostgreSQL. See [API conventions](api.md) for the corresponding client contracts.
 
+The [background scheduler](../backend/crates/app/src/background.rs) waits
+for each periodic job to finish before starting its next delay. Cancellation
+interrupts the wait. The audiobook scanner also reacts to changes in the
+[experiment setting](audiobooks.md) shared with the API.
+
+Android builds one [catalog index](../android/app/src/main/kotlin/app/caimack/sync/CatalogView.kt)
+per account snapshot and set of pending edits. Browsing and queue lookups
+reuse it. Completing a download updates local availability independently.
+
 ## Content lifecycle
 
 1. A startup, periodic or manual scan discovers supported files under

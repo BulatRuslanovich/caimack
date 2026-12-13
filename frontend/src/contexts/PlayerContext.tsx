@@ -61,6 +61,7 @@ import React, {
 import { useAuth } from "./AuthContext";
 import { AudiobookProvider, BookVolumeContext } from "./AudiobookContext";
 
+import { nextRepeat } from "@/lib/playback/playerTypes";
 export type { RepeatMode } from "@/lib/playback/playerTypes";
 
 const PlayerStateContext = createContext<PlayerState | null>(null);
@@ -487,7 +488,7 @@ function PlayerSessionProvider({
   );
 
   const cycleRepeat = useCallback(() => {
-    setRepeat((mode) => (mode === "off" ? "all" : mode === "all" ? "one" : "off"));
+    setRepeat(nextRepeat);
   }, [setRepeat]);
 
   const { addToQueue, playNext, removeFromQueue, moveInQueue, patchTrack } = useQueueEditing({

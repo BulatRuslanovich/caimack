@@ -70,6 +70,11 @@ pub fn device_name(name: Option<&str>) -> String {
     name.unwrap_or_default().trim().chars().take(DEVICE_NAME_LENGTH).collect()
 }
 
+fn handoff_window(ids: &[Uuid], index: usize) -> (Vec<Uuid>, usize) {
+    let from = index.saturating_sub(KEPT_BEHIND);
+    (ids[from..ids.len().min(index + 1 + KEPT_AHEAD)].to_vec(), index - from)
+}
+
 pub fn report(registry: &PlaybackRegistry, user: Uuid, report: PlaybackStateReport) -> AppResult<()> {
     let device_id = require_device(report.device_id.as_deref())?.to_owned();
     let track_ids = report.track_ids.unwrap_or_default();
@@ -82,15 +87,14 @@ pub fn report(registry: &PlaybackRegistry, user: Uuid, report: PlaybackStateRepo
         return Err(AppError::validation("Repeat must be off, all or one."));
     }
 
-    let from = index.saturating_sub(KEPT_BEHIND);
-    let kept: Vec<Uuid> = track_ids.into_iter().skip(from).take(index - from + 1 + KEPT_AHEAD).collect();
+    let (kept, index) = handoff_window(&track_ids, index);
     let accepted = registry.report(
         user,
         PlaybackState {
             device_id,
             device_name: device_name(report.device_name.as_deref()),
             track_ids: kept,
-            index: index - from,
+            index,
             position_seconds: report.position_seconds.max(0.0),
             is_playing: report.is_playing,
             shuffle: report.shuffle,

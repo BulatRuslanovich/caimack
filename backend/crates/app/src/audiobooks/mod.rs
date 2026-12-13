@@ -32,7 +32,8 @@ pub struct Audiobooks {
     catalog: Arc<RwLock<Arc<Snapshot>>>,
     requested: Arc<Notify>,
     scan_lock: Arc<Mutex<()>>,
-    experiment: Arc<Mutex<watch::Sender<Option<bool>>>>,
+    enabled: watch::Sender<bool>,
+    settings_write: Arc<Mutex<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -113,15 +114,28 @@ pub struct Progress {
 }
 
 impl Audiobooks {
-    pub async fn experiment_enabled(db: &PgPool) -> AppResult<bool> {
-        Ok(sqlx::query_scalar("SELECT enabled FROM server_experiments WHERE name = 'audiobooks'")
+    pub async fn open(db: &PgPool) -> AppResult<Self> {
+        let enabled = sqlx::query_scalar("SELECT enabled FROM server_experiments WHERE name = 'audiobooks'")
             .fetch_optional(db)
             .await?
-            .unwrap_or(false))
+            .unwrap_or(false);
+        Ok(Self { enabled: watch::channel(enabled).0, ..Self::default() })
+    }
+
+    pub fn enabled(&self) -> bool {
+        *self.enabled.borrow()
+    }
+
+    pub fn experiment_changes(&self) -> watch::Receiver<bool> {
+        let mut changes = self.enabled.subscribe();
+        // One stream carries both the initial value and subsequent admin edits.
+        changes.mark_changed();
+        changes
     }
 
     pub async fn set_experiment(&self, db: &PgPool, enabled: bool) -> AppResult<()> {
-        let experiment = self.experiment.lock().await;
+        // Only publish committed writes, in database order.
+        let _write = self.settings_write.lock().await;
         sqlx::query(
             "INSERT INTO server_experiments (name, enabled) VALUES ('audiobooks', $1)
                      ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled",
@@ -129,36 +143,20 @@ impl Audiobooks {
         .bind(enabled)
         .execute(db)
         .await?;
-        experiment.send_if_modified(|current| {
-            let changed = *current != Some(enabled);
-            *current = Some(enabled);
-            changed
-        });
+        self.enabled.send_if_modified(|current| std::mem::replace(current, enabled) != enabled);
         self.request_scan();
         Ok(())
     }
 
-    pub async fn experiment_changes(&self) -> watch::Receiver<Option<bool>> {
-        self.experiment.lock().await.subscribe()
-    }
-
-    pub fn spawn(
-        &self,
-        db: PgPool,
-        root: PathBuf,
-        interval: Option<Duration>,
-        cancel: CancellationToken,
-    ) -> JoinHandle<()> {
+    pub fn spawn(&self, root: PathBuf, interval: Option<Duration>, cancel: CancellationToken) -> JoinHandle<()> {
         let audiobooks = self.clone();
         tokio::spawn(async move {
             loop {
-                if !matches!(Self::experiment_enabled(&db).await, Ok(true)) {
+                if !audiobooks.enabled() {
                     tokio::select! {
                         () = cancel.cancelled() => return,
-                        () = audiobooks.requested.notified() => {},
-                        () = tokio::time::sleep(Duration::from_secs(30)) => {},
+                        () = audiobooks.requested.notified() => continue,
                     }
-                    continue;
                 }
                 let guard = audiobooks.scan_lock.lock().await;
                 let previous = audiobooks.snapshot();
@@ -351,6 +349,27 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn experiment_changes_are_persisted_and_seen_by_every_clone(db: PgPool) -> anyhow::Result<()> {
+        let service = Audiobooks::open(&db).await?;
+        let reader = service.clone();
+        let mut events = reader.experiment_changes();
+        assert!(events.has_changed()?);
+        assert!(!*events.borrow_and_update());
+        service.set_experiment(&db, true).await?;
+        assert!(events.has_changed()?);
+        assert!(*events.borrow_and_update());
+        assert!(reader.enabled());
+        assert!(Audiobooks::open(&db).await?.enabled());
+        service.set_experiment(&db, true).await?;
+        assert!(!events.has_changed()?);
+        service.set_experiment(&db, false).await?;
+        assert!(!reader.enabled());
+        assert!(!Audiobooks::open(&db).await?.enabled());
+        Ok(())
+    }
 
     #[test]
     fn only_the_final_chapter_can_complete_a_book() -> AppResult<()> {

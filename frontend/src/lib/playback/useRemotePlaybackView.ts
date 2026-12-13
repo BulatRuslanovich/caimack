@@ -2,81 +2,10 @@
 
 "use client";
 
-import type { Track } from "@/lib/types";
+import { remotePosition, type RemoteView } from "./connectQueue";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { positionAt, remoteActions, type ConnectPlayback, type SendCommand } from "./connect";
+import { remoteActions, type SendCommand } from "./connect";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
-
-export interface RemoteView {
-  active: ConnectPlayback;
-  tracks: Track[];
-  receivedAt: number;
-}
-
-const EMPTY_TRACKS: Track[] = [];
-const EMPTY_ORDER: number[] = [];
-
-function useRemoteState(remote: RemoteView | null): PlayerState {
-  const tracks = remote?.tracks ?? EMPTY_TRACKS;
-  const {
-    index = -1,
-    order = EMPTY_ORDER,
-    isPlaying = false,
-    buffering = false,
-    volume = 1,
-    muted = false,
-    shuffle = false,
-    repeat = "off",
-    crossfade = 0,
-    smartTransitions = true,
-    normalizeVolume = false,
-    autoplay = true,
-    sleepTimer = null,
-    radio = null,
-    collection = null,
-  } = remote?.active ?? {};
-  return useMemo(() => {
-    const next = order[order.indexOf(index) + 1] ?? (repeat === "all" ? order[0] : -1);
-    return {
-      queue: tracks,
-      queueOrder: order,
-      currentIndex: index,
-      currentTrack: tracks[index] ?? null,
-      nextTrack: tracks[next] ?? null,
-      isPlaying,
-      buffering,
-      volume,
-      muted,
-      shuffle,
-      repeat,
-      crossfade,
-      smartTransitions,
-      normalizeVolume,
-      autoplay,
-      sleepTimer,
-      radio: "idle",
-      radioSession: radio,
-      collection,
-    };
-  }, [
-    tracks,
-    order,
-    index,
-    isPlaying,
-    buffering,
-    volume,
-    muted,
-    shuffle,
-    repeat,
-    crossfade,
-    smartTransitions,
-    normalizeVolume,
-    autoplay,
-    sleepTimer,
-    radio,
-    collection,
-  ]);
-}
 
 export function useRemotePlaybackView({
   selectedId,
@@ -101,8 +30,7 @@ export function useRemotePlaybackView({
   continueHere: () => Promise<boolean>;
   patchTrack: PlayerActions["patchTrack"];
 }) {
-  const remoteState = useRemoteState(remote);
-  const state = selectedId && remote ? remoteState : local;
+  const state = selectedId && remote ? remote.state : local;
   const [now, tick] = useState(0);
   const moving = Boolean(
     selectedId && available && remote?.active.isPlaying && !remote.active.buffering,
@@ -119,26 +47,10 @@ export function useRemotePlaybackView({
   }, [remote, available]);
   const getPosition = useCallback(() => {
     const { remote, available } = clock.current;
-    return remote
-      ? positionAt(
-          remote.active,
-          remote.receivedAt,
-          performance.now(),
-          remote.tracks[remote.active.index]?.durationSeconds ?? 0,
-          available,
-        )
-      : 0;
+    return remote ? remotePosition(remote, performance.now(), available) : 0;
   }, []);
-  const duration = remoteState.currentTrack?.durationSeconds ?? 0;
-  const position = remote
-    ? positionAt(
-        remote.active,
-        remote.receivedAt,
-        Math.max(now, remote.receivedAt),
-        duration,
-        available,
-      )
-    : 0;
+  const duration = remote?.state.currentTrack?.durationSeconds ?? 0;
+  const position = remote ? remotePosition(remote, now, available) : 0;
   const remoteProgress = useMemo<PlayerProgress>(
     () => ({
       position,

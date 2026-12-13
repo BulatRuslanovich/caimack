@@ -36,6 +36,7 @@ import okio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
@@ -124,8 +125,9 @@ class RemoteWidgetPlaybackDeviceTest {
                         override fun writeTo(sink: BufferedSink) {
                             sink.writeUtf8(event(snapshot.get())).flush()
                             while (running.get()) {
-                                val next = events.take()
-                                if (next.isEmpty()) break
+                                // Keep idle SSE streams alive during the 30-second reconnect window.
+                                val next = events.poll(2, TimeUnit.SECONDS) ?: ": keep-alive\n\n"
+                                if (!running.get() || next.isEmpty()) break
                                 sink.writeUtf8(next).flush()
                             }
                         }
@@ -186,10 +188,20 @@ class RemoteWidgetPlaybackDeviceTest {
         web.close()
     }
 
-    private fun await(check: () -> Boolean) = compose.waitUntil(10_000) {
+    private fun await(timeoutMs: Long = 10_000, check: () -> Boolean) = compose.waitUntil(timeoutMs) {
         var result = false
         instrumentation.runOnMainSync { result = check() }
         result
+    }
+
+    private fun awaitPhoneAfterDisconnect() {
+        // Connect keeps the selection for 30 seconds in case the renderer returns.
+        val started = android.os.SystemClock.elapsedRealtime()
+        await(45_000) {
+            val state = container.connect.state.value
+            state.selectedId == null && state.playback == null && systemPlaybackType() == PlaybackInfo.PLAYBACK_TYPE_LOCAL
+        }
+        assertTrue("The phone took over during the reconnect window", android.os.SystemClock.elapsedRealtime() - started >= 29_000)
     }
 
     private fun awaitTrack(track: Track, playing: Boolean) {
@@ -231,14 +243,12 @@ class RemoteWidgetPlaybackDeviceTest {
         val withoutDesktop = snapshot.updateAndGet { it.copy(version = it.version + 1, devices = it.devices.filter { device -> device.id != "desktop" }) }
         // The server retains the previous renderer's playback snapshot after it unregisters.
         events.offer(event(withoutDesktop))
-        await {
-            val state = container.connect.state.value
-            state.connected && state.selectedId == null && state.playback == null && systemPlaybackType() == PlaybackInfo.PLAYBACK_TYPE_LOCAL
-        }
+        awaitPhoneAfterDisconnect()
+        assertTrue(container.connect.state.value.connected)
         awaitTrack(songs[0], playing = false)
     }
 
-    @Test fun lostConnectionResumesDownloadedTrackAndDoesNotReselectDesktop() {
+    @Test fun lostConnectionRestoresDownloadedTrackPausedUntilExplicitPlay() {
         runBlocking { container.downloads.addInBackground(listOf(songs[1]), UserSettings(quality = "Original")) }
         compose.waitUntil(15_000) { container.locallyAvailable(songs[1].id) }
         publish { it.copy(index = 1, positionSeconds = 12.0, shuffle = true, repeat = "all", order = listOf(1, 0)) }
@@ -247,11 +257,11 @@ class RemoteWidgetPlaybackDeviceTest {
 
         streamAvailable.set(false)
         events.offer("")
-        await { container.connect.state.value.selectedId == null && systemPlaybackType() == PlaybackInfo.PLAYBACK_TYPE_LOCAL }
+        awaitPhoneAfterDisconnect()
         try {
             await {
                 val local = container.player.localState
-                local.playing && !local.buffering && local.queue.map { it.id } == listOf(songs[1].id) && local.index == 0 && local.shuffle &&
+                !local.playing && !local.buffering && local.queue.map { it.id } == listOf(songs[1].id) && local.index == 0 && local.shuffle &&
                     local.repeat == Player.REPEAT_MODE_ALL && container.player.localPosition in 12_000L..20_000L
             }
         } catch (failure: ComposeTimeoutException) {
@@ -259,11 +269,15 @@ class RemoteWidgetPlaybackDeviceTest {
             instrumentation.runOnMainSync {
                 observed = "${container.player.localState} at ${container.player.localPosition}ms"
             }
-            throw AssertionError("Expected downloaded track to resume on the phone. Observed $observed", failure)
+            throw AssertionError("Expected downloaded track paused on the phone. Observed $observed", failure)
         }
+        awaitTrack(songs[1], playing = false)
+        click(0, R.id.widget_primary)
         awaitTrack(songs[1], playing = true)
+        await { container.player.localState.playing && container.player.localPosition > 12_000L }
 
         streamAvailable.set(true)
+        container.connect.reconnectNow()
         await { container.connect.state.value.connected }
         assertNull(container.connect.state.value.selectedId)
         assertEquals(PlaybackInfo.PLAYBACK_TYPE_LOCAL, systemPlaybackType())
@@ -313,7 +327,7 @@ class RemoteWidgetPlaybackDeviceTest {
         runBlocking(Dispatchers.Main) { container.connect.select(null) }
         val local = Track("local", "Local song", "artist", "Local artist", durationSeconds = 120)
         instrumentation.runOnMainSync {
-            container.player.loadRemote(listOf(local), ConnectCommand.Play(listOf(local.id), 0, 0.0, false, false, "off"))
+            container.player.restore(container.player.snapshot().copy(tracks = listOf(local), index = 0, positionMs = 0))
         }
         awaitTrack(local, playing = false)
         assertNull(container.connect.state.value.selectedId)

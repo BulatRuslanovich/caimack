@@ -36,7 +36,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
         )
             return@Interceptor chain.proceed(request)
         val body =
-            request.body
+            request.body?.takeIf { it.contentType()?.subtype == "json" }
                 ?.let { Buffer().also(it::writeTo).readUtf8() }
                 ?.takeIf { it.startsWith("{") }
                 ?.let { store.json.parseToJsonElement(it).jsonObject } ?: buildJsonObject {}
@@ -51,7 +51,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                 mutationResult(mutation, store.catalogView() ?: throw IOException("Sync account changed")),
             )
         }
-        fun local() = read(path, request.url, body, request.method, store::catalogView)
+        fun local() = readCatalog(path, request.url, body, request.method, store::catalogIndex)
         if (path != "auth/me" && path != "config") {
             val local = local() ?: return@Interceptor chain.proceed(request)
             return@Interceptor response(request, local)
@@ -261,7 +261,11 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
             }) else Result(code = 204)
 
         fun view(snapshot: JsonObject, actions: List<SyncAction>): JsonObject {
-            var tracks = snapshot.objects("tracks")
+            return project(snapshot, actions).data
+        }
+
+        internal fun project(snapshot: JsonObject, actions: List<SyncAction>): CatalogView {
+            val favorites = mutableMapOf<String, JsonElement>()
             var playlists = snapshot.objects("playlists")
             var savedLibrary = snapshot.objects("savedLibrary")
             var libraryFolders = snapshot.objects("libraryFolders")
@@ -273,7 +277,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
             }
             val membership = (snapshot["playlistTracks"] as? JsonObject).orEmpty().toMutableMap()
             val memberDates = (snapshot["playlistTrackAddedAt"] as? JsonObject).orEmpty().toMutableMap()
-            var recent = (snapshot["recent"] as? JsonArray).orEmpty()
+            val recent = (snapshot["recent"] as? JsonArray).orEmpty().asReversed().toCollection(linkedSetOf())
             for (action in actions) {
                 val p = action.payload
                 val id = action.entityId
@@ -294,13 +298,12 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                         if (p["value"]?.jsonPrimitive?.booleanOrNull == true) save(kind, id, action.occurredAt)
                         else savedLibrary = savedLibrary.filterNot { it.string("kind") == kind && it.string("id") == id }
                     }
-                    "favorite" -> tracks = tracks.map {
-                            if (it.string("id") == id) it.with("isFavorite" to p.getValue("value"))
-                            else it
-                        }
-                    "history" ->
-                        recent =
-                            listOf(p.getValue("trackId")) + recent.filter { it != p["trackId"] }
+                    "favorite" -> if (id != null) favorites[id] = p.getValue("value")
+                    "history" -> {
+                        val track = p.getValue("trackId")
+                        recent.remove(track)
+                        recent.add(track)
+                    }
                     "playlistCreate" -> {
                         save("playlist", id, action.occurredAt)
                         if (playlists.any { it.string("id") == id }) continue
@@ -331,18 +334,19 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                     "playlistRemove",
                     "playlistOrder" -> {
                         val old = (membership[id] as? JsonArray).orEmpty()
-                        val wanted = (p["trackIds"] as? JsonArray).orEmpty()
+                        val wanted = (p["trackIds"] as? JsonArray).orEmpty().toCollection(linkedSetOf())
+                        val existing = old.toHashSet()
                         val next =
                             when (action.kind) {
                                 "playlistAdd" -> (old + wanted).distinct()
                                 "playlistRemove" -> old.filter { it !in wanted }
-                                else -> wanted.filter { it in old } + old.filter { it !in wanted }
+                                else -> wanted.filter { it in existing } + old.filter { it !in wanted }
                             }
                         membership[id!!] = JsonArray(next)
                         if (action.kind != "playlistOrder") {
                             val dates = (memberDates[id] as? JsonObject).orEmpty()
                             memberDates[id] = JsonObject(if (action.kind == "playlistAdd") {
-                                dates + wanted.filterNot { it in old }.associate {
+                                dates + wanted.filterNot { it in existing }.associate {
                                     it.jsonPrimitive.content to JsonPrimitive(action.occurredAt)
                                 }
                             } else {
@@ -351,6 +355,9 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                         }
                     }
                 }
+            }
+            val tracks = snapshot.objects("tracks").map { track ->
+                favorites[track.string("id")]?.let { track.with("isFavorite" to it) } ?: track
             }
             val byId = tracks.associateBy { it.string("id") }
             val editedPlaylists = actions.filter { it.kind in setOf("playlistCreate", "playlistAdd", "playlistRemove", "playlistOrder") }.mapNotNull { it.entityId }.toSet()
@@ -407,7 +414,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                     "year" to metadata("year"),
                 )
             }
-            return snapshot.with(
+            val data = snapshot.with(
                 "savedLibrary" to JsonArray(savedLibrary),
                 "libraryFolders" to JsonArray(libraryFolders),
                 "libraryOrder" to libraryOrder,
@@ -415,8 +422,9 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                 "playlists" to JsonArray(playlists),
                 "playlistTracks" to JsonObject(membership),
                 "playlistTrackAddedAt" to JsonObject(memberDates),
-                "recent" to JsonArray(recent),
+                "recent" to JsonArray(recent.toList().asReversed()),
             )
+            return CatalogView(data, tracks, byId)
         }
 
         fun read(
@@ -425,238 +433,6 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
             body: JsonObject,
             data: JsonObject,
             method: String = "GET",
-        ): Result? = read(path, url, body, method) { data }
-
-        private fun read(
-            path: String,
-            url: HttpUrl,
-            body: JsonObject,
-            method: String,
-            catalog: () -> JsonObject?,
-        ): Result? {
-            if (method != "GET" && !(method == "POST" && path == "tracks/lookup")) return null
-            val parts = path.split('/')
-            val id = parts.getOrNull(1)
-            val data by lazy { catalog() ?: throw IOException("Sync account changed") }
-            val query = url.queryParameter("q").orEmpty().lowercase().trim()
-            val tracks by lazy { data.objects("tracks") }
-            fun matches(value: JsonObject) =
-                query.isEmpty() ||
-                    listOf("title", "name", "artistName", "albumTitle").any {
-                        value.string(it).lowercase().contains(query)
-                    }
-            val ordered by lazy {
-                tracks.filter(::matches).sortedWith(
-                    compareBy<JsonObject> { it.string("title").lowercase() }.thenBy { it.string("id") }
-                )
-            }
-            val albums by lazy { data.objects("albums").filter(::matches) }
-            val artists by lazy { data.objects("artists").filter(::matches) }
-            fun page(items: List<JsonElement>): Result {
-                val size = (url.queryParameter("pageSize")?.toIntOrNull() ?: 50).coerceIn(1, MAX_PAGE_SIZE)
-                val page = (url.queryParameter("page")?.toIntOrNull() ?: 1).coerceAtLeast(1)
-                val start = ((page.toLong() - 1) * size).coerceAtMost(items.size.toLong()).toInt()
-                return Result(
-                    buildJsonObject {
-                        put("items", JsonArray(items.subList(start, start + size.coerceAtMost(items.size - start))))
-                        put("total", items.size)
-                        put("page", page)
-                        put("pageSize", size)
-                    }
-                )
-            }
-            fun albumTracks(id: String?) =
-                tracks
-                    .filter { it.string("albumId") == id }
-                    .sortedWith(
-                        compareBy<JsonObject> {
-                                it["discNumber"]?.jsonPrimitive?.intOrNull ?: 0
-                            }
-                            .thenBy { it["trackNumber"]?.jsonPrimitive?.intOrNull ?: 0 }
-                            .thenBy { it.string("title") }
-                    )
-            fun find(items: List<JsonObject>, id: String?) = items.firstOrNull {
-                it.string("id") == id
-            }
-            fun result(value: JsonElement?) =
-                if (value == null) Result(code = 404) else Result(value)
-            val playlists by lazy { data.objects("playlists") }
-            return when {
-                path == "me/library" -> result(data["savedLibrary"] ?: JsonArray(emptyList()))
-                path == "me/library/order" -> result(data["libraryOrder"] ?: buildJsonObject {})
-                path == "me/library/folders" -> result(data["libraryFolders"] ?: JsonArray(emptyList()))
-                path == "auth/me" -> result(data["user"])
-                path == "config" ->
-                    Result(
-                        buildJsonObject {
-                            put(
-                                "recommendationsEnabled",
-                                data["recommendationsEnabled"] ?: JsonPrimitive(false),
-                            )
-                        }
-                    )
-                path == "me/settings" -> result(data["settings"])
-                path == "home/feed" -> result(data["feed"] ?: buildJsonObject { put("blocks", JsonArray(emptyList())) })
-                path.startsWith("home/mixes/") -> {
-                    val kind = parts.last().lowercase()
-                    val key = mapOf("daily" to "dailyMix", "new" to "newArrivals", "top" to "topTracks")[kind]
-                    val preview = (data["feed"] as? JsonObject)?.objects("blocks")?.find { it.string("baseKey") == key }
-                    val full = (data["mixes"] as? JsonObject)?.get(kind)
-                    result(full ?: preview?.let { buildJsonObject { put("tracks", it["tracks"] ?: JsonArray(emptyList())) } })
-                }
-                path == "tracks" || path == "search/tracks" -> {
-                    val sort = url.queryParameter("sort").orEmpty().lowercase()
-                    page(
-                        when (sort) {
-                            "recent",
-                            "1" -> ordered.sortedByDescending { it.string("createdAt") }
-                            "artist",
-                            "2" -> ordered.sortedBy { it.string("artistName").lowercase() }
-                            "album",
-                            "3" -> ordered.sortedBy { it.string("albumTitle").lowercase() }
-                            "bpm",
-                            "4" ->
-                                ordered.sortedBy {
-                                    (it["cues"] as? JsonObject)
-                                        ?.get("bpm")
-                                        ?.jsonPrimitive
-                                        ?.doubleOrNull ?: Double.MAX_VALUE
-                                }
-                            "key",
-                            "5" ->
-                                ordered.sortedWith(
-                                    compareBy<JsonObject> {
-                                            (it["key"] as? JsonObject)
-                                                ?.string("camelot")
-                                                ?.dropLast(1)
-                                                ?.toIntOrNull() ?: Int.MAX_VALUE
-                                        }
-                                        .thenBy {
-                                            (it["key"] as? JsonObject)
-                                                ?.string("camelot")
-                                                ?.lastOrNull()
-                                        }
-                                )
-                            "loudness",
-                            "6" ->
-                                ordered.sortedByDescending {
-                                    (it["loudness"] as? JsonObject)
-                                        ?.get("lufs")
-                                        ?.jsonPrimitive
-                                        ?.doubleOrNull ?: -Double.MAX_VALUE
-                                }
-                            else -> ordered
-                        }
-                    )
-                }
-                path == "tracks/shuffle" -> Result(JsonArray(ordered.shuffled().take(200)))
-                path == "tracks/lookup" -> {
-                    val byId = tracks.associateBy { it.string("id") }
-                    Result(
-                        JsonArray(
-                            (body["ids"] as? JsonArray).orEmpty().mapNotNull {
-                                byId[it.jsonPrimitive.content]
-                            }
-                        )
-                    )
-                }
-                parts.size == 3 && parts[0] == "tracks" && parts[2] == "lyrics" ->
-                    data["lyrics"]?.jsonObject?.get(id)?.let { Result(it) } ?: Result(code = 204)
-                parts.size == 3 && parts[0] == "tracks" && parts[2] == "waveform" -> {
-                    val version = url.queryParameter("mediaVersion")
-                    if (version != null && find(tracks, id)?.string("mediaVersion") != version)
-                        Result(code = 404)
-                    else result(data["waveforms"]?.jsonObject?.get(id))
-                }
-                path == "albums" || path == "search/albums" -> page(albums)
-                parts.size == 2 && parts[0] == "albums" ->
-                    result(
-                        find(data.objects("albums"), id)
-                            ?.with("tracks" to JsonArray(albumTracks(id)))
-                    )
-                path == "artists" || path == "search/artists" -> page(artists)
-                parts.size >= 2 && parts[0] == "artists" -> {
-                    val artistTracks = tracks.filter {
-                        it.string("artistId") == id ||
-                            it.objects("artists").any { a -> a.string("id") == id }
-                    }
-                    if (parts.last() == "top-tracks")
-                        Result(
-                            JsonArray(
-                                artistTracks.take(
-                                    url.queryParameter("limit")?.toIntOrNull()?.coerceIn(1, 50)
-                                        ?: 10
-                                )
-                            )
-                        )
-                    else {
-                        val albumIds = artistTracks.mapTo(hashSetOf()) { it.string("albumId") }
-                        result(
-                            find(data.objects("artists"), id)?.with(
-                                "tracks" to page(artistTracks).value,
-                                "albums" to JsonArray(data.objects("albums").filter { it.string("id") in albumIds }),
-                            )
-                        )
-                    }
-                }
-                path == "genres" -> result(data["genres"])
-                parts.size == 3 && parts[0] == "genres" && parts[2] == "tracks" -> {
-                    val name = find(data.objects("genres"), id)?.string("name")
-                    page(ordered.filter { it.string("genreName") == name })
-                }
-                path == "favorites" ->
-                    page(ordered.filter { it["isFavorite"]?.jsonPrimitive?.booleanOrNull == true })
-                path == "history/recent" -> {
-                    val byId = tracks.associateBy { it.string("id") }
-                    page(
-                        (data["recent"] as? JsonArray).orEmpty().mapNotNull {
-                            byId[it.jsonPrimitive.content]
-                        }
-                    )
-                }
-                path == "playlists" ->
-                    Result(
-                        JsonArray(
-                            playlists.filter {
-                                it.string("ownerId") == data["user"]?.jsonObject?.string("id")
-                            }
-                        )
-                    )
-                path == "playlists/public" ->
-                    Result(
-                        JsonArray(
-                            playlists.filter {
-                                it["isPublic"]?.jsonPrimitive?.booleanOrNull == true
-                            }
-                        )
-                    )
-                parts.size == 2 && parts[0] == "playlists" -> {
-                    val byId = tracks.associateBy { it.string("id") }
-                    val members =
-                        (data["playlistTracks"]?.jsonObject?.get(id) as? JsonArray)
-                            .orEmpty()
-                            .mapNotNull { byId[it.jsonPrimitive.content] }
-                    result(find(playlists, id)?.with(
-                        "tracks" to JsonArray(members),
-                        "trackAddedAt" to (data["playlistTrackAddedAt"]?.jsonObject?.get(id) ?: buildJsonObject {}),
-                    ))
-                }
-                path == "search" ->
-                    Result(
-                        buildJsonObject {
-                            val limit =
-                                (url.queryParameter("limit")?.toIntOrNull() ?: 8).coerceIn(1, 100)
-                            put("tracks", JsonArray(ordered.take(limit)))
-                            put("albums", JsonArray(albums.take(limit)))
-                            put("artists", JsonArray(artists.take(limit)))
-                            put(
-                                "genres",
-                                JsonArray(data.objects("genres").filter(::matches).take(limit)),
-                            )
-                        }
-                    )
-                else -> null
-            }
-        }
+        ): Result? = readCatalog(path, url, body, method) { CatalogView(data) }
     }
 }

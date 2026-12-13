@@ -3,7 +3,7 @@
 
 use anyhow::Context;
 use app::AppError;
-use app::audiobooks::{Audiobooks, BookEdit, BookUpload, Progress};
+use app::audiobooks::{BookEdit, BookUpload, Progress};
 use app::covers::MAX_IMAGE_BYTES;
 use axum::Router;
 use axum::body::Bytes;
@@ -54,14 +54,14 @@ struct Experiment {
 }
 
 async fn require_experiment(State(state): State<AppState>, request: Request, next: Next) -> ApiResult<Response> {
-    if !Audiobooks::experiment_enabled(&state.db).await? {
+    if !state.audiobooks.enabled() {
         return Err(AppError::forbidden("Audiobooks are disabled.").into());
     }
     Ok(next.run(request).await)
 }
 
 async fn experiment(State(state): State<AppState>) -> ApiResult<Response> {
-    Ok(timed_json(Experiment { enabled: Audiobooks::experiment_enabled(&state.db).await? }))
+    Ok(timed_json(Experiment { enabled: state.audiobooks.enabled() }))
 }
 
 async fn set_experiment(

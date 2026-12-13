@@ -147,12 +147,13 @@ fn position(ranking: &[(Uuid, Count)], id: Uuid) -> Option<usize> {
 }
 
 pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
-    let zone: String =
-        sqlx::query_scalar("SELECT COALESCE((SELECT time_zone FROM user_settings WHERE user_id=$1), 'UTC')")
-            .bind(user)
-            .fetch_one(db)
-            .await?;
-    let today: NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(&zone).fetch_one(db).await?;
+    let (zone, today): (String, NaiveDate) = sqlx::query_as(
+        "SELECT zone, (now() AT TIME ZONE zone)::date
+         FROM (SELECT COALESCE((SELECT time_zone FROM user_settings WHERE user_id=$1), 'UTC') AS zone) settings",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await?;
     let current = monday(today);
     let first = current - Duration::weeks((WEEKS - 1) as i64);
     // Deduplicate retries from clients predating stable event identifiers. The

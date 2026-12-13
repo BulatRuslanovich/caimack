@@ -14,7 +14,9 @@ MONITORING_EXPORTER=deploy/monitoring/exporter.compose.yml
 REPOSITORY=BulatRuslanovich/caimack
 ACTION='' MODE='' SERVICE='' DOMAIN='' LIBRARY='' OWNER='' VERSION=''
 YES=false BUILD=false FOLLOW=false RESET_PENDING=false
-STAGING='' GPU_ROLLBACK='' COMPOSE=()
+STAGING='' GPU_ROLLBACK=''
+IMAGE_OVERRIDE=docker-compose.images.yml
+DEFAULT_FILES="docker-compose.yml:$IMAGE_OVERRIDE"
 ACCENT='' DIM='' GREEN='' YELLOW='' NORMAL='' FOCUS='' RED=''
 RUNTIME='' DOCKER_READY=false COMPACT=false
 if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
@@ -100,21 +102,35 @@ backup() {
   [[ ! -f $ENV_FILE ]] || cp -p -- "$ENV_FILE" "$destination/.env"
   printf '%s' "$destination"
 }
-cfg_set() {
-  local key=$1 value=$2 line temporary found=false
-  [[ $key =~ ^[A-Z][A-Z0-9_]*$ && $value != *$'\n'* && $value != *$'\r'* ]] || die 'Invalid configuration value.'
-  value=${value//\'/\\\'}
+# Publish related settings together. Preserve unrelated keys and comments verbatim.
+cfg_write() {
+  local source=$1 key value line temporary i
+  local keys=() values=() written=()
+  shift
+  while (($#)); do
+    key=$1; value=$2; shift 2
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ && $value != *$'\n'* && $value != *$'\r'* ]] || die 'Invalid configuration value.'
+    keys+=("$key"); values+=("${value//\'/\\\'}"); written+=(false)
+  done
   temporary=$(mktemp "$ENV_FILE.tmp.XXXXXX")
-  while IFS= read -r line || [[ -n $line ]]; do
-    line=${line#$'\xef\xbb\xbf'}; line=${line%$'\r'}
-    if [[ $line == "$key="* ]]; then
-      if [[ $found == false ]]; then printf "%s='%s'\n" "$key" "$value"; fi
-      found=true
-    else printf '%s\n' "$line"; fi
-  done < "$ENV_FILE" > "$temporary"
-  [[ $found == true ]] || printf "%s='%s'\n" "$key" "$value" >> "$temporary"
+  {
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line#$'\xef\xbb\xbf'}; line=${line%$'\r'}
+      for i in "${!keys[@]}"; do
+        [[ $line == "${keys[i]}="* ]] || continue
+        if [[ ${written[i]} == false ]]; then printf "%s='%s'\n" "${keys[i]}" "${values[i]}"; fi
+        written[i]=true
+        continue 2
+      done
+      printf '%s\n' "$line"
+    done < "$source"
+    for i in "${!keys[@]}"; do
+      [[ ${written[i]} == true ]] || printf "%s='%s'\n" "${keys[i]}" "${values[i]}"
+    done
+  } > "$temporary"
   chmod 600 "$temporary"; mv -f -- "$temporary" "$ENV_FILE"
 }
+cfg_set() { cfg_write "$ENV_FILE" "$@"; }
 ask() {
   local answer
   if [[ $YES == true ]]; then printf '%s' "$2"; return; fi
@@ -156,16 +172,23 @@ require_docker() {
   docker compose version >/dev/null 2>&1 || die 'Docker Compose v2 is required.'
   docker info >/dev/null 2>&1 || die 'Docker is not running or its socket is inaccessible.'
 }
-compose_files() {
-  local list file files=()
-  list=$(cfg_get COMPOSE_FILE 'docker-compose.yml:docker-compose.images.yml')
-  COMPOSE=(docker compose --env-file "$ENV_FILE")
-  IFS=: read -r -a files <<< "$list"
-  for file in "${files[@]}"; do [[ -f $file ]] || die "Compose file not found: $file"; COMPOSE+=(-f "$file"); done
+compose_list() { cfg_get COMPOSE_FILE "$DEFAULT_FILES"; }
+has_override() {
+  local list
+  list=":$(compose_list):"
+  [[ $list == *":$1:"* || $list == *":./$1:"* ]]
 }
-compose() { compose_files; "${COMPOSE[@]}" "$@"; }
-module_enabled() { [[ :$(cfg_get COMPOSE_FILE): == *":$MODULE:"* || :$(cfg_get COMPOSE_FILE): == *":./$MODULE:"* ]]; }
-amd_enabled() { [[ :$(cfg_get COMPOSE_FILE): == *":$AMD_MODULE:"* || :$(cfg_get COMPOSE_FILE): == *":./$AMD_MODULE:"* ]]; }
+compose() {
+  local file files=() args=(docker compose --env-file "$ENV_FILE")
+  IFS=: read -r -a files <<< "$(compose_list)"
+  for file in "${files[@]}"; do
+    [[ -f $file ]] || die "Compose file not found: $file"
+    args+=(-f "$file")
+  done
+  "${args[@]}" "$@"
+}
+module_enabled() { has_override "$MODULE"; }
+amd_enabled() { has_override "$AMD_MODULE"; }
 detect_gpu() {
   local requested devices='' path vendor class names
   requested=$(cfg_get MERT_GPU_BACKEND auto)
@@ -209,11 +232,11 @@ configure_amd_groups() {
     done
   fi
   [[ $kfd =~ ^[0-9]+$ && $render =~ ^[0-9]+$ ]] || die 'Set numeric MERT_KFD_GID and MERT_RENDER_GID for the host AMD devices.'
-  cfg_set MERT_KFD_GID "$kfd"; cfg_set MERT_RENDER_GID "$render"
+  cfg_set MERT_KFD_GID "$kfd" MERT_RENDER_GID "$render"
 }
 set_module() {
   local list file joined='' files=()
-  list=$(cfg_get COMPOSE_FILE 'docker-compose.yml:docker-compose.images.yml')
+  list=$(compose_list)
   IFS=: read -r -a files <<< "$list"
   for file in "${files[@]}"; do
     [[ $file == "$MODULE" || $file == "./$MODULE" || $file == "$AMD_MODULE" || $file == "./$AMD_MODULE" ]] && continue
@@ -367,7 +390,7 @@ require_sources() {
 }
 acquire_images() {
   info 'Acquiring container images...'
-  if [[ $BUILD == true || $(cfg_get COMPOSE_FILE) != *docker-compose.images.yml* ]]; then
+  if ! has_override "$IMAGE_OVERRIDE"; then
     require_sources
     compose build
   else
@@ -396,16 +419,17 @@ install() {
   else [[ -d $LIBRARY ]] || die "Music library directory not found: $LIBRARY"; LIBRARY=$(cd -- "$LIBRARY" && pwd); fi
   mkdir -p audiobooks
   OWNER=$(ask 'Admin username' "${OWNER:-admin}"); validate_owner "$OWNER"
-  local initial_password list
+  local initial_password version list=$DEFAULT_FILES postgres_password signing_key
+  version=$(normalize_version "${VERSION:-latest}")
   initial_password=$(password)
-  cp -- .env.example "$ENV_FILE"; chmod 600 "$ENV_FILE"
-  cfg_set POSTGRES_PASSWORD "$(secret 24)"; cfg_set JWT_SIGNING_KEY "$(secret 48)"
-  cfg_set OWNER_USERNAME "$OWNER"; cfg_set OWNER_PASSWORD "$initial_password"; cfg_set OWNER_RESET_PASSWORD false
-  cfg_set PUBLIC_DOMAIN "$DOMAIN"; cfg_set MUSIC_LIBRARY_PATH "$LIBRARY"
-  cfg_set PUID "$(id -u)"; cfg_set PGID "$(id -g)"
-  cfg_set CAIMACK_VERSION "$(normalize_version "${VERSION:-latest}")"
-  list='docker-compose.yml:docker-compose.images.yml'; [[ $BUILD != true ]] || list='docker-compose.yml'
-  cfg_set COMPOSE_FILE "$list"
+  postgres_password=$(secret 24)
+  signing_key=$(secret 48)
+  [[ $BUILD != true ]] || list='docker-compose.yml'
+  cfg_write .env.example \
+    POSTGRES_PASSWORD "$postgres_password" JWT_SIGNING_KEY "$signing_key" \
+    OWNER_USERNAME "$OWNER" OWNER_PASSWORD "$initial_password" OWNER_RESET_PASSWORD false \
+    PUBLIC_DOMAIN "$DOMAIN" MUSIC_LIBRARY_PATH "$LIBRARY" PUID "$(id -u)" PGID "$(id -g)" \
+    CAIMACK_VERSION "$version" COMPOSE_FILE "$list"
   acquire_images; apply; ok "Installation ready: https://$DOMAIN"
   if [[ -t 1 ]]; then credentials; else info 'Admin credentials saved in .env (readable only by the file owner).'; fi
 }
@@ -414,7 +438,7 @@ update() {
   confirm 'Download updates and reconcile changed services?' || return 0
   backup >/dev/null
   [[ ! -f $STATE/managed ]] || download_files
-  [[ -z $VERSION ]] || cfg_set CAIMACK_VERSION "$(normalize_version "$VERSION")"
+  if [[ -n $VERSION ]]; then VERSION=$(normalize_version "$VERSION"); cfg_set CAIMACK_VERSION "$VERSION"; fi
   acquire_images; apply; ok 'Update applied. Library, database and settings preserved.'
 }
 recommendations() {
@@ -443,30 +467,38 @@ recommendations() {
     set_module false; apply; ok 'Recommendations disabled. Reload the web app or restart the Android client.'
   fi
 }
+apply_password() {
+  local mode=$1 value
+  shift
+  value=$(password)
+  backup >/dev/null
+  [[ $mode != once ]] || RESET_PENDING=true
+  cfg_set OWNER_PASSWORD "$value" OWNER_RESET_PASSWORD true "$@"
+  apply --no-deps backend
+  if [[ $mode == once ]]; then
+    cfg_set OWNER_RESET_PASSWORD false
+    apply --no-deps backend
+    RESET_PENDING=false
+  fi
+}
 reset_password() {
   require_install; require_docker
   case "$MODE" in on|off|once) ;; *) die 'Use reset on, off or once.' ;; esac
   if [[ $MODE == off ]]; then backup >/dev/null; cfg_set OWNER_RESET_PASSWORD false; apply --no-deps backend; ok 'Password reset on startup disabled.'; return; fi
   confirm "Reset the password for $(cfg_get OWNER_USERNAME)? Their sessions will be revoked." || return 0
-  local value
-  value=$(password); backup >/dev/null; cfg_set OWNER_PASSWORD "$value"
-  [[ $MODE != once ]] || RESET_PENDING=true
-  cfg_set OWNER_RESET_PASSWORD true; apply --no-deps backend
+  apply_password "$MODE"
   if [[ $MODE == once ]]; then
-    cfg_set OWNER_RESET_PASSWORD false; apply --no-deps backend; RESET_PENDING=false
     ok 'Password changed. Automatic reset on startup is disabled.'
   else warn 'Reset ARMED: every backend startup will restore this password and revoke sessions.'; fi
   if [[ -t 1 ]]; then credentials; fi
 }
 owner() {
   require_install; require_docker
-  local target value
+  local target
   target=$(ask 'Owner username' "${OWNER:-$(cfg_get OWNER_USERNAME admin)}"); validate_owner "$target"
   printf 'An existing account will be promoted to admin; a missing account will be created.\nThe previous account and its permissions remain. Manage them in the Users page.\n'
   confirm "Set $target as the owner and assign a new password?" || return 0
-  value=$(password); backup >/dev/null; cfg_set OWNER_USERNAME "$target"; cfg_set OWNER_PASSWORD "$value"
-  RESET_PENDING=true; cfg_set OWNER_RESET_PASSWORD true; apply --no-deps backend
-  cfg_set OWNER_RESET_PASSWORD false; apply --no-deps backend; RESET_PENDING=false
+  apply_password once OWNER_USERNAME "$target"
   ok "Owner: $target. Password reset on startup disabled."
   if [[ -t 1 ]]; then credentials; fi
 }

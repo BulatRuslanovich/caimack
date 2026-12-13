@@ -943,7 +943,7 @@ class PlaybackService : MediaLibraryService() {
         return ConnectState(
             trackIds = ids, index = player.currentMediaItemIndex.coerceAtLeast(0), order = order,
             positionSeconds = (player.currentPosition / 1000.0).coerceAtLeast(0.0),
-            isPlaying = player.playWhenReady, buffering = player.playbackState == Player.STATE_BUFFERING,
+            isPlaying = ids.isNotEmpty() && player.playWhenReady, buffering = player.playbackState == Player.STATE_BUFFERING,
             volume = container.player.localVolume.toDouble(), muted = container.player.localMuted,
             shuffle = player.shuffleModeEnabled, repeat = repeatOf(player.repeatMode),
             radio = radioState(container, player),
@@ -993,8 +993,7 @@ class PlaybackService : MediaLibraryService() {
                 val queue = tracks.mapIndexed { index, track ->
                     item(track).withPlaybackCollection(command.collection).withRadioEntry(command.radio?.entries?.get(index.toString()))
                 }
-                val (items, index) = if (command.order != null) orderedQueue(queue, command.index, command.order)
-                    else queue to command.index
+                val (items, index) = orderedQueue(queue, command.index, command.order)
                 command.radio?.let { radio ->
                     container.radio.restore(radio.restoredRadioState())
                     val ids = if (radio.playlistId == null) radio.reasons.keys else radio.reasons.keys + listOfNotNull(radio.seedTrackId)
@@ -1007,6 +1006,7 @@ class PlaybackService : MediaLibraryService() {
                 player.playWhenReady = command.playing
             }
             is ConnectCommand.Enqueue -> {
+                check(player.mediaItemCount < CONNECT_QUEUE_LIMIT) { "Remote queue is full" }
                 val track = container.connect.lookup(listOf(command.trackId)).single()
                 PlaySources.tag(listOf(track.id), "queue")
                 container.signals.choice("trackAddedToQueue", track.id, track.durationSeconds)
@@ -1021,15 +1021,7 @@ class PlaybackService : MediaLibraryService() {
                 player.moveMediaItem(command.from, command.to)
             }
             ConnectCommand.Clear -> { container.radio.reset(); player.pause(); player.stop(); player.clearMediaItems() }
-            ConnectCommand.ClearUpcoming -> {
-                val upcoming = mutableListOf<Int>()
-                var index = player.currentTimeline.getNextWindowIndex(player.currentMediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
-                while (index != C.INDEX_UNSET) {
-                    upcoming.add(index)
-                    index = player.currentTimeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
-                }
-                upcoming.sortedDescending().forEach { player.removeMediaItem(it) }
-            }
+            ConnectCommand.ClearUpcoming -> player.clearUpcomingItems()
             is ConnectCommand.StartRadio -> {
                 val seed = command.seedTrackId?.let { container.connect.lookup(listOf(it)).single() }
                 val mode = if (command.seedTrackId == null) "personal" else "track"

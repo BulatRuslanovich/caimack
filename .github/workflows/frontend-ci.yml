@@ -3,14 +3,13 @@ name: Frontend CI
 on:
   push:
     branches: [master]
-    paths:
+    paths: &client-paths
       - "frontend/**"
+      - "desktop/**"
       - ".github/workflows/frontend-ci.yml"
   pull_request:
     branches: [master]
-    paths:
-      - "frontend/**"
-      - ".github/workflows/frontend-ci.yml"
+    paths: *client-paths
 
 permissions:
   contents: read
@@ -33,7 +32,9 @@ jobs:
         with:
           node-version: "24"
           cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
@@ -54,3 +55,10 @@ jobs:
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Test desktop catalog and build the shared renderer
+        working-directory: desktop
+        run: |
+          npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund
+          npm test
+          npm run build

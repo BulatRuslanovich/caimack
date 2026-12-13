@@ -88,22 +88,15 @@ pub fn spawn(
     cancel: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        tokio::select! {
-            () = cancel.cancelled() => return,
-            () = tokio::time::sleep(STARTUP_DELAY) => {}
-        }
-        loop {
+        crate::background::periodic(&cancel, STARTUP_DELAY, POLL, || async {
             match run_pass(&db, &storage, embedder.as_ref(), &cancel).await {
                 Ok(analysed) if analysed > 0 => index.analysis_finished(),
                 Ok(_) => {}
                 Err(error) => tracing::error!(error = %format!("{error:#}"), retry_after_secs = POLL.as_secs(),
                     "Track analysis pass failed; retrying later"),
             }
-            tokio::select! {
-                () = cancel.cancelled() => return,
-                () = tokio::time::sleep(POLL) => {}
-            }
-        }
+        })
+        .await;
     })
 }
 

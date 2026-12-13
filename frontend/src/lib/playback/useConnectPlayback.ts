@@ -8,7 +8,6 @@ import { randomUuid } from "@/lib/randomUuid";
 import type { Track } from "@/lib/types";
 import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
-import { replaceEqualDeep } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -20,7 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { ConnectReports, withinConnectLimit, sameQueue } from "./connectReports";
 import { CommandQueue } from "./commandQueue";
@@ -29,16 +28,21 @@ import type {
   AudiobookHandoff,
   ConnectCommand,
   ConnectDevice,
-  ConnectPlayback,
   ConnectSnapshot,
 } from "./connect";
-import { positionAt, remoteState } from "./connect";
-import { applyConnectCommand, lookupQueue } from "./connectCommands";
+import {
+  RemoteQueue,
+  playbackState,
+  handoff,
+  remoteView,
+  remotePosition,
+  type RemoteView,
+} from "./connectQueue";
+import { applyConnectCommand } from "./connectCommands";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
-import { queueEntries } from "./queueEntries";
-import { packRadioEntries, unpackRadioEntries } from "./radioEntries";
+import { remoteState } from "./connect";
 import { useConnectTransport, type ConnectRenderer } from "./useConnectTransport";
-import { useRemotePlaybackView, type RemoteView } from "./useRemotePlaybackView";
+import { useRemotePlaybackView } from "./useRemotePlaybackView";
 
 export type AudiobookReceiver = (command: AudiobookHandoff, signal: AbortSignal) => Promise<void>;
 
@@ -58,31 +62,6 @@ interface ConnectControls {
 
 export const ConnectContext = createContext<ConnectControls | null>(null);
 export const useConnect = () => useRequiredContext(ConnectContext, "useConnect", "PlayerProvider");
-
-function playbackState(
-  state: PlayerState,
-  progress: PlayerProgress,
-): Omit<ConnectPlayback, "deviceId" | "queueRevision" | "reportedAt"> {
-  return {
-    trackIds: state.queue.map((track) => track.id),
-    index: Math.max(0, state.currentIndex),
-    order: state.queueOrder,
-    positionSeconds: progress.getPosition(),
-    isPlaying: state.isPlaying,
-    buffering: state.buffering,
-    volume: state.volume,
-    muted: state.muted,
-    shuffle: state.shuffle,
-    repeat: state.repeat,
-    radio: packRadioEntries(state.queue, state.radioSession),
-    collection: state.collection,
-    crossfade: state.crossfade,
-    smartTransitions: state.smartTransitions,
-    normalizeVolume: state.normalizeVolume,
-    autoplay: state.autoplay,
-    sleepTimer: state.sleepTimer,
-  };
-}
 
 export function useConnectPlayback(
   userId: string | null,
@@ -158,7 +137,8 @@ export function useConnectPlayback(
     return () => epoch === selectionEpoch.current && request === playlistRadioRequest.current;
   }, []);
   const fallenBackFrom = useRef<number | null>(null);
-  const hydrated = useRef(0);
+  const [remoteQueue] = useState(() => new RemoteQueue());
+  useEffect(() => () => remoteQueue.cancel(), [remoteQueue, userId]);
   useLayoutEffect(() => {
     latest.current = {
       local,
@@ -172,75 +152,58 @@ export function useConnectPlayback(
     };
   }, [local, localActions, localProgress, output, load, selectedId, remote, connected]);
 
-  const receive = useCallback((next: ConnectSnapshot) => {
-    if (
-      next.epoch === currentSnapshot.current.epoch &&
-      next.version < currentSnapshot.current.version
-    )
-      return;
-    const oldBook = currentSnapshot.current.audiobook;
-    currentSnapshot.current = next;
-    if (
-      next.audiobook &&
-      next.audiobook.deviceId !== own.current &&
-      next.audiobook.deviceId !== oldBook?.deviceId &&
-      latest.current.local.isPlaying
-    ) {
-      latest.current.localActions.pause();
-    }
-    setSnapshot(next);
-    connection.current =
-      next.devices.find((device) => device.id === own.current)?.connectionId ?? null;
-    const active = next.playback;
-    const named = next.devices.find(
-      (device) => device.id === (latest.current.selectedId ?? active?.deviceId),
-    );
-    if (named) setSelectedName(named.name);
-    if (
-      next.audiobook ||
-      !active ||
-      active.deviceId === own.current ||
-      !next.devices.some((device) => device.id === active.deviceId)
-    )
-      return;
-    if (!latest.current.selectedId && !latest.current.local.isPlaying && !wantsLocal.current) {
-      latest.current.localActions.pause();
-      latest.current.output(false);
-      setSelectedId(active.deviceId);
-    }
-    const revision = ++hydrated.current;
-    const known = new Map(
-      [...latest.current.local.queue, ...(latest.current.remote?.tracks ?? [])].map((track) => [
-        track.id,
-        track,
-      ]),
-    );
-    const missing = [...new Set(active.trackIds)].filter((id) => !known.has(id));
-    const finish = (tracks: Track[]) => {
-      if (revision !== hydrated.current) return;
-      for (const track of tracks) known.set(track.id, track);
-      if (active.trackIds.some((id) => !known.has(id))) return;
-      setRemote((previous) => {
-        const shared = replaceEqualDeep(previous, {
-          active,
-          tracks: unpackRadioEntries(
-            active.trackIds.map((id) => known.get(id)!),
-            active.radio,
-          ),
-          receivedAt:
-            previous?.active.reportedAt === active.reportedAt
-              ? previous.receivedAt
-              : performance.now(),
-        });
-        return { ...shared, tracks: queueEntries(shared.tracks, previous?.tracks) };
-      });
-    };
-    if (!missing.length) finish([]);
-    else
-      void lookupQueue(missing)
-        .then(finish)
-        .catch(() => {});
-  }, []);
+  const receive = useCallback(
+    (next: ConnectSnapshot) => {
+      if (
+        next.epoch === currentSnapshot.current.epoch &&
+        next.version < currentSnapshot.current.version
+      )
+        return;
+      const oldBook = currentSnapshot.current.audiobook;
+      currentSnapshot.current = next;
+      if (
+        next.audiobook &&
+        next.audiobook.deviceId !== own.current &&
+        next.audiobook.deviceId !== oldBook?.deviceId &&
+        latest.current.local.isPlaying
+      ) {
+        latest.current.localActions.pause();
+      }
+      setSnapshot(next);
+      connection.current =
+        next.devices.find((device) => device.id === own.current)?.connectionId ?? null;
+      const active = next.playback;
+      const named = next.devices.find(
+        (device) => device.id === (latest.current.selectedId ?? active?.deviceId),
+      );
+      if (named) setSelectedName(named.name);
+      if (
+        next.audiobook ||
+        !active ||
+        active.deviceId === own.current ||
+        !next.devices.some((device) => device.id === active.deviceId)
+      ) {
+        remoteQueue.cancel();
+        return;
+      }
+      if (!latest.current.selectedId && !latest.current.local.isPlaying && !wantsLocal.current) {
+        latest.current.localActions.pause();
+        latest.current.output(false);
+        setSelectedId(active.deviceId);
+      }
+      remoteQueue.load(
+        next.epoch,
+        active,
+        latest.current.local.queue,
+        latest.current.remote,
+        (updated, tracks) => {
+          const now = performance.now();
+          setRemote((previous) => remoteView(previous, updated, tracks, now));
+        },
+      );
+    },
+    [remoteQueue],
+  );
 
   const report = useCallback(
     (signal?: AbortSignal, checkQueue = false) => {
@@ -260,7 +223,7 @@ export function useConnectPlayback(
           if (signal) throw new Error(t("connect.queueLimit"));
           return;
         }
-        const state = playbackState(value.local, value.localProgress);
+        const state = playbackState(value.local, value.localProgress.getPosition());
         if (checkQueue && sameQueue(currentSnapshot.current.playback, own.current, state)) return;
         const previous = lastReport.current;
         if (
@@ -311,42 +274,36 @@ export function useConnectPlayback(
   const available =
     connected &&
     (selectedId === null || snapshot.devices.some((device) => device.id === selectedId));
-  const takeLocal = useCallback((automatic: boolean) => {
-    if (automatic && disableAutoTransferRef.current) return;
-    const value = latest.current;
-    const target = value.selectedId;
-    if (!target) return;
-    fallenBackFrom.current = automatic ? selectionEpoch.current : null;
-    selectionEpoch.current += 1;
-    wantsLocal.current = true;
-    const view = value.remote?.active.deviceId === target ? value.remote : null;
-    flushSync(() => {
-      setSelectedId(null);
-      setLease(true);
-      value.output(true);
-      if (!view?.tracks.length) return;
-      const { active, tracks, receivedAt } = view;
-      const position = positionAt(
-        active,
-        receivedAt,
-        performance.now(),
-        tracks[active.index]?.durationSeconds ?? 0,
-        value.connected && currentSnapshot.current.devices.some((device) => device.id === target),
-      );
-      value.load(tracks, {
-        type: "play",
-        trackIds: active.trackIds,
-        index: active.index,
-        positionSeconds: position,
-        playing: active.isPlaying && !currentSnapshot.current.audiobook,
-        shuffle: active.shuffle,
-        repeat: active.repeat,
-        order: active.order,
-        radio: active.radio,
-        collection: active.collection,
+  const takeLocal = useCallback(
+    (automatic: boolean) => {
+      if (automatic && disableAutoTransferRef.current) return;
+      const value = latest.current;
+      const target = value.selectedId;
+      if (!target) return;
+      fallenBackFrom.current = automatic ? selectionEpoch.current : null;
+      selectionEpoch.current += 1;
+      remoteQueue.cancel();
+      wantsLocal.current = true;
+      const view = value.remote?.active.deviceId === target ? value.remote : null;
+      flushSync(() => {
+        setSelectedId(null);
+        setLease(true);
+        value.output(true);
+        if (!view?.state.queue.length) return;
+        const available =
+          value.connected && currentSnapshot.current.devices.some((device) => device.id === target);
+        value.load(
+          view.state.queue,
+          handoff(
+            view.active,
+            remotePosition(view, performance.now(), available),
+            view.active.isPlaying && !currentSnapshot.current.audiobook,
+          ),
+        );
       });
-    });
-  }, []);
+    },
+    [remoteQueue],
+  );
 
   useEffect(() => {
     if (!userId || !selectedId || available || disableAutoTransfer) return;
@@ -478,14 +435,8 @@ export function useConnectPlayback(
       const visible =
         value.selectedId && value.remote
           ? {
-              state: remoteState(value.remote.active, value.remote.tracks),
-              position: positionAt(
-                value.remote.active,
-                value.remote.receivedAt,
-                performance.now(),
-                value.remote.tracks[value.remote.active.index]?.durationSeconds ?? 0,
-                value.connected,
-              ),
+              state: value.remote.state,
+              position: remotePosition(value.remote, performance.now(), value.connected),
             }
           : { state: value.local, position: value.localProgress.getPosition() };
       const active = currentSnapshot.current.playback;
@@ -495,18 +446,8 @@ export function useConnectPlayback(
         throw error;
       }
       selectionEpoch.current += 1;
-      const transfer: ConnectCommand = {
-        type: "play",
-        trackIds: visible.state.queue.map((track) => track.id),
-        index: Math.max(0, visible.state.currentIndex),
-        positionSeconds: visible.position,
-        playing: visible.state.isPlaying,
-        shuffle: visible.state.shuffle,
-        repeat: visible.state.repeat,
-        order: visible.state.queueOrder,
-        radio: packRadioEntries(visible.state.queue, visible.state.radioSession),
-        collection: visible.state.collection,
-      };
+      remoteQueue.cancel();
+      const report = playbackState(visible.state, visible.position);
       wantsLocal.current = false;
       flushSync(() => {
         value.localActions.pause();
@@ -515,24 +456,21 @@ export function useConnectPlayback(
         setSelectedId(target);
       });
       if (active?.deviceId === target) receive(currentSnapshot.current);
-      else if (transfer.trackIds.length) {
+      else if (report.trackIds.length) {
         setRemote({
           active: {
-            ...playbackState(visible.state, {
-              ...value.localProgress,
-              getPosition: () => visible.position,
-            }),
+            ...report,
             deviceId: target,
             queueRevision: 0,
             reportedAt: new Date().toISOString(),
           },
-          tracks: visible.state.queue,
+          state: visible.state,
           receivedAt: performance.now(),
         });
-        await send(transfer, undefined, true, false);
+        await send(handoff(report), undefined, true, false);
       }
     },
-    [client, notifyError, receive, send, t, takeLocal],
+    [client, notifyError, receive, remoteQueue, send, t, takeLocal],
   );
 
   const continueHere = useCallback(async () => {
@@ -552,8 +490,11 @@ export function useConnectPlayback(
         previous
           ? {
               ...previous,
-              tracks: previous.tracks.map((track) =>
-                track.id === id ? { ...track, ...changes } : track,
+              state: remoteState(
+                previous.active,
+                previous.state.queue.map((track) =>
+                  track.id === id ? { ...track, ...changes } : track,
+                ),
               ),
             }
           : previous,

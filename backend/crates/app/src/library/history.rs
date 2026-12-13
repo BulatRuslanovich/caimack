@@ -81,8 +81,7 @@ pub async fn recent(db: &PgPool, user: Uuid, page: PageRequest) -> AppResult<Pag
     .fetch_all(db)
     .await?;
 
-    let mut found = tracks::by_ids(db, user, &ids).await?;
-    let items = ids.iter().filter_map(|id| found.remove(id)).collect();
+    let items = tracks::ordered_unique(db, user, &ids).await?;
     Ok(Paged::new(items, total, page))
 }
 

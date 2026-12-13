@@ -43,6 +43,7 @@ it("preserves repeated queue entries and their index when the catalog lookup ret
   vi.mocked(api.lookupTracks).mockResolvedValue([{ id: "second" }, { id: "first" }] as Track[]);
   const load = vi.fn();
   await applyConnectCommand(command, {} as PlayerState, {} as PlayerActions, load);
+  expect(api.lookupTracks).toHaveBeenCalledWith(["first", "second"], undefined);
   expect(load.mock.calls[0][0].map((track: Track) => track.id)).toEqual([
     "first",
     "first",

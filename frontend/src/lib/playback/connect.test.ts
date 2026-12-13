@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { positionAt, remoteActions, remoteState } from "./connect";
 import type { ConnectPlayback } from "./connect";
 import type { Track } from "@/lib/types";
+import { RemoteQueue, remoteView, handoff } from "./connectQueue";
 import { api } from "@/lib/api";
 
 const tracks = ["first", "second", "third"].map(
@@ -158,4 +159,49 @@ describe("the existing player controlling a remote renderer", () => {
       request.mockRestore();
     }
   });
+});
+
+it("keeps the player and queue references stable for clock updates", () => {
+  const view = remoteView(null, active, tracks, 1);
+  const update = remoteView(
+    view,
+    { ...active, positionSeconds: 21, reportedAt: "later" },
+    view.state.queue,
+    2,
+  );
+  expect(update.state).toBe(view.state);
+  expect(update.receivedAt).toBe(2);
+  expect(handoff(update.active)).toMatchObject({
+    positionSeconds: 21,
+    order: [0, 2, 1],
+    playing: true,
+  });
+});
+
+it("uses the newest progress during a slow lookup and discards results from a replaced queue", async () => {
+  const first = Promise.withResolvers<Track[]>();
+  const second = Promise.withResolvers<Track[]>();
+  const lookup = vi
+    .spyOn(api, "lookupTracks")
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const commit = vi.fn();
+  const queue = new RemoteQueue();
+  try {
+    queue.load("server", active, [], null, commit);
+    queue.load("server", { ...active, positionSeconds: 20 }, [], null, commit);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    first.resolve(tracks);
+    await vi.waitFor(() =>
+      expect(commit).toHaveBeenCalledWith(expect.objectContaining({ positionSeconds: 20 }), tracks),
+    );
+    queue.load("server", { ...active, queueRevision: 33 }, [], null, commit);
+    queue.cancel();
+    expect(lookup.mock.calls[1][1]?.aborted).toBe(true);
+    second.resolve(tracks);
+    await second.promise;
+    expect(commit).toHaveBeenCalledTimes(1);
+  } finally {
+    lookup.mockRestore();
+  }
 });

@@ -243,15 +243,15 @@ class PlayerConnection(
     fun move(from: Int, to: Int) {
         val track = state.value.queue.getOrNull(from) ?: return
         withController(ConnectCommand.Move(from, to, track.id)) {
-        if (from != to && from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount) {
-            PlaySources.tag(listOf(it.getMediaItemAt(from).mediaId), "queue")
-            it.moveMediaItem(from, to)
-        }
+            if (from != to && from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount) {
+                PlaySources.tag(listOf(it.getMediaItemAt(from).mediaId), "queue")
+                it.moveMediaItem(from, to)
+            }
         }
     }
 
     fun clearUpcoming() {
-        withController(ConnectCommand.ClearUpcoming) { it.removeMediaItems(it.currentMediaItemIndex + 1, it.mediaItemCount) }
+        withController(ConnectCommand.ClearUpcoming) { it.clearUpcomingItems() }
     }
 
     fun snapshot(): QueueSnapshot = current.value.let { QueueSnapshot(it.queue, it.index, position, radio.state.value, it.collection) }
@@ -286,19 +286,6 @@ class PlayerConnection(
         if (remoteRoute?.invoke(ConnectCommand.SetMuted(muted)) == true) return
         audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, 0)
         withController { publish(it) }
-    }
-
-    fun loadRemote(tracks: List<Track>, command: ConnectCommand.Play) = withController {
-        radio.reset()
-        known.stage(tracks)
-        PlaySources.tag(tracks.map { track -> track.id }, command.source)
-        it.shuffleModeEnabled = command.shuffle
-        it.repeatMode = repeatModeOf(command.repeat)
-        val queue = tracks.mapIndexed { index, track -> track.toMediaItem(media).withRadioEntry(command.radio?.entries?.get(index.toString())) }
-        val (items, index) = orderedQueue(queue, command.index, command.order)
-        it.setMediaItems(items, index, (command.positionSeconds * 1000).toLong())
-        it.prepare()
-        it.playWhenReady = command.playing
     }
 
     fun cycleRepeat() = withController(ConnectCommand.SetRepeat(when (state.value.repeat) {

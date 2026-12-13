@@ -3,7 +3,7 @@
 //! Account-scoped discovery and acknowledged commands. Audio and listening telemetry
 //! are owned by the renderer; connecting a controller never claims playback.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
+use super::{PlaybackRegistry, REPEAT_MODES};
 use crate::{AppError, AppResult};
 
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -75,23 +76,33 @@ impl Default for Playback {
     }
 }
 
+// A queue may contain the same recording more than once. Only positions must be unique.
+fn valid_queue(len: usize, index: usize, order: Option<&[usize]>) -> bool {
+    if len > MAX_QUEUE || index >= len.max(1) {
+        return false;
+    }
+    let Some(order) = order else { return true };
+    if order.len() != len {
+        return false;
+    }
+    let mut seen = vec![false; len];
+    order.iter().all(|&i| i < len && !std::mem::replace(&mut seen[i], true))
+}
+
+fn valid_position(seconds: f64) -> bool {
+    seconds.is_finite() && seconds >= 0.0
+}
+
 impl Playback {
-    pub fn validate(&self) -> AppResult<()> {
-        let len = self.track_ids.len();
-        let order: HashSet<_> = self.order.iter().copied().collect();
-        if len > MAX_QUEUE
-            || (len == 0 && (self.index != 0 || self.is_playing))
-            || (len > 0 && self.index >= len)
-            || self.order.len() != len
-            || order.len() != len
-            || self.order.iter().any(|&index| index >= len)
-            || !self.position_seconds.is_finite()
-            || self.position_seconds < 0.0
+    fn validate(&self) -> AppResult<()> {
+        if !valid_queue(self.track_ids.len(), self.index, Some(&self.order))
+            || (self.track_ids.is_empty() && self.is_playing)
+            || !valid_position(self.position_seconds)
             || !self.volume.is_finite()
             || !(0.0..=1.0).contains(&self.volume)
             || !self.crossfade.is_finite()
             || !(0.0..=30.0).contains(&self.crossfade)
-            || !["off", "all", "one"].contains(&self.repeat.as_str())
+            || !REPEAT_MODES.contains(&self.repeat.as_str())
             || self.radio.as_ref().is_some_and(|value| !value.get("reasons").is_some_and(serde_json::Value::is_object))
             || self.radio.as_ref().is_some_and(|value| value.to_string().len() > 256_000)
             || self.sleep_timer.as_ref().is_some_and(|value| value.to_string().len() > 256)
@@ -192,23 +203,16 @@ pub enum Command {
 impl Command {
     fn validate(&self) -> AppResult<()> {
         let valid = match self {
-            Self::Seek { position_seconds } => position_seconds.is_finite() && *position_seconds >= 0.0,
+            Self::Seek { position_seconds } => valid_position(*position_seconds),
             Self::SetVolume { volume } => volume.is_finite() && (0.0..=1.0).contains(volume),
             Self::SetCrossfade { seconds } => seconds.is_finite() && (0.0..=30.0).contains(seconds),
-            Self::SetRepeat { repeat } => ["off", "all", "one"].contains(&repeat.as_str()),
+            Self::SetRepeat { repeat } => REPEAT_MODES.contains(&repeat.as_str()),
             Self::Play { track_ids, index, position_seconds, repeat, source, order, radio, .. } => {
                 !track_ids.is_empty()
-                    && track_ids.len() <= MAX_QUEUE
-                    && *index < track_ids.len()
-                    && position_seconds.is_finite()
-                    && *position_seconds >= 0.0
-                    && ["off", "all", "one"].contains(&repeat.as_str())
+                    && valid_queue(track_ids.len(), *index, order.as_deref())
+                    && valid_position(*position_seconds)
+                    && REPEAT_MODES.contains(&repeat.as_str())
                     && source.as_ref().is_none_or(|source| source.len() <= 128)
-                    && order.as_ref().is_none_or(|order| {
-                        order.len() == track_ids.len()
-                            && order.iter().copied().collect::<HashSet<_>>().len() == order.len()
-                            && order.iter().all(|&index| index < order.len())
-                    })
                     && radio.as_ref().is_none_or(|value| value.is_object() && value.to_string().len() <= 256_000)
             }
             Self::PlayAudiobook { position_ms, .. } => *position_ms <= i64::MAX as u64,
@@ -332,7 +336,30 @@ impl Default for Account {
     }
 }
 
+fn disconnected() -> AppError {
+    AppError::conflict("Playback device disconnected.")
+}
+
 impl Account {
+    fn connection(&mut self, device: &str, connection: Uuid) -> AppResult<&mut Connected> {
+        self.devices
+            .get_mut(device)
+            .filter(|entry| entry.device.connection_id == connection && entry.seen.elapsed() < DEVICE_LEASE)
+            .ok_or_else(disconnected)
+    }
+
+    fn expire_devices(&mut self) {
+        let expired: Vec<_> = self
+            .devices
+            .values()
+            .filter(|device| device.seen.elapsed() >= DEVICE_LEASE)
+            .map(|device| (device.device.id.clone(), device.device.connection_id))
+            .collect();
+        for (device, connection) in expired {
+            self.disconnect(&device, connection);
+        }
+    }
+
     fn notify(&mut self) {
         self.version += 1;
         self.touched = Instant::now();
@@ -379,6 +406,53 @@ impl Default for ConnectRegistry {
     }
 }
 
+impl PlaybackRegistry {
+    // Check the lease and update both views of the same queue before a reconnect can replace it.
+    pub fn report_connected(&self, user: Uuid, device_id: &str, connection_id: Uuid, state: Playback) -> AppResult<()> {
+        state.validate()?;
+        let mut accounts = self.connect.lock()?;
+        let account = accounts.get_mut(&user).ok_or_else(disconnected)?;
+        let device = &account.connection(device_id, connection_id)?.device;
+        if !state.track_ids.is_empty() {
+            let (track_ids, index) = super::handoff_window(&state.track_ids, state.index);
+            if !self.report(
+                user,
+                super::PlaybackState {
+                    device_id: device.id.clone(),
+                    device_name: device.name.clone(),
+                    track_ids,
+                    index,
+                    position_seconds: state.position_seconds,
+                    is_playing: state.is_playing,
+                    shuffle: state.shuffle,
+                    repeat: state.repeat.clone(),
+                    reported_at: Utc::now(),
+                },
+            ) {
+                return Err(AppError::conflict("Another device holds playback."));
+            }
+        } else if account.playback.as_ref().is_some_and(|active| active.device_id != device_id) {
+            return Err(AppError::conflict("Another device holds playback."));
+        }
+        if state.is_playing {
+            account.media_known = true;
+            account.audiobook = None;
+        }
+        let previous = account.playback.as_ref();
+        let changed = previous.is_none_or(|previous| {
+            previous.device_id != device_id
+                || previous.state.track_ids != state.track_ids
+                || previous.state.order != state.order
+        });
+        // Keep revisions increasing across disconnects, even when there is no saved playback.
+        let queue_revision =
+            previous.filter(|_| !changed).map_or(account.version + 1, |previous| previous.queue_revision);
+        account.playback =
+            Some(ActivePlayback { device_id: device_id.to_owned(), queue_revision, reported_at: Utc::now(), state });
+        account.notify();
+        Ok(())
+    }
+}
 impl ConnectRegistry {
     fn lock(&self) -> AppResult<MutexGuard<'_, HashMap<Uuid, Account>>> {
         self.accounts.lock().map_err(|_| AppError::Internal(anyhow::anyhow!("Playback registry is unavailable")))
@@ -403,6 +477,7 @@ impl ConnectRegistry {
         let mut accounts = self.lock()?;
         accounts.retain(|_, account| !account.devices.is_empty() || account.touched.elapsed() < COMMAND_RETENTION);
         let account = accounts.entry(user).or_default();
+        account.expire_devices();
         if account.devices.len() >= MAX_DEVICES && !account.devices.contains_key(device_id) {
             return Err(AppError::conflict("Too many connected playback devices."));
         }
@@ -441,21 +516,9 @@ impl ConnectRegistry {
         }
     }
 
-    pub fn is_connected(&self, user: Uuid, device_id: &str, connection_id: Uuid) -> AppResult<bool> {
-        Ok(self
-            .lock()?
-            .get(&user)
-            .and_then(|account| account.devices.get(device_id))
-            .is_some_and(|device| device.device.connection_id == connection_id && device.seen.elapsed() < DEVICE_LEASE))
-    }
-
     pub fn heartbeat(&self, user: Uuid, device_id: &str, connection_id: Uuid) -> AppResult<()> {
         let mut accounts = self.lock()?;
-        let device = accounts
-            .get_mut(&user)
-            .and_then(|account| account.devices.get_mut(device_id))
-            .filter(|device| device.device.connection_id == connection_id && device.seen.elapsed() < DEVICE_LEASE)
-            .ok_or_else(|| AppError::conflict("Playback device disconnected."))?;
+        let device = accounts.get_mut(&user).ok_or_else(disconnected)?.connection(device_id, connection_id)?;
         device.seen = Instant::now();
         Ok(())
     }
@@ -465,15 +528,7 @@ impl ConnectRegistry {
         let Some(account) = accounts.get_mut(&user) else {
             return Ok(Snapshot { epoch: self.epoch, ..Snapshot::default() });
         };
-        let expired: Vec<_> = account
-            .devices
-            .values()
-            .filter(|device| device.seen.elapsed() >= DEVICE_LEASE)
-            .map(|device| (device.device.id.clone(), device.device.connection_id))
-            .collect();
-        for (device, connection) in expired {
-            account.disconnect(&device, connection);
-        }
+        account.expire_devices();
         let mut devices: Vec<_> = account.devices.values().map(|device| device.device.clone()).collect();
         devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         Ok(Snapshot {
@@ -493,7 +548,6 @@ impl ConnectRegistry {
         let last: Option<(Uuid, Uuid, i64)> = sqlx::query_as(
             "SELECT book_id, chapter_id, position_ms FROM audiobook_state
              WHERE user_id = $1 AND chapter_id IS NOT NULL
-               AND EXISTS (SELECT 1 FROM server_experiments WHERE name = 'audiobooks' AND enabled)
                AND NOT EXISTS (SELECT 1 FROM playback_events e WHERE e.user_id = $1
                  AND e.type IN (1,2,3,4,6) AND e.occurred_at >= to_timestamp(updated_at_ms / 1000.0))
              ORDER BY updated_at_ms DESC LIMIT 1",
@@ -525,11 +579,9 @@ impl ConnectRegistry {
         claim: bool,
     ) -> AppResult<()> {
         let mut accounts = self.lock()?;
-        let account = accounts.get_mut(&user).ok_or_else(|| AppError::conflict("Playback device disconnected."))?;
-        if !account.devices.get(device).is_some_and(|entry| {
-            entry.device.connection_id == connection && entry.device.audiobooks && entry.seen.elapsed() < DEVICE_LEASE
-        }) {
-            return Err(AppError::conflict("Playback device disconnected."));
+        let account = accounts.get_mut(&user).ok_or_else(disconnected)?;
+        if !account.connection(device, connection)?.device.audiobooks {
+            return Err(disconnected());
         }
         let owns = account.audiobook.as_ref().is_some_and(|book| book.device_id == device);
         if !owns && !(claim && state.is_some()) {
@@ -541,32 +593,6 @@ impl ConnectRegistry {
         account.media_known = true;
         account.audiobook =
             state.map(|state| ActiveBook { device_id: device.to_owned(), reported_at: Utc::now(), state });
-        account.notify();
-        Ok(())
-    }
-
-    pub fn report(&self, user: Uuid, device_id: &str, connection_id: Uuid, state: Playback) -> AppResult<()> {
-        state.validate()?;
-        let mut accounts = self.lock()?;
-        let account = accounts.get_mut(&user).ok_or_else(|| AppError::conflict("Playback device disconnected."))?;
-        if !account.devices.get(device_id).is_some_and(|device| device.device.connection_id == connection_id) {
-            return Err(AppError::conflict("Playback device disconnected."));
-        }
-        if state.is_playing {
-            account.media_known = true;
-            account.audiobook = None;
-        }
-        let previous = account.playback.as_ref();
-        let changed = previous.is_none_or(|previous| {
-            previous.device_id != device_id
-                || previous.state.track_ids != state.track_ids
-                || previous.state.order != state.order
-        });
-        // Keep revisions increasing across disconnects, even when there is no saved playback.
-        let queue_revision =
-            previous.filter(|_| !changed).map_or(account.version + 1, |previous| previous.queue_revision);
-        account.playback =
-            Some(ActivePlayback { device_id: device_id.to_owned(), queue_revision, reported_at: Utc::now(), state });
         account.notify();
         Ok(())
     }
@@ -617,7 +643,7 @@ impl ConnectRegistry {
         let envelope = Envelope {
             id: request.id,
             connection_id,
-            expires_at: Utc::now() + chrono::Duration::seconds(10),
+            expires_at: Utc::now() + chrono::Duration::seconds(COMMAND_TIMEOUT.as_secs() as i64),
             queue_revision: request.queue_revision,
             command: request.command.clone(),
         };
@@ -713,18 +739,19 @@ mod tests {
 
     #[test]
     fn last_book_survives_idle_music_reports_and_disconnect_until_music_actually_plays() {
-        let hub = ConnectRegistry::default();
+        let registry = PlaybackRegistry::default();
+        let hub = &registry.connect;
         let user = Uuid::now_v7();
         let phone = hub.register_device(user, "phone", "Phone", "android", true).unwrap();
         let web = hub.register_device(user, "web", "Browser", "web", true).unwrap();
         let mut music =
             Playback { track_ids: vec![Uuid::now_v7()], order: vec![0], is_playing: true, ..Default::default() };
-        hub.report(user, "phone", phone.id, music.clone()).unwrap();
+        registry.report_connected(user, "phone", phone.id, music.clone()).unwrap();
         let mut book =
             BookPlayback { book_id: Uuid::now_v7(), chapter_id: Uuid::now_v7(), position_ms: 42_310, playing: true };
         hub.report_book(user, "web", web.id, Some(book.clone()), true).unwrap();
         music.is_playing = false;
-        hub.report(user, "phone", phone.id, music.clone()).unwrap();
+        registry.report_connected(user, "phone", phone.id, music.clone()).unwrap();
         hub.report_book(user, "phone", phone.id, None, false).unwrap();
         assert_eq!(hub.snapshot(user).unwrap().audiobook.unwrap().state, book);
         hub.unregister(user, "web", web.id);
@@ -734,7 +761,7 @@ mod tests {
         assert_eq!(remembered.state, book);
         assert!(hub.report_book(user, "web", web.id, Some(book), true).is_err());
         music.is_playing = true;
-        hub.report(user, "phone", phone.id, music).unwrap();
+        registry.report_connected(user, "phone", phone.id, music).unwrap();
         assert!(hub.snapshot(user).unwrap().audiobook.is_none());
     }
 
@@ -779,6 +806,17 @@ mod tests {
     }
 
     #[test]
+    fn queue_order_addresses_occurrences_and_must_be_a_permutation() {
+        assert!(valid_queue(0, 0, Some(&[])));
+        assert!(valid_queue(3, 2, None));
+        assert!(valid_queue(3, 2, Some(&[2, 0, 1])));
+        assert!(!valid_queue(3, 2, Some(&[0, 2, 2])));
+        assert!(!valid_queue(3, 2, Some(&[0, 2, 3])));
+        assert!(!valid_queue(MAX_QUEUE + 1, 0, None));
+        assert!(!valid_queue(2, 2, None));
+    }
+
+    #[test]
     fn playback_validation_rejects_invalid_order_and_non_finite_positions() {
         let mut state =
             Playback { track_ids: vec![Uuid::now_v7(), Uuid::now_v7()], order: vec![0, 0], ..Default::default() };
@@ -791,52 +829,58 @@ mod tests {
 
     #[test]
     fn expired_presence_cannot_receive_commands_or_be_revived_with_an_old_heartbeat() {
-        let hub = ConnectRegistry::default();
+        let registry = PlaybackRegistry::default();
+        let hub = &registry.connect;
         let user = Uuid::now_v7();
         let connection = hub.register(user, "phone", "Phone").unwrap();
         hub.lock().unwrap().get_mut(&user).unwrap().devices.get_mut("phone").unwrap().seen =
             Instant::now() - DEVICE_LEASE;
         assert!(hub.send(user, request("phone")).is_err());
         assert!(hub.heartbeat(user, "phone", connection.id).is_err());
+        let state = Playback { track_ids: vec![Uuid::nil()], order: vec![0], is_playing: true, ..Default::default() };
+        assert!(registry.report_connected(user, "phone", connection.id, state).is_err());
+        assert!(registry.elsewhere(user, "web").is_none());
         assert!(hub.snapshot(user).unwrap().devices.is_empty());
     }
 
     #[test]
     fn progress_reports_do_not_invalidate_queue_edits_but_reordering_does() {
-        let hub = ConnectRegistry::default();
+        let registry = PlaybackRegistry::default();
+        let hub = &registry.connect;
         let user = Uuid::now_v7();
         let connection = hub.register(user, "phone", "Phone").unwrap();
         let mut playback =
             Playback { track_ids: vec![Uuid::now_v7(), Uuid::now_v7()], order: vec![0, 1], ..Default::default() };
-        hub.report(user, "phone", connection.id, playback.clone()).unwrap();
+        registry.report_connected(user, "phone", connection.id, playback.clone()).unwrap();
         let revision = hub.snapshot(user).unwrap().playback.unwrap().queue_revision;
         playback.position_seconds = 42.0;
-        hub.report(user, "phone", connection.id, playback.clone()).unwrap();
+        registry.report_connected(user, "phone", connection.id, playback.clone()).unwrap();
         assert_eq!(hub.snapshot(user).unwrap().playback.unwrap().queue_revision, revision);
         playback.order.reverse();
-        hub.report(user, "phone", connection.id, playback).unwrap();
+        registry.report_connected(user, "phone", connection.id, playback).unwrap();
         assert!(hub.snapshot(user).unwrap().playback.unwrap().queue_revision > revision);
     }
 
     #[test]
     fn new_peer_waits_for_fresh_playback_after_the_previous_peer_disconnects() {
-        let hub = ConnectRegistry::default();
+        let registry = PlaybackRegistry::default();
+        let hub = &registry.connect;
         let user = Uuid::now_v7();
         let phone = hub.register(user, "phone", "Phone").unwrap();
         let web = hub.register(user, "web", "Web").unwrap();
         let mut playback = Playback { track_ids: vec![Uuid::now_v7()], order: vec![0], ..Default::default() };
-        hub.report(user, "phone", phone.id, playback.clone()).unwrap();
+        registry.report_connected(user, "phone", phone.id, playback.clone()).unwrap();
         let last = hub.snapshot(user).unwrap().playback.unwrap();
 
         hub.unregister(user, "web", web.id);
         assert!(hub.snapshot(user).unwrap().playback.is_none());
         // An in-flight report can still arrive after the peer leaves.
-        hub.report(user, "phone", phone.id, playback.clone()).unwrap();
+        registry.report_connected(user, "phone", phone.id, playback.clone()).unwrap();
         let _peer = hub.register(user, "desktop", "Desktop").unwrap();
         assert!(hub.snapshot(user).unwrap().playback.is_none());
 
         playback.position_seconds = 42.0;
-        hub.report(user, "phone", phone.id, playback).unwrap();
+        registry.report_connected(user, "phone", phone.id, playback).unwrap();
         let fresh = hub.snapshot(user).unwrap().playback.unwrap();
         assert!(fresh.queue_revision > last.queue_revision);
         assert_eq!(fresh.state.position_seconds, 42.0);

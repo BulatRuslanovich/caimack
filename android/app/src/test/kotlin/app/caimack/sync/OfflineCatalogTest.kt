@@ -186,7 +186,7 @@ class OfflineCatalogTest {
         val body = buildJsonObject {
             put(
                 "ids",
-                JsonArray(listOf(JsonPrimitive("a"), JsonPrimitive("missing"), JsonPrimitive("b"))),
+                JsonArray(listOf(JsonPrimitive("a"), JsonPrimitive("missing"), JsonPrimitive("a"), JsonPrimitive("b"))),
             )
         }
         val result =
@@ -201,6 +201,22 @@ class OfflineCatalogTest {
                 .jsonArray
         assertEquals(listOf("a", "b"), result.map { it.jsonObject.string("id") })
         assertTrue(read("tracks", "?page=2147483647&pageSize=10000").objects("items").isEmpty())
+    }
+
+    @Test fun projectionKeepsLatestFavoriteAndHistoryAndReordersOnlyKnownMembers() {
+        val view = OfflineCatalog.project(snapshot, listOf(
+            action("favorite", "a", """{"value":true}"""),
+            action("history", null, """{"trackId":"a"}"""),
+            action("history", null, """{"trackId":"b"}"""),
+            action("history", null, """{"trackId":"a"}"""),
+            action("favorite", "a", """{"value":false}"""),
+            action("playlistOrder", "p", """{"trackIds":["a","unknown","a"]}"""),
+        ))
+        assertEquals(false, view.byId.getValue("a").getValue("isFavorite").jsonPrimitive.boolean)
+        assertEquals(listOf("a","b"), view.data.getValue("recent").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("a","b"), read("playlists/p", data = view.data).objects("tracks").map { it.string("id") })
+        assertSame(view.ordered, view.ordered)
+        assertEquals(listOf("b","a"), view.ordered.map { it.string("id") })
     }
 
     @Test

@@ -13,7 +13,7 @@ import { applyConnectCommand } from "./connectCommands";
 import { ConnectRetry } from "./connectRetry";
 import { deviceName } from "./deviceName";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
-import type { RemoteView } from "./useRemotePlaybackView";
+import type { RemoteView } from "./connectQueue";
 
 export interface ConnectRenderer {
   local: PlayerState;

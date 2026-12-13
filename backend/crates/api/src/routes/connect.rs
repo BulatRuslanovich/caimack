@@ -7,7 +7,6 @@ use std::time::Duration;
 use app::AppError;
 use app::audiobooks::Audiobooks;
 use app::playback::connect::{self, ConnectRegistry, Connection, Playback, Snapshot};
-use app::playback::{self, PlaybackStateReport};
 use axum::Router;
 use axum::extract::{FromRef, Path, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -99,30 +98,18 @@ async fn events(
         query.audiobooks,
     )?;
     let presence = Presence { registry, user: user.user_id, device: query.device_id, connection };
-    if query.audiobooks {
+    if query.audiobooks && state.audiobooks.enabled() {
         presence.registry.restore_book(&state.db, presence.user).await?;
     }
-    let (experiment, initial_experiment) = if query.audiobook_experiment {
-        let mut changes = state.audiobooks.experiment_changes().await;
-        let mut enabled = *changes.borrow_and_update();
-        if enabled.is_none() {
-            enabled = Audiobooks::experiment_enabled(&state.db).await.ok();
-            enabled = (*changes.borrow_and_update()).or(enabled);
-        }
-        (Some(changes), enabled)
-    } else {
-        (None, None)
-    };
+    let experiment = query.audiobook_experiment.then(|| state.audiobooks.experiment_changes());
     let stream = futures_util::stream::unfold(
-        (presence, true, experiment, initial_experiment, state.shutdown),
-        |(mut presence, initial, mut experiment, mut initial_experiment, shutdown)| async move {
+        (presence, true, experiment, state.shutdown),
+        |(mut presence, initial, mut experiment, shutdown)| async move {
             if shutdown.is_cancelled() {
                 return None;
             }
             let event = if initial {
                 Event::default().event("snapshot").json_data(presence.registry.snapshot(presence.user).ok()?).ok()?
-            } else if let Some(enabled) = initial_experiment.take() {
-                Event::default().event("audiobook-experiment").json_data(enabled).ok()?
             } else {
                 tokio::select! {
                     biased;
@@ -133,7 +120,7 @@ async fn events(
                     enabled = async {
                         let Some(changes) = experiment.as_mut() else { return pending().await };
                         changes.changed().await.ok()?;
-                        *changes.borrow_and_update()
+                        Some(*changes.borrow_and_update())
                     } => {
                         Event::default().event("audiobook-experiment").json_data(enabled?).ok()?
                     }
@@ -146,7 +133,7 @@ async fn events(
                     }
                 }
             };
-            Some((Ok::<_, Infallible>(event), (presence, false, experiment, initial_experiment, shutdown)))
+            Some((Ok::<_, Infallible>(event), (presence, false, experiment, shutdown)))
         },
     );
     // Compression can buffer snapshots until the device lease expires, before
@@ -170,37 +157,8 @@ async fn report(
     CurrentUser(user): CurrentUser,
     Json(report): Json<Report>,
 ) -> ApiResult<Json<Snapshot>> {
-    let hub = &state.playback.connect;
-    if !hub.is_connected(user.user_id, &report.device_id, report.connection_id)? {
-        return Err(AppError::conflict("Playback device disconnected.").into());
-    }
-    report.state.validate()?;
-    // Preserve the exclusive renderer contract and the existing handoff API.
-    if !report.state.track_ids.is_empty() {
-        playback::report(
-            &state.playback,
-            user.user_id,
-            PlaybackStateReport {
-                device_id: Some(report.device_id.clone()),
-                device_name: hub
-                    .snapshot(user.user_id)?
-                    .devices
-                    .into_iter()
-                    .find(|device| device.id == report.device_id)
-                    .map(|device| device.name),
-                track_ids: Some(report.state.track_ids.clone()),
-                index: report.state.index as i32,
-                position_seconds: report.state.position_seconds,
-                is_playing: report.state.is_playing,
-                shuffle: report.state.shuffle,
-                repeat: Some(report.state.repeat.clone()),
-            },
-        )?;
-    } else if hub.snapshot(user.user_id)?.playback.is_some_and(|active| active.device_id != report.device_id) {
-        return Err(AppError::conflict("Another device holds playback.").into());
-    }
-    hub.report(user.user_id, &report.device_id, report.connection_id, report.state)?;
-    Ok(Json(hub.snapshot(user.user_id)?))
+    state.playback.report_connected(user.user_id, &report.device_id, report.connection_id, report.state)?;
+    Ok(Json(state.playback.connect.snapshot(user.user_id)?))
 }
 
 #[derive(Deserialize)]

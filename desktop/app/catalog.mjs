@@ -57,6 +57,14 @@ function popularSearch(view) {
   };
 }
 
+function shuffle(items) {
+  for (let end = items.length - 1; end > 0; end--) {
+    const index = Math.floor(Math.random() * (end + 1));
+    [items[index], items[end]] = [items[end], items[index]];
+  }
+  return items;
+}
+
 function page(items, params) {
   const page = Math.max(1, Math.floor(Number(params.get("page")) || 1));
   const pageSize = Math.max(
@@ -183,6 +191,10 @@ export class Catalog {
     return this.db.get(this.detailPrefix(revision) + category + ":" + id);
   }
 
+  get pendingCount() {
+    return this.db.count(this.scope + "outbox:");
+  }
+
   outbox() {
     return this.db.entries(this.scope + "outbox:").map(([, value]) => value);
   }
@@ -200,13 +212,17 @@ export class Catalog {
   }
 
   enqueue(actions) {
+    let edited = false;
     this.db.transaction(() => {
       for (const change of actions) {
-        if (!this.db.get(this.scope + "outbox:" + change.id))
-          this.db.set(this.scope + "outbox:" + change.id, change);
+        const added = this.db.insertOnce(
+          this.scope + "outbox:" + change.id,
+          change,
+        );
+        if (added && change.kind !== "signal") edited = true;
       }
     });
-    this.projected = null;
+    if (edited) this.projected = null;
   }
 
   view() {
@@ -328,6 +344,13 @@ export class Catalog {
       const saved = catalog.library.get(key);
       if (saved) catalog.library.set(key, { ...saved, coverTracks });
     }
+    // A projection is replaced on edits. Keep its lists in source order for all reads.
+    catalog.lists = {
+      tracks: [...catalog.tracks.values()],
+      albums: [...catalog.albums.values()],
+      artists: [...catalog.artists.values()],
+      genres: [...catalog.genres.values()],
+    };
     return catalog;
   }
 
@@ -527,7 +550,6 @@ export class Catalog {
 
   mutation(method, path, body) {
     if (!this.snapshot) return null;
-    const catalog = this.view();
     let match;
     let change;
     if (
@@ -602,7 +624,7 @@ export class Catalog {
       ))
     ) {
       const [, id, resource, item] = match;
-      const playlist = catalog.playlists.get(id);
+      const playlist = this.view().playlists.get(id);
       if (!playlist || playlist.ownerId !== this.user.id) return null;
       if (method === "DELETE" && !resource)
         change = action("playlistDelete", id, {});
@@ -680,10 +702,7 @@ export class Catalog {
     const rest = this.localTracks(sources).filter(
       (track) => !seen.has(track.id),
     );
-    for (let end = rest.length - 1; end > 0; end--) {
-      const index = Math.floor(Math.random() * (end + 1));
-      [rest[end], rest[index]] = [rest[index], rest[end]];
-    }
+    shuffle(rest);
     return {
       tracks: [
         ...ranked,
@@ -727,8 +746,8 @@ export class Catalog {
             const members = view.members.get(id);
             return members
               ? members.some(ready)
-              : array(this.cached("/api/playlists/" + id)?.tracks).some((track) =>
-                  ready(track.id),
+              : array(this.cached("/api/playlists/" + id)?.tracks).some(
+                  (track) => ready(track.id),
                 );
           })
           .map((playlist) => {
@@ -770,7 +789,7 @@ export class Catalog {
     const exact = this.cached(path + (params.size ? "?" + params : ""));
     const [, , resource, id, detail] = path.split("/");
     if (method === "POST" && resource === "tracks" && id === "lookup") {
-      return array(body?.ids)
+      return [...new Set(array(body?.ids))]
         .map((key) => view.tracks.get(key))
         .filter(Boolean);
     }
@@ -792,11 +811,7 @@ export class Catalog {
       genres: byGenre,
       playlists,
     } = view;
-    const tracks = [...byId.values()];
-    const albums = [...byAlbum.values()];
-    const artists = [...byArtist.values()];
-    const genres = [...byGenre.values()];
-    const recent = view.recent.map((track) => byId.get(track)).filter(Boolean);
+    const { tracks, albums, artists, genres } = view.lists;
     if (resource === "tracks" && uuid.test(id ?? "")) {
       const details = this.detail(this.snapshot?.detailsRevision, detail, id);
       if (detail === "lyrics") return details ?? this.cached(path) ?? null;
@@ -824,7 +839,11 @@ export class Catalog {
         tracks.filter((track) => track.isFavorite).sort(latest),
         params,
       );
-    if (path === "/api/history/recent") return page(recent, params);
+    if (path === "/api/history/recent")
+      return page(
+        view.recent.map((id) => byId.get(id)).filter(Boolean),
+        params,
+      );
     if (path === "/api/history") return page(view.history, params);
     if (path === "/api/search/popular") return exact ?? popularSearch(view);
     if (path === "/api/recommendations/rules") return view.rules;
@@ -845,11 +864,7 @@ export class Catalog {
         tracks.filter((track) => ready(track.id) && trackMatch(track, q)),
         params,
       );
-      for (let end = available.length - 1; end > 0; end--) {
-        const index = Math.floor(Math.random() * (end + 1));
-        [available[index], available[end]] = [available[end], available[index]];
-      }
-      return available.slice(0, limit);
+      return shuffle(available).slice(0, limit);
     }
     if (path === "/api/albums") {
       const albumArtist = params.get("artistId");
@@ -918,29 +933,27 @@ export class Catalog {
         : (exact ?? { ...playlist, tracks: [] });
     }
     if (resource === "search") {
-      const results = {
-        tracks: tracks
-          .filter((track) => trackMatch(track, q))
-          .sort(byName("title")),
-        artists: artists
-          .filter((artist) => includes(q, artist.name))
-          .sort(byName("name")),
-        albums: albums
-          .filter((album) => includes(q, album.title, album.artistName))
-          .sort(byName("title")),
-        genres: genres
-          .filter((genre) => includes(q, genre.name))
-          .sort(byName("name")),
+      const search = {
+        tracks: () =>
+          tracks.filter((item) => trackMatch(item, q)).sort(byName("title")),
+        artists: () =>
+          artists.filter((item) => includes(q, item.name)).sort(byName("name")),
+        albums: () =>
+          albums
+            .filter((item) => includes(q, item.title, item.artistName))
+            .sort(byName("title")),
+        genres: () =>
+          genres.filter((item) => includes(q, item.name)).sort(byName("name")),
       };
-      if (own(results, id)) return page(results[id], params);
+      if (own(search, id)) return page(search[id](), params);
       const limit = Math.min(
         100,
         Math.max(1, Number(params.get("limit")) || 12),
       );
       return Object.fromEntries(
-        Object.entries(results).map(([kind, items]) => [
+        Object.entries(search).map(([kind, find]) => [
           kind,
-          items.slice(0, limit),
+          find().slice(0, limit),
         ]),
       );
     }
