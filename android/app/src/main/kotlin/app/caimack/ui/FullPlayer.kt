@@ -185,7 +185,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         Box(modifier) {
             when (panel) {
                 Panel.None -> PlayerArtwork(scene, { scrub = it }, Modifier.fillMaxSize())
-                Panel.Lyrics -> LyricsPanel(track, position, state.playing, duration)
+                Panel.Lyrics -> LyricsPanel(track, position, state.playing, duration, state.clipStartMs)
                 Panel.Queue -> QueuePanel(state, undoable)
             }
         }
@@ -705,8 +705,10 @@ internal fun RecordArtwork(
             placeholder = if (festive) ({ NewYearRecordSleeve(vertical) }) else null)
     }
 }
+internal fun lyricSeek(at: Long, clipStart: Long, duration: Long) = (at - clipStart).coerceIn(0L, duration.coerceAtLeast(0L))
+
 @Composable
-internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durationMs: Long = track.durationSeconds * 1000L) {
+internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durationMs: Long = track.durationSeconds * 1000L, clipStartMs: Long = 0L) {
     val palette = LocalPalette.current
     val container = LocalContainer.current
     val remote = LocalRemote.current
@@ -746,16 +748,16 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
             return@Load
         }
 
-        val active by remember(lyrics.lines, framePosition, positionMs, playing) {
-            androidx.compose.runtime.derivedStateOf { lyrics.lines.indexOfLast { it.at <= if (playing) framePosition.value else positionMs } }
+        val active by remember(lyrics.lines, framePosition, positionMs, playing, clipStartMs) {
+            androidx.compose.runtime.derivedStateOf { lyrics.lines.indexOfLast { it.at <= clipStartMs + (if (playing) framePosition.value else positionMs) } }
         }
         key(track.id) {
             TimedLyrics(
                 lyrics = lyrics,
                 active = active,
-                position = { if (playing) framePosition.value else positionMs },
-                onSeek = container.player::seekTo,
-                durationMs = durationMs,
+                position = { clipStartMs + (if (playing) framePosition.value else positionMs) },
+                onSeek = { container.player.seekTo(lyricSeek(it, clipStartMs, durationMs)) },
+                durationMs = durationMs + clipStartMs,
             )
         }
     }

@@ -10,6 +10,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricsTest {
+    @Test fun clippedLyricsUseWindowRelativeSeek() {
+        org.junit.Assert.assertEquals(0L, lyricSeek(100, 500, 3000))
+        org.junit.Assert.assertEquals(500L, lyricSeek(1000, 500, 3000))
+        org.junit.Assert.assertEquals(3000L, lyricSeek(4500, 500, 3000))
+        org.junit.Assert.assertEquals(1000L, lyricSeek(1000, 0, 3000))
+    }
     @Test fun oldLineOnlyResponsesRemainReadable() {
         val lyrics = Json { ignoreUnknownKeys = true }.decodeFromString<Lyrics>("""{"plain":"Hello","lines":[{"at":1000,"text":"Hello"}],"trackId":"id"}""")
         assertTrue(lyrics.lines.single().words.isEmpty())
