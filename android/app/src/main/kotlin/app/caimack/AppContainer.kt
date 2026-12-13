@@ -541,7 +541,6 @@ class AppContainer(context: Context) {
                     transitionFromTrackId = request.transitionFromTrackId ?: request.seedTrackId,
                 )).copy(mode = mode, sessionId = session)
                 if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)
-                syncStore.offlineQueue = false
                 batch
             }
         } catch (error: IOException) {
@@ -562,15 +561,14 @@ class AppContainer(context: Context) {
             ranked?.tracks.orEmpty().forEach { if (it.track.id in library.trackIds && seen.add(it.track.id)) add(it) }
             library.availableTracks.shuffled().forEach { if (seen.add(it.id)) add(app.caimack.api.RecommendedTrack(it)) }
         }
-        return RadioBatch(tracks)
+        return RadioBatch(tracks, offline = true)
     }
 
     private fun offlineRadio(request: RadioRequest): RadioBatch {
         check(request.seedTrackId==null) { "Only general radio is synchronized for offline playback" }
         val value = syncStore.snapshot?.get("radio") ?: throw IOException("Radio has not been synchronized yet")
-        syncStore.offlineQueue=true
         val batch = json.decodeFromJsonElement<RadioBatch>(value)
-        return batch.copy(tracks=batch.tracks.filter { locallyAvailable(it.track.id) && it.track.id !in request.exclude }.take(100),seedTrackId=null)
+        return batch.copy(offline = true, tracks=batch.tracks.filter { locallyAvailable(it.track.id) && it.track.id !in request.exclude }.take(100),seedTrackId=null)
     }
 
     fun shelfShown(source: String) =

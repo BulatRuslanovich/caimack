@@ -268,7 +268,8 @@ private fun AppContent(
                 "playlist" -> entry?.toRoute<PlaylistRoute>()?.let { PlaybackCollection("playlist", it.id) }
                 else -> null
             }
-            container.player.play(playable, playable.indexOfFirst { it.id == selected }.coerceAtLeast(0), source, collection)
+            container.player.play(playable, playable.indexOfFirst { it.id == selected }.coerceAtLeast(0), source, collection,
+                offline = source?.startsWith("mix:") == true && (container.syncStore.active || container.libraryCache.offline.value))
         }
     }
 

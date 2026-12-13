@@ -54,7 +54,6 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
         fun local() = read(path, request.url, body, request.method, store::catalogView)
         if (path != "auth/me" && path != "config") {
             val local = local() ?: return@Interceptor chain.proceed(request)
-            if (path.startsWith("home/mixes/")) store.offlineQueue = true
             return@Interceptor response(request, local)
         }
         try {

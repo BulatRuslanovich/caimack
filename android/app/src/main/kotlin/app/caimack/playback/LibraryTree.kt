@@ -289,7 +289,7 @@ class LibraryTree(
             tracks.forEach { container.tracks[it.id] = it }
             val entries = batch?.radioEntries().orEmpty()
             MediaSession.MediaItemsWithStartPosition(
-                tracks.map { resolve(it.toMediaItem(container.media).withRadioEntry(entries[it.id])) },
+                tracks.map { resolve(it.toMediaItem(container.media).withRadioEntry(entries[it.id]).withOfflineQueue(batch?.offline == true)) },
                 start,
                 if (browsed != null) startPositionMs else 0,
             )
@@ -346,7 +346,7 @@ class LibraryTree(
         saved.tracks.forEach { container.tracks[it.id] = it }
         return Triple(MediaSession.MediaItemsWithStartPosition(
             preserveQueue(saved.tracks.mapIndexed { index, track ->
-                resolve(track.toMediaItem(container.media).withPlaybackCollection(saved.collection)
+                resolve(track.toMediaItem(container.media).withPlaybackCollection(saved.collection).withOfflineQueue(saved.offline)
                     .withRadioEntry(saved.radio?.entries?.get(index.toString())))
             }),
             saved.index.coerceIn(saved.tracks.indices),

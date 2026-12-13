@@ -102,7 +102,7 @@ class PlayerConnection(
 
     fun connect() = withController { }
 
-    fun play(tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null) = withController(
+    fun play(tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null, offline: Boolean = false) = withController(
         ConnectCommand.Play(
             tracks.map { it.id }, index, 0.0, true, state.value.shuffle, repeatOf(state.value.repeat),
             source, collection = collection,
@@ -110,7 +110,7 @@ class PlayerConnection(
     ) {
         PlaySources.tag(tracks.map { track -> track.id }, source)
         radio.reset()
-        load(it, tracks, index, collection = collection)
+        load(it, tracks, index, collection = collection, offline = offline)
     }
 
     fun startRadio(seed: Track, batch: RadioBatch) = withController(ConnectCommand.StartRadio(seed.id)) {
@@ -205,7 +205,7 @@ class PlayerConnection(
 
     fun playMyRadio(batch: RadioBatch) = withController(ConnectCommand.StartRadio(null)) {
         radio.start(null, batch)
-        load(it, batch.tracks.map { recommended -> recommended.track }, 0, radioEntries = batch.radioEntries())
+        load(it, batch.tracks.map { recommended -> recommended.track }, 0, radioEntries = batch.radioEntries(), offline = batch.offline)
     }
 
     fun next() = withController(ConnectCommand.Next) { it.seekToNext() }
@@ -321,9 +321,10 @@ class PlayerConnection(
         player: MediaController, tracks: List<Track>, index: Int, preserveOrder: Boolean = false,
         collection: PlaybackCollection? = null,
         radioEntries: Map<String, app.caimack.api.RadioEntry> = emptyMap(),
+        offline: Boolean = false,
     ) {
         tracks.forEach { track -> known[track.id] = track }
-        val items = tracks.map { it.toMediaItem(media).withPlaybackCollection(collection).withRadioEntry(radioEntries[it.id]) }
+        val items = tracks.map { it.toMediaItem(media).withPlaybackCollection(collection).withRadioEntry(radioEntries[it.id]).withOfflineQueue(offline) }
         player.setMediaItems(if (preserveOrder) preserveQueue(items) else items, index, 0)
         player.prepare()
         player.play()
@@ -396,6 +397,16 @@ class PlayerConnection(
         )
         if (remotePosition == null) current.value = local
     }
+}
+
+internal val MediaItem.offlineQueue: Boolean
+    get() = mediaMetadata.extras?.getBoolean("app.caimack.offlineQueue") == true
+
+internal fun MediaItem.withOfflineQueue(offline: Boolean): MediaItem {
+    if (!offline) return this
+    val extras = Bundle(mediaMetadata.extras ?: Bundle.EMPTY)
+    extras.putBoolean("app.caimack.offlineQueue", true)
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }
 
 private const val COLLECTION_KIND = "app.caimack.collection.kind"

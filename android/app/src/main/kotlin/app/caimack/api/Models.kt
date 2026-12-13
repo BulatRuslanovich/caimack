@@ -304,6 +304,7 @@ data class RecommendedTrack(val track: Track, val reason: RecommendationReason? 
 @Serializable
 data class RadioBatch(
     val tracks: List<RecommendedTrack> = emptyList(),
+    @kotlinx.serialization.Transient val offline: Boolean = false,
     val seedTrackId: String? = null,
     val playlistSeedCount: Int? = null,
     val mode: String? = null,

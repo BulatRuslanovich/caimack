@@ -76,6 +76,7 @@ data class SavedQueue(
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
     val originalOrder: List<Int> = emptyList(),
+    val offline: Boolean = false,
 )
 
 @OptIn(UnstableApi::class)
@@ -689,7 +690,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun continueWithRadio(container: AppContainer, player: ExoPlayer, refresh: Boolean = false) {
         if (container.connect.isRemote || container.libraryCache.offline.value) return
-        if (container.syncStore.active && (container.syncStore.offlineQueue || !container.sync.network.available())) return
+        if (player.currentMediaItem?.offlineQueue == true || (container.syncStore.active && !container.sync.network.available())) return
         if (!container.radio.autoplay.value || player.repeatMode != Player.REPEAT_MODE_OFF || player.mediaItemCount == 0) return
         val queued = idsOf(player)
         val shuffled = player.shuffleModeEnabled
@@ -849,7 +850,7 @@ class PlaybackService : MediaLibraryService() {
             if (tracks.size != ids.size) return
             SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
                 radioState(container, player), owner, java.util.UUID.randomUUID().toString(),
-                player.shuffleModeEnabled, player.repeatMode, queuePlayback.originalOrder()).also { checkpoint = it }
+                player.shuffleModeEnabled, player.repeatMode, queuePlayback.originalOrder(), player.currentMediaItem?.offlineQueue == true).also { checkpoint = it }
         }
         val entry = player.currentMediaItem?.radioEntry()?.let(signals.tracker::snapshot)
         container.queueWriter.submit(Checkpoint(saved, QueueProgress(saved.revision, player.currentMediaItemIndex,

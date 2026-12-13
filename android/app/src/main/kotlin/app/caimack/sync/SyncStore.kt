@@ -181,12 +181,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     val active: Boolean get() = enabled && downloadOwner != null
 
-    var offlineQueue: Boolean
-        get() = prefs.getBoolean("offlineQueue", false)
-        set(value) {
-            prefs.edit().putBoolean("offlineQueue", value).apply()
-        }
-
     fun session(user: User?) {
         if (signedIn == user?.id) return
         signedIn = user?.id
