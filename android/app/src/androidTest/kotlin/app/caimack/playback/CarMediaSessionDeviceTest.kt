@@ -215,7 +215,9 @@ class CarMediaSessionDeviceTest {
                 try {
                     val controller = legacyController(legacy)
                     controller.transportControls.playFromMediaId(matches[1].mediaId, null)
-                    await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id }
+                    // Legacy metadata and queue callbacks are delivered independently.
+                    await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id &&
+                        controller.queue?.size == songs.size }
                     assertEquals(songs.map { it.id }.toSet(), queueIds(controller).toSet())
                 } finally {
                     onMain { legacy.disconnect() }
@@ -225,6 +227,37 @@ class CarMediaSessionDeviceTest {
                 onMain {
                     MediaBrowser.releaseFuture(first)
                     MediaBrowser.releaseFuture(second)
+                }
+            }
+        }
+    }
+
+    @Test fun queuedTrackSwitchesToLateDownloadBeforeOfflineSkip() {
+        val online = AtomicBoolean(true)
+        val offlineStreams = AtomicInteger()
+        fixture(online = online, offlineStream = { offlineStreams.incrementAndGet() }) {
+            val browser = legacyBrowser()
+            try {
+                val controller = legacyController(browser)
+                onMain { container.player.play(songs, 0) }
+                await { controller.playbackState?.state == PlaybackState.STATE_PLAYING && controller.queue?.size == 3 }
+                controller.transportControls.pause()
+                await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
+                val next = songs[1]
+                runBlocking { container.downloads.addInBackground(listOf(next), UserSettings()) }
+                await { container.locallyAvailable(next.id) }
+                instrumentation.waitForIdleSync()
+                online.set(false)
+                controller.transportControls.skipToNext()
+                controller.transportControls.play()
+                await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == next.id &&
+                    controller.playbackState?.state == PlaybackState.STATE_PLAYING }
+                assertEquals(0, offlineStreams.get())
+            } finally {
+                online.set(true)
+                onMain {
+                    browser.disconnect()
+                    container.downloads.removeInBackground(listOf(songs[1].id))
                 }
             }
         }
@@ -314,6 +347,7 @@ class CarMediaSessionDeviceTest {
         online: AtomicBoolean = AtomicBoolean(true),
         audiobookRequest: (() -> Unit)? = null,
         musicRequest: () -> Unit = {},
+        offlineStream: () -> Unit = {},
         test: () -> Unit,
     ) {
         check(context.packageName.endsWith(".uitest"))
@@ -322,7 +356,10 @@ class CarMediaSessionDeviceTest {
         MockWebServer().use { web ->
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (!online.get()) return MockResponse.Builder().code(503).build()
+                    if (!online.get()) {
+                        if (request.url.encodedPath == "/api/tracks/${songs[1].id}/stream") offlineStream()
+                        return MockResponse.Builder().code(503).build()
+                    }
                     return when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> json(User("car-fixture", "Car fixture"))
                         "/api/config" -> MockResponse.Builder().body("""{"recommendationsEnabled":true}""").build()
