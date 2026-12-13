@@ -36,7 +36,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAdmin: route.isAdmin }) }));
 vi.mock("@/contexts/I18nContext", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/contexts/AudiobookContext", () => ({
-  useAudiobooks: () => ({
+  useBookLibrary: () => ({
     enabled: route.audiobooksEnabled,
     books: route.audiobooksEnabled ? books : [],
     result: { data: books, isPending: false },

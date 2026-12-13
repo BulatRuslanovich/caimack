@@ -8,7 +8,7 @@ import { isDesktop } from "@/desktop/runtime";
 import { WinterSettings } from "./WinterSettings";
 import { Panel } from "./Panel";
 import { useSetAudiobookExperiment } from "@/lib/audiobookExperiment";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useBookLibrary } from "@/contexts/AudiobookContext";
 
 import { useSettings } from "@/lib/useSettings";
 
@@ -25,7 +25,7 @@ export function Experimental({ showAudiobooks }: { showAudiobooks: boolean }) {
 
 function AudiobookSetting() {
   const t = useT();
-  const { enabled, experimentReady, scope } = useAudiobooks();
+  const { enabled, experimentReady, scope } = useBookLibrary();
   const change = useSetAudiobookExperiment(scope);
   return (
     <label className="flex cursor-pointer items-start gap-3">

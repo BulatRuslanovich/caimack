@@ -7,18 +7,14 @@ import { trackCoverUrl } from "@/lib/media";
 import { setCoverPaletteTone } from "@/lib/theme";
 import { toneStyle, useCoverTone } from "@/lib/useCoverTone";
 import { usePlayerState } from "@/contexts/PlayerContext";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useActiveBook } from "@/contexts/AudiobookContext";
 import { useAudiobookArtwork } from "./audiobooks/AudiobookViews";
 
 export function NowPlayingTone() {
   const { currentTrack } = usePlayerState();
-  const { player } = useAudiobooks();
-  const bookArt = useAudiobookArtwork(player.active?.book ?? null);
-  const cover = player.active
-    ? bookArt
-    : currentTrack
-      ? trackCoverUrl(currentTrack, "thumb")
-      : null;
+  const book = useActiveBook();
+  const bookArt = useAudiobookArtwork(book);
+  const cover = book ? bookArt : currentTrack ? trackCoverUrl(currentTrack, "thumb") : null;
   const tone = useCoverTone(cover);
   const paletteTone = useCoverTone(cover, "player");
 

@@ -3,7 +3,7 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useActiveBook } from "@/contexts/AudiobookContext";
 import { useT } from "@/contexts/I18nContext";
 import { usePlayerUi } from "@/contexts/PlayerUiContext";
 import { isDesktop } from "@/desktop/runtime";
@@ -35,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { queueOpen, queueDocked, setQueueOpen } = usePlayerUi();
-  const { player: audiobook } = useAudiobooks();
+  const audiobook = useActiveBook();
   const [backdropHost, setBackdropHost] = useState<HTMLDivElement | null>(null);
 
   const isLoginPage = pathname === "/login";
@@ -79,8 +79,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div
-      data-queue-open={!audiobook.active && queueOpen}
-      data-queue-docked={!audiobook.active && queueDocked}
+      data-queue-open={!audiobook && queueOpen}
+      data-queue-docked={!audiobook && queueDocked}
       className="app-shell grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] [grid-template-areas:'sidebar_content''player_player'] max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)_auto_auto] max-md:[grid-template-areas:'mobile-header''content''player''nav']"
     >
       {!isDesktop && <NewYearDecorations />}
@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      {!audiobook.active && queueOpen && (
+      {!audiobook && queueOpen && (
         <QueuePanel docked={queueDocked} onClose={() => setQueueOpen(false)} />
       )}
 
@@ -132,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <MobileNav />
       <NowPlayingTone />
       <ShortcutsHelp />
-      {!audiobook.active && <LeanBack />}
+      {!audiobook && <LeanBack />}
       <SecretCat />
     </div>
   );

@@ -58,7 +58,7 @@ export function Query<T>({
   skeleton,
   children,
 }: {
-  result: UseQueryResult<T>;
+  result: Pick<UseQueryResult<T>, "data" | "error" | "isPending" | "isPlaceholderData" | "refetch">;
   empty?: EmptyCopy;
   isEmpty?: (data: T) => boolean;
   skeleton?: ReactNode;

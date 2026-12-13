@@ -3,7 +3,7 @@
 "use client";
 
 import { useRecommendations } from "@/lib/useRecommendations";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useBookLibrary } from "@/contexts/AudiobookContext";
 import { useMutation } from "@tanstack/react-query";
 import { Disc3Icon, LogOutIcon, Mic2Icon, Music2Icon } from "lucide-react";
 import { PrefetchLink as Link } from "@/components/PrefetchLink";
@@ -155,7 +155,7 @@ export function Sidebar() {
       ? catalog.find((entry) => entry.href === `/search?tab=${tab}`)
       : undefined;
   const recommendations = useRecommendations();
-  const { enabled: audiobooks } = useAudiobooks();
+  const { enabled: audiobooks } = useBookLibrary();
 
   const t = useT();
   const { isAdmin } = useAuth();

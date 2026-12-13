@@ -11,7 +11,7 @@ import { PlayPauseButton } from "@/components/PlayPauseButton";
 import { PrefetchLink } from "@/components/PrefetchLink";
 import { VolumeControls } from "@/components/PlayerVolume";
 import { Button } from "@/components/ui/button";
-import { useAudiobookClock, useAudiobooks } from "@/contexts/AudiobookContext";
+import { useAudiobookClock, useAudiobooks, useBookVolume } from "@/contexts/AudiobookContext";
 import { PlaybackDevices } from "../PlaybackDevices";
 import { useT } from "@/contexts/I18nContext";
 import { isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
@@ -34,6 +34,7 @@ function AudiobookPlayer({ book }: { book: Audiobook }) {
   const t = useT();
   const { player } = useAudiobooks();
   const artwork = useAudiobookArtwork(book);
+  const volume = useBookVolume();
   const active = player.active;
   if (!active) return null;
   const currentChapter = book.chapters[active.chapterIndex];
@@ -101,7 +102,7 @@ function AudiobookPlayer({ book }: { book: Audiobook }) {
             <AudiobookSaveButton book={book} className="max-lg:hidden" />
             <div className="flex items-center gap-1">
               <VolumeControls
-                {...player}
+                {...volume}
                 seekbarClassName="w-20 max-w-20 max-lg:w-12 max-lg:max-w-12"
               />
             </div>

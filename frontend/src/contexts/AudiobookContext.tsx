@@ -35,12 +35,16 @@ import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
 import {
   createContext,
+  useContext,
   memo,
   useCallback,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
+  useLayoutEffect,
+  useMemo,
+  type RefObject,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -63,10 +67,6 @@ interface AudiobookPlayer {
   skip: (ms: number) => void;
   changeChapter: (delta: number) => void;
   setSpeed: (speed: number) => void;
-  volume: number;
-  muted: boolean;
-  setVolume: (volume: number) => void;
-  toggleMute: () => void;
   sleepTimer: SleepTimer | null;
   setSleepTimer: ((choice: SleepTimerChoice) => void) | null;
   close: () => void;
@@ -89,6 +89,51 @@ interface AudiobookState {
   cancelDownload: () => void;
   save: (book: Audiobook) => Promise<void>;
   deleteBook: (id: string) => Promise<void>;
+}
+
+interface BookVolume {
+  volume: number;
+  muted: boolean;
+  setVolume: (volume: number) => void;
+  toggleMute: () => void;
+}
+export const BookVolumeContext = createContext<BookVolume | null>(null);
+export function useBookVolume() {
+  return useRequiredContext(BookVolumeContext, "useBookVolume", "PlayerProvider");
+}
+
+function SyncBookVolume({
+  audioRef,
+  gain,
+}: {
+  audioRef: RefObject<HTMLAudioElement | null>;
+  gain: number;
+}) {
+  const { volume, muted } = useBookVolume();
+  useLayoutEffect(() => {
+    if (!audioRef.current) return;
+    audioRef.current.volume = volume * gain;
+    audioRef.current.muted = muted;
+  }, [audioRef, gain, muted, volume]);
+  return null;
+}
+
+type Library = Pick<
+  AudiobookState,
+  "enabled" | "experimentReady" | "scope" | "books" | "online" | "downloaded"
+> & {
+  result: Pick<
+    AudiobookState["result"],
+    "isPending" | "isError" | "refetch" | "data" | "error" | "isPlaceholderData"
+  >;
+};
+const LibraryContext = createContext<Library | null>(null);
+export function useBookLibrary() {
+  return useRequiredContext(LibraryContext, "useBookLibrary", "AudiobookProvider");
+}
+const ActiveBookContext = createContext<Audiobook | null>(null);
+export function useActiveBook() {
+  return useContext(ActiveBookContext);
 }
 
 const AudiobookContext = createContext<AudiobookState | null>(null);
@@ -139,10 +184,6 @@ interface AudiobookProviderProps {
   musicPlaying: boolean;
   pauseMusic: () => void;
   onActiveChange: (active: boolean) => void;
-  volume: number;
-  muted: boolean;
-  setVolume: (volume: number) => void;
-  toggleMute: () => void;
   children: ReactNode;
 }
 
@@ -154,10 +195,6 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   musicPlaying,
   pauseMusic,
   onActiveChange,
-  volume,
-  muted,
-  setVolume,
-  toggleMute,
   children,
 }: AudiobookProviderProps) {
   const networkOnline = useSyncExternalStore(
@@ -168,7 +205,40 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   const online = networkOnline && serverOnline;
 
   const catalog = useAudiobookCatalog(scope, online, enabled);
-  const downloaded = new Set(catalog.downloads.data?.map((book) => book.id));
+  const downloaded = useMemo(
+    () => new Set(catalog.downloads.data?.map((book) => book.id)),
+    [catalog.downloads.data],
+  );
+  const { isPending, isError, refetch, data, error, isPlaceholderData } = catalog.result;
+  const library = useMemo(
+    () => ({
+      scope,
+      enabled,
+      experimentReady,
+      online,
+      downloaded,
+      books: !enabled
+        ? []
+        : online
+          ? catalog.books
+          : catalog.books.filter((book) => downloaded.has(book.id)),
+      result: { isPending, isError, refetch, data, error, isPlaceholderData },
+    }),
+    [
+      scope,
+      enabled,
+      experimentReady,
+      online,
+      downloaded,
+      catalog.books,
+      data,
+      error,
+      isPlaceholderData,
+      isPending,
+      isError,
+      refetch,
+    ],
+  );
   const { notify, notifyError } = useToast();
   const { audiobookReceiverRef, activeBook, devices, connected } = useConnect();
   const ownDevice = typeof window === "undefined" ? null : deviceId();
@@ -343,12 +413,6 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     },
     [onActiveChange],
   );
-
-  useEffect(() => {
-    if (!audioRef.current) return;
-    audioRef.current.volume = volume * sleepGain;
-    audioRef.current.muted = muted;
-  }, [volume, muted, sleepGain]);
 
   const reportPlayError = (error: unknown) => {
     if (error instanceof DOMException) {
@@ -900,86 +964,85 @@ export const AudiobookProvider = memo(function AudiobookProvider({
         }
       : active;
 
+  const displayed = enabled ? (localView ?? mirrored) : null;
   return (
-    <AudiobookContext.Provider
-      value={{
-        enabled,
-        experimentReady,
-        player: {
-          active: enabled ? (localView ?? mirrored) : null,
-          playing: enabled && (mirrored ? remotePlaying : playing),
-          pending: enabled && pending,
-          speed,
-          play: displayedPlay,
-          toggle: mirrored ? () => displayedPlay(mirrored.book) : toggle,
-          seek: displayedSeek,
-          skip: mirrored
-            ? (delta) => displayedSeek(remoteClock.getSnapshot().positionMs + delta)
-            : skip,
-          changeChapter: mirrored
-            ? (delta) => {
-                const chapter = mirrored.book.chapters[remoteIndex + delta];
-                if (chapter) controlRemote(mirrored.book, chapter.id, 0, remotePlaying);
+    <LibraryContext.Provider value={library}>
+      <ActiveBookContext.Provider value={displayed?.book ?? null}>
+        <AudiobookContext.Provider
+          value={{
+            enabled,
+            experimentReady,
+            player: {
+              active: displayed,
+              playing: enabled && (mirrored ? remotePlaying : playing),
+              pending: enabled && pending,
+              speed,
+              play: displayedPlay,
+              toggle: mirrored ? () => displayedPlay(mirrored.book) : toggle,
+              seek: displayedSeek,
+              skip: mirrored
+                ? (delta) => displayedSeek(remoteClock.getSnapshot().positionMs + delta)
+                : skip,
+              changeChapter: mirrored
+                ? (delta) => {
+                    const chapter = mirrored.book.chapters[remoteIndex + delta];
+                    if (chapter) controlRemote(mirrored.book, chapter.id, 0, remotePlaying);
+                  }
+                : changeChapter,
+              setSpeed,
+              sleepTimer: enabled && active ? sleepTimer : null,
+              setSleepTimer: enabled && active ? setSleepTimer : null,
+              transferTo,
+              close,
+            },
+            clock: mirrored ? remoteClock : clock,
+            scope,
+            online,
+            books: library.books,
+            result: catalog.result,
+            downloaded,
+            transfer,
+            download,
+            removeDownload,
+            cancelDownload: abortDownload,
+            save,
+            deleteBook,
+          }}
+        >
+          {children}
+          <audio
+            ref={audioRef}
+            preload="metadata"
+            onLoadedMetadata={(event) => {
+              const duration = event.currentTarget.duration;
+              if (Number.isFinite(duration))
+                clock.update({ durationMs: Math.round(duration * 1000) });
+            }}
+            onTimeUpdate={(event) => {
+              if (event.currentTarget.readyState) {
+                clock.update({ positionMs: Math.round(event.currentTarget.currentTime * 1000) });
               }
-            : changeChapter,
-          setSpeed,
-          volume,
-          muted,
-          setVolume,
-          toggleMute,
-          sleepTimer: enabled && active ? sleepTimer : null,
-          setSleepTimer: enabled && active ? setSleepTimer : null,
-          transferTo,
-          close,
-        },
-        clock: mirrored ? remoteClock : clock,
-        scope,
-        online,
-        books: !enabled
-          ? []
-          : online
-            ? catalog.books
-            : catalog.books.filter((book) => downloaded.has(book.id)),
-        result: catalog.result,
-        downloaded,
-        transfer,
-        download,
-        removeDownload,
-        cancelDownload: abortDownload,
-        save,
-        deleteBook,
-      }}
-    >
-      {children}
-      <audio
-        ref={audioRef}
-        preload="metadata"
-        onLoadedMetadata={(event) => {
-          const duration = event.currentTarget.duration;
-          if (Number.isFinite(duration)) clock.update({ durationMs: Math.round(duration * 1000) });
-        }}
-        onTimeUpdate={(event) => {
-          if (event.currentTarget.readyState) {
-            clock.update({ positionMs: Math.round(event.currentTarget.currentTime * 1000) });
-          }
-        }}
-        onPlaying={(event) => {
-          const session = current.current;
-          if (!session || event.currentTarget.paused || selecting.current) return;
-          setPlaying(true);
-          setPending(false);
-          if (session.publishStart) {
-            session.publishStart = false;
-            checkpoint(true);
-          }
-        }}
-        onPause={(event) => {
-          if (!event.currentTarget.paused) return;
-          setPlaying(false);
-          if (!current.current?.publishStart) checkpoint();
-        }}
-        onEnded={onEnded}
-      />
-    </AudiobookContext.Provider>
+            }}
+            onPlaying={(event) => {
+              const session = current.current;
+              if (!session || event.currentTarget.paused || selecting.current) return;
+              setPlaying(true);
+              setPending(false);
+              if (session.publishStart) {
+                session.publishStart = false;
+                checkpoint(true);
+              }
+            }}
+            onPause={(event) => {
+              if (!event.currentTarget.paused) return;
+              setPlaying(false);
+              if (!current.current?.publishStart) checkpoint();
+            }}
+            onEnded={onEnded}
+          />
+          <SyncBookVolume audioRef={audioRef} gain={sleepGain} />
+        </AudiobookContext.Provider>
+      </ActiveBookContext.Provider>
+    </LibraryContext.Provider>
   );
 });

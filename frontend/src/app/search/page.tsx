@@ -30,7 +30,7 @@ import {
 import { MusicSourceFilter } from "./MusicSourceFilter";
 import { MusicSearch } from "./MusicSearch";
 import { useT } from "@/contexts/I18nContext";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useBookLibrary } from "@/contexts/AudiobookContext";
 import { filterAudiobooks, type Audiobook } from "@/lib/audiobooks";
 import { TracksPage } from "@/app/tracks/TracksPage";
 import { AlbumsPage } from "@/app/albums/(list)/AlbumsPage";
@@ -67,7 +67,7 @@ function SearchView() {
   const params = useSearchParams();
   const client = useQueryClient();
 
-  const { enabled: audiobooksEnabled, books, result: audiobookCatalog } = useAudiobooks();
+  const { enabled: audiobooksEnabled, books, result: audiobookCatalog } = useBookLibrary();
   const { isAdmin } = useAuth();
   const externalSearch = useExternalMusicSearch();
   const linkImport = usePlaylistLinkImport();

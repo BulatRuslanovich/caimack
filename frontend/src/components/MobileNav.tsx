@@ -3,7 +3,7 @@
 "use client";
 
 import { useRecommendations } from "@/lib/useRecommendations";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useBookLibrary } from "@/contexts/AudiobookContext";
 import { PrefetchLink as Link } from "@/components/PrefetchLink";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -135,7 +135,7 @@ export function LibraryChips() {
 export function MobileNav() {
   const t = useT();
   const pathname = usePathname();
-  const { enabled: audiobooks } = useAudiobooks();
+  const { enabled: audiobooks } = useBookLibrary();
 
   return (
     <nav

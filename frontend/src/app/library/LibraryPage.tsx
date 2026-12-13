@@ -46,7 +46,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { PlaylistDialog } from "@/components/PlaylistDialog";
 import { Button } from "@/components/ui/button";
 import { LibraryAudiobookCard } from "@/components/audiobooks/AudiobookViews";
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useBookLibrary } from "@/contexts/AudiobookContext";
 import { filterAudiobooks } from "@/lib/audiobooks";
 
 const viewKey = "music-streaming.library-view";
@@ -70,7 +70,7 @@ function groupByFolder<T>(items: T[], parent: (item: T) => string | null) {
 export default function LibraryPage() {
   const t = useT();
   const invalidate = useInvalidate();
-  const { enabled: audiobooksEnabled, books, result: bookResult } = useAudiobooks();
+  const { enabled: audiobooksEnabled, books, result: bookResult } = useBookLibrary();
   const savedBooks = books.filter((book) => book.saved);
   const result = useQuery({ ...queries.savedLibrary(), refetchInterval: 30_000 });
   const favoriteResult = useQuery(queries.favorites({ page: 1, pageSize: 1 }));

@@ -59,7 +59,7 @@ import React, {
   useState,
 } from "react";
 import { useAuth } from "./AuthContext";
-import { AudiobookProvider } from "./AudiobookContext";
+import { AudiobookProvider, BookVolumeContext } from "./AudiobookContext";
 
 export type { RepeatMode } from "@/lib/playback/playerTypes";
 
@@ -72,6 +72,14 @@ const PlayerProgressContext = createContext<PlayerProgress | null>(null);
 const PlayerClockContext = createContext<PlayerProgress["getPosition"] | null>(null);
 
 const PlayerNowPlayingContext = createContext<PlayerNowPlaying | null>(null);
+type QueueView = Pick<
+  PlayerState,
+  "queue" | "currentIndex" | "isPlaying" | "autoplay" | "radio" | "radioSession"
+> & { radioFrom: () => number };
+const QueueViewContext = createContext<QueueView | null>(null);
+export function useQueueView() {
+  return useRequiredContext(QueueViewContext, "useQueueView", "PlayerProvider");
+}
 const PlayerQueueContext = createContext<Track[] | null>(null);
 const ArtworkDirectionContext = createContext<ArtworkDirection>("next");
 
@@ -835,6 +843,39 @@ function PlayerSessionProvider({
     ],
   );
 
+  const bookVolume = useMemo(
+    () => ({ volume, muted, setVolume, toggleMute }),
+    [volume, muted, setVolume, toggleMute],
+  );
+  const {
+    queue: shownQueue,
+    currentIndex: shownIndex,
+    autoplay: shownAutoplay,
+    radio: shownRadio,
+    radioSession: shownSession,
+  } = connected.state;
+  const remote = connected.controls.selectedId !== null;
+  const queueView = useMemo(
+    () => ({
+      queue: shownQueue,
+      currentIndex: shownIndex,
+      isPlaying: displayedPlaying,
+      autoplay: shownAutoplay,
+      radio: shownRadio,
+      radioSession: shownSession,
+      radioFrom: remote ? () => shownQueue.length : radioFrom,
+    }),
+    [
+      shownQueue,
+      shownIndex,
+      displayedPlaying,
+      shownAutoplay,
+      shownRadio,
+      shownSession,
+      remote,
+      radioFrom,
+    ],
+  );
   return (
     <ConnectContext.Provider value={connected.controls}>
       <PlayerStateContext.Provider value={connected.state}>
@@ -844,22 +885,22 @@ function PlayerSessionProvider({
               <PlayerProgressContext.Provider value={connected.progress}>
                 <ArtworkDirectionContext.Provider value={artwork.direction}>
                   <PlayerQueueContext.Provider value={connected.state.queue}>
-                    <AudiobookProvider
-                      key={audiobookScope}
-                      scope={audiobookScope}
-                      serverOnline={desktop?.online ?? true}
-                      enabled={audiobookExperiment.enabled}
-                      experimentReady={audiobookExperiment.ready}
-                      musicPlaying={displayedPlaying}
-                      pauseMusic={connected.pauseForAudiobook}
-                      onActiveChange={setAudiobookActive}
-                      volume={volume}
-                      muted={muted}
-                      setVolume={setVolume}
-                      toggleMute={toggleMute}
-                    >
-                      {children}
-                    </AudiobookProvider>
+                    <QueueViewContext.Provider value={queueView}>
+                      <BookVolumeContext.Provider value={bookVolume}>
+                        <AudiobookProvider
+                          key={audiobookScope}
+                          scope={audiobookScope}
+                          serverOnline={desktop?.online ?? true}
+                          enabled={audiobookExperiment.enabled}
+                          experimentReady={audiobookExperiment.ready}
+                          musicPlaying={displayedPlaying}
+                          pauseMusic={connected.pauseForAudiobook}
+                          onActiveChange={setAudiobookActive}
+                        >
+                          {children}
+                        </AudiobookProvider>
+                      </BookVolumeContext.Provider>
+                    </QueueViewContext.Provider>
                   </PlayerQueueContext.Provider>
                 </ArtworkDirectionContext.Provider>
               </PlayerProgressContext.Provider>

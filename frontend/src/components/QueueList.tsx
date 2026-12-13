@@ -6,7 +6,7 @@ import { isDesktop } from "@/desktop/runtime";
 import { DownloadBadge } from "@/desktop/offline";
 
 import { useT } from "@/contexts/I18nContext";
-import { usePlayer } from "@/contexts/PlayerContext";
+import { usePlayerActions, useQueueView } from "@/contexts/PlayerContext";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatArtists, formatDuration } from "@/lib/format";
@@ -53,7 +53,8 @@ const PlaylistDialog = dynamic(() => import("./PlaylistDialog").then((m) => m.Pl
 
 export function QueueList() {
   const recommendations = useRecommendations();
-  const player = usePlayer();
+  const player = useQueueView();
+  const actions = usePlayerActions();
   const t = useT();
   const { notify } = useToast();
   const invalidate = useInvalidate();
@@ -73,7 +74,7 @@ export function QueueList() {
     const timer = window.setTimeout(() => setPending(null), 12_500);
     return () => window.clearTimeout(timer);
   }, [pending]);
-  const { snapshotQueue, removeFromQueue, restoreQueue } = player;
+  const { snapshotQueue, removeFromQueue, restoreQueue } = actions;
   const remove = useCallback(
     (index: number, track: Track) => {
       const snapshot = snapshotQueue();
@@ -122,8 +123,8 @@ export function QueueList() {
           ? t("queue.radioFailed")
           : null;
 
-  const undoable = (message: string, snapshot: ReturnType<typeof player.snapshotQueue>) => {
-    notify(message, "info", { label: t("action.undo"), run: () => player.restoreQueue(snapshot) });
+  const undoable = (message: string, snapshot: ReturnType<typeof actions.snapshotQueue>) => {
+    notify(message, "info", { label: t("action.undo"), run: () => actions.restoreQueue(snapshot) });
   };
 
   const move = (from: number, to: number) => {
@@ -132,7 +133,7 @@ export function QueueList() {
     next.splice(to, 0, ...next.splice(from, 1));
     setLanded(queueEntryKey(player.queue[from]));
     setPending({ source: player.queue, queue: next });
-    player.moveInQueue(from, to);
+    actions.moveInQueue(from, to);
   };
 
   const onDragEnd = (event: DragEndEvent) => {
@@ -141,7 +142,7 @@ export function QueueList() {
     move(sourceIndices.get(String(active.id)) ?? -1, sourceIndices.get(String(over.id)) ?? -1);
   };
 
-  const radioFrom = player.snapshotQueue().radioFrom;
+  const radioFrom = player.radioFrom();
   const radioStart = Math.max(radioFrom, currentIndex + 1);
   const radioLabel = seedTitle ? t("queue.radioFrom", { title: seedTitle }) : t("queue.similar");
 
@@ -181,8 +182,8 @@ export function QueueList() {
             size="auto"
             className="min-h-10 text-sm"
             onClick={() => {
-              const snapshot = player.snapshotQueue();
-              player.clearQueue();
+              const snapshot = actions.snapshotQueue();
+              actions.clearQueue();
               undoable(t("queue.cleared"), snapshot);
             }}
           >
@@ -194,7 +195,7 @@ export function QueueList() {
       {recommendations && (
         <label className="mb-2 flex shrink-0 items-center justify-between gap-3 px-0.5 text-sm text-muted-foreground">
           {t("queue.autoplay")}
-          <Switch checked={player.autoplay} onCheckedChange={player.setAutoplay} />
+          <Switch checked={player.autoplay} onCheckedChange={actions.setAutoplay} />
         </label>
       )}
 
@@ -204,7 +205,7 @@ export function QueueList() {
             <ToggleGroupButton
               key={focus}
               active={(player.radioSession?.focus ?? "balanced") === focus}
-              onClick={() => player.setRadioFocus(focus)}
+              onClick={() => actions.setRadioFocus(focus)}
             >
               {t(`radio.focus.${focus}`)}
             </ToggleGroupButton>
@@ -274,7 +275,7 @@ export function QueueList() {
                     : undefined
                 }
                 signals={player.radioSession?.signals?.[track.id]}
-                onPlay={player.jumpTo}
+                onPlay={actions.jumpTo}
                 onRemove={remove}
                 onMove={move}
                 onMenu={setMenuId}

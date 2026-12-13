@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useAudiobooks } from "@/contexts/AudiobookContext";
+import { useAudiobooks, useBookVolume } from "@/contexts/AudiobookContext";
 import { PlaybackDevices } from "../PlaybackDevices";
 import { useT } from "@/contexts/I18nContext";
 import { audiobookHref } from "@/lib/audiobooks";
@@ -35,6 +35,7 @@ export function AudiobookFullScreenPlayer({
 }) {
   const t = useT();
   const { player } = useAudiobooks();
+  const volume = useBookVolume();
   const stage = useRef<HTMLDivElement>(null);
   const active = player.active;
   if (!active) return null;
@@ -105,7 +106,7 @@ export function AudiobookFullScreenPlayer({
               <PlaybackDevices compact transferBook={player.transferTo} />
               <AudiobookSpeed />
               <div className="ml-auto flex w-[12.5rem] max-w-[50%] items-center gap-2 pointer-coarse:hidden">
-                <VolumeControls {...player} size="icon-lg" />
+                <VolumeControls {...volume} size="icon-lg" />
               </div>
               <Button
                 variant="ghost"
