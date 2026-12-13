@@ -53,6 +53,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
+import app.caimack.api.SearchTopResult
 import app.caimack.api.Paged
 import app.caimack.api.Album
 import app.caimack.api.AlbumDetail
@@ -409,6 +410,53 @@ class VisualReviewTest {
         compose.onNodeWithText("Song 76").assertIsDisplayed()
         tab(R.string.nav_search).performClick()
         awaitLabel("Song 0")
+    }
+
+    @Test fun typingKeepsThePublicPlaylistFilter() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        val filters = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        compose.onNode(filters).performScrollToNode(hasText(label(R.string.nav_playlists)))
+        compose.onNodeWithText(label(R.string.nav_playlists)).performClick()
+        val public = compose.onNodeWithText(label(R.string.playlists_public))
+        public.performClick().assertIsSelected()
+        val input = compose.onNodeWithContentDescription(label(R.string.search_placeholder))
+        input.performTextInput("В")
+        awaitLabel(label(R.string.search_one_more))
+        input.performTextInput("е")
+        awaitLabel("Вечерний маршрут")
+        public.assertIsSelected()
+    }
+
+    @Test fun shortSearchShowsPlaylistsAlbumsAndOnlyOneCopyOfTopTrack() {
+        val first = original[0].copy(title = "Nocturne", albumTitle = "First edition")
+        val second = original[1].copy(title = "Nocturne", albumTitle = "Live edition")
+        val previous = web.dispatcher
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath != "/api/search") return previous.dispatch(request)
+                val response = if (request.url.queryParameter("q") == "No") {
+                    SearchResults(tracks = listOf(first, second), top = SearchTopResult("Track", track = first),
+                        playlists = listOf(Playlist("review", "Northern lights", trackCount = 3)))
+                } else SearchResults(playlists = emptyList())
+                return MockResponse.Builder().addHeader("Content-Type", "application/json")
+                    .body(Json.encodeToString(response)).build()
+            }
+        }
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithContentDescription(label(R.string.search_placeholder)).performTextInput("No")
+        awaitLabel("Nocturne")
+        compose.onNodeWithContentDescription(label(R.string.search_placeholder)).performImeAction()
+        compose.onAllNodesWithText("Nocturne").assertCountEquals(2)
+        compose.onNodeWithText("First edition", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Live edition").assertIsDisplayed()
+        compose.onNodeWithText("Northern lights").performScrollTo().performClick()
+        awaitLabel("Вечерний маршрут")
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithText("Northern lights").assertIsDisplayed()
     }
 
     @Test fun auditLibraryAndQueue() {

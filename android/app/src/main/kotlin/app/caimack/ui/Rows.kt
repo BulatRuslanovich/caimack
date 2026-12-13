@@ -152,6 +152,7 @@ fun TrackRow(
     checked: Boolean? = null,
     selectionEnabled: Boolean = true,
     selectionNote: String? = null,
+    showAlbum: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
@@ -229,6 +230,9 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (showAlbum) track.albumTitle?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             selectionNote?.let { Text(it, style = Type.tiny, color = palette.muted) }
         }
         Text(durationOf(track.durationSeconds), style = Type.tiny, color = palette.faint)

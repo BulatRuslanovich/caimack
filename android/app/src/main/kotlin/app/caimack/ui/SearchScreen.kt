@@ -64,7 +64,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val MIN_LENGTH = 3
 private const val LIMIT = 25
 private const val PREVIEW = 5
 
@@ -90,6 +89,8 @@ internal fun SearchCategoryFilters(category: SearchCategory?, audiobooksEnabled:
 @Composable
 fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null, reselection: Int = 0) {
     val container = LocalContainer.current
+    val offline = LocalOfflineLibrary.current
+    val search = remember(container.accountKey, offline) { CatalogSearch(container.api) }
     val focus = LocalFocusManager.current
     var input by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
@@ -139,11 +140,17 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
             onFocusChange = { inputFocused = it },
             onSearch = {
                 query = input.trim()
-                if (query.length >= MIN_LENGTH) container.recentSearches.remember(query)
+                if (query.searchable()) container.recentSearches.remember(query)
             },
         )
 
         SearchCategoryFilters(selected, audiobooksEnabled) { category = it }
+
+        if (query.isNotEmpty() && !query.searchable()) {
+            Text(stringResource(R.string.search_one_more), Modifier.padding(16.dp),
+                style = Type.small, color = LocalPalette.current.muted)
+            return@Column
+        }
 
         if (selected != null) {
             categoryState.SaveableStateProvider("$reselection:${selected.name}") {
@@ -159,7 +166,7 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
             return@Column
         }
 
-        if (query.length < MIN_LENGTH) {
+        if (query.isEmpty()) {
             val scroll = key(reselection) { rememberScrollState() }
             Column(Modifier.weight(1f).verticalScroll(scroll).padding(top = 24.dp, bottom = 24.dp + LocalMiniPlayerInset.current)) {
                 RecentSearches { recent ->
@@ -175,7 +182,7 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
         val previewBooks = bookMatches.take(PREVIEW)
         Load(
             "search:$query",
-            { container.api.search(query, LIMIT) },
+            { search.find(query, LIMIT) },
             isEmpty = { it.isEmpty() && previewBooks.isEmpty() },
             empty = { Empty(stringResource(R.string.search_nothing_found)) },
             loading = {
@@ -192,11 +199,9 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
     }
 }
 
-private fun SearchResults.isEmpty() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty() && genres.isEmpty()
-
 @Composable
 private fun AllResults(
-    results: SearchResults,
+    matches: SearchResults,
     books: List<Audiobook>,
     catalog: AudiobookCatalog,
     open: (Any) -> Unit,
@@ -204,7 +209,8 @@ private fun AllResults(
 ) {
     val palette = LocalPalette.current
     val media = LocalContainer.current.media
-
+    val results = remember(matches) { matches.withoutTop() }
+    val playlists = results.playlists.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         results.top?.let { top ->
             item {
@@ -213,7 +219,7 @@ private fun AllResults(
                     top.artist != null -> TopRow(top.artist.name, stringResource(R.string.artists_kind), media.artistImage(top.artist.id, top.artist.hasImage, true), true) { open(ArtistRoute(top.artist.id)) }
                     top.album != null -> TopRow(top.album.title, top.album.artistName, media.albumCover(top.album, true), false) { open(AlbumRoute(top.album.id)) }
                     top.genre != null -> TopRow(top.genre.name, pluralStringResource(R.plurals.count_tracks, top.genre.trackCount, top.genre.trackCount), null, false) { open(GenreRoute(top.genre.id, top.genre.name)) }
-                    top.track != null -> TopRow(top.track.title, artistsOf(top.track), trackCover(top.track), false) { play(listOf(top.track), 0) }
+                    top.track != null -> TopRow(top.track.title, listOfNotNull(artistsOf(top.track), top.track.albumTitle).joinToString(" · "), trackCover(top.track), false) { play(listOf(top.track), 0) }
                     else -> return@item
                 }
                 Row(
@@ -224,19 +230,38 @@ private fun AllResults(
                     Cover(url, title, Modifier.size(72.dp), round = round)
                     Column(Modifier.weight(1f)) {
                         Text(title, style = Type.title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Text(subtitle, style = Type.small, color = palette.muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(subtitle, style = Type.small, color = palette.muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
             }
         }
         if (results.tracks.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.nav_tracks)) }
-            itemsIndexed(results.tracks.take(PREVIEW)) { index, track -> TrackRow(track, { play(results.tracks, index) }) }
+            itemsIndexed(results.tracks.take(PREVIEW), key = { _, track -> "track-${track.id}" }) { _, track ->
+                TrackRow(track, { play(matches.tracks, matches.tracks.indexOfFirst { it.id == track.id }) }, showAlbum = true)
+            }
         }
         if (books.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.nav_audiobooks)) }
             items(books, key = { "book-${it.id}" }) { book ->
                 BookRow(book, catalog) { open(AudiobookRoute(book.id)) }
+            }
+        }
+        if (playlists.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SectionHeader(stringResource(R.string.nav_playlists))
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            val cover = media.playlistCover(playlist.id, playlist.hasCover, playlist.coverTrackId, small = true)
+                            val count = pluralStringResource(R.plurals.count_tracks, playlist.trackCount, playlist.trackCount)
+                            Card(playlist.name, listOf(count, playlist.ownerName).filter(String::isNotBlank).joinToString(" · "),
+                                { open(PlaylistRoute(playlist.id)) }, Modifier.width(116.dp), toneUrl = cover) {
+                                PlaylistArtwork(cover, playlist.coverTracks.takeUnless { playlist.hasCover }, playlist.name, it)
+                            }
+                        }
+                    }
+                }
             }
         }
         if (results.albums.isNotEmpty()) {

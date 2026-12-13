@@ -267,6 +267,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                     }
                     path == "search" && obj != null -> {
                         add(tracks, rows(obj["tracks"])); add(albums, rows(obj["albums"])); add(artists, rows(obj["artists"]))
+                        add(playlists, rows(obj["playlists"]))
                     }
                 }
             }

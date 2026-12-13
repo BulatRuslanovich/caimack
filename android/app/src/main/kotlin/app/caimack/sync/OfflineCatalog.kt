@@ -644,6 +644,8 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                             put("tracks", JsonArray(ordered.take(limit)))
                             put("albums", JsonArray(albums.take(limit)))
                             put("artists", JsonArray(artists.take(limit)))
+                            put("playlists", JsonArray(playlists.filter { it.string("name").contains(query, ignoreCase = true) }
+                                .sortedBy { !it.string("name").startsWith(query, ignoreCase = true) }.take(limit)))
                             put(
                                 "genres",
                                 JsonArray(data.objects("genres").filter(::matches).take(limit)),

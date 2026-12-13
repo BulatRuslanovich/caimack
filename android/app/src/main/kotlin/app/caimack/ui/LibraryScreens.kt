@@ -208,6 +208,7 @@ internal fun TrackPage(
     key: String, title: String?, emptyTitle: String, emptyDescription: String?,
     play: (List<Track>, Int) -> Unit,
     toolbar: (@Composable () -> Unit)? = null,
+    showAlbum: Boolean = false,
     load: suspend (Int) -> Paged<Track>,
 ) {
     val pager = rememberPager(key, load)
@@ -249,7 +250,7 @@ internal fun TrackPage(
                 if (preparing) Text(stringResource(R.string.tracks_preparing), style = Type.small, color = LocalPalette.current.muted)
             }
         }
-    }) { index, track -> TrackRow(track, { play(pager.items, index) }) }
+    }) { index, track -> TrackRow(track, { play(pager.items, index) }, showAlbum = showAlbum) }
 }
 
 @Composable
@@ -259,6 +260,7 @@ fun TracksScreen(query: String, play: (List<Track>, Int) -> Unit) {
     // Keep controls mounted while the paged result reloads.
     TrackPage("tracks:$query:$sort", null,
         stringResource(if (query.isBlank()) R.string.tracks_empty else R.string.tracks_no_match), null, play,
+        showAlbum = query.isNotBlank(),
         toolbar = {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OptionSelector(stringResource(R.string.tracks_sort), sort, listOf(

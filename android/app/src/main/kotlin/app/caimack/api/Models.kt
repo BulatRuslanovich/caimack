@@ -218,6 +218,7 @@ data class SearchResults(
     val tracks: List<Track> = emptyList(),
     val genres: List<Genre> = emptyList(),
     val top: SearchTopResult? = null,
+    val playlists: List<Playlist>? = null,
 )
 
 @Serializable
