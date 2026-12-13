@@ -202,10 +202,7 @@ async fn get_lyrics(State(state): State<AppState>, RoutePath(id): RoutePath<Uuid
         lyrics.source != lyrics::LyricsSource::Manual && !lyrics.lines.iter().any(|line| !line.words.is_empty())
     }) && lyrics::prioritize(&state.db, id).await?
     {
-        state
-            .uploads
-            .enrichment
-            .try_enqueue(app::integrations::enrichment::EnrichmentRequest { track: Some(id), artists: Vec::new() });
+        state.uploads.enrichment.try_enqueue(id);
     }
     Ok(match found {
         Some(found) => Json(found).into_response(),

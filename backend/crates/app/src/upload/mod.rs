@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::catalog::dto::TrackDto;
 use crate::catalog::tracks;
 use crate::i18n::Lang;
-use crate::integrations::enrichment::{EnrichmentQueue, EnrichmentRequest};
+use crate::integrations::enrichment::EnrichmentQueue;
 use crate::library_scan;
 use crate::storage::{PartialUpload, Storage, StoredFile};
 use crate::streaming::HashCache;
@@ -185,7 +185,7 @@ impl Uploads {
                 self.transcodes.try_enqueue_warmup(request);
             }
         }
-        self.enrichment.try_enqueue(EnrichmentRequest { track: Some(saved.id), artists: saved.new_artists });
+        self.enrichment.try_enqueue(saved.id);
         Imported { id: saved.id, codec: saved.codec }
     }
 

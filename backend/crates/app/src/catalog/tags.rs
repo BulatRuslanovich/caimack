@@ -74,14 +74,9 @@ fn clean_name(value: &str) -> Option<String> {
 pub struct TagResolver {
     artists: HashMap<String, Uuid>,
     known_names: HashMap<String, bool>,
-    created: Vec<Uuid>,
 }
 
 impl TagResolver {
-    pub fn created(&self) -> &[Uuid] {
-        &self.created
-    }
-
     pub async fn resolve_artists(&mut self, conn: &mut PgConnection, raw_values: &[&str]) -> AppResult<Vec<Uuid>> {
         let mut resolved = Vec::new();
         let mut seen = HashSet::new();
@@ -149,10 +144,7 @@ impl TagResolver {
         .fetch_optional(&mut *conn)
         .await?;
         let id = match inserted {
-            Some(id) => {
-                self.created.push(id);
-                id
-            }
+            Some(id) => id,
             None => {
                 sqlx::query_scalar!("SELECT id FROM artists WHERE normalized_name = $1", key)
                     .fetch_one(&mut *conn)

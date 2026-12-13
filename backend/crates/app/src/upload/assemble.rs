@@ -24,7 +24,6 @@ pub(super) struct Saved {
 
     pub(super) replaced: Option<(String, String)>,
 
-    pub(super) new_artists: Vec<Uuid>,
     pub(super) album_without_cover: Option<Uuid>,
 }
 
@@ -138,7 +137,6 @@ pub(super) async fn assemble(
                 codec,
                 bitrate_kbps: metadata.bitrate_kbps,
                 replaced: Some((lossy.file_path, lossy.cache_hash)),
-                new_artists: vec![],
                 album_without_cover: None,
             });
         }
@@ -230,14 +228,7 @@ pub(super) async fn assemble(
         .await?;
     }
 
-    Ok(Saved {
-        id,
-        codec,
-        bitrate_kbps: metadata.bitrate_kbps,
-        replaced: None,
-        new_artists: resolver.created().to_vec(),
-        album_without_cover,
-    })
+    Ok(Saved { id, codec, bitrate_kbps: metadata.bitrate_kbps, replaced: None, album_without_cover })
 }
 
 #[cfg(test)]
