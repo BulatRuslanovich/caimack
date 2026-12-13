@@ -264,8 +264,10 @@ internal class AudiobookStore(
                 lock.withLock {
                     if (!enabled() || currentAccount() != account) return@withLock
                     val books = if (cache.books.any { it.id == book.id }) cache.books else cache.books + book
-                    persist(account, cache.copy(books = books, downloads = cache.downloads + (book.id to book.chapters.map { it.id }),
-                        generations = cache.generations + (book.id to generation)))
+                    val installed = cache.copy(books = books, downloads = cache.downloads + (book.id to book.chapters.map { it.id }),
+                        generations = cache.generations + (book.id to generation))
+                    // Repairing a missing chapter changes availability without changing metadata.
+                    if (installed == cache) publish() else persist(account, installed)
                     // Publish the catalog pointer before retiring older generations.
                     parent.listFiles()?.filter { it != staging && (it.name == base || it.name.startsWith("$base-")) }
                         ?.forEach { it.deleteRecursively() }
