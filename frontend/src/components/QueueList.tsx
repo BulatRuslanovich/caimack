@@ -29,7 +29,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { TrackCover } from "./Cover";
 import { EmptyState } from "./EmptyState";
 import { NowPlayingBars } from "./PlaybackIndicators";
@@ -44,6 +44,7 @@ import {
 import { ToggleGroup, ToggleGroupButton } from "./ui/toggle-group";
 import { DragHandle, VerticalSortable } from "./VerticalSortable";
 
+import { queueRanks } from "@/lib/playback/playerQueue";
 import { queueEntryKey, sameQueueEntryOrder } from "@/lib/playback/queueEntries";
 import { QueueViewport } from "./QueueViewport";
 
@@ -56,6 +57,7 @@ export function QueueList() {
   const t = useT();
   const { notify } = useToast();
   const invalidate = useInvalidate();
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -82,6 +84,29 @@ export function QueueList() {
       });
     },
     [snapshotQueue, removeFromQueue, restoreQueue, notify, t],
+  );
+
+  const sourceIndices = useMemo(() => queueRanks(player.queue), [player.queue]);
+  const indices = useMemo(
+    () => (queue === player.queue ? sourceIndices : queueRanks(queue)),
+    [queue, player.queue, sourceIndices],
+  );
+  const currentKey =
+    player.queue[player.currentIndex] && queueEntryKey(player.queue[player.currentIndex]);
+  const currentIndex = indices.get(currentKey) ?? -1;
+  const played = Math.max(currentIndex, 0);
+  const firstShown = showHistory
+    ? 0
+    : Math.min(played, (landed ? indices.get(landed) : undefined) ?? played);
+  const keys = useMemo(() => queue.map(queueEntryKey), [queue]);
+  const shown = useMemo(() => (firstShown ? keys.slice(firstShown) : keys), [keys, firstShown]);
+  const getItemKey = useCallback((index: number) => shown[index], [shown]);
+  const indexOf = (key: string | null) =>
+    key === null ? -1 : (indices.get(key) ?? -1) - firstShown;
+  const seedId = player.radioSession?.seedTrackId;
+  const seedTitle = useMemo(
+    () => (seedId ? player.queue.find((track) => track.id === seedId)?.title : undefined),
+    [player.queue, seedId],
   );
 
   if (player.queue.length === 0) {
@@ -113,24 +138,11 @@ export function QueueList() {
   const onDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    move(
-      player.queue.findIndex((track) => queueEntryKey(track) === active.id),
-      player.queue.findIndex((track) => queueEntryKey(track) === over.id),
-    );
+    move(sourceIndices.get(String(active.id)) ?? -1, sourceIndices.get(String(over.id)) ?? -1);
   };
 
-  const sourceIndices = new Map(player.queue.map((track, index) => [queueEntryKey(track), index]));
-  const currentKey =
-    player.queue[player.currentIndex] && queueEntryKey(player.queue[player.currentIndex]);
-  const currentIndex = queue.findIndex((track) => queueEntryKey(track) === currentKey);
   const radioFrom = player.snapshotQueue().radioFrom;
   const radioStart = Math.max(radioFrom, currentIndex + 1);
-  const played = Math.max(currentIndex, 0);
-  const landedIndex = queue.findIndex((track) => queueEntryKey(track) === landed);
-  const firstShown = showHistory ? 0 : Math.min(played, landedIndex >= 0 ? landedIndex : played);
-  const seedTitle = player.queue.find(
-    (track) => track.id === player.radioSession?.seedTrackId,
-  )?.title;
   const radioLabel = seedTitle ? t("queue.radioFrom", { title: seedTitle }) : t("queue.similar");
 
   const saveAsPlaylist = async (playlistId: string) => {
@@ -219,7 +231,7 @@ export function QueueList() {
 
       <VerticalSortable
         constrainToScroll
-        items={queue.slice(firstShown).map(queueEntryKey)}
+        items={shown}
         onDragEnd={onDragEnd}
         onActiveChange={(id) => {
           setActiveId(id);
@@ -229,44 +241,46 @@ export function QueueList() {
         <QueueViewport
           activeId={activeId}
           initialIndex={Math.max(0, currentIndex - firstShown)}
-          rows={queue.slice(firstShown).map((track, offset) => {
-            const index = firstShown + offset;
-
-            return {
-              key: queueEntryKey(track),
-              content: (
-                <QueueRow
-                  key={queueEntryKey(track)}
-                  track={track}
-                  index={sourceIndices.get(queueEntryKey(track)) ?? -1}
-                  isCurrent={index === currentIndex}
-                  isPlaying={index === currentIndex && player.isPlaying}
-                  landed={queueEntryKey(track) === landed}
-                  disabled={waiting}
-                  editing={editing}
-                  canMoveDown={
-                    (sourceIndices.get(queueEntryKey(track)) ?? -1) < player.queue.length - 1
-                  }
-                  section={
-                    index === radioStart && radioStart < player.queue.length
-                      ? radioLabel
-                      : index === currentIndex + 1 && currentIndex >= 0
-                        ? t("queue.upNext")
-                        : undefined
-                  }
-                  reason={
-                    index === currentIndex || index === currentIndex + 1
-                      ? player.radioSession?.reasons[track.id]
+          count={shown.length}
+          getItemKey={getItemKey}
+          indexOf={indexOf}
+          menuId={menuId}
+          renderRow={(offset) => {
+            const index = firstShown + offset,
+              track = queue[index];
+            return (
+              <QueueRow
+                key={queueEntryKey(track)}
+                track={track}
+                index={sourceIndices.get(queueEntryKey(track)) ?? -1}
+                isCurrent={index === currentIndex}
+                isPlaying={index === currentIndex && player.isPlaying}
+                landed={queueEntryKey(track) === landed}
+                disabled={waiting}
+                editing={editing}
+                canMoveDown={
+                  (sourceIndices.get(queueEntryKey(track)) ?? -1) < player.queue.length - 1
+                }
+                section={
+                  index === radioStart && radioStart < player.queue.length
+                    ? radioLabel
+                    : index === currentIndex + 1 && currentIndex >= 0
+                      ? t("queue.upNext")
                       : undefined
-                  }
-                  signals={player.radioSession?.signals?.[track.id]}
-                  onPlay={player.jumpTo}
-                  onRemove={remove}
-                  onMove={move}
-                />
-              ),
-            };
-          })}
+                }
+                reason={
+                  index === currentIndex || index === currentIndex + 1
+                    ? player.radioSession?.reasons[track.id]
+                    : undefined
+                }
+                signals={player.radioSession?.signals?.[track.id]}
+                onPlay={player.jumpTo}
+                onRemove={remove}
+                onMove={move}
+                onMenu={setMenuId}
+              />
+            );
+          }}
         />
       </VerticalSortable>
 
@@ -327,6 +341,7 @@ const QueueRow = memo(function QueueRow({
   onPlay,
   onRemove,
   onMove,
+  onMenu,
 }: {
   track: Track;
   index: number;
@@ -341,6 +356,7 @@ const QueueRow = memo(function QueueRow({
   signals?: QueueSignals;
   onPlay: (index: number) => void;
   onRemove: (index: number, track: Track) => void;
+  onMenu: (id: string | null) => void;
   onMove: (from: number, to: number) => void;
 }) {
   const t = useT();
@@ -427,7 +443,7 @@ const QueueRow = memo(function QueueRow({
             <Trash2Icon size={16} />
           </Button>
         ) : (
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => onMenu(open ? queueEntryKey(track) : null)}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"

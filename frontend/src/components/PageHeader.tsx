@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { ChevronRightIcon } from "lucide-react";
 import type { Route } from "next";
 import { PrefetchLink as Link } from "@/components/PrefetchLink";
-import { Children, useMemo, type ReactNode, type Ref } from "react";
+import { Children, isValidElement, useCallback, useMemo, type ReactNode, type Ref } from "react";
 import { VirtualCardGrid } from "./VirtualCardGrid";
 import { VirtualList } from "./VirtualList";
 
@@ -128,6 +128,13 @@ export function CardGrid({
   pinned?: number[];
 }) {
   const items = useMemo(() => Children.toArray(children), [children]);
+  const getItemKey = useCallback(
+    (index: number) => {
+      const item = items[index];
+      return isValidElement(item) && item.key != null ? item.key : index;
+    },
+    [items],
+  );
   const grid = (
     <div className={cn(layout === "grid" ? cardGrid : "space-y-1", className)}>{children}</div>
   );
@@ -135,7 +142,14 @@ export function CardGrid({
     return layout === "grid" ? (
       <VirtualCardGrid items={items} className={className} pinned={pinned} />
     ) : (
-      <VirtualList items={items} estimate={86} gap={4} pinned={pinned} />
+      <VirtualList
+        count={items.length}
+        getItemKey={getItemKey}
+        renderRow={(index) => items[index]}
+        estimate={86}
+        gap={4}
+        pinned={pinned}
+      />
     );
   return grid;
 }

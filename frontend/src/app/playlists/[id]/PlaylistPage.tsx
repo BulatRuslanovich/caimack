@@ -152,7 +152,11 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
   const ids = useMemo(() => displayed.map((track) => track.id), [displayed]);
   const selection = useRowSelection(ids, JSON.stringify([id, search]));
   const { clear } = selection;
-  const selected = displayed.filter((track) => selection.selected.has(track.id));
+  const selected = useMemo(
+    () =>
+      selection.selected.size ? displayed.filter((track) => selection.selected.has(track.id)) : [],
+    [displayed, selection.selected],
+  );
   const selectedIds = selected.map((track) => track.id);
   const stopSelecting = useCallback(() => {
     setSelecting(false);

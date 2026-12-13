@@ -162,6 +162,18 @@ export function TrackList({
       : null;
   const actions = usePlayerActions();
   const entries = useStableEntries(tracks);
+  const { keys, byEntry, byTrack } = useMemo(() => {
+    const byEntry = new Map<string, number>(),
+      byTrack = new Map<string, number>();
+    const keys = entries.map((track, index) => {
+      const key = queueEntryKey(track);
+      byEntry.set(key, index);
+      if (!byTrack.has(track.id)) byTrack.set(track.id, index);
+      return key;
+    });
+    return { keys, byEntry, byTrack };
+  }, [entries]);
+  const getItemKey = useCallback((index: number) => keys[index], [keys]);
   const t = useT();
 
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -292,9 +304,7 @@ export function TrackList({
   const selectable = selection !== undefined;
   const onToggleSelected = selection?.onToggle;
 
-  const playingIndex = currentTrackId
-    ? tracks.findIndex((track) => track.id === currentTrackId)
-    : -1;
+  const playingIndex = currentTrackId ? (byTrack.get(currentTrackId) ?? -1) : -1;
 
   useEffect(() => {
     const row = bodyRef.current?.querySelector(`[data-row="${playingIndex}"]`);
@@ -310,8 +320,8 @@ export function TrackList({
     const { active, over } = event;
     if (!over || active.id === over.id || !onReorder) return;
 
-    const from = entries.findIndex((track) => queueEntryKey(track) === active.id);
-    const to = entries.findIndex((track) => queueEntryKey(track) === over.id);
+    const from = byEntry.get(String(active.id)) ?? -1;
+    const to = byEntry.get(String(over.id)) ?? -1;
     if (from < 0 || to < 0) return;
 
     onReorder(arrayMove(tracks, from, to).map((track) => track.id));
@@ -330,41 +340,44 @@ export function TrackList({
   const showDurationOnMobile = sort !== undefined;
   const grid = rowGridFor(visibleAlbum, visibleDate, visibleTempo, showDurationOnMobile, sortable);
 
-  const rows = tracks.map((track, index) => (
-    <TrackRow
-      key={queueEntryKey(entries[index])}
-      entryId={queueEntryKey(entries[index])}
-      track={track}
-      index={index}
-      focused={index === Math.min(focused, tracks.length - 1)}
-      grid={grid}
-      sortable={sortable}
-      showCover={showCover}
-      showAlbum={visibleAlbum}
-      showArtist={showArtist}
-      showAudioSpec={showAudioSpec}
-      showTempoKey={visibleTempo}
-      showPlayButtons={showPlayButtons}
-      showDurationOnMobile={showDurationOnMobile}
-      useTrackNumbers={useTrackNumbers}
-      date={addedAt === "createdAt" ? track.createdAt : (addedAt ?? playedAt)?.[track.id]}
-      dateKind={visibleDate ? (visibleAdded ? "added" : "played") : undefined}
-      playlistId={playlistId}
-      playlistTrackIds={playlistTrackIds}
-      onOpenMembership={onOpenMembership}
-      isCurrent={currentTrackId === track.id}
-      isPlaying={currentTrackId === track.id && isPlaying}
-      isFavorite={isFavorite(track)}
-      selectable={selectable}
-      isSelected={selection?.selected.has(track.id) ?? false}
-      onToggleSelected={onToggleSelected}
-      menuOpen={menuFor === track.id}
-      onMenuOpenChange={openMenuFor}
-      onPlay={play}
-      onToggleFavorite={likeTrack}
-      onChanged={onChanged}
-    />
-  ));
+  const renderRow = (index: number) => {
+    const track = tracks[index];
+    return (
+      <TrackRow
+        key={keys[index]}
+        entryId={keys[index]}
+        track={track}
+        index={index}
+        focused={index === Math.min(focused, tracks.length - 1)}
+        grid={grid}
+        sortable={sortable}
+        showCover={showCover}
+        showAlbum={visibleAlbum}
+        showArtist={showArtist}
+        showAudioSpec={showAudioSpec}
+        showTempoKey={visibleTempo}
+        showPlayButtons={showPlayButtons}
+        showDurationOnMobile={showDurationOnMobile}
+        useTrackNumbers={useTrackNumbers}
+        date={addedAt === "createdAt" ? track.createdAt : (addedAt ?? playedAt)?.[track.id]}
+        dateKind={visibleDate ? (visibleAdded ? "added" : "played") : undefined}
+        playlistId={playlistId}
+        playlistTrackIds={playlistTrackIds}
+        onOpenMembership={onOpenMembership}
+        isCurrent={currentTrackId === track.id}
+        isPlaying={currentTrackId === track.id && isPlaying}
+        isFavorite={isFavorite(track)}
+        selectable={selectable}
+        isSelected={selection?.selected.has(track.id) ?? false}
+        onToggleSelected={onToggleSelected}
+        menuOpen={menuFor === keys[index]}
+        onMenuOpenChange={openMenuFor}
+        onPlay={play}
+        onToggleFavorite={likeTrack}
+        onChanged={onChanged}
+      />
+    );
+  };
 
   const body = (
     <div
@@ -429,21 +442,23 @@ export function TrackList({
         <span role="columnheader" aria-label={t("column.actions")} />
       </div>
 
-      {rows.length > 100 ? (
+      {tracks.length > 100 ? (
         <VirtualList
           ref={viewport}
-          items={rows}
+          count={tracks.length}
+          getItemKey={getItemKey}
+          renderRow={renderRow}
           role="rowgroup"
           estimate={showCover ? 64 : 48}
           pinned={[
             focused,
             playingIndex,
-            tracks.findIndex((track) => track.id === menuFor),
-            entries.findIndex((track) => queueEntryKey(track) === dragging),
+            menuFor ? (byEntry.get(menuFor) ?? -1) : -1,
+            dragging ? (byEntry.get(dragging) ?? -1) : -1,
           ]}
         />
       ) : (
-        rows
+        tracks.map((_, index) => renderRow(index))
       )}
     </div>
   );
@@ -452,10 +467,10 @@ export function TrackList({
     <>
       {sortable ? (
         <VerticalSortable
-          items={entries.map(queueEntryKey)}
+          items={keys}
           onDragEnd={onDragEnd}
           onActiveChange={setDragging}
-          constrainToScroll={rows.length > 100}
+          constrainToScroll={tracks.length > 100}
         >
           {body}
         </VerticalSortable>
@@ -586,6 +601,7 @@ const TrackRowContent = memo(function TrackRowContent({
   selectable,
   isSelected,
   onToggleSelected,
+  entryId,
   menuOpen,
   onMenuOpenChange,
   onPlay,
@@ -632,7 +648,7 @@ const TrackRowContent = memo(function TrackRowContent({
       }}
       onContextMenu={(event) => {
         event.preventDefault();
-        onMenuOpenChange(track.id, true);
+        onMenuOpenChange(entryId, true);
       }}
       style={
         drag
@@ -762,7 +778,7 @@ const TrackRowContent = memo(function TrackRowContent({
         <TrackMenu
           track={track}
           open={menuOpen}
-          onOpenChange={(open) => onMenuOpenChange(track.id, open)}
+          onOpenChange={(open) => onMenuOpenChange(entryId, open)}
           playlistId={playlistId}
           playlistTrackIds={playlistTrackIds}
           onOpenMembership={onOpenMembership}

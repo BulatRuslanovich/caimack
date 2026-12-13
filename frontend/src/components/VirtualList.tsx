@@ -3,7 +3,6 @@
 
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
-  isValidElement,
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
@@ -19,14 +18,18 @@ export interface VirtualListHandle {
 
 /** Window rows in the existing main scroller, including keyboard focus and an active drag. */
 export function VirtualList({
-  items,
+  count,
+  getItemKey,
+  renderRow,
   estimate = 72,
   gap = 0,
   pinned = [],
   role,
   ref,
 }: {
-  items: ReactNode[];
+  count: number;
+  getItemKey: (index: number) => string | number;
+  renderRow: (index: number) => ReactNode;
   estimate?: number;
   gap?: number;
   pinned?: number[];
@@ -39,14 +42,11 @@ export function VirtualList({
   const pinnedKey = [...pinned, focused].filter((n): n is number => n !== null && n >= 0).join(",");
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtual = useVirtualizer({
-    count: items.length,
+    count,
     getScrollElement: () => document.getElementById("content"),
     initialOffset: () =>
       typeof document === "undefined" ? 0 : (document.getElementById("content")?.scrollTop ?? 0),
-    getItemKey: (index) => {
-      const item = items[index];
-      return isValidElement(item) && item.key != null ? item.key : index;
-    },
+    getItemKey,
     estimateSize: () => estimate,
     initialRect: { width: 1000, height: 800 },
     gap,
@@ -81,7 +81,7 @@ export function VirtualList({
     observer.observe(scroll);
     measure();
     return () => observer.disconnect();
-  }, [items]);
+  }, [count, getItemKey]);
   return (
     <div
       ref={root}
@@ -107,7 +107,7 @@ export function VirtualList({
           className="absolute inset-x-0 top-0"
           style={{ transform: `translateY(${row.start - margin}px)` }}
         >
-          {items[row.index]}
+          {renderRow(row.index)}
         </div>
       ))}
     </div>

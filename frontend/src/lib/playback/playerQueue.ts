@@ -14,15 +14,21 @@ interface QueuePlayback extends QueueShape {
 
 /** Store the actual playback sequence in the visible queue, with no hidden shuffle order. */
 export function materializeQueue(queue: Track[], order: number[], index: number): QueuePlayback {
+  const seen = new Uint8Array(queue.length);
   const valid =
     order.length === queue.length &&
-    new Set(order).size === queue.length &&
-    order.every((value) => Number.isInteger(value) && value >= 0 && value < queue.length);
-  const sequence = valid ? order : queue.map((_, position) => position);
+    order.every((value) => {
+      if (!Number.isInteger(value) || value < 0 || value >= queue.length || seen[value])
+        return false;
+      seen[value] = 1;
+      return true;
+    });
+  const identity = queue.map((_, position) => position);
+  if (!valid) return { queue, order: identity, index: identity.indexOf(index) };
   return {
-    queue: sequence.map((position) => queue[position]),
-    order: queue.map((_, position) => position),
-    index: sequence.indexOf(index),
+    queue: order.map((position) => queue[position]),
+    order: identity,
+    index: order.indexOf(index),
   };
 }
 
