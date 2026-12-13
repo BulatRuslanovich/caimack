@@ -59,7 +59,7 @@ impl EmbeddingIndex {
         self.analysis_finished.notify_one();
     }
 
-    fn publish(&self, snapshot: Snapshot) {
+    pub(super) fn publish(&self, snapshot: Snapshot) {
         let library = Library { generation: self.generation.fetch_add(1, Ordering::Relaxed) + 1, snapshot };
         match self.current.write() {
             Ok(mut current) => *current = Arc::new(library),

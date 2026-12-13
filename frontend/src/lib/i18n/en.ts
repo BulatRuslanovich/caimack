@@ -1208,6 +1208,7 @@ export const en = {
   "map.description": "Explore tracks by sound. Pick a track or select an area.",
   "map.preparing": "Tracks are still being analysed",
   "map.empty": "Your music library is empty",
+  "map.tooLarge": "Too many tracks to build the map automatically",
   "map.updating": "Updating map",
   "map.switch2d": "Switch to the 2D map",
   "map.switch3d": "Switch to the 3D galaxy",

@@ -79,6 +79,7 @@ export interface MapPoint {
 export type MapProjection = "2d" | "3d";
 
 export interface LibraryMap {
+  deferredReason?: "tooLarge";
   points: MapPoint[];
   totalTracks: number;
   updating?: boolean;

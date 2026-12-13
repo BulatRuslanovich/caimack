@@ -181,12 +181,15 @@ describe("library map refresh", () => {
 
   it.each([
     { count: 0, total: 40, updating: false, interval: 15_000 },
+    { count: 0, total: 40, updating: true, interval: 2_000 },
+    { count: 0, total: 10000, updating: false, deferred: true, interval: false },
+    { count: 36, total: 10000, updating: false, deferred: true, interval: false },
     { count: 36, total: 40, updating: true, interval: 15_000 },
     { count: 36, total: 40, updating: false, interval: 60_000 },
     { count: 40, total: 40, updating: false, interval: false },
   ])(
     "refreshes $count/$total tracks with updating=$updating",
-    ({ count, total, updating, interval }) => {
+    ({ count, total, updating, deferred, interval }) => {
       const client = new QueryClient();
       const options = queries.libraryMap();
       client.setQueryData(options.queryKey, {
@@ -201,6 +204,7 @@ describe("library map refresh", () => {
         })),
         totalTracks: total,
         updating,
+        deferredReason: deferred ? "tooLarge" : undefined,
       } satisfies LibraryMap);
       const query = new QueryObserver(client, options).getCurrentQuery();
       expect(typeof options.refetchInterval).toBe("function");

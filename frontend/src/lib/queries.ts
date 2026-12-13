@@ -259,6 +259,8 @@ export const queries = {
       refetchInterval: (query) => {
         const data = query.state.data;
         if (!data) return false;
+        if (data.deferredReason) return false;
+        if (data.updating && data.points.length === 0) return 2_000;
         if (data.updating || data.points.length === 0) return 15_000;
         return data.points.length < data.totalTracks ? 60_000 : false;
       },

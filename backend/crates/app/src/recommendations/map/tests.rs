@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use crate::recommendations::index::Library;
 use reco::snapshot::{Snapshot, TrackMeta};
 
 fn library(count: u32, generation: u64) -> Arc<Library> {
+    Arc::new(Library { generation, snapshot: snapshot(count) })
+}
+
+fn snapshot(count: u32) -> Snapshot {
     let rows = (0..count)
         .map(|i| {
             let meta = TrackMeta {
@@ -26,7 +31,7 @@ fn library(count: u32, generation: u64) -> Arc<Library> {
             (meta, vector)
         })
         .collect();
-    Arc::new(Library { generation, snapshot: Snapshot::new(4, rows) })
+    Snapshot::new(4, rows)
 }
 
 fn assert_same(first: &MapLayout, second: &MapLayout) {
@@ -37,7 +42,30 @@ fn assert_same(first: &MapLayout, second: &MapLayout) {
 }
 
 async fn build_2d(db: &PgPool, pool: &ComputePool, library: Arc<Library>) -> AppResult<Arc<MapLayout>> {
-    persistence::build(db, pool, library, MapProjection::TwoD).await
+    build(db, pool, library, MapProjection::TwoD).await
+}
+
+async fn build(
+    db: &PgPool,
+    pool: &ComputePool,
+    library: Arc<Library>,
+    projection: MapProjection,
+) -> AppResult<Arc<MapLayout>> {
+    let result = persistence::build(db, pool, library, projection, || true)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Map publication was unexpectedly superseded"))?;
+    assert!(!result.deferred);
+    Ok(result.points)
+}
+
+async fn wait_for_build(cache: &MapCache) -> AppResult<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while cache.0.lock().await.building {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .map_err(crate::AppError::internal)
 }
 
 #[test]
@@ -67,7 +95,7 @@ async fn the_3d_cache_keeps_unchanged_anchors_and_is_separate_from_2d(db: PgPool
     let pool = ComputePool::default();
     let original = library(40, 1);
     let flat = build_2d(&db, &pool, Arc::clone(&original)).await?;
-    let first = persistence::build(&db, &pool, Arc::clone(&original), MapProjection::ThreeD).await?;
+    let first = build(&db, &pool, Arc::clone(&original), MapProjection::ThreeD).await?;
     assert!(flat.z.is_empty());
     assert_eq!(first.z.len(), 40);
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM library_map_cache").fetch_one(&db).await?;
@@ -87,12 +115,12 @@ async fn the_3d_cache_keeps_unchanged_anchors_and_is_separate_from_2d(db: PgPool
         })
         .collect();
     let changed = Arc::new(Library { generation: 2, snapshot: Snapshot::new(4, rows) });
-    let updated = MapCache::new(MapProjection::ThreeD).layout(&db, &pool, &changed).await?.0;
+    let updated = build(&db, &pool, Arc::clone(&changed), MapProjection::ThreeD).await?;
     assert_eq!(&updated.x[1..], &first.x[1..]);
     assert_eq!(&updated.y[1..], &first.y[1..]);
     assert_eq!(&updated.z[1..], &first.z[1..]);
     assert_ne!([updated.x[0], updated.y[0], updated.z[0]], [first.x[0], first.y[0], first.z[0]]);
-    let restored = MapCache::new(MapProjection::ThreeD).layout(&db, &pool, &changed).await?.0;
+    let restored = build(&db, &pool, changed, MapProjection::ThreeD).await?;
     assert_same(&updated, &restored);
     let flat_again = build_2d(&db, &pool, original).await?;
     assert_same(&flat, &flat_again);
@@ -102,15 +130,20 @@ async fn the_3d_cache_keeps_unchanged_anchors_and_is_separate_from_2d(db: PgPool
 #[sqlx::test(migrations = "../../../db/migrations")]
 async fn a_new_cache_restores_saved_coordinates_without_rewriting_them(db: PgPool) -> AppResult<()> {
     let pool = ComputePool::default();
-    let library = library(40, 1);
-    MapCache::default().layout(&db, &pool, &library).await?;
+    let index = EmbeddingIndex::default();
+    index.publish(snapshot(40));
+    build_2d(&db, &pool, index.library()).await?;
     // Make saved coordinates differ from a fresh deterministic projection.
     sqlx::query("UPDATE library_map_cache SET payload = jsonb_set(payload, '{layout,x,0}', '0.1234')")
         .execute(&db)
         .await?;
     let saved: serde_json::Value = sqlx::query_scalar("SELECT payload FROM library_map_cache").fetch_one(&db).await?;
-    let restored = MapCache::default().layout(&db, &pool, &library).await?.0;
-    assert_eq!(restored.x[0], 0.1234);
+    let cache = MapCache::default();
+    assert!(cache.layout(&db, &pool, &index).await.1);
+    wait_for_build(&cache).await?;
+    let (restored, updating) = cache.layout(&db, &pool, &index).await;
+    assert!(!updating);
+    assert_eq!(restored.points.x[0], 0.1234);
     let after: serde_json::Value = sqlx::query_scalar("SELECT payload FROM library_map_cache").fetch_one(&db).await?;
     assert_eq!(saved, after);
     Ok(())
@@ -202,9 +235,13 @@ async fn changing_one_vector_keeps_all_other_anchors(db: PgPool) -> AppResult<()
 #[sqlx::test(migrations = "../../../db/migrations")]
 async fn concurrent_builders_share_one_committed_layout(db: PgPool) -> AppResult<()> {
     let pool = ComputePool::default();
-    let (first, second) =
-        tokio::try_join!(build_2d(&db, &pool, library(40, 1)), build_2d(&db, &pool, library(40, 1)),)?;
-    assert_same(&first, &second);
+    let run = || persistence::build(&db, &pool, library(40, 1), MapProjection::TwoD, || true);
+    let (first, second) = tokio::try_join!(run(), run())?;
+    assert!(first.is_some() || second.is_some());
+    let committed = build_2d(&db, &pool, library(40, 1)).await?;
+    for result in [first, second].into_iter().flatten() {
+        assert_same(&result.points, &committed);
+    }
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM library_map_cache").fetch_one(&db).await?;
     assert_eq!(count, 1);
     Ok(())
@@ -225,39 +262,131 @@ async fn an_uninitialized_index_does_not_erase_the_saved_map(db: PgPool) -> AppR
     let pool = ComputePool::default();
     let first = build_2d(&db, &pool, library(40, 1)).await?;
     let cache = MapCache::default();
-    let (empty, updating) = cache.layout(&db, &pool, &Arc::new(Library::default())).await?;
-    assert!(empty.is_empty());
+    let index = EmbeddingIndex::default();
+    let (empty, updating) = cache.layout(&db, &pool, &index).await;
+    assert!(empty.points.is_empty());
     assert!(updating);
-    let restored = cache.layout(&db, &pool, &library(40, 1)).await?.0;
-    assert_same(&first, &restored);
+    assert!(!cache.0.lock().await.building);
+    index.publish(snapshot(40));
+    cache.layout(&db, &pool, &index).await;
+    wait_for_build(&cache).await?;
+    let restored = cache.layout(&db, &pool, &index).await.0;
+    assert_same(&first, &restored.points);
     Ok(())
 }
 
 #[sqlx::test(migrations = "../../../db/migrations")]
 async fn a_background_rebuild_reports_when_the_new_layout_is_ready(db: PgPool) -> AppResult<()> {
-    let pool = ComputePool::default();
+    let pool = ComputePool::single();
     let cache = MapCache::default();
-    let first = cache.layout(&db, &pool, &library(36, 1)).await?.0;
-    let updated_library = library(40, 2);
-    let (stale, updating) = cache.layout(&db, &pool, &updated_library).await?;
-    assert!(updating);
-    assert_same(&first, &stale);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            if !cache.0.lock().await.building {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .map_err(crate::AppError::internal)?;
-    let (updated, updating) = cache.layout(&db, &pool, &updated_library).await?;
+    let index = EmbeddingIndex::default();
+    index.publish(snapshot(36));
+    let (cold, updating) = cache.layout(&db, &pool, &index).await;
+    assert!(updating && cold.points.is_empty());
+    wait_for_build(&cache).await?;
+    let (first, updating) = cache.layout(&db, &pool, &index).await;
     assert!(!updating);
-    assert_eq!(updated.len(), 40);
-    assert_eq!(&updated.x[..36], first.x);
-    // A request captured before the rebuild must not roll the cache back.
-    let (older, _) = cache.layout(&db, &pool, &library(36, 1)).await?;
-    assert_same(&updated, &older);
+    index.publish(snapshot(40));
+    let (stale, updating) = cache.layout(&db, &pool, &index).await;
+    assert!(updating);
+    assert_same(&first.points, &stale.points);
+    wait_for_build(&cache).await?;
+    let (updated, updating) = cache.layout(&db, &pool, &index).await;
+    assert!(!updating);
+    assert_eq!(updated.points.len(), 40);
+    assert_eq!(&updated.points.x[..36], first.points.x);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn superseded_builds_neither_hold_connections_nor_publish(db: PgPool) -> anyhow::Result<()> {
+    use tokio::sync::{Notify, oneshot};
+    use tokio::time::{Duration, timeout};
+    let released = Arc::new(Notify::new());
+    let signal = Arc::clone(&released);
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_release(move |_, _| {
+            signal.notify_one();
+            Box::pin(async { Ok(true) })
+        })
+        .connect_with((*db.connect_options()).clone())
+        .await?;
+    let pool = ComputePool::single();
+    let (started, running) = oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let busy = pool.clone();
+    let task = tokio::spawn(async move {
+        busy.run(move || {
+            let _ = started.send(());
+            let _ = blocked.recv();
+        })
+        .await
+    });
+    running.await?;
+    let index = EmbeddingIndex::default();
+    index.publish(snapshot(36));
+    let cache = MapCache::default();
+    let (_, updating) = cache.layout(&single, &pool, &index).await;
+    assert!(updating);
+    timeout(Duration::from_secs(3), released.notified()).await?;
+    timeout(Duration::from_secs(3), sqlx::query("SELECT 1").execute(&single)).await??;
+    assert!(cache.layout(&single, &pool, &index).await.1);
+    index.publish(snapshot(40));
+    release.send(())?;
+    task.await??;
+    wait_for_build(&cache).await?;
+    assert_eq!(cache.0.lock().await.generation, 0);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM library_map_cache").fetch_one(&db).await?;
+    assert_eq!(count, 0);
+    cache.layout(&single, &pool, &index).await;
+    wait_for_build(&cache).await?;
+    assert_eq!(cache.layout(&single, &pool, &index).await.0.points.len(), 40);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn expensive_builds_keep_matching_points_and_report_deferral(db: PgPool) -> AppResult<()> {
+    let reco = Recommendations::new(db.clone());
+    let saved = build_2d(&db, &reco.map_compute, library(36, 1)).await?;
+    reco.index.publish(snapshot(10_000));
+    let request = || reco.map(Uuid::nil(), MapProjection::TwoD);
+    assert!(request().await?.updating);
+    wait_for_build(&reco.map).await?;
+    let deferred = request().await?;
+    assert!(!deferred.updating);
+    assert_eq!(deferred.deferred_reason, Some("tooLarge"));
+    let (layout, updating) = reco.map.layout(&db, &reco.map_compute, &reco.index).await;
+    assert!(!updating && layout.deferred);
+    assert_same(&layout.points, &saved);
+    let count: i32 = sqlx::query_scalar("SELECT jsonb_array_length(payload->'vectors') FROM library_map_cache")
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(count, 36);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn a_concurrent_writer_cannot_be_overwritten_by_a_late_projection(db: PgPool) -> anyhow::Result<()> {
+    let pool = ComputePool::single();
+    build_2d(&db, &pool, library(36, 1)).await?;
+    let mut writer = db.begin().await?;
+    sqlx::query("UPDATE library_map_cache SET payload = jsonb_set(payload, '{layout,x,0}', '0.1234')")
+        .execute(&mut *writer)
+        .await?;
+    let ready = tokio::sync::Notify::new();
+    let pending = persistence::build(&db, &pool, library(40, 2), MapProjection::TwoD, || {
+        ready.notify_one();
+        true
+    });
+    let commit = async {
+        ready.notified().await;
+        writer.commit().await
+    };
+    let (built, committed) = tokio::join!(pending, commit);
+    committed?;
+    assert!(built?.is_none());
+    let saved = build_2d(&db, &pool, library(36, 1)).await?;
+    assert_eq!(saved.x[0], 0.1234);
     Ok(())
 }

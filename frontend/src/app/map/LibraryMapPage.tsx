@@ -106,6 +106,8 @@ export function LibraryMapPage({ Galaxy }: { Galaxy?: GalaxySurface }) {
   const fallback = useCallback(() => setMode({ projection: "2d", canUse3d: false }), []);
   const projection = mode?.projection ?? "2d";
   const map = useQuery({ ...queries.libraryMap(projection), enabled: mode !== null });
+  const deferred = map.data?.deferredReason === "tooLarge";
+  const status = deferred ? t("map.tooLarge") : map.data?.updating ? t("map.updating") : null;
 
   return (
     <div className="map-page flex min-h-0 flex-1 flex-col gap-3">
@@ -116,9 +118,7 @@ export function LibraryMapPage({ Galaxy }: { Galaxy?: GalaxySurface }) {
         isEmpty={(data) => data.points.length === 0}
         empty={{
           icon: <MapIcon size={24} />,
-          title: t(
-            map.data?.totalTracks === 0 && !map.data.updating ? "map.empty" : "map.preparing",
-          ),
+          title: status ?? t(map.data?.totalTracks === 0 ? "map.empty" : "map.preparing"),
         }}
       >
         {(data) =>
@@ -127,7 +127,7 @@ export function LibraryMapPage({ Galaxy }: { Galaxy?: GalaxySurface }) {
               key={projection}
               points={data.points}
               totalTracks={data.totalTracks}
-              updating={data.updating ?? false}
+              status={status}
               projection={projection}
               Galaxy={Galaxy}
               onUnavailable={fallback}
@@ -153,7 +153,7 @@ function MapHeading() {
 function MapExplorer({
   points,
   totalTracks,
-  updating,
+  status,
   projection,
   Galaxy,
   onUnavailable,
@@ -161,7 +161,7 @@ function MapExplorer({
 }: {
   points: MapPoint[];
   totalTracks: number;
-  updating: boolean;
+  status: string | null;
   projection: MapProjection;
   Galaxy?: GalaxySurface;
   onUnavailable: () => void;
@@ -490,7 +490,7 @@ function MapExplorer({
           {points.length < totalTracks
             ? t("map.coverage", { count: points.length, total: totalTracks })
             : t("count.tracks", { count: points.length })}
-          {updating && <span role="status"> · {t("map.updating")}</span>}
+          {status && <span role="status"> · {status}</span>}
         </span>
         <PlaysLegend />
       </div>

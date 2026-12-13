@@ -34,6 +34,7 @@ pub struct Recommendations {
     pub listeners: Listeners,
     pub map: MapCache,
     map_3d: MapCache,
+    map_compute: compute::ComputePool,
     compute: compute::ComputePool,
     radio_models: ranker::Models,
 }
@@ -47,6 +48,8 @@ impl Recommendations {
             listeners: Listeners::default(),
             map: MapCache::default(),
             map_3d: MapCache::new(MapProjection::ThreeD),
+            // Both projections share one worker, separate from interactive recommendations.
+            map_compute: compute::ComputePool::single(),
             compute: compute::ComputePool::default(),
             radio_models: ranker::Models::default(),
         }
