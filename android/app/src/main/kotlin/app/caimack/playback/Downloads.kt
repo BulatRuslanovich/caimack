@@ -35,8 +35,8 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
 @OptIn(UnstableApi::class)
-data class Offline(val download: Download, val track: Track?) {
-    val done: Boolean get() = download.state == Download.STATE_COMPLETED
+data class Offline(val download: Download, val track: Track?, val intact: Boolean = true) {
+    val done: Boolean get() = intact && download.state == Download.STATE_COMPLETED
     val percent: Float get() = download.percentDownloaded.coerceIn(0f, 100f)
 }
 
@@ -114,7 +114,24 @@ class Downloads(
     init {
         val all = mutableMapOf<String, Offline>()
         manager.downloadIndex.getDownloads().use { cursor ->
-            while (cursor.moveToNext()) all[cursor.download.request.id] = offlineOf(cursor.download)
+            val segments = cache.keys.filter { '|' in it }.groupBy { it.substringBefore('|') }
+            while (cursor.moveToNext()) {
+                val download = cursor.download
+                val id = download.request.id
+                val entry = offlineOf(download)
+                val intact = when {
+                    !entry.done -> true
+                    download.request.mimeType == MimeTypes.APPLICATION_M3U8 -> {
+                        val keys = segments[id].orEmpty()
+                        keys.isNotEmpty() && keys.all { key ->
+                            val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                            cache.covered(key, length)
+                        } && keys.sumOf { cache.getCachedBytes(it, 0, Long.MAX_VALUE) } >= download.bytesDownloaded
+                    }
+                    else -> cache.covered(download.request.customCacheKey ?: id, download.bytesDownloaded)
+                }
+                all[id] = entry.copy(intact = intact)
+            }
         }
         all.forEach { (id, value) -> indexed.putIfAbsent(id, value) }
         refreshOwner()
@@ -174,7 +191,7 @@ class Downloads(
 
     private fun missing(tracks: List<Track>) =
         if (!canDownload()) emptyList()
-        else tracks.filter { entry(it.id)?.download?.state.let { state -> state == null || state == Download.STATE_FAILED } }
+        else tracks.filter { entry(it.id)?.takeIf { e -> e.intact }?.download?.state.let { state -> state == null || state == Download.STATE_FAILED } }
 
     private suspend fun request(track: Track, settings: UserSettings, prefix: String): DownloadRequest {
         val (uri, mime) = sourceOf(track, settings)

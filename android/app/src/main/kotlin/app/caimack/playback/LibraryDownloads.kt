@@ -35,6 +35,10 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
+@OptIn(UnstableApi::class)
+internal fun Cache.covered(key: String, length: Long): Boolean =
+    length > 0 && isCached(key, 0, length) && getCachedSpans(key).all { it.file?.length() == it.length }
+
 internal data class LibraryAudio(val track: Track, val url: HttpUrl, val version: String, val size: Long)
 
 /** Uses the standard Media3 cache and downloader, with a queue controlled by the LAN sync job. */
@@ -42,7 +46,7 @@ internal data class LibraryAudio(val track: Track, val url: HttpUrl, val version
 internal class LibraryDownloads(
     private val context: Context,
     database: DatabaseProvider,
-    cache: Cache,
+    private val cache: Cache,
     executor: Executor,
     private val json: Json,
 ) {
@@ -56,7 +60,11 @@ internal class LibraryDownloads(
 
     init {
         index.getDownloads().use { cursor ->
-            while (cursor.moveToNext()) remember(cursor.download)
+            while (cursor.moveToNext()) {
+                val download = cursor.download
+                remember(download, download.state != Download.STATE_COMPLETED ||
+                    cache.covered(download.request.customCacheKey ?: download.request.id, download.bytesDownloaded))
+            }
         }
     }
 
@@ -140,9 +148,9 @@ internal class LibraryDownloads(
         if (actual != request.id.substringAfterLast(':')) throw IOException("Downloaded audio checksum mismatch")
     }
 
-    private fun remember(download: Download) {
+    private fun remember(download: Download, intact: Boolean = true) {
         val track = runCatching { json.decodeFromString<Track>(download.request.data.decodeToString()) }.getOrNull() ?: return
-        val entry = Offline(download, track)
+        val entry = Offline(download, track, intact)
         byTrack.compute(track.id) { _, entries ->
             entries.orEmpty().filterNot { it.download.request.id == download.request.id } + entry
         }
@@ -169,6 +177,15 @@ internal class LibraryDownloads(
         progress: (completed: Int, bytes: Long, totalBytes: Long) -> Unit,
     ) {
         val wanted = files.associateBy { "$owner:${it.track.id}:${it.version}" }
+        withContext(Dispatchers.IO) {
+            for ((id, file) in wanted) {
+                val entry = byTrack[file.track.id]?.find { it.download.request.id == id && it.done } ?: continue
+                if (!cache.covered("library:$id", file.size)) {
+                    remember(entry.download, intact = false)
+                    changes.value++
+                }
+            }
+        }
         val trackIds = files.mapTo(hashSetOf()) { it.track.id }
         val totalBytes = files.sumOf { it.size }
         withContext(Dispatchers.Main) {

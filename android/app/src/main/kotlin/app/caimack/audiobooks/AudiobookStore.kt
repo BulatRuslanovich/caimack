@@ -417,7 +417,14 @@ internal class AudiobookStore(
                 saved = cache.pendingSaves[book.id] ?: book.saved,
             )
         }
-        val downloaded = books.filter { cache.downloads[it.id] == it.chapters.map(AudiobookChapter::id) }.mapTo(hashSetOf()) { it.id }
+        val account = loaded
+        val downloaded = books.filter { book ->
+            account != null && cache.downloads[book.id] == book.chapters.map(AudiobookChapter::id) &&
+                book.chapters.all { chapter ->
+                    val file = chapterFile(bookDirectory(account, book.id), chapter)
+                    file.isFile && file.length() == chapter.sizeBytes
+                }
+        }.mapTo(hashSetOf()) { it.id }
         current.update { it.copy(books = books, downloaded = downloaded) }
     }
 
