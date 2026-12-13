@@ -86,6 +86,8 @@ class SyncStoreProjectionTest {
             journal.writeText("[{")
             val broken = SyncStore(isolated, json, server).apply { session(user) }
             assertNotNull(broken.snapshot)
+            assertNotNull(broken.downloadOwner)
+            assertFalse(broken.append(listOf(edit.copy(kind = "signal")), broken.downloadOwner))
             assertTrue(runCatching { broken.enqueue(edit) }.exceptionOrNull() is java.io.IOException)
             assertEquals("[{", journal.readText())
             assertEquals("[{", store.directory.resolve("actions.json.damaged").readText())

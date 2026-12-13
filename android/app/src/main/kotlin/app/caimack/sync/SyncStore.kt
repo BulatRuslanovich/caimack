@@ -107,8 +107,10 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private val confirmedFile = AtomicFile(File(directory, "confirmed.json"))
     private val rejectedFile = AtomicFile(File(directory, "rejected.json"))
     private val unreadable = mutableSetOf<AtomicFile>()
+    private fun damagedJournal() = unreadable.any { it == actionsFile || it == confirmedFile || it == rejectedFile }
+
     private fun checkJournals() {
-        if (unreadable.any { it == actionsFile || it == confirmedFile || it == rejectedFile })
+        if (damagedJournal())
             throw IOException("Cannot modify damaged sync journal")
     }
 
@@ -330,7 +332,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
     @Synchronized
     internal fun append(batch: List<SyncAction>, owner: String?): Boolean {
         if (owner == null || downloadOwner != owner || !active || snapshot == null) return false
-        checkJournals()
+        // The background writer can still use the per-account playback journal.
+        // Explicit edits go through enqueue(), which must report a storage failure.
+        if (damagedJournal()) return false
         val updated = actions + batch
         write(
             actionsFile,
