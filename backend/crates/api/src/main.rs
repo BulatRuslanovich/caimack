@@ -25,7 +25,6 @@ use app::config::{Config, DatabaseConfig, ModelConfig};
 use app::integrations::deezer::Deezer;
 use app::integrations::enrichment::{self, Enrichment, EnrichmentQueue};
 use app::integrations::lrclib::Lrclib;
-use app::integrations::yandex::YandexMusic;
 use app::library_scan::LibraryScanner;
 use app::recommendations::Recommendations;
 use app::storage::{Storage, reconcile};
@@ -163,13 +162,11 @@ async fn run() -> anyhow::Result<()> {
         background.clone(),
     ));
 
-    let yandex = {
-        let (yandex, worker) =
-            YandexMusic::start_worker(config.yandex_music.clone(), uploads.clone(), background.clone());
-        workers.push(worker);
-        yandex
-    };
-    let music = app::integrations::music::Music::new(uploads.clone(), config.music_sources.clone(), yandex.clone())?;
+    let music = app::integrations::music::Music::new(
+        uploads.clone(),
+        config.music_sources.clone(),
+        config.yandex_music.clone(),
+    )?;
     workers.push(music.clone().spawn(background.clone()));
     let state = AppState {
         music,
@@ -185,7 +182,6 @@ async fn run() -> anyhow::Result<()> {
         library,
         audiobooks,
         playback: Default::default(),
-        yandex,
         recommendations,
     };
 

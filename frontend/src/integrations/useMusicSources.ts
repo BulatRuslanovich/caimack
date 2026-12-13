@@ -8,7 +8,7 @@ import { readStored, writeStored, writeStoredJson } from "@/lib/storage";
 import { musicApi } from "./music";
 import { useAvailableIntegrations } from "./registry";
 import { VK_CONNECTION_QUERY, vkMusicConnection, type VkMusicConnection } from "./vk/vkMusic";
-import { useYandexMusicSettings } from "./yandex/useYandexMusic";
+import { useHasYandexToken } from "./yandex/useYandexMusic";
 
 const DISABLED_SOURCES_KEY = "caimack.musicSources.disabled";
 const EXTERNAL_SEARCH_KEY = "caimack.musicSources.externalSearch";
@@ -90,7 +90,7 @@ export function setPlaylistLinkImport(enabled: boolean) {
 
 export function useMusicSources(enabled: boolean) {
   const native = useAvailableIntegrations();
-  const { hasToken } = useYandexMusicSettings();
+  const hasToken = useHasYandexToken();
   const { data: vk } = useQuery<VkMusicConnection>({
     queryKey: VK_CONNECTION_QUERY,
     queryFn: vkMusicConnection,

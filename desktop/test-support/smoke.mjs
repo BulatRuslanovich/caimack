@@ -461,9 +461,8 @@ try {
     return params.get("tab") === "playlists" && params.get("q") === "test";
   })()`),
   );
-  await evaluate(`localStorage.setItem("music-streaming.yandexMusic", "on");
-    localStorage.setItem("music-streaming.yandexMusic.token", "fixture-only");
-    history.replaceState(null, "", "/search?tab=yandex&q=test");
+  await evaluate(`localStorage.setItem("music-streaming.yandexMusic.token", "fixture-only");
+    history.replaceState(null, "", "/search?tab=tracks&q=test");
     setTimeout(() => location.reload(), 20);`);
   await until(
     () =>
@@ -473,7 +472,7 @@ try {
     "Yandex Music search results",
   );
   const yandexActionsAlign = `(() => {
-    const buttons = [...document.querySelectorAll("#content li button")].map(button => button.getBoundingClientRect());
+    const buttons = [...document.querySelectorAll("#content li button[aria-label$='Yandex Track']")].map(button => button.getBoundingClientRect());
     return buttons.length === 2 && buttons[0].left === buttons[1].left && buttons[0].right === buttons[1].right;
   })()`;
   for (const width of [1440, 390]) {
@@ -487,8 +486,7 @@ try {
     );
   }
   await command("Emulation.setDeviceMetricsOverride", desktopViewport);
-  await evaluate(`localStorage.removeItem("music-streaming.yandexMusic");
-    localStorage.removeItem("music-streaming.yandexMusic.token");`);
+  await evaluate(`localStorage.removeItem("music-streaming.yandexMusic.token");`);
   await evaluate(`history.pushState(null, "", "/albums/${albumId}")`);
   await until(
     () =>

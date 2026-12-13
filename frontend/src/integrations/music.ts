@@ -110,8 +110,7 @@ export const musicApi = {
     }),
   start: (body: ImportRequest) =>
     request<{ id: string }>("/music/imports", { method: "POST", body, headers: providerHeaders() }),
-  list: (signal?: AbortSignal) =>
-    request<MusicImport[]>("/music/imports", { signal, headers: providerHeaders() }),
+  list: (signal?: AbortSignal) => request<MusicImport[]>("/music/imports", { signal }),
   items: (id: string, page: number, signal?: AbortSignal) =>
     request<MusicImportItem[]>(`/music/imports/${id}?offset=${page * 100}`, { signal }),
   cancel: (id: string) => request<void>(`/music/imports/${id}`, { method: "DELETE" }),

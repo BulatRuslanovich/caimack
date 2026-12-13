@@ -39,10 +39,14 @@ async fn fake_sources(
             socket.read_line(&mut first).await?;
             let path = first.split_whitespace().nth(1).unwrap_or("");
             let mut length = 0;
+            let mut rejected = false;
             loop {
                 let mut header = String::new();
                 if socket.read_line(&mut header).await? == 0 || header == "\r\n" {
                     break;
+                }
+                if header.trim().eq_ignore_ascii_case("authorization: OAuth rejected-connection") {
+                    rejected = true;
                 }
                 if let Some(("content-length", content)) = header.to_lowercase().trim().split_once(':') {
                     length = content.trim().parse().unwrap_or_default();
@@ -51,7 +55,24 @@ async fn fake_sources(
             let mut request = vec![0; length];
             socket.read_exact(&mut request).await?;
             let request: Value = serde_json::from_slice(&request).unwrap_or_default();
+            if rejected {
+                socket
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    .await?;
+                return Ok(());
+            }
+            let json_response = |body: Value| (body.to_string().into_bytes(), "Content-Type: application/json\r\n");
             let (body, headers) = match path {
+                "/account/status" => json_response(json!({"result":{"account":{"uid":1}}})),
+                "/users/1/likes/tracks" => {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    json_response(json!({"result":{"library":{"tracks":[{"id":1},{"id":2}]}}}))
+                }
+                "/tracks" => json_response(json!({"result":[
+                    {"id":1,"title":"First","available":false},
+                    {"id":2,"title":"Second","available":false}
+                ]})),
+                path if path.starts_with("/search?") => json_response(json!({"result":{}})),
                 "/spotify" => {
                     let changes = requests.fetch_add(1, Ordering::SeqCst);
                     let tracks = ["First", "Second", "Third"]
@@ -169,11 +190,8 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
         enrichment,
         hashes: Default::default(),
     };
-    let (yandex, yandex_worker) = super::super::super::yandex::YandexMusic::start_worker(
-        crate::config::YandexMusicConfig { base_url: url.to_string(), client: "test".into(), sign_key: "test".into() },
-        uploads.clone(),
-        CancellationToken::new(),
-    );
+    let yandex =
+        crate::config::YandexMusicConfig { base_url: url.to_string(), client: "test".into(), sign_key: "test".into() };
     let make_service = || -> AppResult<Music> {
         let music = Music::new(uploads.clone(), Default::default(), yandex.clone())?;
         music.transport.use_test_endpoint(url.clone());
@@ -242,7 +260,6 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
     assert_eq!(playlist.tracks[1].codec.as_deref(), Some("mp3"));
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     server.abort();
-    yandex_worker.abort();
     Ok(())
 }
 
@@ -314,5 +331,139 @@ async fn upgrade_uses_only_the_current_recording_fingerprint(db: PgPool) -> anyh
     assert!(local.same_audio(&uploads, &candidate).await?);
     sqlx::query("UPDATE tracks SET content_hash='replacement'").execute(&db).await?;
     assert!(!local.same_audio(&uploads, &candidate).await?);
+    Ok(())
+}
+
+fn service(db: PgPool, storage: Storage, base_url: String) -> AppResult<Music> {
+    Music::new(
+        Uploads {
+            db,
+            storage,
+            transcodes: TranscodeQueue::new().0,
+            enrichment: EnrichmentQueue::new().0,
+            hashes: Default::default(),
+        },
+        Default::default(),
+        crate::config::YandexMusicConfig { base_url, client: "test".into(), sign_key: "test".into() },
+    )
+}
+
+async fn admin(db: &PgPool) -> sqlx::Result<Uuid> {
+    let user = Uuid::now_v7();
+    sqlx::query("INSERT INTO users(id,username,password_hash,is_admin,created_at) VALUES ($1,$2,'test',true,now())")
+        .bind(user)
+        .bind(user.to_string())
+        .execute(db)
+        .await?;
+    Ok(user)
+}
+
+fn yandex(path: &str) -> ImportRequest {
+    ImportRequest::Playlist {
+        url: format!("https://music.yandex.ru/{path}"),
+        sources: vec!["yandex".into()],
+        allow_partial: false,
+        preview_id: None,
+    }
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn concurrent_imports_and_retries_share_capacity_across_admins(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
+    let first = admin(&db).await?;
+    let second = admin(&db).await?;
+    let start = |user, id| music.enqueue(user, yandex(&format!("album/{id}")));
+    let (a, b, other) = tokio::join!(start(first, 1), start(first, 1), start(second, 1));
+    let (job, duplicate) = if a.is_ok() { (a?, b) } else { (b?, a) };
+    assert!(matches!(duplicate, Err(AppError::Conflict(_))));
+    assert_eq!(music.imports(second).await?[0].id, other?);
+    music.cancel(second, job).await?;
+    assert_eq!(music.imports(first).await?[0].state, "queued");
+    for id in 2..ACTIVE_PER_USER {
+        start(first, id).await?;
+    }
+    let (a, b) = tokio::join!(start(first, 100), start(first, 101));
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert!(matches!(a.and(b), Err(AppError::TooManyRequests { .. })));
+    music.cancel(first, job).await?;
+    start(first, 102).await?;
+    assert!(matches!(music.retry(first, job).await, Err(AppError::TooManyRequests { .. })));
+    for id in 2..=ACTIVE_PER_USER {
+        start(second, id).await?;
+    }
+    let third = admin(&db).await?;
+    assert!(matches!(start(third, 1).await, Err(AppError::TooManyRequests { .. })));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn cancellation_invalidates_the_lease_and_history_keeps_active_imports(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
+    let user = admin(&db).await?;
+    let job = music.enqueue(user, yandex("album/1")).await?;
+    let claim = music.claim().await?.unwrap();
+    music.cancel(user, job).await?;
+    music.finish(&claim).await?;
+    assert_eq!(music.imports(user).await?[0].state, "cancelled");
+    music.retry(user, job).await?;
+    for _ in 0..41 {
+        let id = music.enqueue(user, yandex("album/2")).await?;
+        music.cancel(user, id).await?;
+    }
+    let jobs = music.imports(user).await?;
+    assert_eq!(jobs.len(), 40);
+    assert_eq!((jobs[0].id, jobs[0].state.as_str()), (job, "queued"));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn yandex_likes_wait_for_reconnection_and_resume_from_the_snapshot(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let user = admin(&db).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let server = tokio::spawn(fake_sources(listener, Arc::new(AtomicBool::new(false)), reads.clone(), vec![], vec![]));
+    let storage = Storage::open(&scratch.file("storage"))?;
+    let original = service(db.clone(), storage.clone(), base_url.clone())?;
+    let shutdown = CancellationToken::new();
+    let job = original.enqueue(user, yandex("collection/tracks")).await?;
+    original.register_token(user, Some("rejected-connection"));
+    original.run_claim(&original.claim().await?.unwrap(), &shutdown).await;
+    assert_eq!(original.imports(user).await?[0].state, "waiting");
+    assert!(original.provider("yandex").unwrap().status(user).needs_connection());
+    original.register_token(user, Some("first-connection"));
+    original.retry(user, job).await?;
+    for _ in 0..2 {
+        original.run_claim(&original.claim().await?.unwrap(), &shutdown).await;
+    }
+    let progress = original.imports(user).await?.remove(0);
+    assert_eq!((progress.done, progress.total), (1, 2));
+    let interrupted = original.claim().await?.unwrap();
+    drop(original);
+    let recovered = service(db.clone(), storage, base_url)?;
+    assert!(recovered.claim().await?.is_none());
+    sqlx::query("UPDATE music_imports SET locked_until=now()-interval '1 second'").execute(&db).await?;
+    recovered.run_claim(&recovered.claim().await?.unwrap(), &shutdown).await;
+    let paused = recovered.imports(user).await?.remove(0);
+    assert_eq!((paused.state.as_str(), paused.done), ("waiting", 1));
+    recovered.register_token(user, Some("second-connection"));
+    recovered.retry(user, job).await?;
+    assert_eq!(recovered.imports(user).await?[0].done, 1);
+    let next = recovered.claim().await?.unwrap();
+    recovered.release(&interrupted, "finished", Some("stale worker")).await?;
+    recovered.run_claim(&next, &shutdown).await;
+    recovered.run_claim(&recovered.claim().await?.unwrap(), &shutdown).await;
+    let result = recovered.imports(user).await?.remove(0);
+    assert_eq!((result.id, result.state.as_str(), result.done, result.playlist_id), (job, "finished", 2, None));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    let stored: String = sqlx::query_scalar("SELECT row_to_json(j)::text FROM music_imports j WHERE id=$1")
+        .bind(job)
+        .fetch_one(&db)
+        .await?;
+    assert!(!stored.contains("-connection"));
+    server.abort();
     Ok(())
 }

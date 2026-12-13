@@ -75,3 +75,23 @@ pub(crate) async fn stream_to(mut response: reqwest::Response, path: &std::path:
     }
     file.flush().await.map_err(AppError::internal)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scratch_folder_is_removed_on_drop() -> anyhow::Result<()> {
+        let scratch = Scratch::new().await?;
+        let file = scratch.file("test.mp3");
+        tokio::fs::write(&file, b"audio").await?;
+        drop(scratch);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while tokio::fs::try_exists(file.parent().unwrap()).await.unwrap() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
+}

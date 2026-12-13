@@ -16,6 +16,8 @@ use super::{Candidate, ImportItem, ImportRequest, ImportSummary, Music, Playlist
 use crate::upload::{UploadMode, Uploads};
 use crate::{AppError, AppResult};
 
+const ACTIVE_PER_USER: i64 = 20;
+const ACTIVE_TOTAL: i64 = 40;
 pub(super) const MAX_PLAYLIST_ITEMS: usize = 10_000;
 
 #[derive(sqlx::FromRow)]
@@ -89,6 +91,36 @@ impl LocalTrack {
     }
 }
 
+// The reservation is visible to this transaction only. Serialize admission
+// across starts, retries and manual selections before committing any of them.
+async fn check_admission(db: &mut PgConnection, user: Uuid, job: Uuid) -> AppResult<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(613983, 18)").execute(&mut *db).await?;
+    let (total, owned, duplicate): (i64, i64, bool) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE other.user_id=$1),
+                count(*) FILTER (WHERE other.user_id=$1 AND
+                    (other.request->>'url'=new.request->>'url' OR
+                     (other.request#>>'{candidate,source}'=new.request#>>'{candidate,source}'
+                      AND other.request#>>'{candidate,id}'=new.request#>>'{candidate,id}'))) > 0
+         FROM music_imports other JOIN music_imports new ON new.id=$2
+         WHERE other.id<>$2 AND other.state IN ('queued','running','waiting')",
+    )
+    .bind(user)
+    .bind(job)
+    .fetch_one(db)
+    .await?;
+    if duplicate {
+        return Err(AppError::conflict("This import is already running."));
+    }
+    if total >= ACTIVE_TOTAL || owned >= ACTIVE_PER_USER {
+        return Err(AppError::too_many_requests(
+            "The import queue is full. Try again in {0} s.",
+            Duration::from_secs(5),
+        )
+        .arg(5));
+    }
+    Ok(())
+}
+
 impl Music {
     pub async fn enqueue(&self, user: Uuid, request: ImportRequest) -> AppResult<Uuid> {
         match &request {
@@ -125,14 +157,13 @@ impl Music {
         };
         let id = Uuid::now_v7();
         let mut tx = self.uploads.db.begin().await?;
-        let written = sqlx::query(
-            "INSERT INTO music_imports (id,user_id,request)
-             SELECT $1,$2,$3 WHERE (SELECT count(*) FROM music_imports WHERE user_id=$2 AND state IN ('queued','running','waiting')) < 20",
-        )
-        .bind(id).bind(user).bind(Json(request)).execute(&mut *tx).await?;
-        if written.rows_affected() == 0 {
-            return Err(AppError::conflict("Too many imports are already queued."));
-        }
+        sqlx::query("INSERT INTO music_imports (id,user_id,request) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(user)
+            .bind(Json(request))
+            .execute(&mut *tx)
+            .await?;
+        check_admission(&mut tx, user, id).await?;
         if let Some(preview) = preview {
             record_snapshot(&mut tx, id, None, preview).await?;
         }
@@ -145,10 +176,11 @@ impl Music {
             "SELECT j.id,j.title,j.state,j.error,j.playlist_id,j.partial,j.omitted,
                 count(i.position) AS total, count(i.position) FILTER (WHERE i.state<>'queued') AS done,
                 count(i.position) FILTER (WHERE i.state IN ('failed','review')) AS failed
-             FROM (SELECT * FROM music_imports WHERE user_id=$1 ORDER BY created_at DESC LIMIT 40) j
+             FROM (SELECT * FROM music_imports WHERE user_id=$1
+                   ORDER BY state IN ('queued','running','waiting') DESC, created_at DESC LIMIT 40) j
              LEFT JOIN music_import_items i ON i.job_id=j.id
              GROUP BY j.id,j.title,j.state,j.error,j.playlist_id,j.partial,j.omitted,j.created_at
-             ORDER BY j.created_at DESC",
+             ORDER BY j.state IN ('queued','running','waiting') DESC, j.created_at DESC",
         )
         .bind(user)
         .fetch_all(&self.uploads.db)
@@ -182,9 +214,23 @@ impl Music {
 
     pub async fn retry(&self, user: Uuid, job: Uuid) -> AppResult<()> {
         let mut tx = self.uploads.db.begin().await?;
+        // A waiting import already occupies a slot. Wake it without replaying
+        // earlier positions that the user may want to review after completion.
+        let resumed = sqlx::query(
+            "UPDATE music_imports SET state='queued',error=NULL,runnable_at=now()
+             WHERE id=$1 AND user_id=$2 AND state='waiting'",
+        )
+        .bind(job)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+        if resumed.rows_affected() == 1 {
+            tx.commit().await?;
+            return Ok(());
+        }
         let changed = sqlx::query(
             "UPDATE music_imports SET state='queued',error=NULL,runnable_at=now()
-             WHERE id=$1 AND user_id=$2 AND state IN ('finished','cancelled','waiting')",
+             WHERE id=$1 AND user_id=$2 AND state IN ('finished','cancelled')",
         )
         .bind(job)
         .bind(user)
@@ -193,6 +239,7 @@ impl Music {
         if changed.rows_affected() == 0 {
             return Err(AppError::conflict("This import cannot be retried right now."));
         }
+        check_admission(&mut tx, user, job).await?;
         sqlx::query(
             "UPDATE music_import_items SET state='queued',error=NULL
              WHERE job_id=$1 AND (state IN ('failed','review') OR track_id IS NULL)",
@@ -222,6 +269,7 @@ impl Music {
         if updated.rows_affected() == 0 {
             return Err(AppError::conflict("This playlist position cannot be changed right now."));
         }
+        check_admission(&mut tx, user, job).await?;
         sqlx::query(
             "UPDATE music_import_items SET state='queued',error=NULL,selection=$3 WHERE job_id=$1 AND position=$2",
         )
@@ -379,6 +427,21 @@ impl Music {
         Ok(())
     }
 
+    fn needs_connection(&self, job: &Claim, item: &Item) -> bool {
+        let required = match &job.request.0 {
+            ImportRequest::Track { candidate, automatic: false, .. } => Some(candidate.source.as_str()),
+            ImportRequest::Track { sources, .. } | ImportRequest::Playlist { sources, .. } => {
+                if let [source] = sources.as_slice() { Some(source.as_str()) } else { None }
+            }
+        };
+        item.selection
+            .as_ref()
+            .map(|selection| selection.candidate.source.as_str())
+            .or(required)
+            .and_then(|id| self.provider(id))
+            .is_some_and(|provider| provider.status(job.user_id).needs_connection())
+    }
+
     async fn step(&self, job: &Claim) -> AppResult<()> {
         if job.title.is_none() {
             return self.read_request(job).await;
@@ -391,18 +454,7 @@ impl Music {
         .fetch_optional(&self.uploads.db)
         .await?;
         if let Some(item) = item {
-            let required = match &job.request.0 {
-                ImportRequest::Track { candidate, automatic: false, .. } => Some(candidate.source.as_str()),
-                ImportRequest::Track { sources, .. } | ImportRequest::Playlist { sources, .. } => {
-                    if let [source] = sources.as_slice() { Some(source.as_str()) } else { None }
-                }
-            };
-            let source = item.selection.as_ref().map(|selection| selection.candidate.source.as_str()).or(required);
-            if source
-                .and_then(|id| self.provider(id))
-                .is_some_and(|provider| provider.status(job.user_id).needs_connection())
-                && self.local(&item.recording.track).await?.is_none()
-            {
+            if self.needs_connection(job, &item) && self.local(&item.recording.track).await?.is_none() {
                 return self.release(job, "waiting", Some("Connect the music source to continue.")).await;
             }
             self.acquire(job, &item).await?;
@@ -594,6 +646,11 @@ impl Music {
         }
 
         let Some((candidate, audio, metadata, _)) = best else {
+            // The provider may have rejected the token during search or download.
+            // Keep this position queued so the next step waits for reconnection.
+            if self.needs_connection(job, item) {
+                return Ok(());
+            }
             let (state, error) = if empty {
                 ("review", "No confident match was found.")
             } else {
@@ -760,7 +817,7 @@ impl Music {
         let publish = match &job.request.0 {
             ImportRequest::Playlist { url, .. } => {
                 let link = self.playlist_link(url)?;
-                !link.provider.is_album_link(&link.id)
+                link.provider.creates_playlist(&link.id)
             }
             ImportRequest::Track { .. } => false,
         };

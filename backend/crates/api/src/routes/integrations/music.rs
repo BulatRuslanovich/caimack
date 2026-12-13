@@ -131,12 +131,7 @@ async fn playlist(
     Ok(Json(json!({ "previewId": preview_id, "playlist": snapshot })))
 }
 
-async fn imports(
-    State(state): State<AppState>,
-    Admin(user): Admin,
-    headers: HeaderMap,
-) -> ApiResult<impl IntoResponse> {
-    register(&state, user.user_id, &headers);
+async fn imports(State(state): State<AppState>, Admin(user): Admin) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.music.imports(user.user_id).await?))
 }
 

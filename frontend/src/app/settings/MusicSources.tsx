@@ -2,6 +2,9 @@
 
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { CurrentImport } from "@/integrations/CurrentImport";
+import { musicApi } from "@/integrations/music";
 import { GlobeIcon, ListMusicIcon } from "lucide-react";
 import { useT } from "@/contexts/I18nContext";
 import { Switch } from "@/components/ui/switch";
@@ -31,6 +34,14 @@ export function MusicSources() {
   const showSources = externalSearch || linkImport;
   const { sources, catalog } = useMusicSources(showSources);
   const integrations = useAvailableIntegrations();
+  const imports = useQuery({
+    queryKey: ["music-imports"],
+    queryFn: ({ signal }) => musicApi.list(signal),
+    refetchInterval: (query) =>
+      query.state.data?.some(({ state }) => ["queued", "running", "waiting"].includes(state))
+        ? 2000
+        : false,
+  });
   const disabled = useMusicDefaults();
   const visibleSources = sources
     .filter(
@@ -164,6 +175,29 @@ export function MusicSources() {
             </ul>
           )}
         </Query>
+      )}
+      {imports.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {imports.error.message}
+        </p>
+      )}
+      {imports.data && imports.data.length > 0 && (
+        <details className="rounded-xl border border-border bg-card px-4 py-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            {t("music.importHistory")}
+          </summary>
+          <ul className="mt-2 divide-y divide-border">
+            {imports.data.map((job) => (
+              <li key={job.id} className="py-2">
+                {job.title && <p className="truncate text-sm">{job.title}</p>}
+                <CurrentImport
+                  job={job}
+                  labelFor={(id) => sources.find((source) => source.id === id)?.name ?? id}
+                />
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

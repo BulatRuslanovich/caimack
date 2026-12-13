@@ -290,30 +290,29 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (path === "/api/playlists") return json([playlist]);
     if (path === "/api/playlists/public")
       return json([{ ...playlist, name: "Public Playlist", isPublic: true }]);
-    if (path === "/api/integrations/yandex-music/imports") return json([]);
-    if (path === "/api/integrations/yandex-music/search")
-      return json({
-        tracks: [
-          {
-            id: "1",
-            title: "Yandex Track",
-            artist: artist.name,
-            album: album.title,
-            durationSeconds: 65,
-            available: true,
-            inLibrary: false,
-          },
-          {
-            id: "2",
-            title: "Another Yandex Track",
-            artist: artist.name,
-            durationSeconds: 185,
-            available: true,
-            inLibrary: true,
-          },
-        ],
-        albums: [{ id: "3", title: "Yandex Album", artist: artist.name }],
-      });
+    if (path === "/api/music/imports") return json([]);
+    if (path === "/api/music/sources")
+      return json([
+        {
+          id: "yandex",
+          name: "Yandex Music",
+          capabilities: { tracks: true, albums: true, playlist: true, audio: true },
+          status: "ready",
+          audioStatus: "ready",
+        },
+      ]);
+    if (path === "/api/music/search")
+      return json(
+        {
+          source: "yandex",
+          groups: [
+            [{ source: "yandex", id: "1", title: "Yandex Track", artist: artist.name, duration: 65 }],
+            [{ source: "yandex", id: "2", title: "Another Yandex Track", artist: artist.name, duration: 185 }],
+          ],
+        },
+        200,
+        { "Content-Type": "application/x-ndjson" },
+      );
     if (path === "/api/favorites")
       return json(pagina(state.favorite ? [currentTrack()] : []));
     if (path === "/api/sync/snapshot")
