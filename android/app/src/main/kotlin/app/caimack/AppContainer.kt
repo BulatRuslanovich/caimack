@@ -485,14 +485,27 @@ class AppContainer(context: Context) {
     val queue = AtomicFile(File(context.filesDir, "queue.json"))
     internal val queueIo = Dispatchers.IO.limitedParallelism(1)
 
-    internal val queueWriter = app.caimack.playback.QueueWriter<app.caimack.playback.SavedQueue>(
+    internal val progressFile = File(context.filesDir, "queue-progress.json")
+    private var writtenRevision: String? = null
+    internal val queueWriter = app.caimack.playback.QueueWriter<app.caimack.playback.Checkpoint>(
         CoroutineScope(scope.coroutineContext + queueIo)
-    ) { saved ->
+    ) { checkpoint ->
+        val saved = checkpoint.queue
         if (saved.tracks.isEmpty()) {
             java.nio.file.Files.deleteIfExists(queue.baseFile.toPath())
             queue.delete()
-        } else app.caimack.playback.replaceFile(queue.baseFile) {
-            it.write(json.encodeToString(app.caimack.playback.SavedQueue.serializer(), saved).encodeToByteArray())
+            progressFile.delete()
+            writtenRevision = null
+        } else {
+            if (writtenRevision != saved.revision) {
+                app.caimack.playback.replaceFile(queue.baseFile) {
+                    it.write(json.encodeToString(app.caimack.playback.SavedQueue.serializer(), saved).encodeToByteArray())
+                }
+                writtenRevision = saved.revision
+            }
+            app.caimack.playback.replaceFile(progressFile) {
+                it.write(json.encodeToString(app.caimack.playback.QueueProgress.serializer(), checkpoint.progress).encodeToByteArray())
+            }
         }
     }
 

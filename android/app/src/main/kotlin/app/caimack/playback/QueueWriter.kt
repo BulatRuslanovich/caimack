@@ -13,6 +13,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+@kotlinx.serialization.Serializable
+internal data class QueueProgress(
+    val revision: String, val index: Int, val positionMs: Long, val entry: app.caimack.api.RadioEntry? = null,
+)
+
+internal data class Checkpoint(val queue: SavedQueue, val progress: QueueProgress)
+
 internal fun replaceFile(target: File, write: (OutputStream) -> Unit) {
     val part = File(target.path + ".part")
     try {

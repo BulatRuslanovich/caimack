@@ -72,11 +72,16 @@ data class SavedQueue(
     val collection: app.caimack.api.PlaybackCollection? = null,
     val radio: app.caimack.api.ConnectRadio? = null,
     val owner: String? = null,
+    val revision: String = "",
+    val shuffle: Boolean = false,
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+    val originalOrder: List<Int> = emptyList(),
 )
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+    private var checkpoint: SavedQueue? = null
     private var queueRestore: Job? = null
     private val fellBack = mutableSetOf<String>()
     private val ticks = Handler(Looper.getMainLooper())
@@ -186,7 +191,7 @@ class PlaybackService : MediaLibraryService() {
                 player.currentMediaItem?.let { signals.progress(it.mediaId, secondsOf(it), player.currentPosition / 1000.0) }
                 if (++reportTicks % REPORT_EVERY_TICKS == 0) {
                     report(container, player)
-                    if (listeningOffer != null) save(container, player)
+                    save(container, player)
                 }
                 if (reportTicks % WIDGET_EVERY_TICKS == 0 && !container.connect.isRemote && player.isPlaying && getSystemService(PowerManager::class.java).isInteractive) {
                     NowPlayingWidget.progress(this@PlaybackService, player.currentPosition, player.duration)
@@ -200,10 +205,17 @@ class PlaybackService : MediaLibraryService() {
             private var queueEdited = false
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueEdited = true
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    checkpoint = null
+                    queueEdited = true
+                }
             }
 
-            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = showButtons(container)
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                checkpoint = null
+                queueEdited = true
+                showButtons(container)
+            }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
@@ -215,9 +227,14 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
 
-            override fun onRepeatModeChanged(repeatMode: Int) = showButtons(container)
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                checkpoint = null
+                queueEdited = true
+                showButtons(container)
+            }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                checkpoint = null
                 if (mediaItem != null) queueRestore?.cancel()
                 networkRecovery?.cancel()
                 bufferingRecovery?.cancel()
@@ -417,10 +434,13 @@ class PlaybackService : MediaLibraryService() {
             ensureActive()
             queueRestore = null
             if (player.mediaItemCount == 0 && container.accountKey == owner) {
-                val (items, radio) = saved
+                val (items, radio, modes) = saved
                 radio?.let { container.radio.restore(it.restoredRadioState()) }
                 player.pause()
+                player.shuffleModeEnabled = modes.shuffle
+                player.repeatMode = modes.repeat.coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
                 player.setMediaItems(items.mediaItems, items.startIndex, items.startPositionMs)
+                queuePlayback.restoreOrder(modes.originalOrder)
                 // Media3 reports IDLE as STATE_NONE to the legacy car controller.
                 player.prepare()
             }
@@ -819,12 +839,17 @@ class PlaybackService : MediaLibraryService() {
 
     private fun save(container: AppContainer, player: Player) {
         val owner = container.accountKey ?: return
-        val ids = idsOf(player)
-        val tracks = ids.mapNotNull { container.tracks[it] }
-        if (tracks.size != ids.size) return
-        val saved = SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
-            radioState(container, player), owner)
-        container.queueWriter.submit(saved)
+        val saved = checkpoint?.takeIf { it.owner == owner } ?: run {
+            val ids = idsOf(player)
+            val tracks = ids.mapNotNull { container.tracks[it] }
+            if (tracks.size != ids.size) return
+            SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
+                radioState(container, player), owner, java.util.UUID.randomUUID().toString(),
+                player.shuffleModeEnabled, player.repeatMode, queuePlayback.originalOrder()).also { checkpoint = it }
+        }
+        val entry = player.currentMediaItem?.radioEntry()?.let(signals.tracker::snapshot)
+        container.queueWriter.submit(Checkpoint(saved, QueueProgress(saved.revision, player.currentMediaItemIndex,
+            player.currentPosition, entry)))
     }
 
     private fun report(container: AppContainer, player: Player) {

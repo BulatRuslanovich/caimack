@@ -302,7 +302,11 @@ class LibraryTree(
         isForPlayback: Boolean,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
         check(signedIn()) { "Signed out" }
-        savedQueue()?.let { (items, radio) ->
+        savedQueue()?.let { (items, radio, modes) ->
+            withContext(Dispatchers.Main) {
+                mediaSession.player.shuffleModeEnabled = modes.shuffle
+                mediaSession.player.repeatMode = modes.repeat.coerceIn(0, 2)
+            }
             radio?.let { container.radio.restore(it.restoredRadioState()) }
             items
         } ?: if (isForPlayback &&
@@ -315,25 +319,39 @@ class LibraryTree(
         }
     }
 
-    suspend fun savedQueue(): Pair<MediaSession.MediaItemsWithStartPosition, app.caimack.api.ConnectRadio?>? {
+    suspend fun savedQueue(): Triple<MediaSession.MediaItemsWithStartPosition, app.caimack.api.ConnectRadio?, SavedQueue>? {
         if (!signedIn()) return null
         val owner = container.accountKey ?: return null
         val saved = try {
-            val stored = withContext(container.queueIo) { container.queue.readText() }
-            container.json.decodeFromString(SavedQueue.serializer(), stored)
-        } catch (_: FileNotFoundException) {
+            withContext(container.queueIo) {
+                val base = container.json.decodeFromString(SavedQueue.serializer(), container.queue.readText())
+                val progress = try {
+                    container.json.decodeFromString(QueueProgress.serializer(), container.progressFile.readText())
+                } catch (_: java.io.IOException) { null } catch (_: IllegalArgumentException) { null }
+                if (progress != null && base.revision.isNotEmpty() && progress.revision == base.revision &&
+                    progress.index in base.tracks.indices) {
+                    val radio = base.radio
+                    val entry = progress.entry
+                    base.copy(index = progress.index, positionMs = progress.positionMs,
+                        radio = if (entry == null || radio == null) radio else radio.copy(
+                            entries = radio.entries + (progress.index.toString() to entry)))
+                } else base
+            }
+        } catch (_: IllegalArgumentException) {
+            return null
+        } catch (_: java.io.IOException) {
             return null
         }
         if (saved.tracks.isEmpty() || (saved.owner != null && saved.owner != owner) || container.accountKey != owner) return null
         saved.tracks.forEach { container.tracks[it.id] = it }
-        return MediaSession.MediaItemsWithStartPosition(
+        return Triple(MediaSession.MediaItemsWithStartPosition(
             preserveQueue(saved.tracks.mapIndexed { index, track ->
                 resolve(track.toMediaItem(container.media).withPlaybackCollection(saved.collection)
                     .withRadioEntry(saved.radio?.entries?.get(index.toString())))
             }),
             saved.index.coerceIn(saved.tracks.indices),
             saved.positionMs.coerceAtLeast(0),
-        ) to saved.radio
+        ), saved.radio, saved)
     }
 
     private suspend fun publishSearch(

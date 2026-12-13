@@ -80,6 +80,15 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
         reorder(order)
     }
 
+    fun originalOrder(): List<Int> {
+        val positions = windows.withIndex().associate { it.value to it.index }
+        return original.mapNotNull(positions::get)
+    }
+
+    fun restoreOrder(order: List<Int>) {
+        if (order.sorted() == windows.indices.toList()) original = order.map(windows::get)
+    }
+
     fun replaceSources(start: Int, items: List<MediaItem>) {
         if (items.isEmpty()) return
         val before = windowIds()
