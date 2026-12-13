@@ -138,7 +138,7 @@ class AppContainer(context: Context) {
 
     val server = Server(preferences) { appearance.language.ifEmpty { Locale.getDefault().toLanguageTag() } }
 
-    val syncStore = SyncStore(context.applicationContext,json,server)
+    val syncStore = SyncStore(context.applicationContext, json, server, deferLoad = true)
     private val offlineCatalog = OfflineCatalog(syncStore) { SyncScheduler.schedule(context,soon=true) }
     val sync by lazy { LibrarySync(context.applicationContext, syncStore, server, { downloads }) { http } }
 
@@ -256,10 +256,22 @@ class AppContainer(context: Context) {
     val favorites = Favorites(api, scope, signals, identity = { accountKey }, savedPreference = playbackSync::favorite)
 
     val downloads by lazy {
-        Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey }) { !syncStore.active }
+        Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey }, deferLoad = true) { !syncStore.active }
     }
 
     internal val streamCache by lazy { StreamCache(context.applicationContext, http, ::playbackOwner) }
+
+    private val indexesReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    internal suspend fun restore() {
+        val manager = kotlinx.coroutines.withContext(Dispatchers.Main) { downloads }
+        kotlinx.coroutines.coroutineScope {
+            launch(Dispatchers.IO) { syncStore.initialize() }
+            launch(Dispatchers.IO) { manager.initialize() }
+        }
+        indexesReady.complete(Unit)
+        session.restore()
+    }
 
     fun synchronizedTracks(): List<Track> = syncStore.tracks(
         downloads.libraryEntries().filter { it.done }.mapNotNullTo(hashSetOf()) { it.track?.id }
@@ -299,6 +311,7 @@ class AppContainer(context: Context) {
         combine(downloads.state, downloads.library.revision, syncStore.catalogRevision, downloadedCatalog.catalogRevision, account) { entries, _, _, _, owner ->
             entries to owner
         }.mapLatest { (entries, owner) ->
+            indexesReady.await()
             // This flow runs on the container's IO scope, never during composition.
             if (owner == null || owner != accountKey) return@mapLatest app.caimack.playback.LocalLibrary()
             syncStore.session((session.state.value as? SessionState.SignedIn)?.user)
@@ -469,8 +482,9 @@ class AppContainer(context: Context) {
         player.remoteSelected = { connect.isRemote }
         scope.launch {
             session.state.collect { state ->
+                indexesReady.await()
                 favorites.refreshAccount()
-                kotlinx.coroutines.withContext(Dispatchers.Main) { downloads.refreshOwner() }
+                downloads.refreshOwner()
                 syncStore.session((state as? SessionState.SignedIn)?.user)
                 if (state is SessionState.SignedIn) {
                     refreshDownloadMetadata()

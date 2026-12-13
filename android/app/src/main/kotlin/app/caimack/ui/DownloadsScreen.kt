@@ -44,6 +44,10 @@ fun DownloadsScreen(play: (List<Track>, Int) -> Unit) {
     val synchronized by container.syncStore.status.collectAsStateWithLifecycle()
     val catalog by container.localLibrary.collectAsStateWithLifecycle()
     val local = catalog.takeIf { it.account == container.accountKey }
+    if (local == null && container.accountKey != null) {
+        CircularProgressIndicator(Modifier.padding(24.dp))
+        return
+    }
     val library = local?.syncedTracks.orEmpty()
     val owner = container.syncStore.downloadOwner
     val managingLibrary = synchronized.enabled && container.syncStore.active

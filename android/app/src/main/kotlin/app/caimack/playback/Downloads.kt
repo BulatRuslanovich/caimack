@@ -48,6 +48,7 @@ class Downloads(
     private val json: Json,
     private val libraryOwner: () -> String?,
     private val account: () -> String? = libraryOwner,
+    deferLoad: Boolean = false,
     private val canDownload: () -> Boolean,
 ) {
     private val database = StandaloneDatabaseProvider(context)
@@ -111,7 +112,9 @@ class Downloads(
         .setUpstreamDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context,upstream))
         .setCacheWriteDataSinkFactory(null)
 
-    init {
+    init { if (!deferLoad) initialize() }
+
+    internal fun initialize() {
         val all = mutableMapOf<String, Offline>()
         manager.downloadIndex.getDownloads().use { cursor ->
             val segments = cache.keys.filter { '|' in it }.groupBy { it.substringBefore('|') }
@@ -134,6 +137,7 @@ class Downloads(
             }
         }
         all.forEach { (id, value) -> indexed.putIfAbsent(id, value) }
+        library // Hydrate the independent LAN index on the same IO worker.
         refreshOwner()
     }
 

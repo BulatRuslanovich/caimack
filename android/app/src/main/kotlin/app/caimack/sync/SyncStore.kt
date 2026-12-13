@@ -79,7 +79,7 @@ data class SyncStatus(
 
 /** Private metadata and action log. The old document index is used during migration. */
 @OptIn(ExperimentalSerializationApi::class)
-class SyncStore(private val context: Context, val json: Json, private val server: Server) {
+class SyncStore(private val context: Context, val json: Json, private val server: Server, deferLoad: Boolean = false) {
     val catalogRevision = MutableStateFlow(0L)
     val artworkRevision = MutableStateFlow(0L)
     private var tracksRevision = -1L
@@ -95,7 +95,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         catalogRevision.update { it + 1 }
     }
     private val prefs = context.getSharedPreferences("library-sync", Context.MODE_PRIVATE)
-    val directory = File(context.filesDir, "library-sync").apply { mkdirs() }
+    val directory = File(context.filesDir, "library-sync")
     private val snapshotFile = AtomicFile(File(directory, "snapshot.json"))
     private val indexFile = AtomicFile(File(directory, "files.json"))
     internal val vectorFile = AtomicFile(File(directory, "vectors.json"))
@@ -120,44 +120,46 @@ class SyncStore(private val context: Context, val json: Json, private val server
         }
     }
 
-    @Volatile
-    var snapshot: JsonObject? =
-        recover(snapshotFile) {
+    @Volatile var snapshot: JsonObject? = null
+        private set
+    @Volatile var index = FileIndex()
+        private set
+    private var actions = emptyList<SyncAction>()
+    private var confirmed = emptyList<SyncAction>()
+    private var rejected = emptyList<JsonObject>()
+    @Volatile private var signedIn: String? = null
+    @Volatile private var ownerKey: String? = null
+    val status = MutableStateFlow(SyncStatus())
+    private var initialized = false
+
+    init { if (!deferLoad) initialize() }
+
+    @Synchronized internal fun initialize() {
+        if (initialized) return
+        directory.mkdirs()
+        ownerKey = boundAddress?.let { address -> boundUser?.let { owner(address, it) } }
+        snapshot = recover(snapshotFile) {
             snapshotFile.openRead().use { SnapshotJson(json).read(it) }.also {
                 validate(it)
                 json.decodeFromJsonElement<User>(it.getValue("user"))
-                json.decodeFromJsonElement<List<Track>>(it.getValue("tracks"))
+                decodedTracks = json.decodeFromJsonElement<List<Track>>(it.getValue("tracks"))
             }
         }
-        private set
-
-    @Volatile
-    var index: FileIndex =
-        read(indexFile) ?: FileIndex()
-        private set
-
-    private var actions: List<SyncAction> =
-        read(actionsFile) ?: emptyList()
-    private var confirmed: List<SyncAction> =
-        read(confirmedFile) ?: emptyList()
-    private var rejected: List<JsonObject> =
-        read(rejectedFile) ?: emptyList()
-    @Volatile private var signedIn: String? = null
-    @Volatile private var ownerKey: String? = boundAddress?.let { address ->
-        boundUser?.let { owner(address, it) }
-    }
-    val status =
-        MutableStateFlow(
-            SyncStatus(
-                enabled = enabled,
-                message = unreadable.takeIf { it.isNotEmpty() }?.joinToString { it.baseFile.name },
-                pending = actions.size,
-                rejected = rejected.size,
-                completed = index.files.size,
-                total = snapshot?.objects("tracks")?.size ?: 0,
-                lastSync = prefs.getLong("lastSync", 0),
-            )
+        index = read(indexFile) ?: FileIndex()
+        actions = read(actionsFile) ?: emptyList()
+        confirmed = read(confirmedFile) ?: emptyList()
+        rejected = read(rejectedFile) ?: emptyList()
+        status.value = SyncStatus(
+            enabled = enabled,
+            message = unreadable.takeIf { it.isNotEmpty() }?.joinToString { it.baseFile.name },
+            pending = actions.size, rejected = rejected.size,
+            completed = index.files.size, total = decodedTracks.size,
+            lastSync = prefs.getLong("lastSync", 0),
         )
+        initialized = true
+        catalogChanged(metadata = true)
+    }
+
     val enabled
         get() = prefs.getBoolean("enabled", false)
 

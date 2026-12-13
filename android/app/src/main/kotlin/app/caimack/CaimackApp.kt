@@ -16,7 +16,7 @@ class CaimackApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        container.scope.launch { container.session.restore() }
+        container.scope.launch { container.restore() }
         container.connect.start()
         app.caimack.widget.observeWidgetPlayback(this, container)
         getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(
