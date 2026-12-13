@@ -61,6 +61,13 @@ class TrackDownloadUiTest {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     requests += "${request.method} ${request.url.encodedPath}"
+                    if (request.url.encodedPath in listOf("/api/auth/login", "/api/auth/me")) {
+                        val id = request.body?.utf8()?.let { body ->
+                            if ("second-owner" in body) "second-owner" else "first-owner"
+                        } ?: "first-owner"
+                        return MockResponse.Builder().addHeader("Content-Type", "application/json")
+                            .body("""{"id":"$id","username":"$id"}""").build()
+                    }
                     if (request.url.encodedPath == "/api/tracks/${track.id}/stream") {
                         release.await(20, TimeUnit.SECONDS)
                         return MockResponse.Builder().code(200).addHeader("Content-Type", "audio/wav")
@@ -77,7 +84,7 @@ class TrackDownloadUiTest {
         container.connectionPreferences.setAllowLocalHttp(true)
         if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
         if (Build.VERSION.SDK_INT >= 37) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        runBlocking { container.server.remember(web.url("/").toString()) }
+        runBlocking { assertNull(container.session.login(web.url("/").toString(), "first-owner", "test")) }
         container.settings.value = UserSettings(quality = "Original")
         val localized = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
             setLocale(Locale.forLanguageTag("ru"))
@@ -101,6 +108,7 @@ class TrackDownloadUiTest {
             container.settings.value = oldSettings
             container.connectionPreferences.setAllowLocalHttp(oldLocalHttp)
             runBlocking {
+                container.session.logout()
                 if (oldServer != null) container.server.remember(oldServer.toString())
                 else {
                     container.preferences.edit { it.remove(stringPreferencesKey("server")) }
@@ -124,7 +132,7 @@ class TrackDownloadUiTest {
         val cached = ByteArrayOutputStream()
         container.downloads.playback.createDataSource().let { source ->
             try {
-                source.open(DataSpec(download.request.uri))
+                source.open(DataSpec.Builder().setUri(download.request.uri).setKey(download.request.customCacheKey).build())
                 val buffer = ByteArray(4096)
                 while (true) {
                     val count = source.read(buffer, 0, buffer.size)
@@ -142,6 +150,17 @@ class TrackDownloadUiTest {
         assertFalse(requests.any { it.startsWith("DELETE ") })
         compose.onNodeWithText("Open actions").performClick()
         compose.onNodeWithText("Скачать").assertIsDisplayed()
+    }
+
+    @Test fun manualDownloadIsHiddenForAnotherUserAndSurvivesTheirCleanup() = withTrack { track, _, _, _ ->
+        compose.onNodeWithText("Скачать").performClick()
+        compose.waitUntil(15_000) { container.downloads.completed(track.id) != null }
+        val server = requireNotNull(container.server.url.value).toString()
+        runBlocking { assertNull(container.session.login(server, "second-owner", "test")) }
+        assertNull(container.downloads.completed(track.id))
+        compose.runOnIdle { container.downloads.remove(listOf(track.id)) }
+        runBlocking { assertNull(container.session.login(server, "first-owner", "test")) }
+        compose.waitUntil(10_000) { container.downloads.completed(track.id) != null }
     }
 
     @Test fun cancelsAnInProgressDownloadFromTheSameTrackMenu() = withTrack(holdResponse = true) { track, _, requests, release ->
