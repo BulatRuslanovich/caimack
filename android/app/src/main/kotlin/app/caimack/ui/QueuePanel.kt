@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,8 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -329,6 +329,7 @@ internal fun QueueRow(
     body: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val haptic = LocalUiHaptics.current
     var menu by remember { mutableStateOf(false) }
     val elevation by animateDpAsState(if (lifted) 12.dp else 0.dp, label = "queue row lift")
     val playbackLabel = stringResource(if (playing) R.string.queue_current_playing else R.string.queue_current_paused)
@@ -379,27 +380,29 @@ internal fun QueueRow(
             }
         }
         if (editing) {
-            TextButton(onClick = onRemove, enabled = enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), modifier = Modifier.size(48.dp)) {
+            TextButton(onClick = hapticClick(PlayerHaptic.Button, onRemove), enabled = enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), modifier = Modifier.size(48.dp)) {
                 Icon(Lucide.Trash2, stringResource(R.string.queue_remove, track.title), tint = palette.muted, modifier = Modifier.size(20.dp))
             }
-        } else Box {
-            IconAction(Lucide.EllipsisVertical, stringResource(R.string.queue_more, track.title), tint = palette.muted) { menu = true }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.queue_move_up)) },
-                    enabled = enabled && onMoveUp != null,
-                    onClick = { menu = false; onMoveUp?.invoke() },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.queue_move_down)) },
-                    enabled = enabled && onMoveDown != null,
-                    onClick = { menu = false; onMoveDown?.invoke() },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.queue_remove, track.title)) },
-                    enabled = enabled,
-                    onClick = { menu = false; onRemove() },
-                )
+        } else {
+            IconAction(Lucide.EllipsisVertical, stringResource(R.string.queue_more, track.title), tint = palette.muted) {
+                haptic(PlayerHaptic.Button)
+                menu = true
+            }
+        }
+    }
+    if (menu && !editing) {
+        TrackActionSheet(track, onDismiss = { menu = false }) {
+            SheetRow(stringResource(R.string.queue_move_up), Lucide.ChevronUp, enabled && onMoveUp != null) {
+                menu = false
+                onMoveUp?.invoke()
+            }
+            SheetRow(stringResource(R.string.queue_move_down), Lucide.ChevronDown, enabled && onMoveDown != null) {
+                menu = false
+                onMoveDown?.invoke()
+            }
+            SheetRow(stringResource(R.string.queue_remove_action), Lucide.Trash2, enabled) {
+                menu = false
+                onRemove()
             }
         }
     }

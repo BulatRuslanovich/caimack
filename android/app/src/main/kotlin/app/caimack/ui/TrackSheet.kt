@@ -57,7 +57,6 @@ private val trackSheetScrollConnection = object : NestedScrollConnection {
         Velocity(0f, available.y.coerceAtMost(0f))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positionMs: Long = 0, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
@@ -104,6 +103,73 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
         return
     }
 
+    TrackActionSheet(track, onDismiss) {
+        SheetRow(stringResource(R.string.menu_play_next), Lucide.CornerDownRight) {
+            container.player.enqueue(track, next = true)
+            say(resources.getString(R.string.menu_playing_next, track.title))
+            onDismiss()
+        }
+        SheetRow(stringResource(R.string.menu_add_to_queue), Lucide.ListVideo) {
+            container.player.enqueue(track, next = false)
+            say(resources.getString(R.string.menu_added_to_queue, track.title))
+            onDismiss()
+        }
+        TrackDownloadAction(track, onDismiss)
+        if (recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
+            onDismiss()
+            container.scope.launch {
+                val radio = runCatching { container.radio(RadioRequest(track.id, emptyList())) }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (radio == null) say(resources.getString(R.string.radio_failed))
+                    else container.player.startRadio(track, radio)
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
+
+        SheetRow(
+            stringResource(if (liked) R.string.menu_unlike else R.string.menu_like),
+            if (liked) Lucide.HeartFilled else Lucide.Heart,
+        ) {
+            container.favorites.toggle(track)
+            onDismiss()
+        }
+        if (recommendationsEnabled()) SheetRow(stringResource(R.string.rules_block_track), Lucide.EyeOff) {
+            neverSuggest("track", track.id)
+        }
+        if (recommendationsEnabled()) SheetRow(stringResource(R.string.rules_block_artist, track.artistName), Lucide.EyeOff) {
+            neverSuggest("artist", track.artistId)
+        }
+        SheetRow(stringResource(R.string.playlist_memberships), Lucide.Plus) { choosingPlaylist = true }
+        SheetRow(stringResource(R.string.track_info_title), Lucide.Info) { showingInfo = true }
+        SheetRow(stringResource(R.string.share_card), Lucide.Share2) { sharing = true }
+        onRemoveFromPlaylist?.let { remove ->
+            SheetRow(stringResource(R.string.playlist_remove_track), Lucide.Trash2) {
+                onDismiss()
+                remove()
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
+
+        track.albumId?.let { albumId ->
+            SheetRow(stringResource(R.string.menu_go_to_album), Lucide.Disc3) {
+                onDismiss()
+                navigate(AlbumRoute(albumId))
+            }
+        }
+        SheetRow(stringResource(R.string.menu_go_to_artist), Lucide.UsersRound) {
+            onDismiss()
+            navigate(ArtistRoute(track.artistId))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TrackActionSheet(track: Track, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val palette = LocalPalette.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -135,66 +201,7 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-
-            SheetRow(stringResource(R.string.menu_play_next), Lucide.CornerDownRight) {
-                container.player.enqueue(track, next = true)
-                say(resources.getString(R.string.menu_playing_next, track.title))
-                onDismiss()
-            }
-            SheetRow(stringResource(R.string.menu_add_to_queue), Lucide.ListVideo) {
-                container.player.enqueue(track, next = false)
-                say(resources.getString(R.string.menu_added_to_queue, track.title))
-                onDismiss()
-            }
-            TrackDownloadAction(track, onDismiss)
-            if (recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
-                onDismiss()
-                container.scope.launch {
-                    val radio = runCatching { container.radio(RadioRequest(track.id, emptyList())) }.getOrNull()
-                    withContext(Dispatchers.Main) {
-                        if (radio == null) say(resources.getString(R.string.radio_failed))
-                        else container.player.startRadio(track, radio)
-                    }
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-
-            SheetRow(
-                stringResource(if (liked) R.string.menu_unlike else R.string.menu_like),
-                if (liked) Lucide.HeartFilled else Lucide.Heart,
-            ) {
-                container.favorites.toggle(track)
-                onDismiss()
-            }
-            if (recommendationsEnabled()) SheetRow(stringResource(R.string.rules_block_track), Lucide.EyeOff) {
-                neverSuggest("track", track.id)
-            }
-            if (recommendationsEnabled()) SheetRow(stringResource(R.string.rules_block_artist, track.artistName), Lucide.EyeOff) {
-                neverSuggest("artist", track.artistId)
-            }
-            SheetRow(stringResource(R.string.playlist_memberships), Lucide.Plus) { choosingPlaylist = true }
-            SheetRow(stringResource(R.string.track_info_title), Lucide.Info) { showingInfo = true }
-            SheetRow(stringResource(R.string.share_card), Lucide.Share2) { sharing = true }
-            onRemoveFromPlaylist?.let { remove ->
-                SheetRow(stringResource(R.string.playlist_remove_track), Lucide.Trash2) {
-                    onDismiss()
-                    remove()
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-
-            track.albumId?.let { albumId ->
-                SheetRow(stringResource(R.string.menu_go_to_album), Lucide.Disc3) {
-                    onDismiss()
-                    navigate(AlbumRoute(albumId))
-                }
-            }
-            SheetRow(stringResource(R.string.menu_go_to_artist), Lucide.UsersRound) {
-                onDismiss()
-                navigate(ArtistRoute(track.artistId))
-            }
+            content()
         }
     }
 }

@@ -411,15 +411,16 @@ private fun AppContent(
 }
 
 @Composable
-internal fun SheetRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+internal fun SheetRow(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val tint = if (enabled) palette.muted else palette.faint
     Row(
-        Modifier.fillMaxWidth().clip(Radius.row).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(Radius.row).clickable(enabled = enabled, onClick = hapticClick(PlayerHaptic.Button, onClick)).padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, null, tint = palette.muted)
-        Text(label, style = Type.small.copy(fontWeight = FontWeight.Medium), color = palette.muted)
+        Icon(icon, null, tint = tint)
+        Text(label, style = Type.small.copy(fontWeight = FontWeight.Medium), color = tint)
     }
 }
 

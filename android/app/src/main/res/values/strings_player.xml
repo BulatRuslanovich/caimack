@@ -68,6 +68,7 @@
     <string name="queue_cleared">Queue cleared.</string>
     <string name="queue_removed">“%1$s” removed from the queue.</string>
     <string name="queue_remove">Remove from queue: %1$s</string>
+    <string name="queue_remove_action">Remove from queue</string>
     <string name="queue_reorder">Move: %1$s</string>
     <string name="queue_explore">Sounds different</string>
     <string name="action_undo">Undo</string>

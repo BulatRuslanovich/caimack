@@ -484,16 +484,16 @@ private fun ManageSheet(
     val palette = LocalPalette.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.card) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            if (canCopy) SheetRow(stringResource(R.string.playlist_copy_all), Lucide.ListMusic, onCopy)
-            if (canRecommend) SheetRow(stringResource(R.string.playlist_radio), Lucide.Radio, onRadio)
+            if (canCopy) SheetRow(stringResource(R.string.playlist_copy_all), Lucide.ListMusic, onClick = onCopy)
+            if (canRecommend) SheetRow(stringResource(R.string.playlist_radio), Lucide.Radio, onClick = onRadio)
             if (canManage) {
                 if (canCopy || canRecommend) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-                SheetRow(stringResource(R.string.playlist_edit), Lucide.Pencil, onDetails)
-                SheetRow(stringResource(if (hasCover) R.string.playlist_change_cover else R.string.playlist_add_cover), Lucide.Image, onCover)
-                if (hasCover) SheetRow(stringResource(R.string.playlist_remove_cover), Lucide.X, onRemoveCover)
-                if (canReorder) SheetRow(stringResource(R.string.playlist_reorder), Lucide.GripVertical, onOrder)
+                SheetRow(stringResource(R.string.playlist_edit), Lucide.Pencil, onClick = onDetails)
+                SheetRow(stringResource(if (hasCover) R.string.playlist_change_cover else R.string.playlist_add_cover), Lucide.Image, onClick = onCover)
+                if (hasCover) SheetRow(stringResource(R.string.playlist_remove_cover), Lucide.X, onClick = onRemoveCover)
+                if (canReorder) SheetRow(stringResource(R.string.playlist_reorder), Lucide.GripVertical, onClick = onOrder)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-                SheetRow(stringResource(R.string.playlist_delete), Lucide.Trash2, onDelete)
+                SheetRow(stringResource(R.string.playlist_delete), Lucide.Trash2, onClick = onDelete)
             }
         }
     }

@@ -70,6 +70,7 @@
     <string name="queue_cleared">Очередь очищена.</string>
     <string name="queue_removed">«%1$s» убран из очереди.</string>
     <string name="queue_remove">Убрать из очереди: %1$s</string>
+    <string name="queue_remove_action">Убрать из очереди</string>
     <string name="queue_reorder">Переместить: %1$s</string>
     <string name="queue_explore">Звучит иначе</string>
     <string name="action_undo">Отменить</string>
