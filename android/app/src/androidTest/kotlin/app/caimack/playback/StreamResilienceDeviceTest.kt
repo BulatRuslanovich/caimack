@@ -73,7 +73,11 @@ class StreamResilienceDeviceTest {
                 assertTrue("First playback should be comparable: $baseline vs $cached", cached.coldMs < baseline.coldMs + 1_500)
                 assertTrue("The disk cache should survive a player restart", cached.reopenMs < baseline.reopenMs / 2)
                 assertTrue("The prefetched track should start during the outage", cached.transitionMs < baseline.transitionMs / 2)
-                assertTrue("Shorter playback interruptions expected", cached.stalls < baseline.stalls)
+                // A cached transition just over one second and an eight-second outage
+                // both count as one stall. Measure the actual time lost as well.
+                assertTrue("More long stalls: $baseline vs $cached", cached.longStalls <= baseline.longStalls)
+                assertTrue("Expected at least half an outage saved: $baseline vs $cached",
+                    baseline.bufferingMs - cached.bufferingMs >= 4_000L)
             }
         }
     }
@@ -326,7 +330,7 @@ class StreamResilienceDeviceTest {
         val items = songs.map { item(it, fixture, cache) }
         var cold = 0L
         var transition = 0L
-        var stalls = 0
+        var stalls = emptyList<Long>()
         withPlayer(cache) { run ->
             val start = SystemClock.elapsedRealtime()
             run.start(items, shuffle = true)
@@ -362,7 +366,7 @@ class StreamResilienceDeviceTest {
                 assertEquals(120_000, onMain { run.player.currentPosition }.toInt())
             }
             await { onMain { run.player.isPlaying && run.player.currentPosition in 120_000..122_500 } }
-            stalls = run.stalls.count { it >= 1_000 }
+            stalls = run.stalls.toList()
         }
         val reopen = withPlayer(cache) { run ->
             var reopened = 0L
@@ -374,7 +378,7 @@ class StreamResilienceDeviceTest {
             }
             if (cache != null) reopened else run.awaitAudio() - start
         }
-        return Measurements(cold, reopen, transition, stalls)
+        return Measurements(cold, reopen, transition, stalls.count { it >= 1_000 }, stalls.sum())
     }
 
     private fun item(id: String, fixture: Fixture, cache: StreamCache?): MediaItem {
@@ -497,7 +501,9 @@ class StreamResilienceDeviceTest {
         }
     }
 
-    private data class Measurements(val coldMs: Long, val reopenMs: Long, val transitionMs: Long, val stalls: Int)
+    private data class Measurements(
+        val coldMs: Long, val reopenMs: Long, val transitionMs: Long, val longStalls: Int, val bufferingMs: Long,
+    )
 
     private fun audio(request: RecordedRequest, bytes: ByteArray, mimeType: String, slow: Boolean = false): MockResponse {
         val range = request.headers["Range"]?.removePrefix("bytes=")?.split("-", limit = 2)
