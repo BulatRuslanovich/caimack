@@ -73,7 +73,7 @@ pub async fn hls_master(
 
     let mut ready = Vec::new();
     let mut pending = Vec::new();
-    for quality in transcode::WARMUP_QUALITIES {
+    for quality in transcode::HLS_QUALITIES {
         let wanted = fixed_quality || transcode::worthwhile(quality, codec.as_deref(), bitrate_kbps);
         if (fixed_quality && quality != max_quality) || quality > max_quality {
             continue;
@@ -87,7 +87,7 @@ pub async fn hls_master(
     let request = |quality| TranscodeRequest { track_id: id, cache_hash: cache_hash.clone(), quality };
     let mut preparing = false;
     for quality in pending {
-        preparing |= queue.ensure_urgent(request(quality));
+        preparing |= queue.ensure(request(quality));
     }
 
     if ready.is_empty() {

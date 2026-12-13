@@ -13,7 +13,6 @@ use super::super::audio::Scratch;
 use super::*;
 use crate::integrations::enrichment::EnrichmentQueue;
 use crate::storage::Storage;
-use crate::transcode::TranscodeQueue;
 use crate::upload::Uploads;
 
 const SPOTIFY: &str = "https://open.spotify.com/playlist/0123456789012345678901";
@@ -181,12 +180,10 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
         audio_fixture(&scratch, "fixture.mp3", 10).await?,
         audio_fixture(&scratch, "preview.flac", 2).await?,
     ));
-    let (transcodes, _jobs) = TranscodeQueue::new();
     let (enrichment, _enrichment_jobs) = EnrichmentQueue::new();
     let uploads = Uploads {
         db: db.clone(),
         storage: Storage::open(&scratch.file("storage"))?,
-        transcodes,
         enrichment,
         hashes: Default::default(),
     };
@@ -273,7 +270,6 @@ async fn upgrade_uses_only_the_current_recording_fingerprint(db: PgPool) -> anyh
     let uploads = Uploads {
         db: db.clone(),
         storage: Storage::open(&scratch.file("storage"))?,
-        transcodes: TranscodeQueue::new().0,
         enrichment: EnrichmentQueue::new().0,
         hashes: Default::default(),
     };
@@ -336,13 +332,7 @@ async fn upgrade_uses_only_the_current_recording_fingerprint(db: PgPool) -> anyh
 
 fn service(db: PgPool, storage: Storage, base_url: String) -> AppResult<Music> {
     Music::new(
-        Uploads {
-            db,
-            storage,
-            transcodes: TranscodeQueue::new().0,
-            enrichment: EnrichmentQueue::new().0,
-            hashes: Default::default(),
-        },
+        Uploads { db, storage, enrichment: EnrichmentQueue::new().0, hashes: Default::default() },
         "yt-dlp".into(),
         crate::config::YandexMusicConfig { base_url, client: "test".into(), sign_key: "test".into() },
     )

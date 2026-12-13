@@ -109,9 +109,8 @@ async fn run() -> anyhow::Result<()> {
     }
 
     let background = CancellationToken::new();
-    let (transcodes, receivers) = TranscodeQueue::new();
-    let mut workers =
-        app::transcode::spawn(db.clone(), storage.clone(), transcodes.clone(), receivers, background.clone());
+    let (transcodes, receiver) = TranscodeQueue::new();
+    let mut workers = vec![transcodes.spawn(db.clone(), storage.clone(), receiver, background.clone())];
 
     let mut recommendations = Recommendations::new(db.clone());
     recommendations.enabled = config.recommendations_enabled;
@@ -141,21 +140,13 @@ async fn run() -> anyhow::Result<()> {
         db: db.clone(),
         storage: storage.clone(),
         deezer: Deezer::new(&config.deezer_base_url),
-        lyrics_providers: app::integrations::lyrics::LyricsProviders::new(
-            Lrclib::new(&config.lrclib_base_url),
-            config.better_lyrics_api_key.clone(),
-        ),
+        lyrics_providers: app::integrations::lyrics::LyricsProviders::new(Lrclib::new(&config.lrclib_base_url)),
     };
     workers.extend(enrichment::spawn(enricher, enrichment_queue.clone(), enrichment_requests, background.clone()));
 
     let hashes = HashCache::default();
-    let uploads = Uploads {
-        db: db.clone(),
-        storage: storage.clone(),
-        transcodes: transcodes.clone(),
-        hashes: hashes.clone(),
-        enrichment: enrichment_queue,
-    };
+    let uploads =
+        Uploads { db: db.clone(), storage: storage.clone(), hashes: hashes.clone(), enrichment: enrichment_queue };
     let library = LibraryScanner::new(db.clone(), storage.clone(), uploads.clone())
         .with_file_renaming(config.rename_music_files)
         .with_metadata_export(config.export_music_metadata);

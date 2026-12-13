@@ -822,7 +822,6 @@ mod tests {
             db: db.clone(),
             storage: storage.clone(),
             hashes: Default::default(),
-            transcodes: crate::transcode::TranscodeQueue::new().0,
             enrichment: crate::integrations::enrichment::EnrichmentQueue::new().0,
         }
     }

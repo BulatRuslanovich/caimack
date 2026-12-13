@@ -12,8 +12,8 @@ automatic scrolling. Choose **Back to current line** to follow playback again.
 
 ## Where lyrics come from
 
-The Rust enrichment worker searches LRCLIB, Unison, Better Lyrics TTML, Better
-Lyrics QQ, NetEase, QQ Music, Genius, Megalobiz, Kugou, and lyrics.ovh concurrently.
+The Rust enrichment worker searches LRCLIB, Unison, NetEase, QQ Music,
+Genius, Megalobiz, Kugou and lyrics.ovh concurrently.
 SimpMusic is queried using a video ID obtained from an identity-checked Unison
 record; local filenames are never treated as YouTube IDs. No Python process,
 audio transcription, or invented word timing is involved.
@@ -73,21 +73,10 @@ or manual lyrics arrive. Both paint from the player clock, so pause, buffering,
 playback speed and backward seeks do not drift. Reduced motion avoids frame
 animation. The editor keeps the original rich source text when available.
 
-## Provider configuration and attribution
+## Provider attribution
 
-Most servers can leave `BETTER_LYRICS_API_KEY` unset. Cached TTML and the
-other providers still work. Operators with a key can enable uncached requests
-when Better Lyrics requires authorization. Set it only on the server in the
-[appropriate environment file](configuration.md#which-settings-apply).
-Better Lyrics TTML
-must contain explicit song/artist identity metadata; an ambiguous response is
-discarded even if the API returns HTTP 200.
-
-Unison uses `https://unison.betterlyrics.org`; its lyric page and submitter credits
-are persisted and displayed in both clients. Useful provider references:
-
-- [Better Lyrics endpoint and authentication](https://docs.betterlyrics.org/reference/get-lyrics)
-- [Unison response format and attribution](https://lyrics-api-docs.boidu.dev/unison)
+[Unison](https://lyrics-api-docs.boidu.dev/unison) supports keyless lookups.
+Caimack saves the lyric page and submitter credits and displays them in the players.
 
 Apply [database migrations](../db/README.md) before deploying the API. Caimack
 keeps the existing audio files and looks up improvements in the background.

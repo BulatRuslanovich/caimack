@@ -20,7 +20,6 @@ const MAX_ORIGINAL_NAME_LENGTH: usize = 260;
 pub(super) struct Saved {
     pub(super) id: Uuid,
     pub(super) codec: &'static str,
-    pub(super) bitrate_kbps: Option<i32>,
 
     pub(super) replaced: Option<(String, String)>,
 
@@ -135,7 +134,6 @@ pub(super) async fn assemble(
             return Ok(Saved {
                 id: lossy.id,
                 codec,
-                bitrate_kbps: metadata.bitrate_kbps,
                 replaced: Some((lossy.file_path, lossy.cache_hash)),
                 album_without_cover: None,
             });
@@ -228,7 +226,7 @@ pub(super) async fn assemble(
         .await?;
     }
 
-    Ok(Saved { id, codec, bitrate_kbps: metadata.bitrate_kbps, replaced: None, album_without_cover })
+    Ok(Saved { id, codec, replaced: None, album_without_cover })
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@
 
 package app.caimack.audiobooks
 
+import app.caimack.storage.publishAs
+import app.caimack.storage.replaceFile
 import android.net.Uri
 import android.os.SystemClock
 import android.util.AtomicFile
@@ -10,9 +12,9 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.core.util.readText
 import androidx.core.util.writeText
+import app.caimack.storage.sha256
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -253,8 +255,7 @@ internal class AudiobookStore(
                         }
                     }
                     if (part.length() != chapter.sizeBytes) throw IOException("Incomplete audiobook chapter")
-                    java.nio.file.Files.move(part.toPath(), completed.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    part.publishAs(completed)
                 }
                 book.coverUrl?.let { path ->
                     val cover = coverFile(staging, path)
@@ -424,7 +425,7 @@ internal class AudiobookStore(
             status = nextStatus
         }
         if (nextMetadata != metadata) {
-            app.caimack.playback.replaceFile(cacheFile(account).baseFile) {
+            replaceFile(cacheFile(account).baseFile) {
                 it.write(json.encodeToString(nextMetadata).encodeToByteArray())
             }
             metadata = nextMetadata
@@ -482,9 +483,6 @@ internal class AudiobookStore(
         return File(accountDirectory(account), generation ?: base)
     }
     private fun chapterFile(parent: File, chapter: AudiobookChapter) = File(parent, sha256(chapter.id))
-
-    private fun sha256(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private inline fun <reified T> read(file: AtomicFile): T? =
         runCatching { json.decodeFromString<T>(file.readText()) }.getOrNull()

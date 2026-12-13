@@ -2,11 +2,11 @@
 
 package app.caimack.sync
 
+import app.caimack.storage.replaceFile
 import app.caimack.api.CaimackApi
+import app.caimack.storage.sha256
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -84,7 +84,7 @@ internal class PlaybackSync(
         return value
     }
 
-    private fun file(key: String) = File(directory, sha256(key.encodeToByteArray()) + ".json")
+    private fun file(key: String) = File(directory, sha256(key) + ".json")
 
     private fun read(key: String): Journal {
         if (key != loadedFor) {
@@ -105,13 +105,7 @@ internal class PlaybackSync(
         if (key in blocked) throw IOException("Cannot replace damaged playback journal")
         val target = file(key)
         directory.mkdirs()
-        val temporary = File.createTempFile("activity-", ".part", directory)
-        try {
-            temporary.outputStream().use { it.write(json.encodeToString(value).encodeToByteArray()); it.fd.sync() }
-            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            temporary.delete()
-        }
+        replaceFile(target) { it.write(json.encodeToString(value).encodeToByteArray()) }
         install(key, value)
     }
 

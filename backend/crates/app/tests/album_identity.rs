@@ -6,7 +6,6 @@ use app::AppResult;
 use app::catalog::tags::{self, TagResolver};
 use app::integrations::enrichment::EnrichmentQueue;
 use app::storage::Storage;
-use app::transcode::TranscodeQueue;
 use app::upload::{MAX_AUDIO_BYTES, Uploads};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -101,9 +100,8 @@ async fn featured_track_attaches_embedded_cover_to_its_album(db: PgPool) -> anyh
         },
     )?;
 
-    let (transcodes, _transcode_jobs) = TranscodeQueue::new();
     let (enrichment, _enrichment_jobs) = EnrichmentQueue::new();
-    let uploads = Uploads { db: db.clone(), storage, transcodes, enrichment, hashes: Default::default() };
+    let uploads = Uploads { db: db.clone(), storage, enrichment, hashes: Default::default() };
     let format = media::formats::FLAC;
     let stored =
         uploads.storage.save_track(tokio::fs::File::open(audio).await?, format.extension, MAX_AUDIO_BYTES).await?;

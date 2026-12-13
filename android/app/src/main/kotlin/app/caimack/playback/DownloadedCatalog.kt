@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.playback
 
+import app.caimack.storage.replaceFile
+import app.caimack.storage.sha256
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import app.caimack.api.*
 import app.caimack.sync.OfflineCatalog
 import kotlinx.serialization.json.*
@@ -63,8 +62,7 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
 
     fun cacheTrackArtwork(tracks: List<Track>, http: OkHttpClient) = cacheArtwork(DownloadedArtwork.paths(tracks), http)
 
-    private fun metadataFile(key: String) = File(directory, "metadata-" + MessageDigest.getInstance("SHA-256")
-        .digest(key.toByteArray()).joinToString("") { "%02x".format(it) } + ".json")
+    private fun metadataFile(key: String) = File(directory, "metadata-" + sha256(key) + ".json")
 
     @Synchronized private fun metadata(key: String): JsonObject {
         if (metadataFor != key) {
@@ -77,14 +75,10 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
 
     private fun write(key: String, data: JsonObject) {
         directory.mkdirs()
-        val temporary = File.createTempFile("metadata-", ".part", directory)
-        try {
-            temporary.outputStream().use { it.write(data.toString().toByteArray()); it.fd.sync() }
-            Files.move(temporary.toPath(), metadataFile(key).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            metadataFor = key
-            cachedMetadata = data
-            catalogRevision.update { it + 1 }
-        } finally { temporary.delete() }
+        replaceFile(metadataFile(key)) { it.write(data.toString().encodeToByteArray()) }
+        metadataFor = key
+        cachedMetadata = data
+        catalogRevision.update { it + 1 }
     }
 
     @Synchronized

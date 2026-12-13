@@ -124,10 +124,8 @@ async fn collisions_sidecars_and_rescans_keep_identity_and_embeddings(db: PgPool
     assert_eq!(before, after);
     // The scan must find the renamed row, with unchanged size/mtime/hash, rather than reimport it.
     fs::remove_file(storage.resolve("library/Artist - Song.mp3")?)?;
-    let (transcodes, _) = TranscodeQueue::new();
     let (enrichment, _) = EnrichmentQueue::new();
-    let uploads =
-        Uploads { db: db.clone(), storage: storage.clone(), transcodes, hashes: HashCache::default(), enrichment };
+    let uploads = Uploads { db: db.clone(), storage: storage.clone(), hashes: HashCache::default(), enrichment };
     let scanner = LibraryScanner::new(db.clone(), storage.clone(), uploads);
     let cancel = CancellationToken::new();
     scanner.request();
@@ -260,10 +258,8 @@ async fn managed_uploads_are_renamed_without_an_external_library(db: PgPool) -> 
     fs::remove_dir(storage.resolve("library")?)?;
     sqlx::query("UPDATE tracks SET file_path=$2 WHERE id=$1").bind(track.id).bind(source).execute(&db).await?;
     sqlx::query("DELETE FROM library_files").execute(&db).await?;
-    let (transcodes, _) = TranscodeQueue::new();
     let (enrichment, _) = EnrichmentQueue::new();
-    let uploads =
-        Uploads { db: db.clone(), storage: storage.clone(), transcodes, hashes: HashCache::default(), enrichment };
+    let uploads = Uploads { db: db.clone(), storage: storage.clone(), hashes: HashCache::default(), enrichment };
     let scanner = LibraryScanner::new(db.clone(), storage.clone(), uploads).with_file_renaming(true);
     let cancel = CancellationToken::new();
     scanner.request();
@@ -341,7 +337,7 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
     assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.renamed, 1);
     put(&storage, &track.file_path, b"a different recording now occupies the old name")?;
     let cancel = CancellationToken::new();
-    let workers = crate::transcode::spawn(db, storage.clone(), queue, receivers, cancel.clone());
+    let worker = queue.spawn(db, storage.clone(), receivers, cancel.clone());
     for _ in 0..250 {
         if storage.hls_variant_ready(&hash, quality).await? {
             break;
@@ -349,9 +345,7 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     cancel.cancel();
-    for worker in workers {
-        worker.await?;
-    }
+    worker.await?;
     assert!(storage.hls_variant_ready(&hash, quality).await?);
     Ok(())
 }

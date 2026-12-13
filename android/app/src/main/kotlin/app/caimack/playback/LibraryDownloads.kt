@@ -144,7 +144,7 @@ internal class LibraryDownloads(
         } finally {
             source.close()
         }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        val actual = digest.digest().toHexString()
         if (actual != request.id.substringAfterLast(':')) throw IOException("Downloaded audio checksum mismatch")
     }
 

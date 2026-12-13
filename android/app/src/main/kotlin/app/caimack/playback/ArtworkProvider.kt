@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import app.caimack.CaimackApp
 import app.caimack.session.SessionState
+import app.caimack.storage.replaceFile
+import app.caimack.storage.sha256
 import app.caimack.ui.coverPlaceholder
 import java.io.File
 import java.io.FileNotFoundException
@@ -44,9 +46,7 @@ class ArtworkProvider : ContentProvider() {
         val size = uri.getQueryParameter(SIZE)?.takeIf { it in SIZES }
         val folder = File(context.cacheDir, "artwork")
         val owner = (container.session.state.value as? SessionState.SignedIn)?.user?.id.orEmpty()
-        val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest("${container.server.url.value}|$owner|$path|$size".toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        val key = sha256("${container.server.url.value}|$owner|$path|$size")
         val file = File(folder, key)
         if (file.canonicalFile.parentFile != folder.canonicalFile) throw FileNotFoundException(uri.toString())
 
@@ -56,14 +56,8 @@ class ArtworkProvider : ContentProvider() {
             container.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw FileNotFoundException(path)
                 folder.mkdirs()
-                val partial = File.createTempFile("cover-", ".part", folder)
-                try {
-                    partial.outputStream().use { response.body.byteStream().copyTo(it) }
-                    if (!partial.renameTo(file) && !file.isFile) throw FileNotFoundException(path)
-                    trimArtwork(folder, file)
-                } finally {
-                    partial.delete()
-                }
+                replaceFile(file, durable = false) { response.body.byteStream().copyTo(it) }
+                trimArtwork(folder, file)
             }
         }
 
@@ -84,22 +78,20 @@ class ArtworkProvider : ContentProvider() {
         val name = uri.getQueryParameter("name").orEmpty().take(512).ifBlank { "Caimack" }
         val appearance = (context.applicationContext as CaimackApp).container.appearance
         val palette = appearance.palette()
-        val key = java.security.MessageDigest.getInstance("SHA-256")
-            .digest("$name:${appearance.colorway.value.key}:${palette.dark}".toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        val key = sha256("$name:${appearance.colorway.value.key}:${palette.dark}")
         val folder = File(context.cacheDir, "artwork").apply { mkdirs() }
         val file = File(folder, "placeholder-$key.png")
         synchronized(placeholderLock) {
             if (!file.exists()) {
                 val bitmap = coverPlaceholder(name, palette)
-                val partial = File(file.path + ".part")
                 try {
-                    partial.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                    if (!partial.renameTo(file)) throw FileNotFoundException("Could not cache placeholder artwork")
+                    replaceFile(file, durable = false) {
+                        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                            throw FileNotFoundException("Could not cache placeholder artwork")
+                    }
                     trimArtwork(folder, file)
                 } finally {
                     bitmap.recycle()
-                    partial.delete()
                 }
             }
         }

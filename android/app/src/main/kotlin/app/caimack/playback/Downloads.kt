@@ -15,7 +15,6 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
-import app.caimack.sync.sha256
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
@@ -23,6 +22,7 @@ import app.caimack.api.Track
 import app.caimack.api.UserSettings
 import app.caimack.api.audioUrl
 import app.caimack.session.Server
+import app.caimack.storage.sha256
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +68,7 @@ class Downloads(
     @Synchronized private fun owner(): String? {
         val key = account()
         if (key != lastAccount) {
-            prefix = key?.let { sha256(it.encodeToByteArray()) + ":" }
+            prefix = key?.let { sha256(it) + ":" }
             lastAccount = key
         }
         return prefix

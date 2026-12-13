@@ -482,7 +482,6 @@ mod tests {
     #[cfg_attr(not(feature = "integration-tests"), ignore = "requires local PostgreSQL and ffmpeg")]
     async fn import_with_a_full_channel_leaves_new_artist_and_track_jobs_claimable(db: PgPool) -> anyhow::Result<()> {
         use crate::integrations::enrichment_jobs::claim;
-        use crate::transcode::TranscodeQueue;
         use crate::upload::{UploadMode, Uploads};
 
         let root = tempfile::tempdir()?;
@@ -499,13 +498,8 @@ mod tests {
         for _ in 0..CAPACITY {
             assert!(enrichment.try_enqueue(Uuid::now_v7()));
         }
-        let uploads = Uploads {
-            db: db.clone(),
-            storage: Storage::open(root.path())?,
-            transcodes: TranscodeQueue::new().0,
-            hashes: Default::default(),
-            enrichment,
-        };
+        let uploads =
+            Uploads { db: db.clone(), storage: Storage::open(root.path())?, hashes: Default::default(), enrichment };
         let file = tokio::fs::File::open(audio).await?;
         let track = uploads.upload_single(Uuid::nil(), "song.flac", None, file, UploadMode::Default).await?;
         assert_eq!(requests.len(), CAPACITY);
@@ -625,7 +619,7 @@ mod tests {
             db: db.clone(),
             storage: storage.clone(),
             deezer: Deezer::new("http://127.0.0.1:9"),
-            lyrics_providers: LyricsProviders::new(super::super::lrclib::Lrclib::new("http://127.0.0.1:9"), None),
+            lyrics_providers: LyricsProviders::new(super::super::lrclib::Lrclib::new("http://127.0.0.1:9")),
         };
         assert_eq!(enrichment.track_cover(track).await?, Outcome::Saved);
         let path: String =

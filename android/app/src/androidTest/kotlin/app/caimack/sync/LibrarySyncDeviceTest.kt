@@ -18,6 +18,7 @@ import app.caimack.api.Lyrics
 import app.caimack.api.Track
 import app.caimack.api.User
 import app.caimack.playback.Downloads
+import app.caimack.storage.sha256
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue

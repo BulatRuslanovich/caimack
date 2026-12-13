@@ -18,7 +18,6 @@ use crate::integrations::enrichment::EnrichmentQueue;
 use crate::library_scan;
 use crate::storage::{PartialUpload, Storage, StoredFile};
 use crate::streaming::HashCache;
-use crate::transcode::{self, TranscodeQueue};
 use crate::{AppError, AppResult};
 
 use self::assemble::{Saved, assemble};
@@ -100,7 +99,6 @@ impl UploadResult {
 pub struct Uploads {
     pub db: PgPool,
     pub storage: Storage,
-    pub transcodes: TranscodeQueue,
     pub hashes: HashCache,
     pub enrichment: EnrichmentQueue,
 }
@@ -147,7 +145,7 @@ impl Uploads {
         let stored = self.storage.save_track(body, format.extension, MAX_AUDIO_BYTES).await?;
         let cleanup = PartialUpload::new(self.storage.resolve(&stored.relative_path)?);
         let saved = self.check_and_save(file_name, &stored, format, None, mode, Some(cleanup)).await?;
-        let saved = self.finish_import(&stored, saved).await;
+        let saved = self.finish_import(saved).await;
         tracing::info!(
             file = file_name, track_id = %saved.id, user_id = %user, codec = saved.codec,
             size_bytes = stored.size_bytes, elapsed_ms = started.elapsed().as_millis() as u64,
@@ -164,10 +162,10 @@ impl Uploads {
         cover: Option<Vec<u8>>,
     ) -> AppResult<Imported> {
         let saved = self.check_and_save(file_name, stored, format, cover, UploadMode::Default, None).await?;
-        Ok(self.finish_import(stored, saved).await)
+        Ok(self.finish_import(saved).await)
     }
 
-    async fn finish_import(&self, stored: &StoredFile, saved: Saved) -> Imported {
+    async fn finish_import(&self, saved: Saved) -> Imported {
         if let Some((old_path, old_hash)) = &saved.replaced {
             self.hashes.forget(saved.id);
             self.storage.delete_transcodes(old_hash).await;
@@ -177,12 +175,6 @@ impl Uploads {
                 }
             } else if let Err(error) = self.storage.archive_replaced_track(saved.id, old_path).await {
                 tracing::error!(track_id = %saved.id, %old_path, %error, "Could not archive replaced audio, leaving it in place");
-            }
-        }
-        if self.storage.hls.config.warmup {
-            for request in transcode::warmup_for(saved.id, &stored.content_hash, Some(saved.codec), saved.bitrate_kbps)
-            {
-                self.transcodes.try_enqueue_warmup(request);
             }
         }
         self.enrichment.try_enqueue(saved.id);

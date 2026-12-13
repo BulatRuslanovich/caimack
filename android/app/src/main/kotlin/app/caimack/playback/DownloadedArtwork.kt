@@ -2,10 +2,13 @@
 package app.caimack.playback
 
 import app.caimack.api.Track
+import app.caimack.storage.publishAs
+import app.caimack.storage.replaceFile
+import app.caimack.storage.sha256
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.io.InputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,17 +26,27 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
     private var invalidationRevision = 0L
 
     @Serializable private data class Entry(val file: String, val etag: String? = null)
-    private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    private fun record(server: String, path: String, account: String) = File(directory, hash("$account\n$server\n$path".toByteArray()) + ".json")
+    private fun record(server: String, path: String, account: String) = File(directory, sha256("$account\n$server\n$path") + ".json")
     private fun entry(record: File): Entry? = runCatching { Json.decodeFromString<Entry>(record.readText()) }.getOrNull()
         ?.takeIf { it.file.startsWith(record.nameWithoutExtension + "-") && it.file.matches(Regex("[a-f0-9-]+")) }
 
     private fun save(record: File, entry: Entry) {
-        val temporary = File.createTempFile("artwork-index-", ".part", directory)
+        replaceFile(record) { it.write(Json.encodeToString(entry).encodeToByteArray()) }
+    }
+
+    // Hash while streaming. The caller checks account state before publishing the new file.
+    private inline fun stage(record: File, open: () -> InputStream, publish: (File, File) -> Unit) {
+        val temp = File.createTempFile("artwork-", ".part", directory)
         try {
-            temporary.outputStream().use { it.write(Json.encodeToString(entry).toByteArray()); it.fd.sync() }
-            Files.move(temporary.toPath(), record.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally { temporary.delete() }
+            val digest = MessageDigest.getInstance("SHA-256")
+            temp.outputStream().use { output ->
+                open().use { it.copyTo(DigestOutputStream(output, digest)) }
+                output.fd.sync()
+            }
+            if (temp.length() == 0L) return
+            val target = File(directory, record.nameWithoutExtension + "-" + digest.digest().toHexString())
+            publish(temp, target)
+        } finally { temp.delete() }
     }
 
     @Synchronized
@@ -43,22 +56,20 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
         if (cached != null) return cached.toURI().toString()
         // The local fork used an account-bound flat cache. Import it without a
         // network request so upgrades keep previously downloaded artwork offline.
-        val legacy = legacyDirectory?.let { File(it, hash((account + path).toByteArray())) }
+        val legacy = legacyDirectory?.let { File(it, sha256(account + path)) }
             ?.takeIf { it.isFile && it.length() > 0 } ?: return null
-        return try {
+        try {
             directory.mkdirs()
-            val temporary = File.createTempFile("artwork-migrate-", ".part", directory)
-            try {
-                temporary.outputStream().use { output -> legacy.inputStream().use { it.copyTo(output) }; output.fd.sync() }
-                val target = File(directory, record.nameWithoutExtension + "-" + hash(temporary.readBytes()))
-                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            stage(record, legacy::inputStream) { temporary, target ->
+                temporary.publishAs(target)
                 save(record, Entry(target.name))
                 legacy.delete()
-                target.toURI().toString()
-            } finally { temporary.delete() }
+                return target.toURI().toString()
+            }
         } catch (_: IOException) {
-            legacy.toURI().toString()
+            // The old copy is still readable if the migration could not be committed.
         }
+        return legacy.toURI().toString()
     }
 
     @Synchronized
@@ -112,24 +123,17 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
                 return
             }
             if (!response.isSuccessful || !response.header("Content-Type").orEmpty().startsWith("image/")) return
-            val temporary = File.createTempFile("artwork-", ".part", directory)
-            try {
-                temporary.outputStream().use { output ->
-                    response.body.byteStream().use { it.copyTo(output) }
-                    output.fd.sync()
-                }
-                if (temporary.length() == 0L) return
-                val target = File(directory, record.nameWithoutExtension + "-" + hash(temporary.readBytes()))
+            stage(record, response.body::byteStream) { temporary, target ->
                 synchronized(this) {
                     if (revision != invalidationRevision) return
-                    Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    temporary.publishAs(target)
                     save(record, Entry(target.name, response.header("ETag")))
                     if (old?.file != target.name) {
                         changed.value++
                         cached?.delete()
                     }
                 }
-            } finally { temporary.delete() }
+            }
         }
     }
 

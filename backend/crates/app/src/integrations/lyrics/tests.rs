@@ -52,7 +52,6 @@ async fn server(responses: Vec<(u16, Value)>) -> (LyricsProviders, tokio::task::
     let client = LyricsProviders {
         endpoints: Arc::new(Endpoints {
             unison: base.clone(),
-            better: format!("{base}/better"),
             simp: base.clone(),
             netease: base.clone(),
             qq: base.clone(),
@@ -61,7 +60,7 @@ async fn server(responses: Vec<(u16, Value)>) -> (LyricsProviders, tokio::task::
             kugou: base.clone(),
             ovh: base.clone(),
         }),
-        ..LyricsProviders::new(Lrclib::new(&base), None)
+        ..LyricsProviders::new(Lrclib::new(&base))
     };
     let handle = tokio::spawn(async move {
         let mut requests = Vec::new();
@@ -122,40 +121,6 @@ async fn a_retired_provider_is_a_miss_and_is_not_requested_again() {
 }
 
 #[tokio::test]
-async fn configured_key_only_accompanies_better_lyrics_requests() {
-    let (mut client, server) = server(vec![(200, json!({})), (200, json!({"lyrics":"Hello world"}))]).await;
-    client.better_key = Some("fixture".into());
-    client.fetch(Provider::Better, &query()).await.unwrap();
-    client.fetch(Provider::Ovh, &query()).await.unwrap();
-    let requests = server.await.unwrap();
-    assert!(requests[0].starts_with("GET /better/getLyrics?"));
-    assert!(requests[0].to_ascii_lowercase().contains("x-api-key: fixture"));
-    assert!(!requests[1].to_ascii_lowercase().contains("x-api-key:"));
-}
-
-#[tokio::test]
-async fn better_lyrics_requires_identity_from_ttml() {
-    let (client, server) =
-        server(vec![(200, json!({"ttml":"<tt><body><p begin='1s' end='2s'>Wrong</p></body></tt>"}))]).await;
-    assert!(client.fetch(Provider::Better, &query()).await.unwrap().best.is_none());
-    server.await.unwrap();
-}
-
-#[tokio::test]
-async fn better_ttml_and_qq_qrc_are_decoded_without_losing_fragments() {
-    let ttml = "<tt><head><metadata><title>Song</title><artist>Artist</artist><album>Album</album></metadata></head><body><p begin='1s' end='3s'><span begin='0s' end='0.5s'>Hello </span><span begin='0.7s' end='1.5s'>world</span></p></body></tt>";
-    let (client,server) = server(vec![(200,json!({"ttml":ttml})),(200,json!({"provider":"qq","duration":180,"lyrics":"[ti:Song]\n[ar:Artist]\n[1000,2000]Hello (1000,500)world(1700,800)"}))]).await;
-    for provider in [Provider::Better, Provider::BetterQq] {
-        let found = client.fetch(provider, &query()).await.unwrap().best.unwrap();
-        assert_eq!(found.parsed.lines[0].words[1].at, 1700);
-        assert_eq!(found.parsed.quality(), 200);
-    }
-    for request in server.await.unwrap() {
-        assert!(!request.to_ascii_lowercase().contains("x-api-key:"));
-    }
-}
-
-#[tokio::test]
 async fn qq_music_and_kugou_validate_catalogue_identity_before_download() {
     use base64::Engine;
     let encoded = base64::engine::general_purpose::STANDARD.encode("[00:01]<00:01>Hello <00:02>world<00:03>");
@@ -212,7 +177,7 @@ async fn html_sources_extract_text_after_verifying_metadata() {
 #[tokio::test]
 #[ignore = "queries real external lyrics providers"]
 async fn live_lookup_smoke() -> anyhow::Result<()> {
-    let providers = LyricsProviders::new(Lrclib::new("https://lrclib.net"), None);
+    let providers = LyricsProviders::new(Lrclib::new("https://lrclib.net"));
     let q = LyricsQuery {
         title: "Never Gonna Give You Up".into(),
         artist: "Rick Astley".into(),
@@ -234,7 +199,7 @@ async fn live_lookup_smoke() -> anyhow::Result<()> {
 #[tokio::test]
 #[ignore = "diagnoses real external lyrics providers"]
 async fn live_provider_diagnostics() {
-    let providers = LyricsProviders::new(Lrclib::new("https://lrclib.net"), None);
+    let providers = LyricsProviders::new(Lrclib::new("https://lrclib.net"));
     let q = LyricsQuery {
         title: "Never Gonna Give You Up".into(),
         artist: "Rick Astley".into(),

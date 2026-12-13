@@ -10,9 +10,9 @@ import app.caimack.api.Lyrics
 import app.caimack.api.Track
 import app.caimack.api.User
 import app.caimack.session.Server
+import app.caimack.storage.sha256
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,9 +30,6 @@ internal fun JsonObject.objects(key: String): List<JsonObject> =
 
 internal fun JsonObject.with(vararg values: Pair<String, JsonElement>): JsonObject =
     JsonObject(this + values)
-
-internal fun sha256(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -488,7 +485,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         (snapshot?.get("lyrics") as? JsonObject)?.get(id)?.let { json.decodeFromJsonElement<Lyrics>(it) }
     } else null
 
-    internal fun assetFile(path: String, version: String) = File(directory, "asset-${sha256(path.toByteArray())}-$version")
+    internal fun assetFile(path: String, version: String) = File(directory, "asset-${sha256(path)}-$version")
 
     fun asset(path: String): String? {
         if (downloadOwner == null) return null
@@ -507,7 +504,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             ?.toString()
     }
 
-    private fun owner(address: String, user: String) = sha256("$address\n$user".toByteArray())
+    private fun owner(address: String, user: String) = sha256("$address\n$user")
 
     private inline fun <reified T> read(file: AtomicFile): T? =
         recover(file) { file.openRead().use { json.decodeFromStream<T>(it) } }

@@ -20,7 +20,6 @@ pub struct Config {
     pub hls: HlsConfig,
     pub owner: OwnerConfig,
     pub lrclib_base_url: String,
-    pub better_lyrics_api_key: Option<String>,
     pub deezer_base_url: String,
     pub yandex_music: YandexMusicConfig,
     pub trusted_proxies: Vec<IpNet>,
@@ -105,20 +104,17 @@ pub struct YandexMusicConfig {
 
 #[derive(Debug, Clone, Copy)]
 pub struct HlsConfig {
-    pub warmup: bool,
     pub min_free_bytes: u64,
 }
 
 impl Default for HlsConfig {
     fn default() -> Self {
-        Self { warmup: false, min_free_bytes: 1024 * 1024 * 1024 }
+        Self { min_free_bytes: 1024 * 1024 * 1024 }
     }
 }
 
 #[derive(Deserialize)]
 struct Env {
-    #[serde(default)]
-    hls_warmup: bool,
     hls_min_free_mib: Option<u64>,
     #[serde(default)]
     recommendations_enabled: bool,
@@ -144,7 +140,6 @@ struct Env {
     owner_reset_password: bool,
     #[serde(default = "default_lrclib_base_url")]
     lrclib_base_url: String,
-    better_lyrics_api_key: Option<String>,
     #[serde(default = "default_deezer_base_url")]
     deezer_base_url: String,
     #[serde(default = "default_yandex_base_url")]
@@ -255,7 +250,6 @@ impl Config {
             },
             storage_root: env.storage_root,
             hls: HlsConfig {
-                warmup: env.hls_warmup,
                 min_free_bytes: match env.hls_min_free_mib {
                     Some(mib) => mib.checked_mul(1024 * 1024).context("HLS_MIN_FREE_MIB is too large")?,
                     None => HlsConfig::default().min_free_bytes,
@@ -267,7 +261,6 @@ impl Config {
                 reset_password: env.owner_reset_password,
             },
             lrclib_base_url: env.lrclib_base_url,
-            better_lyrics_api_key: nonempty(env.better_lyrics_api_key),
             deezer_base_url: env.deezer_base_url,
             yandex_music: YandexMusicConfig {
                 base_url: env.yandex_music_base_url,
@@ -371,7 +364,6 @@ mod tests {
         assert_eq!(config.app_env, AppEnv::Production);
         assert_eq!(config.lan_http_host, None);
         assert_eq!(config.music_extractor, PathBuf::from("yt-dlp"));
-        assert_eq!(config.better_lyrics_api_key, None);
         assert_eq!(config.trusted_proxies.len(), 5);
         assert_eq!(config.library_scan_interval, Some(Duration::from_secs(3600)));
         Ok(())
@@ -391,18 +383,14 @@ mod tests {
     }
 
     #[test]
-    fn better_lyrics_key_is_optional_in_existing_installations() -> anyhow::Result<()> {
-        let mut vars = vec![
+    fn retired_provider_settings_do_not_block_startup() -> anyhow::Result<()> {
+        env(&[
             ("DATABASE_URL", "postgres://localhost/music"),
             ("JWT_SIGNING_KEY", KEY),
             ("MUSIC_SPOTIFY_BROWSER_ENABLED", "true"),
             ("MUSIC_CHROMIUM", "old-path"),
-        ];
-        vars.push(("BETTER_LYRICS_API_KEY", "   "));
-        assert!(env(&vars)?.better_lyrics_api_key.is_none());
-        vars.pop();
-        vars.push(("BETTER_LYRICS_API_KEY", " fixture "));
-        assert_eq!(env(&vars)?.better_lyrics_api_key.as_deref(), Some("fixture"));
+            ("BETTER_LYRICS_API_KEY", "fixture"),
+        ])?;
         Ok(())
     }
 
@@ -429,14 +417,12 @@ mod tests {
     }
 
     #[test]
-    fn hls_warmup_is_opt_in_and_reserve_is_in_mib() -> anyhow::Result<()> {
+    fn legacy_warmup_is_ignored_and_hls_reserve_is_in_mib() -> anyhow::Result<()> {
         let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
         let defaults = env(&vars)?.hls;
-        assert!(!defaults.warmup);
         assert_eq!(defaults.min_free_bytes, 1 << 30);
         vars.extend([("HLS_WARMUP", "true"), ("HLS_MIN_FREE_MIB", "128")]);
         let config = env(&vars)?.hls;
-        assert!(config.warmup);
         assert_eq!(config.min_free_bytes, 128 << 20);
         vars.pop();
         vars.push(("HLS_MIN_FREE_MIB", "18446744073709551615"));

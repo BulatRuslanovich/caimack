@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.playback
 
+import app.caimack.storage.replaceFile
 import app.caimack.api.CatalogRead
+import app.caimack.storage.sha256
 import app.caimack.sync.OfflineCatalog
 import app.caimack.sync.SyncAction
 import app.caimack.sync.string
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
@@ -35,10 +34,8 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
     private var catalog: CatalogView? = null
     private val retryAt = AtomicLong(clock() + limits.retryAfterMs)
 
-    private fun hash(key: String) = MessageDigest.getInstance("SHA-256")
-        .digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
-    private fun folder(key: String) = File(directory, hash(key))
-    private fun file(key: String, path: String) = File(folder(key), hash(path) + ".json")
+    private fun folder(key: String) = File(directory, sha256(key))
+    private fun file(key: String, path: String) = File(folder(key), sha256(path) + ".json")
 
     private fun load(key: String) {
         if (loadedFor != key) {
@@ -54,13 +51,13 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                 val entry = runCatching { json.parseToJsonElement(file.readText()).jsonObject }.getOrNull()
                 val path = entry?.get("path")?.jsonPrimitive?.contentOrNull
                 val value = entry?.get("value")
-                if (path != null && value != null && file.name == hash(path) + ".json")
+                if (path != null && value != null && file.name == sha256(path) + ".json")
                     responses[path] = Entry(value, file.length())
                 else file.delete()
             }
             trim(key)
             // Migrate the previous single-file cache once; subsequent writes touch one response.
-            val legacy = File(directory, hash(key) + ".json")
+            val legacy = File(directory, sha256(key) + ".json")
             if (legacy.isFile) {
                 val old = runCatching { json.parseToJsonElement(legacy.readText()).jsonObject }.getOrNull()
                 old?.forEach { (path, value) -> if (path !in responses) save(key, path, value) }
@@ -95,14 +92,11 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
     private fun save(key: String, path: String, value: JsonElement) {
         val data = buildJsonObject { put("path", path); put("value", value) }.toString().toByteArray()
         if (data.size > limits.maxEntryBytes || data.size > limits.maxBytes) return
-        val folder = folder(key).apply { mkdirs() }
-        val temporary = File.createTempFile("response-", ".part", folder)
-        try {
-            temporary.writeBytes(data)
-            Files.move(temporary.toPath(), file(key, path).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            lastWrite = maxOf(System.currentTimeMillis(), lastWrite + 1)
-            file(key, path).setLastModified(lastWrite)
-        } finally { temporary.delete() }
+        folder(key).mkdirs()
+        val target = file(key, path)
+        replaceFile(target, durable = false) { it.write(data) }
+        lastWrite = maxOf(System.currentTimeMillis(), lastWrite + 1)
+        target.setLastModified(lastWrite)
         catalog = null
         responses.remove(path)
         responses[path] = Entry(value, data.size.toLong())
@@ -110,7 +104,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
     }
 
     private fun pruneAccounts(key: String) {
-        val active = hash(key)
+        val active = sha256(key)
         val accounts = directory.listFiles().orEmpty().filter {
             it.name.removeSuffix(".json").matches(Regex("[a-f0-9]{64}"))
         }.groupBy { it.name.removeSuffix(".json") }

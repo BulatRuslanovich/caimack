@@ -38,7 +38,6 @@ pub struct LyricsProviders {
     lrclib: Lrclib,
     http: reqwest::Client,
     cooldowns: Arc<Mutex<HashMap<String, SourceSchedule>>>,
-    better_key: Option<String>,
     endpoints: Arc<providers::Endpoints>,
 }
 
@@ -53,12 +52,11 @@ pub struct LookupResult {
 }
 
 impl LyricsProviders {
-    pub fn new(lrclib: Lrclib, better_key: Option<String>) -> Self {
+    pub fn new(lrclib: Lrclib) -> Self {
         Self {
             lrclib,
             http: super::http_client(Duration::from_secs(5)),
             cooldowns: Arc::default(),
-            better_key,
             endpoints: Arc::new(providers::Endpoints::default()),
         }
     }

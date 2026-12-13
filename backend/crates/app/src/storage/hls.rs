@@ -4,8 +4,7 @@ use std::collections::BinaryHeap;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use media::ffmpeg::{HLS_INDEX, HLS_MEDIA};
@@ -22,11 +21,10 @@ const MAX_CANDIDATES: usize = 128;
 const ENCODE_OVERHEAD: u64 = 1024 * 1024;
 
 #[derive(Debug)]
-pub(crate) struct HlsCache {
-    pub config: HlsConfig,
+pub(super) struct HlsCache {
+    config: HlsConfig,
     ready: Cache<String, ()>,
-    reserved: AtomicU64,
-    admission: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    last_sweep: Mutex<Option<Instant>>,
 }
 
 impl HlsCache {
@@ -34,20 +32,8 @@ impl HlsCache {
         Self {
             config,
             ready: Cache::builder().max_capacity(10_000).time_to_idle(RECENT).build(),
-            reserved: AtomicU64::new(0),
-            admission: Arc::default(),
+            last_sweep: Mutex::default(),
         }
-    }
-}
-
-pub(crate) struct Reservation {
-    cache: Arc<HlsCache>,
-    bytes: u64,
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.cache.reserved.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -66,8 +52,7 @@ impl Storage {
         Ok(ready)
     }
 
-    // The full warmup scan must not make every existing variant look recently played.
-    pub(crate) fn check_variant(&self, hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
+    fn check_variant(&self, hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
         let directory = self.hls_variant_dir(hash, quality)?;
         for name in [HLS_INDEX, HLS_MEDIA] {
             match directory.join(name).metadata() {
@@ -119,55 +104,29 @@ impl Storage {
         Ok(result)
     }
 
-    async fn hls_headroom(&self) -> anyhow::Result<u64> {
+    pub(crate) async fn hls_space_available(&self) -> anyhow::Result<bool> {
         let root = self.root.join(HLS_DIRECTORY);
         let free = tokio::task::spawn_blocking(move || fs4::available_space(root)).await??;
-        Ok(free.saturating_sub(self.hls.config.min_free_bytes))
+        Ok(free > self.hls.config.min_free_bytes)
     }
 
-    pub(crate) async fn hls_space_available(&self) -> anyhow::Result<bool> {
-        Ok(self.hls_headroom().await? > 0)
-    }
-
-    pub(crate) async fn can_warm_up_hls(&self) -> anyhow::Result<bool> {
-        let headroom = self.hls_headroom().await?;
-        Ok(headroom.saturating_sub(self.hls.reserved.load(Ordering::Relaxed)) >= ENCODE_OVERHEAD)
-    }
-
-    pub(crate) async fn reserve_hls(
-        &self,
-        bitrate_kbps: u32,
-        duration: i32,
-        on_demand: bool,
-    ) -> anyhow::Result<Option<Reservation>> {
-        // Add 25% for variable bitrate and 1 MiB for the playlist, container and filesystem.
+    pub(crate) async fn has_room_for_hls(&self, bitrate_kbps: u32, duration: i32) -> anyhow::Result<bool> {
+        // Only one encode can be active. Budget 25% for VBR and 1 MiB for container overhead.
         let audio = u64::from(bitrate_kbps) * 125 * u64::try_from(duration).unwrap_or_default();
-        let bytes = audio + audio / 4 + ENCODE_OVERHEAD;
+        let needed = self.hls.config.min_free_bytes.saturating_add(audio + audio / 4 + ENCODE_OVERHEAD);
         let storage = self.clone();
-        let mut last_sweep = self.hls.admission.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
             let root = storage.root.join(HLS_DIRECTORY);
-            let cache = &storage.hls;
-            let needed = cache
-                .config
-                .min_free_bytes
-                .saturating_add(cache.reserved.load(Ordering::Relaxed))
-                .saturating_add(bytes);
-            if fs4::available_space(&root)? < needed {
-                if !on_demand
-                    || last_sweep.is_some_and(|at| at.elapsed() < SWEEP_INTERVAL)
-                    || fs4::total_space(&root)? < needed
-                {
-                    return Ok(None);
-                }
-                *last_sweep = Some(Instant::now());
-                storage.evict_cold_variants(&root, needed)?;
-                if fs4::available_space(&root)? < needed {
-                    return Ok(None);
-                }
+            if fs4::available_space(&root)? >= needed {
+                return Ok(true);
             }
-            cache.reserved.fetch_add(bytes, Ordering::Relaxed);
-            Ok(Some(Reservation { cache: Arc::clone(cache), bytes }))
+            let mut last = storage.hls.last_sweep.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|at| at.elapsed() < SWEEP_INTERVAL) || fs4::total_space(&root)? < needed {
+                return Ok(false);
+            }
+            *last = Some(Instant::now());
+            storage.evict_cold_variants(&root, needed)?;
+            Ok(fs4::available_space(&root)? >= needed)
         })
         .await?
     }
@@ -180,7 +139,7 @@ impl Storage {
             if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || !entry.file_type()?.is_dir() {
                 continue;
             }
-            for quality in crate::transcode::WARMUP_QUALITIES {
+            for quality in crate::transcode::HLS_QUALITIES {
                 let path = entry.path().join(quality.slug());
                 if self.hls.ready.contains_key(&format!("{hash}:{}", quality.slug())) {
                     continue;

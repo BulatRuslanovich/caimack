@@ -380,7 +380,7 @@ fi
         native.mkdir()
         (native / ".env").write_text("OWNER_USERNAME=native\nLISTEN_ADDR=127.0.0.1:5199\n")
         with (self.root / ".env").open("a", encoding="utf-8") as file:
-            file.write("\nBETTER_LYRICS_API_KEY=fixture\nMUSIC_SPOTIFY_BROWSER_ENABLED=true\n")
+            file.write("\nBETTER_LYRICS_API_KEY=fixture\nMUSIC_SPOTIFY_BROWSER_ENABLED=true\nHLS_WARMUP=true\n")
 
         env = os.environ.copy()
         for key in ["COMPOSE_FILE", "COMPOSE_PROFILES", "OWNER_USERNAME", "BETTER_LYRICS_API_KEY"]:
@@ -395,8 +395,9 @@ fi
             backend = json.loads(config)["services"]["backend"]["environment"]
             self.assertEqual(backend["OWNER_USERNAME"], expected)
             self.assertEqual(backend["LISTEN_ADDR"], "0.0.0.0:8080")
-            self.assertEqual(backend["BETTER_LYRICS_API_KEY"], "fixture")
+            self.assertNotIn("BETTER_LYRICS_API_KEY", backend)
             self.assertNotIn("MUSIC_SPOTIFY_BROWSER_ENABLED", backend)
+            self.assertNotIn("HLS_WARMUP", backend)
 
     @unittest.skipUnless(os.environ.get("TEST_REAL_COMPOSE"), "opt-in Docker Compose validation")
     def test_real_compose_gpu_variants(self):

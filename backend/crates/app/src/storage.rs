@@ -77,7 +77,7 @@ pub struct StoredFile {
 pub struct Storage {
     root: PathBuf,
 
-    pub(crate) hls: Arc<hls::HlsCache>,
+    hls: Arc<hls::HlsCache>,
 }
 
 impl Storage {
@@ -248,7 +248,7 @@ impl Storage {
     }
 
     pub(crate) fn delete_transcodes_blocking(&self, content_hash: &str) {
-        for quality in crate::transcode::WARMUP_QUALITIES {
+        for quality in crate::transcode::HLS_QUALITIES {
             self.forget_variant(content_hash, quality);
         }
         match self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}")) {

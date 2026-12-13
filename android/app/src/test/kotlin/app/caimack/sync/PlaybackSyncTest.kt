@@ -8,6 +8,7 @@ import app.caimack.playback.LibraryCache
 import app.caimack.playback.ListeningTracker
 import app.caimack.playback.PlaySources
 import app.caimack.playback.Signals
+import app.caimack.storage.sha256
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import mockwebserver3.MockResponse
@@ -67,7 +68,7 @@ class PlaybackSyncTest {
             server.start()
             val owner = PlaybackSync.Owner(server.url("/"), "alice")
             val directory = temporary.newFolder()
-            val file = directory.resolve(sha256(owner.key.encodeToByteArray()) + ".json")
+            val file = directory.resolve(sha256(owner.key) + ".json")
             file.writeText("{")
             val sync = PlaybackSync(directory, json, api(server)) { owner }
             assertNull(sync.favorite(owner.key, "track"))

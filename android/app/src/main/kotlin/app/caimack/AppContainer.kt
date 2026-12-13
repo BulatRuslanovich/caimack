@@ -2,11 +2,13 @@
 
 package app.caimack
 
+import app.caimack.storage.replaceFile
 import androidx.core.content.edit
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.util.AtomicFile
+import app.caimack.storage.sha256
 import java.io.File
 import java.time.Instant
 import java.util.Locale
@@ -251,7 +253,7 @@ class AppContainer(context: Context) {
     val listeningSession: String = UUID.randomUUID().toString()
 
     private val activityWriter = app.caimack.sync.ActivityWriter(scope) { owner, batch ->
-        val key = app.caimack.sync.sha256((owner.address.toString() + "\n" + owner.userId).encodeToByteArray())
+        val key = sha256(owner.address.toString() + "\n" + owner.userId)
         if (syncStore.append(batch, key)) SyncScheduler.schedule(context, activity = true)
         else playbackSync.append(owner, batch)
     }
@@ -548,12 +550,12 @@ class AppContainer(context: Context) {
             writtenRevision = null
         } else {
             if (writtenRevision != saved.revision) {
-                app.caimack.playback.replaceFile(queue.baseFile) {
+                replaceFile(queue.baseFile) {
                     it.write(json.encodeToString(app.caimack.playback.SavedQueue.serializer(), saved).encodeToByteArray())
                 }
                 writtenRevision = saved.revision
             }
-            app.caimack.playback.replaceFile(progressFile) {
+            replaceFile(progressFile) {
                 it.write(json.encodeToString(app.caimack.playback.QueueProgress.serializer(), checkpoint.progress).encodeToByteArray())
             }
         }

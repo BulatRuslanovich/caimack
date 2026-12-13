@@ -13,33 +13,20 @@ use tokio::time::{Instant, sleep_until};
 pub(super) enum Provider {
     Lrclib,
     Unison,
-    Better,
     Netease,
     Qq,
     Genius,
     Megalobiz,
-    BetterQq,
     Kugou,
     Ovh,
 }
 impl Provider {
-    pub(super) const ALL: [Self; 10] = [
-        Self::Lrclib,
-        Self::Unison,
-        Self::Better,
-        Self::Netease,
-        Self::Qq,
-        Self::Genius,
-        Self::Megalobiz,
-        Self::BetterQq,
-        Self::Kugou,
-        Self::Ovh,
-    ];
+    pub(super) const ALL: [Self; 8] =
+        [Self::Lrclib, Self::Unison, Self::Netease, Self::Qq, Self::Genius, Self::Megalobiz, Self::Kugou, Self::Ovh];
 }
 
 pub(super) struct Endpoints {
     pub unison: String,
-    pub better: String,
     pub simp: String,
     pub netease: String,
     pub qq: String,
@@ -52,7 +39,6 @@ impl Default for Endpoints {
     fn default() -> Self {
         Self {
             unison: "https://unison.betterlyrics.org".into(),
-            better: "https://api.betterlyrics.org".into(),
             simp: "https://api-lyrics.simpmusic.org".into(),
             netease: "https://music.163.com".into(),
             qq: "https://c.y.qq.com".into(),
@@ -119,11 +105,6 @@ impl LyricsProviders {
         if let Some(referer) = referer {
             request = request.header(reqwest::header::REFERER, referer);
         }
-        if url.starts_with(&self.endpoints.better)
-            && let Some(key) = &self.better_key
-        {
-            request = request.header("X-API-Key", key);
-        }
         let response = request.send().await?;
         let status = response.status();
         if status == reqwest::StatusCode::GONE {
@@ -173,12 +154,10 @@ impl LyricsProviders {
         let found = match provider {
             Provider::Lrclib => return self.lrclib(query).await,
             Provider::Unison => self.unison(query).await?,
-            Provider::Better => self.better(query, false).await?,
             Provider::Netease => self.netease(query).await?,
             Provider::Qq => self.qq(query).await?,
             Provider::Genius => self.genius(query).await?,
             Provider::Megalobiz => self.megalobiz(query).await?,
-            Provider::BetterQq => self.better(query, true).await?,
             Provider::Kugou => self.kugou(query).await?,
             Provider::Ovh => self.ovh(query).await?,
         };
@@ -268,81 +247,6 @@ impl LyricsProviders {
             );
         }
         Ok(found)
-    }
-
-    async fn better(&self, q: &LyricsQuery, qq: bool) -> anyhow::Result<Option<Candidate>> {
-        let album = q.album.as_deref().unwrap_or("");
-        if !qq && (album.is_empty() || q.duration_seconds <= 0) {
-            return Ok(None);
-        }
-        let body = self
-            .json(
-                &format!("{}/{}getLyrics", self.endpoints.better, if qq { "qq/" } else { "" }),
-                &[
-                    ("s", q.title.clone()),
-                    ("a", q.artist.clone()),
-                    ("al", album.to_owned()),
-                    ("d", q.duration_seconds.to_string()),
-                ],
-                None,
-            )
-            .await?;
-        if qq {
-            if body["provider"] != "qq" {
-                return Ok(None);
-            }
-            let raw = string(&body, &["lyrics"]);
-            let tag = |name| {
-                pattern(&format!(r"(?i)\[{name}:([^\]]+)\]")).captures(raw).and_then(|c| c.get(1).map(|m| m.as_str()))
-            };
-            let length = tag("length")
-                .and_then(|s| s.split_once(':'))
-                .and_then(|(m, s)| Some(m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?))
-                .unwrap_or(0.0);
-            let duration = number(&body, "duration")
-                .max(tag("total").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0)
-                .max(length);
-            return Ok(candidate(
-                q,
-                tag("ti").unwrap_or(""),
-                tag("ar").unwrap_or(""),
-                duration,
-                raw,
-                "qrc",
-                "Better Lyrics QQ",
-            ));
-        }
-        let raw = string(&body, &["ttml"]);
-        if raw.is_empty() || raw.len() > BODY_LIMIT {
-            return Ok(None);
-        }
-        let Ok(doc) = roxmltree::Document::parse(raw) else {
-            return Ok(None);
-        };
-        let meta = |aliases: &[&str]| {
-            doc.descendants().find_map(|n| {
-                if !n.ancestors().any(|p| p.has_tag_name("metadata")) {
-                    return None;
-                }
-                let key = n.attribute("key").or_else(|| n.attribute("name")).unwrap_or_else(|| n.tag_name().name());
-                aliases
-                    .iter()
-                    .any(|a| key.eq_ignore_ascii_case(a))
-                    .then(|| n.attribute("value").or_else(|| n.text()).unwrap_or(""))
-                    .filter(|s| !s.is_empty())
-            })
-        };
-        let Some(title) = meta(&["musicName", "songName", "title"]) else {
-            return Ok(None);
-        };
-        let Some(artist) = meta(&["artists", "artist", "artistName", "creator"]) else {
-            return Ok(None);
-        };
-        if meta(&["album", "albumName"]).is_some_and(|a| key(a) != key(album)) {
-            return Ok(None);
-        }
-        let duration = meta(&["duration"]).and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::from(q.duration_seconds));
-        Ok(candidate(q, title, artist, duration, raw, "ttml", "Better Lyrics"))
     }
 
     async fn netease(&self, q: &LyricsQuery) -> anyhow::Result<Option<Candidate>> {

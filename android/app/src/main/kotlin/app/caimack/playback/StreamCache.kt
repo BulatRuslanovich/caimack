@@ -27,8 +27,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import app.caimack.storage.sha256
 import app.caimack.sync.PlaybackSync
-import app.caimack.sync.sha256
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_ACCEPTED
@@ -45,7 +45,7 @@ internal class StreamCache(
 ) : AutoCloseable {
     private data class StreamOrigin(val owner: PlaybackSync.Owner?, val uri: Uri) {
         // The HLS master URL includes the quality cap. Each rendition has its own resource URI.
-        val namespace = owner?.let { sha256("${it.address}\n${it.userId}\n$uri".toByteArray()) }
+        val namespace = owner?.let { sha256("${it.address}\n${it.userId}\n$uri") }
     }
 
     private val database = lazy { StandaloneDatabaseProvider(context) }

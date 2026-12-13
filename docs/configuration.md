@@ -19,6 +19,14 @@ directory.
 
 ## Upgrade notes
 
+- Caimack no longer queries the Better Lyrics API for TTML or QQ lyrics.
+  Old `BETTER_LYRICS_API_KEY` settings are ignored and can be removed.
+  Existing lyrics and timing data remain readable.
+- HLS now runs on demand for all installations. Existing AAC variants and
+  original files remain available. Remove `HLS_WARMUP` from local settings
+  and custom Compose overrides when convenient. Old values are ignored.
+  If you enabled it, a first play can now wait for encoding or use the
+  original while the requested quality is prepared.
 - Keep existing files, JWT secrets, PostgreSQL volumes and storage paths.
   If a native command previously found a parent `.env`, run it from the
   directory containing its intended configuration or copy its native settings
@@ -73,21 +81,19 @@ directory.
 | `LIBRARY_SCAN_INTERVAL_MINUTES` | `60` | Nonnegative integer. `0` keeps startup and manual scans and disables recurring scans. |
 | `RENAME_MUSIC_FILES`, `EXPORT_MUSIC_METADATA` | `false` | Independently enable [changes to music files](library-files.md). |
 | `MAX_UPLOAD_BODY_BYTES` | `268435456` | Caddy request size limit in bytes. Audiobook upload routes use a separate fixed 2 GiB proxy limit. |
-| `BETTER_LYRICS_API_KEY` | Unset | Optional key for uncached Better Lyrics requests. |
 | `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
-| `HLS_WARMUP` | `false` | Prepare eligible AAC variants at startup and after imports. Leave off to generate them only on playback requests. |
 | `HLS_MIN_FREE_MIB` | `1024` | Free space to preserve on the filesystem containing `STORAGE_ROOT/hls`. Use a nonnegative integer in MiB. |
 | `BACKGROUND_HEAVY_JOBS` | Half available CPU threads, bounded to 1–4 | Shared analysis/FFmpeg concurrency. Explicit integers are clamped to 1–16. |
 | `RUST_LOG` | `info` | Level or tracing filter directives. |
 | `LOG_FORMAT` | `text` | `text` or `json`, passed to API, migrator and MERT. |
 
-HLS workers check available space before encoding and account for other
-encodes in progress. The reserve is a threshold, so the cache can grow while
+One HLS worker creates variants on playback requests and checks available
+space before each encode. The reserve is a threshold, so the cache can grow while
 there is room. Space checks during encoding run once a second. For a strict
 size limit, mount a separate volume at `/storage/hls` and set a reserve smaller
 than that volume.
 
-When space runs low, background warmup stops. Playback requests can reclaim
+When space runs low, playback requests can reclaim
 space from old completed variants, starting with the least recently used.
 Cleanup skips open files, temporary directories and variants used in the last
 15 minutes. A sweep considers up to 128 candidates at most once every 30

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.playback
 
+import app.caimack.storage.replaceFile
 import app.caimack.api.Lyrics
+import app.caimack.storage.sha256
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,9 +28,7 @@ class DownloadedLyrics(
     @Serializable
     private data class Entry(val lyrics: Lyrics, val checkedAt: Long)
 
-    private fun hash(value: String) = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-    private fun file(owner: String, id: String) = File(File(directory, hash(owner)), hash(id) + ".json")
+    private fun file(owner: String, id: String) = File(File(directory, sha256(owner)), sha256(id) + ".json")
     private fun read(owner: String, id: String): Entry? =
         runCatching { json.decodeFromString<Entry>(file(owner, id).readText()) }.getOrNull()
 
@@ -43,14 +40,7 @@ class DownloadedLyrics(
         if (!available(owner, id)) return
         val target = file(owner, id)
         target.parentFile!!.mkdirs()
-        val temporary = File.createTempFile("lyrics-", ".part", target.parentFile)
-        try {
-            temporary.outputStream().use { output ->
-                output.write(json.encodeToString(Entry(lyrics, clock())).toByteArray())
-                output.fd.sync()
-            }
-            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally { temporary.delete() }
+        replaceFile(target) { it.write(json.encodeToString(Entry(lyrics, clock())).encodeToByteArray()) }
     }
 
     suspend fun load(id: String, offline: Boolean = false, snapshot: () -> Lyrics? = { null }): Lyrics =
@@ -92,8 +82,8 @@ class DownloadedLyrics(
     /** Backfill existing downloads and retry missing/pending lyrics on reconnect. */
     suspend fun refresh(ids: Collection<String>): Boolean = withContext(Dispatchers.IO) {
         val owner = identity() ?: return@withContext false
-        val folder = File(directory, hash(owner))
-        val retained = downloadedIds().mapTo(hashSetOf()) { hash(it) + ".json" }
+        val folder = File(directory, sha256(owner))
+        val retained = downloadedIds().mapTo(hashSetOf()) { sha256(it) + ".json" }
         if (identity() != owner) return@withContext false
         folder.listFiles()?.filter { it.extension == "json" && it.name !in retained }?.forEach { it.delete() }
         var pending = false
