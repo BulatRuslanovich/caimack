@@ -41,6 +41,27 @@ class PlaybackSyncTest {
         assertEquals(2, checkedReplies(batch, listOf(reply("b", "rejected"), a)).size)
     }
 
+    @Test fun emptyIdentityAndActionResponsesLeaveTheOriginalReceiptPending() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val owner = PlaybackSync.Owner(server.url("/"), "alice")
+            val directory = temporary.newFolder()
+            fun queue() = PlaybackSync(directory, json, api(server)) { owner }
+            val action = SyncAction(id = "original", kind = "history", payload = buildJsonObject { put("trackId", "a") })
+            queue().enqueue(owner, action)
+            server.enqueue(MockResponse.Builder().code(204).build())
+            assertFalse(queue().flush())
+            server.enqueue(response("""{"serverId":"server","userId":"alice"}"""))
+            server.enqueue(MockResponse.Builder().code(204).build())
+            assertFalse(queue().flush())
+            assertEquals(listOf(action), queue().edits(owner.key))
+            assertTrue(queue().confirmed(owner.key).isEmpty())
+            server.enqueue(response("""{"results":[{"id":"original","status":"applied"}]}"""))
+            assertTrue(queue().flush())
+            assertEquals(listOf(action), queue().confirmed(owner.key))
+        }
+    }
+
     @Test fun damagedJournalCannotBeOverwrittenOrUploaded() = runBlocking {
         MockWebServer().use { server ->
             server.start()

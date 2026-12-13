@@ -75,11 +75,11 @@ interface CaimackApi {
 
     @Headers("X-Caimack-Sync: 1")
     @GET
-    suspend fun syncIdentity(@Url url: HttpUrl): JsonObject
+    suspend fun syncIdentity(@Url url: HttpUrl): retrofit2.Response<JsonObject>
 
     @Headers("X-Caimack-Sync: 1")
     @POST
-    suspend fun syncActions(@Url url: HttpUrl, @Body batch: JsonObject): JsonObject
+    suspend fun syncActions(@Url url: HttpUrl, @Body batch: JsonObject): retrofit2.Response<JsonObject>
 
     @GET("api/tracks/{id}/lyrics")
     suspend fun lyrics(@Path("id") id: String): Response<Lyrics>

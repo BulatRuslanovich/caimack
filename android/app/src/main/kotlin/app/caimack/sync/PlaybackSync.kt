@@ -21,6 +21,11 @@ import okhttp3.Interceptor
 import okio.Buffer
 import retrofit2.HttpException
 
+private fun retrofit2.Response<JsonObject>.requirePayload(): JsonObject {
+    if (!isSuccessful) throw HttpException(this)
+    return body() ?: throw IOException("Missing sync response")
+}
+
 internal fun checkedReplies(batch: List<SyncAction>, results: List<JsonObject>): Map<String, JsonObject> {
     val ids = batch.mapTo(hashSetOf()) { it.id }
     val replies = results.associateBy { it.string("id") }
@@ -165,7 +170,7 @@ internal class PlaybackSync(
             val current = synchronized(this) { read(account.key) }
             if (synchronized(this) { account.key in blocked }) return@withLock true
             val serverId = current.serverId ?: run {
-                val identity = api.syncIdentity(account.url("api/sync/identity"))
+                val identity = api.syncIdentity(account.url("api/sync/identity")).requirePayload()
                 if (identity.string("userId") != account.userId || owner() != account) return@withLock true
                 val id = identity.string("serverId").ifBlank { throw IOException("Missing sync server identity") }
                 synchronized(this) { save(account.key, read(account.key).copy(serverId = id)) }
@@ -179,7 +184,7 @@ internal class PlaybackSync(
                     put("userId", account.userId)
                     put("actions", json.encodeToJsonElement(batch))
                 }
-                val result = api.syncActions(account.url("api/sync/actions"), payload).actionResults()
+                val result = api.syncActions(account.url("api/sync/actions"), payload).requirePayload().actionResults()
                 acknowledge(account.key, batch, result)
             }
             true
