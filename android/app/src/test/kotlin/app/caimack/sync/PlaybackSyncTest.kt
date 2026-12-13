@@ -48,6 +48,23 @@ class PlaybackSyncTest {
         }
     }
 
+    @Test fun historyIsRecordedOncePerAttemptIncludingConsecutiveRepeats() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val events = mutableListOf<String>()
+            val signals = Signals(api(server), this, "session") { kind, _, _ -> events.add(kind) }
+            repeat(2) {
+                signals.begin("same", 90)
+                (1..31).forEach { signals.progress("same", 90, it.toDouble()) }
+                signals.tracker.checkpoint()
+                signals.tracker.reposition(32.0)
+                signals.progress("same", 90, 33.0)
+                signals.tracker.finish(ListeningTracker.COMPLETED)
+            }
+            assertEquals(2, events.count { it == "history" })
+        }
+    }
+
     @Test fun playingSignalsKeepTheirPlaylistSessionAfterTheTrackIsRetagged() = runBlocking {
         MockWebServer().use { server ->
             server.start()

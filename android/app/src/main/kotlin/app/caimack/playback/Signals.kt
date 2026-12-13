@@ -85,7 +85,7 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
 
     fun begin(trackId: String, durationSeconds: Int, attribution: RadioEntry? = null) {
         trackSessionId = attribution?.sessionId ?: PlaySources.sessionOf(trackId)
-        if (recorded != trackId) recorded = null
+        recorded = null
         tracker.begin(trackId, durationSeconds, attribution)
     }
 
