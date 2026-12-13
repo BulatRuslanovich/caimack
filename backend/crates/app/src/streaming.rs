@@ -68,24 +68,18 @@ pub async fn hls_master(
     let mut pending = Vec::new();
     for quality in transcode::WARMUP_QUALITIES {
         let wanted = fixed_quality || transcode::worthwhile(quality, codec.as_deref(), bitrate_kbps);
-        if (fixed_quality && quality != max_quality) || (quality > max_quality && !wanted) {
+        if (fixed_quality && quality != max_quality) || quality > max_quality {
             continue;
         }
         if storage.hls_variant_ready(&cache_hash, quality).await? {
-            if quality <= max_quality {
-                ready.push(quality);
-            }
+            ready.push(quality);
         } else if wanted {
             pending.push(quality);
         }
     }
     let request = |quality| TranscodeRequest { track_id: id, cache_hash: cache_hash.clone(), quality };
     for quality in pending {
-        if fixed_quality || (quality == AudioQuality::Low && ready.is_empty()) {
-            queue.try_enqueue_urgent(request(quality));
-        } else {
-            queue.try_enqueue_warmup(request(quality));
-        }
+        queue.try_enqueue_urgent(request(quality));
     }
 
     if ready.is_empty() {
@@ -153,8 +147,7 @@ pub async fn hls_asset(
         }
     };
 
-    let path = storage.hls_variant_dir(&content_hash, quality)?.join(file_name);
-    let Some(source) = OpenedFile::open(&path).await? else {
+    let Some(source) = storage.open_hls_asset(&content_hash, quality, file_name).await? else {
         storage.forget_variant(&content_hash, quality);
         return Err(not_found());
     };

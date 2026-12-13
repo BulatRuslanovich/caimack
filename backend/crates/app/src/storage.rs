@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod hls;
 pub mod reconcile;
 mod source;
 pub(crate) use source::AudioSource;
 
-use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use media::ffmpeg::{HLS_INDEX, HLS_MEDIA};
 use media::images::{LARGE_EDGE, Rendition, THUMB_EDGE};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -78,11 +77,15 @@ pub struct StoredFile {
 pub struct Storage {
     root: PathBuf,
 
-    ready_variants: Arc<Mutex<HashSet<String>>>,
+    pub(crate) hls: Arc<hls::HlsCache>,
 }
 
 impl Storage {
     pub fn open(root: &Path) -> anyhow::Result<Self> {
+        Self::open_with_hls(root, crate::config::HlsConfig::default())
+    }
+
+    pub fn open_with_hls(root: &Path, config: crate::config::HlsConfig) -> anyhow::Result<Self> {
         for directory in
             [MUSIC_DIRECTORY, COVER_DIRECTORY, ARTIST_IMAGE_DIRECTORY, PLAYLIST_COVER_DIRECTORY, HLS_DIRECTORY]
         {
@@ -90,10 +93,8 @@ impl Storage {
                 .with_context(|| format!("Could not create {} in the storage root", directory))?;
         }
         let root = root.canonicalize().with_context(|| format!("Storage root {} is not usable", root.display()))?;
-        media::ffmpeg::cleanup_partial_hls(&root.join(HLS_DIRECTORY))
-            .context("Could not clean up interrupted HLS renditions")?;
         tracing::info!(folder = %root.display(), "Music storage ready");
-        Ok(Self { root, ready_variants: Arc::default() })
+        Ok(Self { root, hls: Arc::new(hls::HlsCache::new(config)) })
     }
 
     pub fn resolve(&self, relative: &str) -> anyhow::Result<PathBuf> {
@@ -240,41 +241,6 @@ impl Storage {
         self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}/{}", quality.slug()))
     }
 
-    pub async fn hls_variant_ready(&self, content_hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
-        let key = format!("{content_hash}:{}", quality.slug());
-        if self.ready_variants.lock().is_ok_and(|ready| ready.contains(&key)) {
-            return Ok(true);
-        }
-        let storage = self.clone();
-        let hash = content_hash.to_owned();
-        tokio::task::spawn_blocking(move || storage.check_variant(&hash, quality)).await?
-    }
-
-    // Also called from the blocking warmup batch.
-    pub(crate) fn check_variant(&self, content_hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
-        let directory = self.hls_variant_dir(content_hash, quality)?;
-        for name in [HLS_INDEX, HLS_MEDIA] {
-            match directory.join(name).metadata() {
-                Ok(meta) if meta.is_file() => continue,
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-                _ => {
-                    self.forget_variant(content_hash, quality);
-                    return Ok(false);
-                }
-            }
-        }
-        if let Ok(mut known) = self.ready_variants.lock() {
-            known.insert(format!("{content_hash}:{}", quality.slug()));
-        }
-        Ok(true)
-    }
-
-    pub(crate) fn forget_variant(&self, content_hash: &str, quality: AudioQuality) {
-        if let Ok(mut known) = self.ready_variants.lock() {
-            known.remove(&format!("{content_hash}:{}", quality.slug()));
-        }
-    }
-
     pub(crate) async fn delete_transcodes(&self, content_hash: &str) {
         let storage = self.clone();
         let hash = content_hash.to_owned();
@@ -376,7 +342,7 @@ mod tests {
     use super::*;
 
     fn storage() -> Storage {
-        Storage { root: PathBuf::from("/storage"), ready_variants: Arc::default() }
+        Storage { root: PathBuf::from("/storage"), hls: Arc::new(hls::HlsCache::new(Default::default())) }
     }
 
     #[test]

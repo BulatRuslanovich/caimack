@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use sqlx::{PgPool, QueryBuilder};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -116,7 +117,22 @@ pub fn spawn(
     cancel: CancellationToken,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let workers = crate::background::capacity();
-    let warmup_workers = (workers - 1).max(1);
+    let warmup_workers = if storage.hls.config.warmup { (workers - 1).max(1) } else { 0 };
+    // Only HLS writers wait for cleanup. API startup and original streams do not.
+    let disk = storage.clone();
+    let startup = async move {
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            media::ffmpeg::cleanup_partial_hls(&disk.resolve(crate::storage::HLS_DIRECTORY)?)?;
+            anyhow::Ok(())
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result)
+        {
+            tracing::warn!(%error, "Could not clean up interrupted HLS renditions");
+        }
+    }
+    .shared();
     let running: Arc<Mutex<HashSet<String>>> = Arc::default();
     let warmup = Arc::new(tokio::sync::Mutex::new(receivers.warmup));
 
@@ -125,7 +141,9 @@ pub fn spawn(
     let mut urgent = receivers.urgent;
     let (storage_u, running_u, cancel_u) = (storage.clone(), Arc::clone(&running), cancel.clone());
     let db_u = db.clone();
+    let startup_u = startup.clone();
     handles.push(tokio::spawn(async move {
+        startup_u.await;
         loop {
             let request = tokio::select! {
                 () = cancel_u.cancelled() => break,
@@ -133,7 +151,7 @@ pub fn spawn(
             };
             let Some(request) = request else { break };
             dequeued(&urgent_keys, &request);
-            transcode(&db_u, &storage_u, &running_u, request, &cancel_u).await;
+            transcode(&db_u, &storage_u, &running_u, request, true, &cancel_u).await;
         }
     }));
 
@@ -142,7 +160,9 @@ pub fn spawn(
             (storage.clone(), Arc::clone(&running), cancel.clone(), Arc::clone(&warmup));
         let keys = Arc::clone(&queue.warmup_keys);
         let db = db.clone();
+        let startup = startup.clone();
         handles.push(tokio::spawn(async move {
+            startup.await;
             loop {
                 let request = tokio::select! {
                     () = cancel.cancelled() => break,
@@ -150,12 +170,14 @@ pub fn spawn(
                 };
                 let Some(request) = request else { break };
                 dequeued(&keys, &request);
-                transcode(&db, &storage, &running, request, &cancel).await;
+                transcode(&db, &storage, &running, request, false, &cancel).await;
             }
         }));
     }
 
-    handles.push(tokio::spawn(backfill(db, storage, queue, cancel)));
+    if storage.hls.config.warmup {
+        handles.push(tokio::spawn(backfill(db, storage, queue, cancel)));
+    }
     tracing::info!(urgent_workers = 1, warmup_workers, heavy_job_limit = workers, "HLS transcoding workers started");
     handles
 }
@@ -169,6 +191,7 @@ async fn transcode(
     storage: &Storage,
     running: &Mutex<HashSet<String>>,
     request: TranscodeRequest,
+    on_demand: bool,
     cancel: &CancellationToken,
 ) {
     // Distinct tracks may share a cache destination. Only one worker can publish it.
@@ -194,11 +217,33 @@ async fn transcode(
             tracing::warn!("HLS transcoding skipped: source file is missing; check the music folder mount");
             return Ok(());
         };
+        let Some(_reservation) = storage.reserve_hls(bitrate, duration, on_demand).await? else {
+            tracing::debug!("Insufficient free space for HLS rendition");
+            return Ok(());
+        };
         let started = Instant::now();
         tracing::debug!(bitrate_kbps = bitrate, "HLS transcoding started");
-        let result = media::ffmpeg::prepare_hls(file, &target, bitrate, duration, cancel).await?;
+        let stop = cancel.child_token();
+        let encode = media::ffmpeg::prepare_hls(file, &target, bitrate, duration, &stop);
+        tokio::pin!(encode);
+        let result = loop {
+            tokio::select! {
+                result = &mut encode => break result?,
+                () = tokio::time::sleep(Duration::from_secs(1)) => {
+                    if !storage.hls_space_available().await? {
+                        stop.cancel();
+                        encode.await?;
+                        tracing::warn!("Stopped HLS encoding to preserve free disk space");
+                        return Ok(());
+                    }
+                }
+            }
+        };
         drop(permit);
         if let media::ffmpeg::HlsOutcome::Ready(prepared) = result {
+            if !storage.hls_space_available().await? {
+                return Ok(());
+            }
             let mut writing = db.begin().await?;
             if !source.lock_current(&mut writing, request.track_id, &hash).await? || cancel.is_cancelled() {
                 tracing::debug!("Discarding stale or cancelled HLS rendition");
@@ -241,6 +286,9 @@ async fn schedule_warmup(
     let mut after = None;
     let mut scheduled = 0;
     while !cancel.is_cancelled() {
+        if !storage.can_warm_up_hls().await? {
+            break;
+        }
         let mut query = QueryBuilder::new(
             "SELECT id, COALESCE(media_cache_hash,content_hash), codec, bitrate_kbps FROM readable_tracks",
         );
@@ -271,6 +319,9 @@ async fn schedule_warmup(
                 tokio::select! {
                     () = cancel.cancelled() => return Ok(()),
                     () = tokio::time::sleep(BACKFILL_PAUSE) => {}
+                }
+                if !storage.can_warm_up_hls().await? {
+                    return Ok(());
                 }
                 scheduled = 0;
             }
@@ -306,7 +357,7 @@ mod tests {
     #[sqlx::test(migrations = "../../../db/migrations")]
     async fn warmup_discovers_eligible_tracks_beyond_the_first_page(db: PgPool) -> anyhow::Result<()> {
         let root = std::env::temp_dir().join(format!("caimack-warmup-{}", Uuid::now_v7()));
-        let storage = Storage::open(&root)?;
+        let storage = Storage::open_with_hls(&root, crate::config::HlsConfig { warmup: true, min_free_bytes: 0 })?;
         let artist = Uuid::now_v7();
         sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
             .bind(artist)
@@ -409,3 +460,6 @@ mod tests {
         assert!(queue.try_enqueue_warmup(reimport));
     }
 }
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod playback_tests;

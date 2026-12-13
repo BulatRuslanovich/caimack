@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Offline storage diagnostics. Never call Storage::open from the report path:
-//! it creates directories and cleans up interrupted HLS renditions.
+//! it creates directories.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};

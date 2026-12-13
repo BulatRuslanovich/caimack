@@ -17,6 +17,7 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub jwt: JwtConfig,
     pub storage_root: PathBuf,
+    pub hls: HlsConfig,
     pub owner: OwnerConfig,
     pub lrclib_base_url: String,
     pub better_lyrics_api_key: Option<String>,
@@ -115,8 +116,23 @@ impl Default for MusicSourcesConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct HlsConfig {
+    pub warmup: bool,
+    pub min_free_bytes: u64,
+}
+
+impl Default for HlsConfig {
+    fn default() -> Self {
+        Self { warmup: false, min_free_bytes: 1024 * 1024 * 1024 }
+    }
+}
+
 #[derive(Deserialize)]
 struct Env {
+    #[serde(default)]
+    hls_warmup: bool,
+    hls_min_free_mib: Option<u64>,
     #[serde(default)]
     recommendations_enabled: bool,
     #[serde(default = "default_app_env")]
@@ -260,6 +276,13 @@ impl Config {
                 refresh_token_days: env.jwt_refresh_token_days,
             },
             storage_root: env.storage_root,
+            hls: HlsConfig {
+                warmup: env.hls_warmup,
+                min_free_bytes: match env.hls_min_free_mib {
+                    Some(mib) => mib.checked_mul(1024 * 1024).context("HLS_MIN_FREE_MIB is too large")?,
+                    None => HlsConfig::default().min_free_bytes,
+                },
+            },
             owner: OwnerConfig {
                 username: env.owner_username,
                 password: env.owner_password.filter(|password| !password.trim().is_empty()),
@@ -413,6 +436,22 @@ mod tests {
         enabled.push(("EXPORT_MUSIC_METADATA", "true"));
         assert!(env(&enabled)?.export_music_metadata);
         assert!(!env(&enabled)?.rename_music_files);
+        Ok(())
+    }
+
+    #[test]
+    fn hls_warmup_is_opt_in_and_reserve_is_in_mib() -> anyhow::Result<()> {
+        let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
+        let defaults = env(&vars)?.hls;
+        assert!(!defaults.warmup);
+        assert_eq!(defaults.min_free_bytes, 1 << 30);
+        vars.extend([("HLS_WARMUP", "true"), ("HLS_MIN_FREE_MIB", "128")]);
+        let config = env(&vars)?.hls;
+        assert!(config.warmup);
+        assert_eq!(config.min_free_bytes, 128 << 20);
+        vars.pop();
+        vars.push(("HLS_MIN_FREE_MIB", "18446744073709551615"));
+        assert!(env(&vars).is_err());
         Ok(())
     }
 

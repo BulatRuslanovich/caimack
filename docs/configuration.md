@@ -39,9 +39,24 @@ directory.
 | `BETTER_LYRICS_API_KEY` | Unset | Optional key for uncached Better Lyrics requests. |
 | `MUSIC_SPOTIFY_BROWSER_ENABLED` | `false` | Allow sandboxed Chromium to read Spotify playlists when the embedded track list is incomplete or unavailable. Also applies to native deployments. |
 | `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
+| `HLS_WARMUP` | `false` | Prepare eligible AAC variants at startup and after imports. Leave off to generate them only on playback requests. |
+| `HLS_MIN_FREE_MIB` | `1024` | Free space to preserve on the filesystem containing `STORAGE_ROOT/hls`. Use a nonnegative integer in MiB. |
 | `BACKGROUND_HEAVY_JOBS` | Half available CPU threads, bounded to 1–4 | Shared analysis/FFmpeg concurrency. Explicit integers are clamped to 1–16. |
 | `RUST_LOG` | `info` | Level or tracing filter directives. |
 | `LOG_FORMAT` | `text` | `text` or `json`, passed to API, migrator and MERT. |
+
+HLS workers check available space before encoding and account for other
+encodes in progress. The reserve is a threshold, so the cache can grow while
+there is room. Space checks during encoding run once a second. For a strict
+size limit, mount a separate volume at `/storage/hls` and set a reserve smaller
+than that volume.
+
+When space runs low, background warmup stops. Playback requests can reclaim
+space from old completed variants, starting with the least recently used.
+Cleanup skips open files, temporary directories and variants used in the last
+15 minutes. A sweep considers up to 128 candidates at most once every 30
+seconds. If space is still insufficient, HLS creation waits for a new request.
+Original streams and existing renditions remain available.
 
 PostgreSQL initialization values apply to an empty volume. Editing them in
 `.env` does not change existing roles, passwords or database names.

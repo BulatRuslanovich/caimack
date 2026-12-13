@@ -97,7 +97,7 @@ async fn run() -> anyhow::Result<()> {
 
     let tokens = Arc::new(TokenService::new(&config.jwt));
     let auth = AuthService::new(db.clone(), tokens, LiveSessions::default());
-    let storage = Storage::open(&config.storage_root)?;
+    let storage = Storage::open_with_hls(&config.storage_root, config.hls)?;
     let _storage_lock = reconcile::server_lock(&config.storage_root)?;
     if !media::ffmpeg::is_present().await {
         anyhow::bail!("ffmpeg is required but could not be started. Install it on PATH.");
