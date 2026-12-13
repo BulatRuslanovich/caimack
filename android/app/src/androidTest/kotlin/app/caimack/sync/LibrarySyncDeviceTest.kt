@@ -158,6 +158,17 @@ class LibrarySyncDeviceTest {
             assertNull(store.asset(coverPath))
             store.session(user)
 
+            // Lose one span in the isolated cache, keeping Media3's completed index.
+            val span = File(context.filesDir, "downloads").walkTopDown().first { it.extension == "exo" }
+            assertTrue(span.delete())
+            restartDownloads()
+            val damaged = listOf(first, second).single { downloads.completed(it.id) == null }
+            ranges.clear()
+            assertEquals(SyncOutcome.SUCCESS, sync.run())
+            assertEquals(setOf(damaged.id), ranges.map { it.first }.toSet())
+            assertArrayEquals(mp3, read(downloads, first.id))
+            assertArrayEquals(mp3, read(downloads, second.id))
+
             // A partial response cannot remove the last complete copy.
             partialManifest.set(true)
             tracks.set(listOf(first))
