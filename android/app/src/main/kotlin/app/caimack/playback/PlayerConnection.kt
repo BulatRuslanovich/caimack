@@ -209,11 +209,20 @@ class PlayerConnection(
     fun skipTo(index: Int) {
         val track = state.value.queue.getOrNull(index) ?: return
         withController(ConnectCommand.Jump(index, track.id)) {
-            it.sendCustomCommand(SessionCommand(LibraryTree.QUEUE_JUMP, Bundle.EMPTY), Bundle().apply {
-                putInt("index", index)
-                putString("trackId", track.id)
-            })
+            it.jumpTo(index, track.id, discardBefore = false)
         }
+    }
+
+    internal fun playLocalQueueFrom(index: Int, trackId: String) = withController {
+        if (remoteSelected?.invoke() != true) it.jumpTo(index, trackId, discardBefore = true)
+    }
+
+    private fun MediaController.jumpTo(index: Int, trackId: String, discardBefore: Boolean) {
+        sendCustomCommand(SessionCommand(LibraryTree.QUEUE_JUMP, Bundle.EMPTY), Bundle().apply {
+            putInt("index", index)
+            putString("trackId", trackId)
+            putBoolean("discardBefore", discardBefore)
+        })
     }
 
     fun remove(index: Int) {

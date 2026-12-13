@@ -97,6 +97,13 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
             else -> 1
         },
     )
+    var selectedQueue by remember { mutableStateOf<List<Track>?>(null) }
+    LaunchedEffect(selectedQueue, state.queue, state.index) {
+        if (selectedQueue != null && state.index == 0 && state.queue == selectedQueue) {
+            list.scrollToItem(0)
+            selectedQueue = null
+        }
+    }
     val drag = rememberQueueDragState(list, order::move)
     LaunchedEffect(order.revision) {
         if (drag.dragged != null) drag.cancel()
@@ -270,7 +277,14 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
                                 modifier = swipe,
                                 body = body,
                                 lifted = isDragged,
-                                onPlay = { if (drag.dragged != key) player.skipTo(order.sourceIndex(key)) },
+                                onPlay = {
+                                    val index = order.sourceIndex(key)
+                                    if (enabled && drag.dragged == null && state.queue.getOrNull(index)?.id == track.id) {
+                                        haptic(PlayerHaptic.Button)
+                                        selectedQueue = state.queue.drop(index)
+                                        container.connect.playQueueFrom(index, track.id)
+                                    }
+                                },
                                 onRemove = { remove(fromSwipe = false) },
                                 onMoveUp = entries.getOrNull(line.position - 1)?.let { target ->
                                     { moveEntry(key, target.key) }

@@ -260,6 +260,23 @@ class QueuePlaybackDeviceTest {
         }
     }
 
+    @Test fun queueTapKeepsOnlyTheSelectedOccurrenceAndFollowingTracks() {
+        for (shuffle in listOf(false, true)) withPlayer { player, queue ->
+            player.shuffleModeEnabled = shuffle
+            val tracks = items(6).toMutableList().apply { this[3] = this[0]; this[5] = this[0] }
+            player.setMediaItems(preserveQueue(tracks), 1, 1500)
+            queue.jumpTo(3, discardBefore = true)
+            assertEquals(listOf("track-0", "track-4", "track-0"), ids(player))
+            assertEquals(0, player.currentMediaItemIndex)
+            assertEquals(C.INDEX_UNSET, player.previousMediaItemIndex)
+            assertTrue(player.playWhenReady)
+            assertVisibleOrder(player)
+            queue.jumpTo(2, discardBefore = true)
+            assertEquals(listOf("track-0"), ids(player))
+            assertEquals(C.INDEX_UNSET, player.nextMediaItemIndex)
+        }
+    }
+
     @Test fun queueJumpThroughTheMediaControllerPreservesUnvisitedSongs() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -270,9 +287,9 @@ class QueuePlaybackDeviceTest {
             player = ExoPlayer.Builder(context).build()
             val queue = QueuePlayback(player, Random(13))
             player.setMediaItems(items())
-            val tree = LibraryTree(context, (context.applicationContext as CaimackApp).container, onQueueJump = { index, id ->
+            val tree = LibraryTree(context, (context.applicationContext as CaimackApp).container, onQueueJump = { index, id, discardBefore ->
                 check(player.getMediaItemAt(index).mediaId == id)
-                queue.jumpTo(index)
+                queue.jumpTo(index, discardBefore)
             }) { it }
             session = MediaLibrarySession.Builder(context, player, tree).setId("queue-test").build()
             pending = MediaController.Builder(context, session.token).buildAsync()

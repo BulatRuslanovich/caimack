@@ -368,8 +368,28 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             is ConnectCommand.Remove, is ConnectCommand.Move, is ConnectCommand.Jump -> current.value.playback?.queueRevision
             else -> null
         }
-        if (outbound.trySend(Outbound(target, selection, command, revision, command.musicHandoff())).isFailure) failure()
+        queueCommand(target, command, revision)
         return true
+    }
+
+    fun playQueueFrom(index: Int, trackId: String) {
+        val target = current.value.selectedId
+        if (target == null) {
+            container.player.playLocalQueueFrom(index, trackId)
+            return
+        }
+        val active = current.value.playback ?: return
+        if (active.deviceId != target || active.trackIds.getOrNull(index) != trackId) return
+        val remaining = active.trackIds.drop(index)
+        val play = ConnectCommand.Play(
+            remaining, 0, 0.0, true, active.shuffle, active.repeat,
+            order = remaining.indices.toList(), radio = active.radio, collection = active.collection,
+        )
+        queueCommand(target, play, active.queueRevision)
+    }
+
+    private fun queueCommand(target: String, command: ConnectCommand, revision: Long?) {
+        if (outbound.trySend(Outbound(target, selection, command, revision, command.musicHandoff())).isFailure) failure()
     }
 
     suspend fun command(command: ConnectCommand, revision: Long? = null) {

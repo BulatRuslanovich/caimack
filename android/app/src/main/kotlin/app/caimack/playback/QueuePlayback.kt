@@ -80,8 +80,15 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
         reorder(order)
     }
 
-    fun jumpTo(index: Int) {
+    fun jumpTo(index: Int, discardBefore: Boolean = false) {
         if (index !in 0 until player.mediaItemCount) return
+        if (discardBefore) {
+            player.seekTo(index, 0)
+            player.removeMediaItems(0, index)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+            return
+        }
         val current = player.currentMediaItemIndex
         // A swipe follows the existing neighbours. Reinserting the previous
         // entry at the current slot turns A -> B -> C into A -> C -> B, so the

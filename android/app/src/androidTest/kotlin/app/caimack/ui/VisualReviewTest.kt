@@ -31,6 +31,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -74,6 +75,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -137,6 +141,11 @@ class VisualReviewTest {
                     path == "/api/config" -> json("{\"recommendationsEnabled\":true}")
                     path == "/api/experiments/audiobooks" -> json("{\"enabled\":false}")
                     path == "/api/sync/identity" -> json("{\"serverId\":\"visual-fixture\",\"userId\":\"${user.id}\"}")
+                    path == "/api/sync/actions" -> {
+                        val actions = Json.parseToJsonElement(request.body!!.utf8()).jsonObject.getValue("actions").jsonArray
+                        val results = actions.map { mapOf("id" to it.jsonObject.getValue("id").jsonPrimitive.content, "status" to "applied") }
+                        json(Json.encodeToString(mapOf("results" to results)))
+                    }
                     path == "/api/tracks/lookup" -> json(Json.encodeToString(tracks))
                     path == "/api/me/settings" -> json("{\"quality\":\"Original\"}")
                     path == "/api/me/library" -> json("""[{"kind":"album","id":"album-0","title":"Ночной город","subtitle":"Электрические сны","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646},{"kind":"playlist","id":"review","title":"Вечерний маршрут","subtitle":"Визуальная проверка","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646}]""")
@@ -702,22 +711,8 @@ class VisualReviewTest {
         assertEquals(0, requests.get())
     }
 
-    @Test
-    fun swipingTheFullPlayerNeverFlashesAnotherSongsArtwork() {
-        container.appearance.setLanguage("ru")
-        container.appearance.setTheme(Appearance.DARK)
-        compose.activityRule.scenario.recreate()
+    private fun serveSilentTracks() {
         val previous = web.dispatcher
-        val colours = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE)
-        val pictured = original.map { it.copy(hasCover = true) }
-        val covers = colours.map { colour ->
-            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
-            java.io.ByteArrayOutputStream().use { output ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-                bitmap.recycle()
-                output.toByteArray()
-            }
-        }
         val samples = 8000 * 30
         val audio = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()); putInt(36 + samples * 2); put("WAVEfmt ".toByteArray())
@@ -730,6 +725,56 @@ class VisualReviewTest {
                 val path = request.url.encodedPath
                 if (path.endsWith("/stream")) return MockResponse.Builder().code(200)
                     .addHeader("Content-Type", "audio/wav").body(Buffer().write(audio)).build()
+                return previous.dispatch(request)
+            }
+        }
+    }
+
+    @Test
+    fun tappingAQueueRowStartsTheRemainingQueueAtThatTrack() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        serveSilentTracks()
+        val queue = (0 until 24).map { original[0].copy(id = "queue-$it", title = "Queue track $it") }
+        val selected = 14
+        val player = container.player
+        compose.runOnIdle { player.setShuffle(false); player.play(queue, 0) }
+        compose.waitUntil(10_000) { player.state.value.playing && !player.state.value.buffering }
+        compose.runOnIdle { player.pause() }
+        compose.onNodeWithContentDescription(label(R.string.player_open_full)).performClick()
+        compose.onNodeWithContentDescription(label(R.string.queue_title)).performClick()
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Queue track", substring = true)))
+            .performScrollToIndex(selected - 1)
+        compose.onNodeWithText(queue[selected].title).performTouchInput { click() }
+        compose.waitUntil(10_000) {
+            val state = player.state.value
+            state.playing && !state.buffering && state.index == 0 && state.queue.map { it.id } == queue.drop(selected).map { it.id }
+        }
+        compose.onNode(hasText(queue[selected].title) and hasClickAction()).assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithText(queue[selected + 1].title).assertIsDisplayed()
+        compose.onNodeWithText(queue[selected - 1].title).assertDoesNotExist()
+    }
+
+    @Test
+    fun swipingTheFullPlayerNeverFlashesAnotherSongsArtwork() {
+        container.appearance.setLanguage("ru")
+        container.appearance.setTheme(Appearance.DARK)
+        compose.activityRule.scenario.recreate()
+        serveSilentTracks()
+        val previous = web.dispatcher
+        val colours = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE)
+        val pictured = original.map { it.copy(hasCover = true) }
+        val covers = colours.map { colour ->
+            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
+            java.io.ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                bitmap.recycle()
+                output.toByteArray()
+            }
+        }
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
                 if (path.endsWith("/cover")) {
                     val index = pictured.indexOfFirst { path.contains("/${it.id}/") }.coerceAtLeast(0)
                     return MockResponse.Builder().code(200).addHeader("Content-Type", "image/png")

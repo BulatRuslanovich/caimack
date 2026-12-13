@@ -345,9 +345,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }.also { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(it) }
 
-        val tree = LibraryTree(this, container, onQueueJump = { index, id ->
+        val tree = LibraryTree(this, container, onQueueJump = { index, id, discardBefore ->
             check(index in 0 until player.mediaItemCount && player.getMediaItemAt(index).mediaId == id) { "Playback queue changed" }
-            queuePlayback.jumpTo(index)
+            queuePlayback.jumpTo(index, discardBefore)
         }) { resolve(container, it) }
         container.scope.launch {
             val saved = runCatching { tree.resumption() }.getOrNull() ?: return@launch
