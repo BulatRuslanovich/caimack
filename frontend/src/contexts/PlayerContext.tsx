@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { useAudiobookExperiment } from "@/lib/audiobookExperiment";
 import { deviceId, recordEvent } from "@/lib/events";
 import { connectEqualizer } from "@/lib/playback/equalizer";
+import type { TrackEndReason } from "@/lib/playback/playbackEngineTypes";
 import {
   advanceIn,
   materializeQueue,
@@ -133,8 +134,8 @@ function PlayerSessionProvider({
   } = usePlaybackPreferences();
   const [localOutput, setLocalOutput] = useState(true);
 
-  const trackEnded = useRef(() => {});
-  const onTrackEnded = useCallback(() => trackEnded.current(), []);
+  const trackEnded = useRef<(reason: TrackEndReason) => void>(() => {});
+  const onTrackEnded = useCallback((reason: TrackEndReason) => trackEnded.current(reason), []);
 
   const sleep = useSleepTimer(() => setIsPlaying(false));
   const stopsAtTrackEnd = sleep.timer?.kind === "trackEnd";
@@ -343,33 +344,35 @@ function PlayerSessionProvider({
 
   const { choose: chooseSleepTimer } = sleep;
 
-  useEffect(() => {
-    trackEnded.current = () => {
-      if (!stopsAtTrackEnd) {
-        advance(1, { auto: true });
-        return;
-      }
-
-      chooseSleepTimer(null);
-      setIsPlaying(false);
-
-      const step = advanceIn(orderRef.current, currentIndex, 1, repeat === "all");
-      if (step.kind === "play") {
-        setCurrentIndex(step.index);
-        resetProgress();
+  useLayoutEffect(() => {
+    trackEnded.current = (reason) => {
+      const replay = repeat === "one" && reason === "completed";
+      if (stopsAtTrackEnd) {
+        chooseSleepTimer(null);
+        setIsPlaying(false);
+        // Cue the entry that would have played next, without starting it.
+        const step = advanceIn(orderRef.current, currentIndex, 1, repeat === "all");
+        const index = !replay && step.kind === "play" ? step.index : currentIndex;
+        const track = queueRef.current[index];
+        if (track) startQueue(track);
+        setCurrentIndex(index);
+      } else if (replay && currentTrack) {
+        playEntry(currentTrack);
       } else {
-        seek(0);
+        advance(1, { auto: true });
       }
     };
   }, [
     advance,
     chooseSleepTimer,
     currentIndex,
+    currentTrack,
     orderRef,
+    playEntry,
+    queueRef,
     repeat,
-    resetProgress,
-    seek,
     setCurrentIndex,
+    startQueue,
     stopsAtTrackEnd,
   ]);
 

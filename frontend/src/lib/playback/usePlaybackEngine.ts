@@ -644,7 +644,7 @@ export function usePlaybackEngine({
     spareAudio,
     clearSwitchTimer,
     tracker,
-    onTrackEnded,
+    onTrackEnded: useCallback(() => onTrackEnded("completed"), [onTrackEnded]),
   });
 
   const handleTimeUpdate = useCallback(() => {
@@ -694,17 +694,8 @@ export function usePlaybackEngine({
 
     tracker.finish("trackCompleted");
 
-    if (repeat === "one") {
-      seek(0);
-
-      if (currentTrack) beginListening(currentTrack);
-
-      adaptiveRef.current?.setPlaying(true);
-      return;
-    }
-
-    onTrackEnded();
-  }, [beginListening, onTrackEnded, repeat, tracker, currentTrack, seek]);
+    onTrackEnded("completed");
+  }, [onTrackEnded, tracker]);
 
   const { handleError, handleWaiting } = useProgressiveRecovery({
     audioRef,
@@ -723,7 +714,7 @@ export function usePlaybackEngine({
     waitingTimerRef,
     resumeAfterScrub,
     tracker,
-    onTrackEnded,
+    onTrackEnded: useCallback(() => onTrackEnded("unplayable"), [onTrackEnded]),
   });
 
   const getPosition = useCallback(() => audioRef.current?.currentTime ?? positionRef.current, []);

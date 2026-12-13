@@ -514,11 +514,108 @@ try {
       });
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
-      () => page.eval("Boolean(document.querySelector('[aria-label=\"Play First tone\"]'))"),
+      // The controller may already have received the renderer's playing state.
+      () =>
+        page.eval(
+          `!!document.querySelector('[aria-label="Play First tone"], [aria-label="Pause First tone"]')`,
+        ),
       "track list hydration",
     );
     return { page, targetId };
   };
+  {
+    const { page: player, targetId } = await page({
+      queue: tracks.slice(0, 2),
+      index: 0,
+      repeat: "one",
+      autoplay: false,
+      crossfade: 8,
+    });
+    await player.send("Page.bringToFront");
+    await click(player, "Open the full player");
+    const active = "[...document.querySelectorAll('audio')].filter(a => !a.paused)";
+    const saved = `JSON.parse(localStorage.getItem("music-streaming.player:${user.id}"))`;
+    const play = async () => {
+      await player.eval(`document.querySelector('[role=dialog] button[aria-label=Play]').click()`);
+      await until(() => playing(player), "full player resumes");
+    };
+    const arm = async () => {
+      await player.eval(`document.querySelector('[role=dialog] button[aria-label="Sleep timer"]')
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))`);
+      await until(
+        () =>
+          player.eval(`(() => {
+        const item = [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.trim() === 'End of track');
+        item?.click();
+        return !!item;
+      })()`),
+        "end of track menu item",
+        5000,
+      );
+      await until(
+        () =>
+          player.eval(
+            `!!document.querySelector('[aria-label="Sleep timer: stops after this track"]')`,
+          ),
+        "timer armed",
+        5000,
+      );
+    };
+    const end = (index) =>
+      player.eval(
+        `${active}.find(a => a.dataset.trackId === "${tracks[index].id}").currentTime = 239.6`,
+      );
+    const stopped = (repeat, index) =>
+      until(
+        () =>
+          player.eval(`
+      ${active}.length === 0 && !!document.querySelector('[role=dialog] button[aria-label=Play]') &&
+      !!document.querySelector('[role=dialog] button[aria-label="Sleep timer"]') &&
+      ${saved}.repeat === "${repeat}" && ${saved}.index === ${index}`),
+        `stopped with repeat ${repeat}`,
+        5000,
+      );
+    const started = (index) =>
+      until(
+        () =>
+          player.eval(`${active}.some(a =>
+      a.dataset.trackId === "${tracks[index].id}" && a.currentTime > 0.1 && a.currentTime < 2)`),
+        `playing entry ${index}`,
+        5000,
+      );
+
+    await until(
+      () => player.eval(`!!document.querySelector('[role=dialog] button[aria-label=Play]')`),
+      "full player ready",
+    );
+    await play();
+    await arm();
+    await end(0);
+    await stopped("one", 0);
+    await play();
+    await end(0);
+    await started(0);
+    await click(player, "Repeat: one track");
+    await player.eval(`${active}[0].currentTime = 231`);
+    await until(() => player.eval(`${active}.length === 2`), "crossfade started", 6000);
+    await arm();
+    await end(1);
+    await stopped("off", 1);
+    await play();
+    await end(1);
+    await stopped("off", 1);
+    await click(player, "Repeat: off");
+    await play();
+    await end(1);
+    await started(0);
+    await arm();
+    await end(0);
+    await stopped("all", 1);
+    await browserSession.send("Target.closeTarget", { targetId });
+    sessions.splice(sessions.indexOf(player), 1);
+    await until(() => devices.size === 0, "sleep timer test disconnected");
+    console.log("End-of-track timer and repeat modes passed");
+  }
   for (const queue of [[tracks[0]], [tracks[0], tracks[0]]]) {
     const { page: player, targetId } = await page({
       queue,
