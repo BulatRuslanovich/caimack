@@ -58,7 +58,7 @@ fun PlaybackDevicesButton(
             choosing = true
             try {
                 if (audiobook) container.connect.transferAudiobook(id)
-                else container.connect.select(id).also { container.connect.reconnectNow() }
+                else container.connect.select(id)
                 open = false
             }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -68,7 +68,7 @@ fun PlaybackDevicesButton(
     }
     when (style) {
         PlaybackDevicesStyle.Icon -> IconButton(
-            onClick = { open = true },
+            onClick = { container.connect.reconnectNow(); open = true },
             modifier = modifier.size(48.dp).clip(CircleShape),
         ) {
             Icon(Lucide.MonitorSpeaker, title,
@@ -77,7 +77,7 @@ fun PlaybackDevicesButton(
         }
         PlaybackDevicesStyle.Inline -> Row(
             modifier.heightIn(min = 48.dp).clip(Radius.row)
-                .clickable(role = Role.Button, onClickLabel = title) { open = true }
+                .clickable(role = Role.Button, onClickLabel = title) { container.connect.reconnectNow(); open = true }
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -94,7 +94,7 @@ fun PlaybackDevicesButton(
                 .clip(Radius.panel)
                 .background(palette.card)
                 .border(1.dp, palette.border, Radius.panel)
-                .clickable(role = Role.Button, onClickLabel = title) { open = true }
+                .clickable(role = Role.Button, onClickLabel = title) { container.connect.reconnectNow(); open = true }
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
