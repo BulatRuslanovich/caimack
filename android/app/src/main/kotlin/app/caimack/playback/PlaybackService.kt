@@ -87,6 +87,7 @@ class PlaybackService : MediaLibraryService() {
     private var queueIds: List<String>? = null
     private var checkpoint: SavedQueue? = null
     private var queueRestore: Job? = null
+    private var saveWarnings: Job? = null
     private val fellBack = mutableSetOf<String>()
     private val ticks = Handler(Looper.getMainLooper())
     private var radioSeed: String? = null
@@ -447,6 +448,12 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
 
+        saveWarnings = container.scope.launch(Dispatchers.Main) {
+            container.queueWriter.failure.map { it != null }.distinctUntilChanged().collect { failed ->
+                if (failed) Toast.makeText(this@PlaybackService, R.string.queue_save_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+
         queueRestore = container.scope.launch(Dispatchers.Main) {
             container.session.state.first { it !is SessionState.Restoring }
             val owner = container.accountKey ?: return@launch
@@ -533,6 +540,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
+        saveWarnings?.cancel()
         queueRestore?.cancel()
         (application as CaimackApp).container.connect.detach()
         connectSession?.cancel()
