@@ -29,6 +29,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
+enum class SyncOutcome { SUCCESS, RETRY, UNAUTHORIZED, CONFLICT, PAUSED, BUSY, INACTIVE, INVALID }
+private class SyncHttpError(val code: Int, message: String) : IOException(message)
+
 internal class VectorRequest(source: HttpUrl, private val version: String) {
     val request = Request.Builder()
         .url(source.newBuilder().addQueryParameter("version", version).build())
@@ -59,8 +62,10 @@ class LibrarySync(
         store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
     }
 
-    suspend fun run() = withContext(Dispatchers.IO) {
-        if (!store.active || store.paused || !running.tryLock()) return@withContext
+    suspend fun run(): SyncOutcome = withContext(Dispatchers.IO) {
+        if (store.paused) return@withContext SyncOutcome.PAUSED
+        if (!store.active) return@withContext SyncOutcome.INACTIVE
+        if (!running.tryLock()) return@withContext SyncOutcome.BUSY
         work = currentCoroutineContext().job
         var client: OkHttpClient? = null
         store.status.update { it.copy(running = true, message = null, bytes = 0, totalBytes = 0) }
@@ -76,6 +81,7 @@ class LibrarySync(
             }
             checkActive()
             store.finish()
+            SyncOutcome.SUCCESS
         } catch (error: CancellationException) {
             store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
             throw error
@@ -83,6 +89,13 @@ class LibrarySync(
             android.util.Log.w("CaimackSync", "Synchronization interrupted", error)
             store.status.update {
                 it.copy(message = if (store.paused) context.getString(R.string.sync_paused) else error.message ?: error.javaClass.simpleName)
+            }
+            when {
+                store.paused -> SyncOutcome.PAUSED
+                error is SyncHttpError && error.code in listOf(401, 403) -> SyncOutcome.UNAUTHORIZED
+                error is SyncHttpError && error.code in listOf(409, 412) -> SyncOutcome.CONFLICT
+                error is IOException -> SyncOutcome.RETRY
+                else -> SyncOutcome.INVALID
             }
         } finally {
             currentCall?.cancel()
@@ -141,7 +154,7 @@ class LibrarySync(
         if (!response.isSuccessful && !(allowPreconditionFailed && response.code == 412)) {
             val code = response.code
             response.close()
-            throw IOException(if (code == 401) context.getString(R.string.sync_sign_in_again) else "Sync HTTP $code")
+            throw SyncHttpError(code, if (code == 401) context.getString(R.string.sync_sign_in_again) else "Sync HTTP $code")
         }
         return response
     }

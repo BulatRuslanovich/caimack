@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 
 object SyncScheduler {
     private const val PERIODIC = 3
-    private const val SOON = 4
+    internal const val SOON = 4
 
     fun schedule(context: Context, soon: Boolean = false) {
         val app = context.applicationContext as CaimackApp
@@ -99,15 +99,18 @@ class SyncJob : JobService() {
         val app = (application as CaimackApp).container
         val task =
             app.scope.launch(start = CoroutineStart.LAZY) {
+                var retry = false
                 try {
                     val state = app.session.state.first { it !is SessionState.Restoring }
                     if (state is SessionState.SignedIn) {
                         app.syncStore.session(state.user)
-                        app.sync.run()
+                        retry = app.sync.run() in setOf(SyncOutcome.RETRY, SyncOutcome.BUSY)
                     }
                 } finally {
-                    work.remove(params)
-                    jobFinished(params, false)
+                    android.os.Handler(mainLooper).post {
+                        if (work.remove(params) != null)
+                            jobFinished(params, retry && params.jobId == SyncScheduler.SOON && !app.syncStore.paused)
+                    }
                 }
             }
         work[params] = task
@@ -116,8 +119,8 @@ class SyncJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        work.remove(params)?.cancel()
-        return true
+        work.remove(params)?.cancel() ?: return false
+        return params.jobId == SyncScheduler.SOON && !(application as CaimackApp).container.syncStore.paused
     }
 }
 
