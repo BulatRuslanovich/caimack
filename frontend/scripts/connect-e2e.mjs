@@ -550,6 +550,8 @@ try {
   })`);
   {
     const queue = [...tracks, { ...tracks[0], id: randomUUID(), title: "Fourth tone" }];
+    const checks = () => requests.get("GET /api/auth/me") ?? 0;
+    const before = checks();
     const profile = await page({ queue, index: 0, autoplay: false });
     const tab = profile.page;
     await tab.send("Page.bringToFront");
@@ -564,6 +566,7 @@ try {
       } finally { Math.random = random; }
     })()`);
     await until(async () => (await cursor(tab))?.shuffle, "shuffled queue saved");
+    assert.equal(checks() - before, 1, "one session check on cold hydration");
     const timeOrigin = await tab.eval("performance.timeOrigin");
     await tab.send("Page.reload");
     await until(
@@ -573,6 +576,7 @@ try {
         ),
       "shuffle restored after reload",
     );
+    assert.equal(checks() - before, 2, "one more check on reload");
     await click(tab, "Playback queue");
     const titles = () =>
       tab.eval(

@@ -56,7 +56,14 @@ export function AuthProvider({
   initialUser?: User | null;
 }) {
   const cookieHint = useSyncExternalStore(subscribeToHint, hintSnapshot, () => initialUser);
-  const hint = isDesktop ? initialUser : cookieHint;
+  // Hydration parses the same hint twice. Preserve the server snapshot when all fields match.
+  const hint =
+    isDesktop ||
+    (cookieHint?.id === initialUser?.id &&
+      cookieHint?.username === initialUser?.username &&
+      cookieHint?.isAdmin === initialUser?.isAdmin)
+      ? initialUser
+      : cookieHint;
 
   const [resolved, setResolved] = useState<{ user: User | null } | null>(null);
   const sessionCheck = useRef<AbortController | null>(null);
@@ -65,33 +72,38 @@ export function AuthProvider({
 
   const user = resolved ? resolved.user : hint;
   useTimeZoneSync(user?.id ?? null);
-  const loading = resolved === null && hint === null;
+  const needsCheck = resolved === null;
+  const loading = needsCheck && hint === null;
 
   const config = useQuery({ ...queries.config(), enabled: user !== null });
   const supportedIntegrations = config.data?.integrations;
   useSessionRenewal(user !== null, config.data?.accessTokenMinutes ?? 0);
 
   useEffect(() => {
+    if (!needsCheck) return;
     const check = new AbortController();
     sessionCheck.current = check;
 
-    api
-      .me(check.signal)
-      .then((me) => {
-        if (!check.signal.aborted) setResolved({ user: me });
-      })
-      .catch((error: unknown) => {
-        if (!check.signal.aborted) {
-          const unavailable =
-            error instanceof ApiError
-              ? error.status >= 500 || error.status === 429
-              : !navigator.onLine || error instanceof TypeError;
-          setResolved({ user: unavailable ? hint : null });
-        }
-      });
-
+    // Do not consume the one-shot preload in a discarded StrictMode effect.
+    queueMicrotask(() => {
+      if (check.signal.aborted) return;
+      api
+        .me(check.signal)
+        .then((me) => {
+          if (!check.signal.aborted) setResolved({ user: me });
+        })
+        .catch((error: unknown) => {
+          if (!check.signal.aborted) {
+            const unavailable =
+              error instanceof ApiError
+                ? error.status >= 500 || error.status === 429
+                : !navigator.onLine || error instanceof TypeError;
+            setResolved({ user: unavailable ? hint : null });
+          }
+        });
+    });
     return () => check.abort();
-  }, [hint]);
+  }, [hint, needsCheck]);
 
   const endSession = useCallback(() => {
     sessionCheck.current?.abort();
