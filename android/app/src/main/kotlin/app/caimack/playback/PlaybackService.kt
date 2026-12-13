@@ -284,6 +284,7 @@ class PlaybackService : MediaLibraryService() {
                     networkAttempts = 0
                 }
                 if (playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+                    networkRecovery?.cancel()
                     bufferingRecovery = container.scope.launch(Dispatchers.Main) {
                         delay(4000)
                         // The master probe already bounds retries for this buffering episode.

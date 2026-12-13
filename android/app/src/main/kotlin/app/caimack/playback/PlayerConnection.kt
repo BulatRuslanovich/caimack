@@ -29,6 +29,8 @@ data class PlayerState(
     val index: Int = 0,
     val playing: Boolean = false,
     val buffering: Boolean = false,
+    val playRequested: Boolean = playing,
+    val failed: Boolean = false,
     val durationMs: Long = 0,
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
@@ -187,11 +189,19 @@ class PlayerConnection(
         it.play()
     }
 
-    fun toggle() = withController(ConnectCommand.SetPlaying(!state.value.playing)) { if (it.playWhenReady) it.pause() else it.play() }
+    fun toggle() = withController(ConnectCommand.SetPlaying(!state.value.playing)) {
+        if (it.playerError != null || it.playbackState == Player.STATE_IDLE) {
+            it.prepare()
+            it.play()
+        } else if (it.playWhenReady) it.pause() else it.play()
+    }
 
     fun pause() = withController(ConnectCommand.SetPlaying(false)) { it.pause() }
 
-    fun resume() = withController(ConnectCommand.SetPlaying(true)) { it.play() }
+    fun resume() = withController(ConnectCommand.SetPlaying(true)) {
+        if (it.playbackState == Player.STATE_IDLE) it.prepare()
+        it.play()
+    }
 
     fun playMyRadio(batch: RadioBatch) = withController(ConnectCommand.StartRadio(null)) {
         radio.start(null, batch)
@@ -373,6 +383,8 @@ class PlayerConnection(
             index = player.currentMediaItemIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0)),
             playing = player.isPlaying || buffering,
             buffering = buffering,
+            playRequested = player.playWhenReady,
+            failed = player.playerError != null,
             durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0,
             shuffle = player.shuffleModeEnabled,
             repeat = player.repeatMode,

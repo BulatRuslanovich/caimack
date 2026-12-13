@@ -234,6 +234,12 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                     Text(clock(duration), style = Type.tiny, color = palette.muted)
                 }
             }
+            if (state.failed) Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.TextButton(onClick = player::resume) {
+                    Text(stringResource(R.string.action_try_again))
+                }
+                if (state.playRequested) IconAction(Lucide.Pause, stringResource(R.string.player_pause)) { player.pause() }
+            }
             PlayerTransport(
                 playing = state.playing,
                 buffering = state.buffering,
