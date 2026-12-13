@@ -196,6 +196,12 @@ private fun PrefetchPages(pager: Pager<*>, nearEnd: () -> Boolean) {
     }
 }
 
+private fun collectionRevision(ids: List<String>): String {
+    // Queue shuffle changes order but preserves multiplicity.
+    val sum = ids.sumOf { it.hashCode().toLong() * it.hashCode() }
+    return "${ids.size}:$sum"
+}
+
 @Composable
 internal fun TrackPage(
     key: String, title: String?, emptyTitle: String, emptyDescription: String?,
@@ -209,7 +215,16 @@ internal fun TrackPage(
     val snackbar = LocalSnackbar.current
     val failure = stringResource(R.string.error_load)
     var preparing by remember(key) { mutableStateOf(false) }
-    var preparedIds by rememberSaveable(key) { mutableStateOf<List<String>?>(null) }
+    // Only the collection key and a compact identity survive Activity recreation.
+    val player by LocalContainer.current.player.state.collectAsStateWithLifecycle()
+    var preparedKey by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var preparedRevision by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var preparedIds by remember(key) { mutableStateOf<List<String>?>(null) }
+    val restoredIds = remember(key, preparedKey, preparedRevision, player.queue) {
+        if (preparedKey == key && preparedIds == null)
+            player.queue.map { it.id }.takeIf { collectionRevision(it) == preparedRevision }
+        else null
+    }
     var preparation by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(key) { onDispose { preparation?.cancel() } }
     val prepare: () -> Unit = {
@@ -219,7 +234,10 @@ internal fun TrackPage(
                 try {
                     val tracks = collectionTracks { withNetworkRetries { load(it) } }
                     if (tracks.isNotEmpty()) {
-                        preparedIds = tracks.map { it.id }
+                        val ids = tracks.map { it.id }
+                        preparedIds = ids
+                        preparedKey = key
+                        preparedRevision = collectionRevision(ids)
                         play(tracks, 0)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -238,7 +256,7 @@ internal fun TrackPage(
         toolbar?.let { item { it() } }
         if (total != null && total > 0) item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                PlayActions(enabled = !preparing, trackIds = preparedIds ?: pager.items.map { it.id }, onPlay = prepare)
+                PlayActions(enabled = !preparing, trackIds = preparedIds ?: restoredIds ?: pager.items.map { it.id }, onPlay = prepare)
                 if (preparing) Text(stringResource(R.string.tracks_preparing), style = Type.small, color = LocalPalette.current.muted)
             }
         }
