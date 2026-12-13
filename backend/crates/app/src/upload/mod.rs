@@ -138,7 +138,7 @@ impl Uploads {
                 tracing::error!(track_id = %saved.id, %old_path, %error, "Could not archive replaced audio, leaving it in place");
             }
         }
-        for request in transcode::warmup_for(&stored.content_hash, Some(saved.codec), saved.bitrate_kbps) {
+        for request in transcode::warmup_for(saved.id, &stored.content_hash, Some(saved.codec), saved.bitrate_kbps) {
             self.transcodes.try_enqueue_warmup(request);
         }
         self.enrichment.try_enqueue(EnrichmentRequest { track: Some(saved.id), artists: saved.new_artists });

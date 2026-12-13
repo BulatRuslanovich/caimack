@@ -79,7 +79,7 @@ pub async fn hls_master(
             pending.push(quality);
         }
     }
-    let request = |quality| TranscodeRequest { content_hash: cache_hash.clone(), quality };
+    let request = |quality| TranscodeRequest { track_id: id, cache_hash: cache_hash.clone(), quality };
     for quality in pending {
         if fixed_quality || (quality == AudioQuality::Low && ready.is_empty()) {
             queue.try_enqueue_urgent(request(quality));

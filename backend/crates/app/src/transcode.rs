@@ -20,15 +20,29 @@ const BACKFILL_PAUSE: Duration = Duration::from_secs(5);
 
 pub const WARMUP_QUALITIES: [AudioQuality; 2] = [AudioQuality::Low, AudioQuality::Normal];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TranscodeRequest {
-    pub content_hash: String,
+    pub track_id: Uuid,
+    pub cache_hash: String,
     pub quality: AudioQuality,
 }
 
 impl TranscodeRequest {
-    fn key(&self) -> String {
-        format!("{}:{}", self.content_hash, self.quality.slug())
+    fn variant_key(&self) -> String {
+        format!("{}:{}", self.cache_hash, self.quality.slug())
+    }
+
+    // A tag export changes the file hash but preserves the HLS cache identity.
+    // Read the latest path and file hash for the publication check.
+    async fn source(&self, db: &mut sqlx::PgConnection) -> sqlx::Result<Option<(String, String, i32)>> {
+        sqlx::query_as(
+            "SELECT file_path, content_hash, duration_seconds FROM readable_tracks
+             WHERE id = $1 AND COALESCE(media_cache_hash, content_hash) = $2 FOR SHARE",
+        )
+        .bind(self.track_id)
+        .bind(&self.cache_hash)
+        .fetch_optional(db)
+        .await
     }
 }
 
@@ -37,11 +51,11 @@ pub fn worthwhile(quality: AudioQuality, codec: Option<&str>, source_kbps: Optio
     media::formats::is_lossless(codec) || source_kbps.is_none_or(|source| i64::from(kbps) < i64::from(source))
 }
 
-pub fn warmup_for(content_hash: &str, codec: Option<&str>, kbps: Option<i32>) -> Vec<TranscodeRequest> {
+pub fn warmup_for(track_id: Uuid, cache_hash: &str, codec: Option<&str>, kbps: Option<i32>) -> Vec<TranscodeRequest> {
     WARMUP_QUALITIES
         .into_iter()
         .filter(|&quality| worthwhile(quality, codec, kbps))
-        .map(|quality| TranscodeRequest { content_hash: content_hash.to_owned(), quality })
+        .map(|quality| TranscodeRequest { track_id, cache_hash: cache_hash.to_owned(), quality })
         .collect()
 }
 
@@ -49,8 +63,8 @@ pub fn warmup_for(content_hash: &str, codec: Option<&str>, kbps: Option<i32>) ->
 pub struct TranscodeQueue {
     urgent: mpsc::Sender<TranscodeRequest>,
     warmup: mpsc::Sender<TranscodeRequest>,
-    urgent_keys: Arc<Mutex<HashSet<String>>>,
-    warmup_keys: Arc<Mutex<HashSet<String>>>,
+    urgent_keys: Arc<Mutex<HashSet<TranscodeRequest>>>,
+    warmup_keys: Arc<Mutex<HashSet<TranscodeRequest>>>,
 }
 
 pub struct TranscodeReceivers {
@@ -77,20 +91,20 @@ impl TranscodeQueue {
 
 fn enqueue(
     permit: mpsc::Permit<'_, TranscodeRequest>,
-    keys: &Mutex<HashSet<String>>,
+    keys: &Mutex<HashSet<TranscodeRequest>>,
     request: TranscodeRequest,
 ) -> bool {
     let Ok(mut queued) = keys.lock() else { return false };
-    if !queued.insert(request.key()) {
+    if !queued.insert(request.clone()) {
         return false;
     }
     permit.send(request);
     true
 }
 
-fn dequeued(keys: &Mutex<HashSet<String>>, request: &TranscodeRequest) {
+fn dequeued(keys: &Mutex<HashSet<TranscodeRequest>>, request: &TranscodeRequest) {
     if let Ok(mut queued) = keys.lock() {
-        queued.remove(&request.key());
+        queued.remove(request);
     }
 }
 
@@ -146,7 +160,10 @@ pub fn spawn(
     handles
 }
 
-#[tracing::instrument(name = "transcode", level = "error", skip_all, fields(content_hash = %request.content_hash, quality = request.quality.slug()))]
+#[tracing::instrument(
+    name = "transcode", level = "error", skip_all,
+    fields(track_id = %request.track_id, cache_hash = %request.cache_hash, quality = request.quality.slug())
+)]
 async fn transcode(
     db: &PgPool,
     storage: &Storage,
@@ -154,7 +171,8 @@ async fn transcode(
     request: TranscodeRequest,
     cancel: &CancellationToken,
 ) {
-    let key = request.key();
+    // Distinct tracks may share a cache destination. Only one worker can publish it.
+    let key = request.variant_key();
     if !running.lock().is_ok_and(|mut set| set.insert(key.clone())) {
         return;
     }
@@ -165,21 +183,12 @@ async fn transcode(
             () = cancel.cancelled() => return Ok(()),
             permit = crate::background::permit() => permit?,
         };
-        if storage.hls_variant_ready(&request.content_hash, request.quality).await? {
+        if storage.hls_variant_ready(&request.cache_hash, request.quality).await? {
             return Ok(());
         }
-        let target = storage.hls_variant_dir(&request.content_hash, request.quality)?;
-        // The request may have waited across a rename. Resolve by audio identity,
-        // then pin the actual file and remember its exact version for publication.
+        let target = storage.hls_variant_dir(&request.cache_hash, request.quality)?;
         let mut reading = db.begin().await?;
-        let current: Option<(Uuid, String, String, i32)> = sqlx::query_as(
-            "SELECT id,file_path,content_hash,duration_seconds FROM readable_tracks
-             WHERE content_hash=$1 OR media_cache_hash=$1 LIMIT 1 FOR SHARE",
-        )
-        .bind(&request.content_hash)
-        .fetch_optional(&mut *reading)
-        .await?;
-        let Some((id, path, hash, duration)) = current else { return Ok(()) };
+        let Some((path, hash, duration)) = request.source(&mut reading).await? else { return Ok(()) };
         let source = AudioSource::open(storage, &path, reading).await?;
         let Some(file) = source.reader()? else {
             tracing::warn!("HLS transcoding skipped: source file is missing; check the music folder mount");
@@ -191,8 +200,8 @@ async fn transcode(
         drop(permit);
         if let media::ffmpeg::HlsOutcome::Ready(prepared) = result {
             let mut writing = db.begin().await?;
-            if !source.lock_current(&mut writing, id, &hash).await? || cancel.is_cancelled() {
-                tracing::debug!(%id, "Discarding stale or cancelled HLS rendition");
+            if !source.lock_current(&mut writing, request.track_id, &hash).await? || cancel.is_cancelled() {
+                tracing::debug!("Discarding stale or cancelled HLS rendition");
                 return Ok(());
             }
             prepared.publish(&target).await?;
@@ -246,11 +255,11 @@ async fn schedule_warmup(
         let pending = tokio::task::spawn_blocking(move || {
             tracks
                 .into_iter()
-                .flat_map(|(_, hash, codec, rate)| warmup_for(&hash, codec.as_deref(), rate))
-                .filter(|request| match disk.check_variant(&request.content_hash, request.quality) {
+                .flat_map(|(id, hash, codec, rate)| warmup_for(id, &hash, codec.as_deref(), rate))
+                .filter(|request| match disk.check_variant(&request.cache_hash, request.quality) {
                     Ok(ready) => !ready,
                     Err(error) => {
-                        tracing::warn!(%error, hash = %request.content_hash, "Cannot check HLS rendition");
+                        tracing::warn!(%error, hash = %request.cache_hash, "Cannot check HLS rendition");
                         false
                     }
                 })
@@ -269,7 +278,7 @@ async fn schedule_warmup(
                 () = cancel.cancelled() => return Ok(()),
                 permit = queue.warmup.reserve() => permit?,
             };
-            if !storage.hls_variant_ready(&request.content_hash, request.quality).await?
+            if !storage.hls_variant_ready(&request.cache_hash, request.quality).await?
                 && enqueue(permit, &queue.warmup_keys, request)
             {
                 scheduled += 1;
@@ -305,19 +314,20 @@ mod tests {
             .await?;
         sqlx::query(
             "INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,
-            original_file_name,mime_type,file_size,content_hash,created_at,codec,bitrate_kbps)
+            original_file_name,mime_type,file_size,content_hash,created_at,codec,bitrate_kbps,media_cache_hash)
             SELECT lpad(to_hex(n),32,'0')::uuid,'Song','song',$1,10,n::text,n::text,'audio/mpeg',1,n::text,now(),
-            'mp3',CASE WHEN n IN (0,256) THEN 96 ELSE 64 END FROM generate_series(0,256) n",
+            'mp3',CASE WHEN n IN (0,256) THEN 96 ELSE 64 END,CASE WHEN n=256 THEN 'original' END
+            FROM generate_series(0,256) n",
         )
         .bind(artist)
         .execute(&db)
         .await?;
         let (queue, mut receivers) = TranscodeQueue::new();
         schedule_warmup(&db, &storage, &queue, &CancellationToken::new()).await?;
-        for hash in ["0", "256"] {
+        for (n, hash) in [(0, "0"), (256, "original")] {
             assert_eq!(
                 receivers.warmup.try_recv()?,
-                TranscodeRequest { content_hash: hash.into(), quality: AudioQuality::Low }
+                TranscodeRequest { track_id: Uuid::from_u128(n), cache_hash: hash.into(), quality: AudioQuality::Low }
             );
         }
         assert!(receivers.warmup.try_recv().is_err());
@@ -325,10 +335,77 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn queued_source_survives_tag_export_but_never_switches_tracks(db: PgPool) -> anyhow::Result<()> {
+        let mut tx = db.begin().await?;
+        let id = Uuid::now_v7();
+        let artist = Uuid::now_v7();
+        sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+            .bind(artist)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,
+             original_file_name,mime_type,file_size,content_hash,created_at)
+             VALUES ($1,'Song','song',$2,10,'library/song.mp3','song.mp3','audio/mpeg',1,'original',now())",
+        )
+        .bind(id)
+        .bind(artist)
+        .execute(&mut *tx)
+        .await?;
+        let request = TranscodeRequest { track_id: id, cache_hash: "original".into(), quality: AudioQuality::Low };
+        assert_eq!(request.source(&mut tx).await?, Some(("library/song.mp3".into(), "original".into(), 10)));
+
+        sqlx::query("UPDATE tracks SET media_cache_hash=content_hash, content_hash='tagged' WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        assert_eq!(request.source(&mut tx).await?, Some(("library/song.mp3".into(), "tagged".into(), 10)));
+        let wrong_key = TranscodeRequest { cache_hash: "tagged".into(), ..request };
+        assert!(wrong_key.source(&mut tx).await?.is_none());
+
+        // The original file can now be imported again under a different track ID.
+        sqlx::query(
+            "INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,
+             original_file_name,mime_type,file_size,content_hash,created_at)
+             VALUES (gen_random_uuid(),'Copy','copy',$1,10,'music/copy.mp3','copy.mp3','audio/mpeg',1,'original',now())",
+        )
+        .bind(artist)
+        .execute(&mut *tx)
+        .await?;
+        assert_eq!(request.source(&mut tx).await?, Some(("library/song.mp3".into(), "tagged".into(), 10)));
+
+        // A scanner rejection must hide the track even if its cache hash still matches.
+        sqlx::query(
+            "INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at)
+             VALUES ('song.mp3',1,now(),'tagged',$1,5,now())",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        assert!(request.source(&mut tx).await?.is_none());
+        sqlx::query("DELETE FROM library_files WHERE track_id=$1").bind(id).execute(&mut *tx).await?;
+
+        sqlx::query("UPDATE tracks SET content_hash='replacement', media_cache_hash=NULL WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        assert!(request.source(&mut tx).await?.is_none());
+        sqlx::query("DELETE FROM tracks WHERE id=$1").bind(id).execute(&mut *tx).await?;
+        assert!(request.source(&mut tx).await?.is_none());
+        Ok(())
+    }
+
     #[test]
-    fn duplicate_requests_are_queued_once() {
+    fn duplicate_requests_are_queued_once_per_track() {
         let (queue, _receivers) = TranscodeQueue::new();
-        let request = TranscodeRequest { content_hash: "h".to_owned(), quality: AudioQuality::Low };
-        assert_eq!([queue.try_enqueue_warmup(request.clone()), queue.try_enqueue_warmup(request)], [true, false]);
+        let request =
+            TranscodeRequest { track_id: Uuid::now_v7(), cache_hash: "h".to_owned(), quality: AudioQuality::Low };
+        let reimport = TranscodeRequest { track_id: Uuid::now_v7(), ..request.clone() };
+        assert_eq!(request.variant_key(), reimport.variant_key());
+        assert!(queue.try_enqueue_warmup(request.clone()));
+        assert!(!queue.try_enqueue_warmup(request));
+        assert!(queue.try_enqueue_warmup(reimport));
     }
 }
