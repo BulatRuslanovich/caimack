@@ -55,6 +55,7 @@ data class AudiobookCatalog(
 private data class AudiobookCache(
     val books: List<Audiobook> = emptyList(),
     val downloads: Map<String, List<String>> = emptyMap(),
+    val generations: Map<String, String> = emptyMap(),
     val pendingProgress: Map<String, AudiobookProgress> = emptyMap(),
     val pendingSaves: Map<String, Boolean> = emptyMap(),
 )
@@ -85,8 +86,9 @@ internal class AudiobookStore(
     private val current = MutableStateFlow(AudiobookCatalog())
     val state = current.asStateFlow()
 
-    private var loaded: AudiobookAccount? = null
-    private var cache = AudiobookCache()
+    @Volatile private var loaded: AudiobookAccount? = null
+    @Volatile private var cache = AudiobookCache()
+    private val transfers = java.util.concurrent.ConcurrentHashMap<Pair<AudiobookAccount, String>, kotlinx.coroutines.Job>()
     private var metadata = AudiobookCache()
     private var status: AudiobookStatus? = null
     @Volatile private var serverClock: Pair<AudiobookAccount, Long>? = null
@@ -96,6 +98,7 @@ internal class AudiobookStore(
     init {
         scope.launch {
             accounts.collectLatest { account ->
+                transfers.forEach { (key, job) -> if (key.first != account) job.cancel() }
                 lock.withLock { load(account) }
                 if (account == null) return@collectLatest
                 var initial = true
@@ -219,18 +222,27 @@ internal class AudiobookStore(
             }
             if (!started) return@launch
 
-            val target = bookDirectory(account, book.id)
-            val staging = File(target.parentFile, target.name + ".pending")
+            transfers[key] = coroutineContext[kotlinx.coroutines.Job]!!
+            val parent = accountDirectory(account)
+            val version = sha256(json.encodeToString(book.chapters))
+            val base = sha256(book.id)
+            val generation = "$base-$version"
+            val staging = File(parent, generation)
             try {
-                staging.deleteRecursively()
-                if (!staging.mkdirs()) throw IOException("Could not create audiobook download directory")
+                if (!staging.isDirectory && !staging.mkdirs()) throw IOException("Could not create audiobook download directory")
                 val total = book.chapters.sumOf { it.sizeBytes }.coerceAtLeast(1L)
                 var bytes = 0L
                 var lastPercent = 0
                 for (chapter in book.chapters) {
                     if (!enabled()) throw CancellationException("Audiobooks disabled")
                     if (currentAccount() != account) throw IOException("Audiobook account changed")
-                    fetch(account, chapter.streamUrl, chapterFile(staging, chapter)) { amount ->
+                    val completed = chapterFile(staging, chapter)
+                    if (completed.isFile && completed.length() == chapter.sizeBytes) {
+                        bytes += chapter.sizeBytes
+                        continue
+                    }
+                    val part = File(staging, completed.name + ".part")
+                    fetch(account, chapter.streamUrl, part) { amount ->
                         if (!enabled()) throw CancellationException("Audiobooks disabled")
                         if (currentAccount() != account) throw IOException("Audiobook account changed")
                         bytes += amount
@@ -240,7 +252,9 @@ internal class AudiobookStore(
                             current.update { it.copy(downloading = it.downloading + (book.id to percent / 100f)) }
                         }
                     }
-                    if (chapterFile(staging, chapter).length() != chapter.sizeBytes) throw IOException("Incomplete audiobook chapter")
+                    if (part.length() != chapter.sizeBytes) throw IOException("Incomplete audiobook chapter")
+                    java.nio.file.Files.move(part.toPath(), completed.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 }
                 book.coverUrl?.let { path ->
                     val cover = coverFile(staging, path)
@@ -249,20 +263,22 @@ internal class AudiobookStore(
                 }
                 lock.withLock {
                     if (!enabled() || currentAccount() != account) return@withLock
-                    target.deleteRecursively()
-                    if (!staging.renameTo(target)) throw IOException("Could not install audiobook download")
                     val books = if (cache.books.any { it.id == book.id }) cache.books else cache.books + book
-                    persist(account, cache.copy(books = books, downloads = cache.downloads + (book.id to book.chapters.map { it.id })))
+                    persist(account, cache.copy(books = books, downloads = cache.downloads + (book.id to book.chapters.map { it.id }),
+                        generations = cache.generations + (book.id to generation)))
+                    // Publish the catalog pointer before retiring older generations.
+                    parent.listFiles()?.filter { it != staging && (it.name == base || it.name.startsWith("$base-")) }
+                        ?.forEach { it.deleteRecursively() }
                 }
             } catch (error: IOException) {
                 Log.w("Caimack", "Could not download audiobook", error)
                 if (currentAccount() == account) current.update { it.copy(failedDownloads = it.failedDownloads + book.id) }
             } finally {
-                staging.deleteRecursively()
-                lock.withLock {
+                transfers.remove(key)
+                withContext(kotlinx.coroutines.NonCancellable) { lock.withLock {
                     downloadJobs.remove(key)
                     if (currentAccount() == account) current.update { it.copy(downloading = it.downloading - book.id) }
-                }
+                } }
             }
         }
     }
@@ -275,8 +291,10 @@ internal class AudiobookStore(
                 lock.withLock {
                     if (currentAccount() != account || (account to id) in downloadJobs) return@withLock
                     load(account)
-                    bookDirectory(account, id).deleteRecursively()
-                    persist(account, cache.copy(downloads = cache.downloads - id))
+                    persist(account, cache.copy(downloads = cache.downloads - id, generations = cache.generations - id))
+                    val base = sha256(id)
+                    accountDirectory(account).listFiles()?.filter { it.name == base || it.name.startsWith("$base-") }
+                        ?.forEach { it.deleteRecursively() }
                 }
             } catch (error: IOException) {
                 Log.w("Caimack", "Could not remove audiobook download", error)
@@ -391,7 +409,7 @@ internal class AudiobookStore(
 
     private fun persist(account: AudiobookAccount, updated: AudiobookCache) {
         if (updated == cache) return
-        val nextMetadata = AudiobookCache(updated.books.map { it.copy(progress = null, saved = false, savedAtMs = null) }, updated.downloads)
+        val nextMetadata = AudiobookCache(updated.books.map { it.copy(progress = null, saved = false, savedAtMs = null) }, updated.downloads, updated.generations)
         val nextStatus = AudiobookStatus(
             updated.books.mapNotNull { book -> book.progress?.let { book.id to it } }.toMap(),
             updated.books.filter { it.saved }.mapTo(hashSetOf()) { it.id },
@@ -404,7 +422,9 @@ internal class AudiobookStore(
             status = nextStatus
         }
         if (nextMetadata != metadata) {
-            cacheFile(account).writeText(json.encodeToString(nextMetadata))
+            app.caimack.playback.replaceFile(cacheFile(account).baseFile) {
+                it.write(json.encodeToString(nextMetadata).encodeToByteArray())
+            }
             metadata = nextMetadata
         }
         cache = updated
@@ -428,27 +448,37 @@ internal class AudiobookStore(
         current.update { it.copy(books = books, downloaded = downloaded) }
     }
 
-    private fun fetch(account: AudiobookAccount, path: String, file: File, onBytes: (Int) -> Unit) {
-        http.newCall(Request.Builder().url(remote(account, path)).build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Audiobook download failed with HTTP ${response.code}")
-            response.body.byteStream().use { input ->
-                file.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count == -1) break
-                        output.write(buffer, 0, count)
-                        onBytes(count)
+    private suspend fun fetch(account: AudiobookAccount, path: String, file: File, onBytes: (Int) -> Unit) = kotlinx.coroutines.coroutineScope {
+        val call = http.newCall(Request.Builder().url(remote(account, path)).build())
+        val watcher = launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try { kotlinx.coroutines.awaitCancellation() } finally { call.cancel() }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Audiobook download failed with HTTP ${response.code}")
+                response.body.byteStream().use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            output.write(buffer, 0, count)
+                            onBytes(count)
+                        }
                     }
                 }
             }
-        }
+        } finally { watcher.cancel() }
     }
 
     private fun accountDirectory(account: AudiobookAccount) = File(directory, sha256("${account.server}|${account.user}"))
     private fun cacheFile(account: AudiobookAccount) = AtomicFile(File(accountDirectory(account), "catalog.json"))
     private fun statusFile(account: AudiobookAccount) = AtomicFile(File(accountDirectory(account), "listening.json"))
-    private fun bookDirectory(account: AudiobookAccount, id: String) = File(accountDirectory(account), sha256(id))
+    private fun bookDirectory(account: AudiobookAccount, id: String): File {
+        val base = sha256(id)
+        val generation = cache.generations[id]?.takeIf { loaded == account && it.matches(Regex("$base-[a-f0-9]{64}")) }
+        return File(accountDirectory(account), generation ?: base)
+    }
     private fun chapterFile(parent: File, chapter: AudiobookChapter) = File(parent, sha256(chapter.id))
 
     private fun sha256(value: String): String =
