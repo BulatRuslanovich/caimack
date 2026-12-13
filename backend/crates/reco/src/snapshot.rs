@@ -71,7 +71,6 @@ pub struct Snapshot {
     by_song: HashMap<String, Vec<usize>>,
     by_sound: HashMap<usize, usize>,
     sound_alikes: Vec<Vec<usize>>,
-    radio_sections: HashMap<usize, Vec<f32>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,26 +96,35 @@ impl PartialOrd for Scored {
 impl Snapshot {
     pub fn new(dimension: usize, rows: Vec<(TrackMeta, Vec<f32>)>) -> Self {
         let mut snapshot = Self { dimension, ..Self::default() };
-        if dimension == 0 {
-            return snapshot;
-        }
-        for (meta, mut vector) in rows {
-            if vector.len() != dimension || snapshot.rows.contains_key(&meta.track_id) {
-                continue;
-            }
-            vector::normalize(&mut vector);
-            let row = snapshot.meta.len();
-            snapshot.matrix.extend_from_slice(&vector);
-            snapshot.rows.insert(meta.track_id, row);
-            if !meta.content_hash.is_empty() {
-                snapshot.by_hash.entry(meta.content_hash.clone()).or_default().push(row);
-            }
-            if !meta.song_key.is_empty() {
-                snapshot.by_song.entry(meta.song_key.clone()).or_default().push(row);
-            }
-            snapshot.meta.push(meta);
+        for (meta, vector) in rows {
+            snapshot.push(meta, vector);
         }
         snapshot
+    }
+
+    pub fn try_with_capacity(dimension: usize, rows: usize) -> Result<Self, std::collections::TryReserveError> {
+        let mut snapshot = Self { dimension, ..Self::default() };
+        snapshot.matrix.try_reserve_exact(rows.saturating_mul(dimension))?;
+        snapshot.meta.try_reserve_exact(rows)?;
+        snapshot.rows.try_reserve(rows)?;
+        Ok(snapshot)
+    }
+
+    pub fn push(&mut self, meta: TrackMeta, mut vector: Vec<f32>) {
+        if self.dimension == 0 || vector.len() != self.dimension || self.rows.contains_key(&meta.track_id) {
+            return;
+        }
+        vector::normalize(&mut vector);
+        let row = self.meta.len();
+        self.matrix.extend_from_slice(&vector);
+        self.rows.insert(meta.track_id, row);
+        if !meta.content_hash.is_empty() {
+            self.by_hash.entry(meta.content_hash.clone()).or_default().push(row);
+        }
+        if !meta.song_key.is_empty() {
+            self.by_song.entry(meta.song_key.clone()).or_default().push(row);
+        }
+        self.meta.push(meta);
     }
 
     pub fn set_sound_alikes(&mut self, groups: &[DuplicateGroup]) {
@@ -132,21 +140,6 @@ impl Snapshot {
             }
             self.sound_alikes.push(rows);
         }
-    }
-
-    pub fn set_radio_sections(&mut self, track: Uuid, sections: Vec<f32>) {
-        if let Some(row) = self.row_of(track)
-            && self.dimension > 0
-            && (2 * self.dimension..=4 * self.dimension).contains(&sections.len())
-            && sections.len().is_multiple_of(self.dimension)
-            && sections.iter().all(|value| value.is_finite())
-        {
-            self.radio_sections.insert(row, sections);
-        }
-    }
-
-    pub fn radio_sections(&self, row: usize) -> Option<(&[f32], &[f32])> {
-        self.radio_sections.get(&row).map(|sections| sections.split_at(self.dimension))
     }
 
     pub fn len(&self) -> usize {

@@ -41,6 +41,8 @@ pub enum Focus {
     Wider,
 }
 
+pub type SectionLoader<'a> = dyn Fn(&[Uuid]) -> HashMap<Uuid, Vec<f32>> + 'a;
+
 #[derive(Default)]
 pub struct RadioRequest<'a> {
     pub seed: Option<Uuid>,
@@ -53,6 +55,7 @@ pub struct RadioRequest<'a> {
     pub focus: Focus,
     pub transition_from: Option<Uuid>,
     pub model: Option<&'a crate::ranker::Model>,
+    pub load_sections: Option<&'a SectionLoader<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -301,8 +304,11 @@ fn rank(
         })
         .collect();
     ranked.sort_by(|a, b| b.base.total_cmp(&a.base).then(a.row.cmp(&b.row)));
-    if playlist_seeds.len() <= 1 {
-        rank_sections(snapshot, anchor, &mut ranked);
+    if playlist_seeds.len() <= 1
+        && !ranked.is_empty()
+        && let Some(load) = request.load_sections
+    {
+        rank_sections(snapshot, anchor, &mut ranked, load);
     }
 
     let positive = listener.tracks.values().filter(|signal| signal.score > 0.0).count();
@@ -424,14 +430,30 @@ fn rank(
     RadioBatch { anchor: Some(anchor), moved, picks }
 }
 
-fn rank_sections(snapshot: &Snapshot, anchor: usize, ranked: &mut [Candidate]) {
-    let Some((intro, body)) = snapshot.radio_sections(anchor) else { return };
-    let mut pool = ranked.iter_mut().take(POOL).collect::<Vec<_>>();
+fn rank_sections(snapshot: &Snapshot, anchor: usize, ranked: &mut [Candidate], load: &SectionLoader<'_>) {
+    let size = ranked.len().min(POOL);
+    let pool = &mut ranked[..size];
+    let ids = std::iter::once(anchor)
+        .chain(pool.iter().map(|candidate| candidate.row))
+        .map(|row| snapshot.meta(row).track_id)
+        .collect::<Vec<_>>();
+    let sections = load(&ids);
+    let dimension = snapshot.dimension();
+    let parts = |row| {
+        let values = sections.get(&snapshot.meta(row).track_id)?;
+        if !(2 * dimension..=4 * dimension).contains(&values.len())
+            || !values.len().is_multiple_of(dimension)
+            || !values.iter().all(|value| value.is_finite())
+        {
+            return None;
+        }
+        Some(values.split_at(dimension))
+    };
+    let Some((intro, body)) = parts(anchor) else { return };
     let scores: Vec<_> = pool
         .iter()
         .map(|candidate| {
-            snapshot.radio_sections(candidate.row).map_or(f32::NAN, |(other_intro, other_body)| {
-                let dimension = snapshot.dimension();
+            parts(candidate.row).map_or(f32::NAN, |(other_intro, other_body)| {
                 0.4 * dot(intro, other_intro)
                     + 0.3 * best_section_matches(body, other_body, dimension)
                     + 0.3 * best_section_matches(other_body, body, dimension)
@@ -690,7 +712,7 @@ mod tests {
 
     #[test]
     fn sections_rerank_the_same_candidate_pool_and_missing_sections_fall_back() {
-        let mut snapshot = Snapshot::new(
+        let snapshot = Snapshot::new(
             2,
             vec![
                 (meta(1, 1, "seed"), vec![1.0, 0.0]),
@@ -703,12 +725,35 @@ mod tests {
         let request = request(Some(1), &[], 1, Focus::Balanced);
         let control = next(&snapshot, &listener, &taste, &request);
         assert_eq!(snapshot.meta(control.picks[0].row).track_id, Uuid::from_u128(2));
-        snapshot.set_radio_sections(Uuid::from_u128(1), vec![1.0, 0.0, 0.0, 1.0]);
-        snapshot.set_radio_sections(Uuid::from_u128(2), vec![0.0, 1.0, 1.0, 0.0]);
-        snapshot.set_radio_sections(Uuid::from_u128(3), vec![1.0, 0.0, 0.0, 1.0]);
+        let load = |ids: &[Uuid]| {
+            assert_eq!(ids, &[Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)]);
+            HashMap::from([
+                (ids[0], vec![1.0, 0.0, 0.0, 1.0]),
+                (ids[1], vec![0.0, 1.0, 1.0, 0.0]),
+                (ids[2], vec![1.0, 0.0, 0.0, 1.0]),
+            ])
+        };
+        let request = RadioRequest { load_sections: Some(&load), ..request };
         let sections = next(&snapshot, &listener, &taste, &request);
         assert_eq!(snapshot.meta(sections.picks[0].row).track_id, Uuid::from_u128(3));
         assert_eq!(sections.picks[0].features.section_rank, Some(1.0));
+    }
+
+    #[test]
+    fn section_loading_is_bounded_and_invalid_vectors_keep_the_original_ranking() {
+        let rows = (1..=250_u128).map(|id| (meta(id, id, &format!("song{id}")), vec![1.0, 0.0])).collect();
+        let snapshot = Snapshot::new(2, rows);
+        let listener = listener(&[]);
+        let taste = taste(&snapshot, &listener);
+        let request = request(Some(1), &[], 6, Focus::Balanced);
+        let expected = next(&snapshot, &listener, &taste, &request);
+        let load = |ids: &[Uuid]| {
+            assert_eq!(ids.len(), POOL + 1);
+            assert_eq!(ids[0], Uuid::from_u128(1));
+            HashMap::from([(ids[0], vec![1.0; 4]), (ids[1], vec![f32::NAN; 4]), (ids[2], vec![1.0; 5])])
+        };
+        let request = RadioRequest { load_sections: Some(&load), ..request };
+        assert_eq!(next(&snapshot, &listener, &taste, &request), expected);
     }
 
     #[test]

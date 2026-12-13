@@ -190,13 +190,25 @@ impl Recommendations {
         };
         let model_version = model.as_ref().map(|published| published.revision);
         let computing_library = Arc::clone(&library);
+        let db = self.db.clone();
         let (batch, playlist_seed_count) = self
             .compute
             .run(move || {
                 let snapshot = &computing_library.snapshot;
                 let taste = taste::taste(snapshot, &listener);
                 let session = Session::build(snapshot, &events, chrono::Utc::now().timestamp());
+                // ComputePool runs this on a bounded blocking worker. Only the
+                // ranking pass knows which tracks made the candidate pool.
+                let load_sections = |ids: &[Uuid]| {
+                    tokio::runtime::Handle::current()
+                        .block_on(super::index::radio_sections(&db, snapshot, ids))
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "Ranking radio without section vectors");
+                            Default::default()
+                        })
+                };
                 let request = RadioRequest {
+                    load_sections: Some(&load_sections),
                     seed,
                     queue: &queue,
                     recent: &session.heard[session.heard.len().saturating_sub(3)..],

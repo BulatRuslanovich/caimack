@@ -93,8 +93,8 @@ pub fn spawn(
             () = tokio::time::sleep(STARTUP_DELAY) => {}
         }
         loop {
-            match run_pass(&db, &storage, embedder.as_ref(), &index, &cancel).await {
-                Ok(analysed) if analysed > 0 => index.request_reload(),
+            match run_pass(&db, &storage, embedder.as_ref(), &cancel).await {
+                Ok(analysed) if analysed > 0 => index.analysis_finished(),
                 Ok(_) => {}
                 Err(error) => tracing::error!(error = %format!("{error:#}"), retry_after_secs = POLL.as_secs(),
                     "Track analysis pass failed; retrying later"),
@@ -111,7 +111,6 @@ async fn run_pass(
     db: &PgPool,
     storage: &Storage,
     embedder: Option<&MertClient>,
-    index: &EmbeddingIndex,
     cancel: &CancellationToken,
 ) -> anyhow::Result<usize> {
     let mut embedder = embedder;
@@ -245,7 +244,6 @@ async fn run_pass(
                 "Track analysis saved"
             );
         }
-        index.request_reload();
         // A changed or inaccessible source still matches the batch query.
         // Do not immediately decode it again under the same catalog version.
         if retry_later {
@@ -505,7 +503,6 @@ mod tests {
             .bind(user)
             .execute(&db)
             .await?;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
         let mut previous = Vec::new();
         for source in ["sine=frequency=440:duration=6", "sine=frequency=880:duration=5,adelay=1000"] {
@@ -534,7 +531,7 @@ mod tests {
             }
             assert!(pending["waveforms"].get(id.to_string()).is_none());
 
-            assert_eq!(run_pass(&db, &storage, None, &index, &cancel).await?, 1);
+            assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 1);
             let dto = tracks::get(&db, user, id).await?;
             assert!(dto.cues.is_some() && dto.loudness.is_some());
             let peaks = streaming::waveform(&db, id).await?;
@@ -566,9 +563,8 @@ mod tests {
                 .bind(track).bind(&file).bind(cues::VERSION).execute(&db).await?;
         }
         let (client, task) = server(vec![(200, health("loading"))]).await;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
         assert_eq!(task.await?, ["GET /health HTTP/1.1"]);
         let succeeded: bool = sqlx::query_scalar("SELECT succeeded FROM track_cues WHERE track_id=$1")
             .bind(pending_cpu)
@@ -610,9 +606,8 @@ mod tests {
             (200, embedding),
         ])
         .await;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 2);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 2);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -629,7 +624,7 @@ mod tests {
             .fetch_one(&db)
             .await?;
         assert_eq!(fingerprints, 1, "successful CPU analysis must survive the deferred embedding");
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 2);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 2);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -644,7 +639,7 @@ mod tests {
                 "POST /embed/windows HTTP/1.1"
             ]
         );
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 0);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 0);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -683,15 +678,14 @@ mod tests {
             (200, last),
         ])
         .await;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
         let legacy = crate::recommendations::index::load(&db).await?;
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy.vector(0), original);
-        assert!(legacy.radio_sections(0).is_none());
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 1);
-        assert_eq!(run_pass(&db, &storage, Some(&client), &index, &cancel).await?, 0);
+        assert!(crate::recommendations::index::radio_sections(&db, &legacy, &[track]).await?.is_empty());
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 0);
         let (global, sections): (Vec<f32>, Vec<f32>) =
             sqlx::query_as("SELECT vector, radio_sections FROM track_embeddings WHERE track_id=$1")
                 .bind(track)
@@ -700,7 +694,8 @@ mod tests {
         assert!((global[1] - 3.0 / (40.0_f32 * 40.0 + 9.0).sqrt()).abs() < 1e-6);
         assert_eq!(&sections[..mert::DIMENSION], original);
         assert!(sections.as_chunks::<{ mert::DIMENSION }>().0.iter().skip(1).any(|part| part.as_slice() == next));
-        assert!(crate::recommendations::index::load(&db).await?.radio_sections(0).is_some());
+        let current = crate::recommendations::index::load(&db).await?;
+        assert_eq!(crate::recommendations::index::radio_sections(&db, &current, &[track]).await?[&track], sections);
         assert_eq!(
             task.await?,
             [
@@ -816,10 +811,9 @@ mod tests {
             .bind(track).bind(artist).execute(&db).await?;
         sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,512,'previous-model','previous-strategy','cpu-test',true,now())")
             .bind(track).bind(vec![0.0_f32;512]).execute(&db).await?;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, None, &index, &cancel).await?, 1);
-        assert_eq!(run_pass(&db, &storage, None, &index, &cancel).await?, 0);
+        assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 0);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -859,12 +853,11 @@ mod tests {
         }
         assert!(crate::recommendations::index::load(&db).await?.is_empty());
         let client = MertClient::new(&ModelConfig::from_env()?)?;
-        let index = EmbeddingIndex::default();
         let cancel = CancellationToken::new();
         // A sleeping service needs a cold start and another analysis pass.
         let snapshot = tokio::time::timeout(Duration::from_secs(32 * 60), async {
             loop {
-                run_pass(&db, &storage, Some(&client), &index, &cancel).await?;
+                run_pass(&db, &storage, Some(&client), &cancel).await?;
                 let snapshot = crate::recommendations::index::load(&db).await?;
                 if snapshot.len() == 3 {
                     return Ok::<_, anyhow::Error>(snapshot);

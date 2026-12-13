@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.track_id, e.vector, e.dimension, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,\n                  t.created_at, t.content_hash, t.title, ar.name AS artist_name,\n                  COALESCE(s.popularity_score, 0) AS \"popularity!\",\n                  c.tempo_bpm AS \"tempo_bpm?\", c.musical_key AS \"musical_key?\", c.loudness_lufs AS \"loudness_lufs?\",\n                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS \"credits!\",\n                  CASE WHEN e.strategy = $2 THEN e.radio_sections END AS \"radio_sections?\"\n           FROM track_embeddings e\n           JOIN tracks t ON t.id = e.track_id\n           JOIN artists ar ON ar.id = t.artist_id\n           LEFT JOIN track_stats s ON s.track_id = t.id\n           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded\n           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n             AND e.source_hash = t.content_hash\n           ORDER BY e.track_id",
+  "query": "SELECT e.track_id, e.vector, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,\n                  t.created_at, t.content_hash, t.title, ar.name AS artist_name,\n                  COALESCE(s.popularity_score, 0) AS \"popularity!\",\n                  c.tempo_bpm AS \"tempo_bpm?\", c.musical_key AS \"musical_key?\", c.loudness_lufs AS \"loudness_lufs?\",\n                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS \"credits!\"\n           FROM track_embeddings e\n           JOIN tracks t ON t.id = e.track_id\n           JOIN artists ar ON ar.id = t.artist_id\n           LEFT JOIN track_stats s ON s.track_id = t.id\n           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded\n           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n             AND e.source_hash = t.content_hash\n           ORDER BY e.track_id",
   "describe": {
     "columns": [
       {
@@ -27,17 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "dimension",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "track_embeddings",
-            "name": "dimension"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "artist_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "album_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "genre_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "duration_seconds",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "year",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +81,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "content_hash",
         "type_info": "Varchar",
         "origin": {
@@ -114,7 +103,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "title",
         "type_info": "Varchar",
         "origin": {
@@ -125,7 +114,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "artist_name",
         "type_info": "Varchar",
         "origin": {
@@ -136,13 +125,13 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "popularity!",
         "type_info": "Float8",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "tempo_bpm?",
         "type_info": "Float8",
         "origin": {
@@ -153,7 +142,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 13,
         "name": "musical_key?",
         "type_info": "Int2",
         "origin": {
@@ -164,7 +153,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 14,
         "name": "loudness_lufs?",
         "type_info": "Float8",
         "origin": {
@@ -175,22 +164,16 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 15,
         "name": "credits!",
         "type_info": "UuidArray",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 17,
-        "name": "radio_sections?",
-        "type_info": "Float4Array",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
         "Text",
-        "Text",
+        "Varchar",
         "Int4",
         "Varchar",
         "Int4"
@@ -200,7 +183,6 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       false,
@@ -213,9 +195,8 @@
       true,
       true,
       true,
-      null,
       null
     ]
   },
-  "hash": "0601f2c737455fde6adf2536bbfbf0392ef5193b17de8a1552b653dbbad8a360"
+  "hash": "bb8e887ba365ba0392c1f54afcb906d3f2dc8c8dd26e6de17c623bd4777ffd33"
 }

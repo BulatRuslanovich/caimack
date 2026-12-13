@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
+use media::mert;
 use reco::snapshot::{self, Snapshot, TrackMeta};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use super::sound::{self, SoundAlikes};
 
@@ -24,6 +27,7 @@ pub struct Library {
 pub struct EmbeddingIndex {
     current: Arc<RwLock<Arc<Library>>>,
     reload: Arc<Notify>,
+    analysis_finished: Arc<Notify>,
     generation: Arc<AtomicU64>,
     pub sound: SoundAlikes,
 }
@@ -33,6 +37,7 @@ impl Default for EmbeddingIndex {
         Self {
             current: Arc::default(),
             reload: Arc::new(Notify::new()),
+            analysis_finished: Arc::new(Notify::new()),
             generation: Arc::new(AtomicU64::new(0)),
             sound: SoundAlikes::default(),
         }
@@ -46,6 +51,12 @@ impl EmbeddingIndex {
 
     pub fn request_reload(&self) {
         self.reload.notify_one();
+    }
+
+    // During a long pass only the periodic check publishes progress. Check
+    // once more at completion, even if the last batch was smaller than 16.
+    pub(crate) fn analysis_finished(&self) {
+        self.analysis_finished.notify_one();
     }
 
     fn publish(&self, snapshot: Snapshot) {
@@ -62,36 +73,58 @@ struct Signature {
     revision: i64,
     recording_revision: i64,
     vectors: i64,
-    analyzed_at: Option<DateTime<Utc>>,
-    tracks: i64,
+    fingerprint: Option<i64>,
 }
 
-async fn signature(db: &PgPool) -> sqlx::Result<Signature> {
-    let row = sqlx::query!(
+// Hash row versions without reading the TOASTed vectors. A late commit can
+// change an existing embedding without changing count or max(analyzed_at).
+async fn signature(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<Signature> {
+    sqlx::query_as!(Signature,
         r#"SELECT last_value AS "revision!", recording_revision AS "recording_revision!",
-                  (SELECT count(*) FROM track_embeddings WHERE succeeded) AS "vectors!",
-                  (SELECT max(analyzed_at) FROM track_embeddings WHERE succeeded) AS analyzed_at,
-                  (SELECT count(*) FROM tracks) AS "tracks!" FROM catalog_revision"#
-    )
-    .fetch_one(db)
-    .await?;
-    Ok(Signature {
-        revision: row.revision,
-        recording_revision: row.recording_revision,
-        vectors: row.vectors,
-        analyzed_at: row.analyzed_at,
-        tracks: row.tracks,
-    })
+                  v.vectors AS "vectors!", v.fingerprint
+           FROM catalog_revision CROSS JOIN (
+               SELECT count(*) AS vectors,
+                      bit_xor(hash_record_extended(ROW(e.track_id, e.xmin, c.tempo_bpm, c.musical_key, c.loudness_lufs), 0)) AS fingerprint
+               FROM track_embeddings e JOIN tracks t ON t.id = e.track_id
+               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded
+               WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
+                 AND e.source_hash = t.content_hash
+           ) v"#,
+        mert::MODEL_ID, mert::windows::STRATEGY, mert::DIMENSION as i32, mert::windows::LEGACY_STRATEGY, media::cues::VERSION
+    ).fetch_one(db).await
+}
+
+async fn read_snapshot(db: &PgPool, previous: Option<&Signature>) -> crate::AppResult<Option<(Signature, Snapshot)>> {
+    // The reservation and the stream must see the same rows during backfill.
+    let mut tx = db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let current = signature(&mut *tx).await?;
+    if previous == Some(&current) {
+        tx.commit().await?;
+        return Ok(None);
+    }
+    let count = usize::try_from(current.vectors).map_err(crate::AppError::internal)?;
+    let snapshot = if count == 0 { Snapshot::default() } else { load_rows(&mut tx, count).await? };
+    tx.commit().await?;
+    Ok(Some((current, snapshot)))
 }
 
 pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
-    let rows = sqlx::query!(
-        r#"SELECT e.track_id, e.vector, e.dimension, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,
+    Ok(read_snapshot(db, None).await?.map(|(_, snapshot)| snapshot).unwrap_or_default())
+}
+
+async fn load_rows(db: &mut PgConnection, count: usize) -> crate::AppResult<Snapshot> {
+    let matrix_bytes = count
+        .checked_mul(mert::DIMENSION * size_of::<f32>())
+        .ok_or_else(|| anyhow::anyhow!("Recommendation matrix size overflow"))?;
+    tracing::info!(count, matrix_bytes, "Allocating recommendation matrix");
+    let mut snapshot = Snapshot::try_with_capacity(mert::DIMENSION, count).map_err(crate::AppError::internal)?;
+    let mut rows = sqlx::query!(
+        r#"SELECT e.track_id, e.vector, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,
                   t.created_at, t.content_hash, t.title, ar.name AS artist_name,
                   COALESCE(s.popularity_score, 0) AS "popularity!",
                   c.tempo_bpm AS "tempo_bpm?", c.musical_key AS "musical_key?", c.loudness_lufs AS "loudness_lufs?",
-                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS "credits!",
-                  CASE WHEN e.strategy = $2 THEN e.radio_sections END AS "radio_sections?"
+                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS "credits!"
            FROM track_embeddings e
            JOIN tracks t ON t.id = e.track_id
            JOIN artists ar ON ar.id = t.artist_id
@@ -100,55 +133,67 @@ pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
            WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
              AND e.source_hash = t.content_hash
            ORDER BY e.track_id"#,
-        media::mert::MODEL_ID,
-        media::mert::windows::STRATEGY,
-        media::mert::DIMENSION as i32,
-        media::mert::windows::LEGACY_STRATEGY,
+        mert::MODEL_ID,
+        mert::windows::STRATEGY,
+        mert::DIMENSION as i32,
+        mert::windows::LEGACY_STRATEGY,
         media::cues::VERSION
     )
-    .fetch_all(db)
-    .await?;
+    .fetch(db);
+    while let Some(row) = rows.try_next().await? {
+        let mut artists = vec![row.artist_id];
+        artists.extend(row.credits.into_iter().filter(|&artist| artist != row.artist_id));
+        let meta = TrackMeta {
+            track_id: row.track_id,
+            artists,
+            album_id: row.album_id,
+            genre_id: row.genre_id,
+            duration_seconds: row.duration_seconds,
+            year: row.year,
+            added_at: row.created_at.timestamp(),
+            #[expect(clippy::cast_possible_truncation, reason = "a share in [0, 1]")]
+            popularity: row.popularity as f32,
+            content_hash: row.content_hash,
+            song_key: snapshot::song_key(&row.artist_name, &row.title),
+            #[expect(clippy::cast_possible_truncation, reason = "a tempo in BPM")]
+            tempo_bpm: row.tempo_bpm.map(|bpm| bpm as f32),
+            musical_key: row.musical_key.and_then(|key| u8::try_from(key).ok()),
+            #[expect(clippy::cast_possible_truncation, reason = "a loudness in LUFS")]
+            loudness_lufs: row.loudness_lufs.map(|lufs| lufs as f32),
+        };
+        snapshot.push(meta, row.vector);
+    }
+    Ok(snapshot)
+}
 
-    tokio::task::spawn_blocking(move || {
-        let dimension = rows.first().map_or(0, |row| usize::try_from(row.dimension).unwrap_or(0));
-        let mut sections = Vec::new();
-        let entries = rows
-            .into_iter()
-            .map(|row| {
-                if let Some(vectors) = row.radio_sections {
-                    sections.push((row.track_id, vectors));
-                }
-                let mut artists = vec![row.artist_id];
-                artists.extend(row.credits.into_iter().filter(|&artist| artist != row.artist_id));
-                let meta = TrackMeta {
-                    track_id: row.track_id,
-                    artists,
-                    album_id: row.album_id,
-                    genre_id: row.genre_id,
-                    duration_seconds: row.duration_seconds,
-                    year: row.year,
-                    added_at: row.created_at.timestamp(),
-                    #[expect(clippy::cast_possible_truncation, reason = "a share in [0, 1]")]
-                    popularity: row.popularity as f32,
-                    content_hash: row.content_hash,
-                    song_key: snapshot::song_key(&row.artist_name, &row.title),
-                    #[expect(clippy::cast_possible_truncation, reason = "a tempo in BPM")]
-                    tempo_bpm: row.tempo_bpm.map(|bpm| bpm as f32),
-                    musical_key: row.musical_key.and_then(|key| u8::try_from(key).ok()),
-                    #[expect(clippy::cast_possible_truncation, reason = "a loudness in LUFS")]
-                    loudness_lufs: row.loudness_lufs.map(|lufs| lufs as f32),
-                };
-                (meta, row.vector)
-            })
-            .collect();
-        let mut snapshot = Snapshot::new(dimension, entries);
-        for (track, vectors) in sections {
-            snapshot.set_radio_sections(track, vectors);
+// Only the radio anchor and its short list need section vectors. Match
+// both the live file and the generation held by this request.
+pub(crate) async fn radio_sections(
+    db: &PgPool,
+    snapshot: &Snapshot,
+    ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Vec<f32>>> {
+    let mut rows = sqlx::query!(
+        r#"SELECT e.track_id, e.source_hash, e.radio_sections AS "sections!"
+           FROM track_embeddings e JOIN tracks t ON t.id = e.track_id
+           WHERE e.track_id = ANY($1) AND e.succeeded AND e.model_id = $2 AND e.strategy = $3
+             AND e.dimension = $4 AND e.source_hash = t.content_hash AND e.radio_sections IS NOT NULL
+             AND cardinality(e.radio_sections) BETWEEN $4 * 2 AND $4 * 4"#,
+        ids,
+        mert::MODEL_ID,
+        mert::windows::STRATEGY,
+        mert::DIMENSION as i32
+    )
+    .fetch(db);
+    let mut sections = HashMap::new();
+    while let Some(row) = rows.try_next().await? {
+        if let Some(i) = snapshot.row_of(row.track_id)
+            && snapshot.meta(i).content_hash == row.source_hash
+        {
+            sections.insert(row.track_id, row.sections);
         }
-        snapshot
-    })
-    .await
-    .map_err(crate::AppError::internal)
+    }
+    Ok(sections)
 }
 
 async fn refresh(
@@ -157,16 +202,10 @@ async fn refresh(
     last: &mut Option<Signature>,
     forced: bool,
 ) -> crate::AppResult<()> {
-    // Record the revision seen before loading. A commit during the build
-    // remains visible as a change on the next check.
-    let current = signature(db).await?;
-    if !forced && last.as_ref() == Some(&current) {
-        return Ok(());
-    }
-
     let started = Instant::now();
+    let previous = if forced { None } else { last.as_ref() };
+    let Some((current, mut snapshot)) = read_snapshot(db, previous).await? else { return Ok(()) };
     let matches = index.sound.for_snapshot(db, current.recording_revision).await?;
-    let mut snapshot = load(db).await?;
     let dismissed = sound::dismissed(db).await?;
     let (count, dimension) = (snapshot.len(), snapshot.dimension());
     let index = index.clone();
@@ -200,6 +239,7 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
             tokio::select! {
                 () = cancel.cancelled() => return,
                 () = index.reload.notified() => forced = true,
+                () = index.analysis_finished.notified() => forced = false,
                 () = tokio::time::sleep(CHECK_EVERY) => forced = false,
             }
         }
