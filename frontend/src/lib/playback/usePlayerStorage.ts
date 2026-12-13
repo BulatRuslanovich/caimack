@@ -10,6 +10,7 @@ import type { Track } from "@/lib/types";
 import { randomUuid } from "@/lib/randomUuid";
 import { useEffect, useRef } from "react";
 import { loadSession, replaceQueue, updateSession, type Cursor } from "./playerDatabase";
+import { isPlaybackTrack } from "./playbackTracks";
 import { queueRanks } from "./playerQueue";
 import { queueEntries } from "./queueEntries";
 import { radioEntry, type RadioEntry } from "./radioEntries";
@@ -48,17 +49,37 @@ function readLegacy(userId: string): PersistedPlayer | null {
     saved.owner && checkpoint?.owner === saved.owner && checkpoint.revision === saved.revision
       ? checkpoint.position
       : saved.position;
-  const queue = queueEntries(Array.isArray(saved.queue) ? saved.queue : []);
-  const index = typeof saved.index === "number" ? saved.index : 0;
-  const collection = saved.collection;
+  return normalizeSnapshot({ ...saved, position }, true);
+}
+
+function normalizeSnapshot(saved: Partial<PersistedPlayer>, legacy = false): PersistedPlayer {
+  const { collection, position } = saved;
+  const index = legacy && saved.index === undefined ? 0 : saved.index;
+  const valid =
+    Array.isArray(saved.queue) &&
+    typeof index === "number" &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < saved.queue.length &&
+    saved.queue.every(isPlaybackTrack);
+  const queue = valid ? (legacy ? queueEntries(saved.queue!) : saved.queue!) : [];
 
   return {
     queue,
     // Legacy snapshots only know the visible order.
-    originalRanks: saved.shuffle === true ? queueRanks(queue) : undefined,
-    index: index >= 0 && index < queue.length ? index : -1,
-    position: typeof position === "number" ? position : 0,
-    volume: typeof saved.volume === "number" ? saved.volume : 1,
+    originalRanks:
+      valid && saved.shuffle === true
+        ? legacy
+          ? queueRanks(queue)
+          : saved.originalRanks
+        : undefined,
+    index: valid ? index : -1,
+    position:
+      valid && typeof position === "number" && Number.isFinite(position) && position >= 0
+        ? position
+        : 0,
+    volume:
+      typeof saved.volume === "number" && saved.volume >= 0 && saved.volume <= 1 ? saved.volume : 1,
     muted: saved.muted === true,
     shuffle: saved.shuffle === true,
     repeat: saved.repeat === "all" || saved.repeat === "one" ? saved.repeat : "off",
@@ -68,7 +89,7 @@ function readLegacy(userId: string): PersistedPlayer | null {
     smartTransitions: saved.smartTransitions !== false,
     normalizeVolume: saved.normalizeVolume === true,
     autoplay: saved.autoplay !== false,
-    radioSession: validRadioSession(saved.radioSession) ? saved.radioSession : null,
+    radioSession: valid && validRadioSession(saved.radioSession) ? saved.radioSession : null,
     ...(queue.length > 0 &&
       collection &&
       (collection.kind === "album" || collection.kind === "playlist") &&
@@ -205,12 +226,12 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
         const { queue, originalRanks, radioSession, ...cursor } = saved;
         const mark = readStoredJson(positionKey(userId)) as Checkpoint | null;
         if (mark?.owner === cursor.owner && mark.revision === cursor.revision) {
-          if (Number.isFinite(mark.position)) cursor.position = mark.position;
+          if (Number.isFinite(mark.position) && mark.position >= 0) cursor.position = mark.position;
           const entry = radioEntry(queue[cursor.index]);
           if (entry && mark.radio?.impressionId === entry.impressionId)
             Object.assign(entry, mark.radio);
         }
-        const snapshot = { ...cursor, queue, originalRanks, radioSession };
+        const snapshot = normalizeSnapshot({ ...cursor, queue, originalRanks, radioSession });
         committed = { cursor, snapshot };
         return snapshot;
       }

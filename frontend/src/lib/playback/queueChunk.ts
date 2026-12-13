@@ -65,7 +65,10 @@ export function unpackChunk(
   originalRanks?: Map<string, number>,
 ) {
   for (const entry of chunk.entries) {
+    if (!entry || typeof entry.key !== "string" || !entry.key || !Number.isInteger(entry.track))
+      throw new Error("Invalid queue entry");
     const { artist, album, ...metadata } = chunk.tracks[entry.track];
+    if (!chunk.artists[artist] || !chunk.albums[album]) throw new Error("Invalid queue metadata");
     const track = {
       ...metadata,
       ...chunk.artists[artist],

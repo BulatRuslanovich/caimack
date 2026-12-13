@@ -6,6 +6,8 @@ import { queueRanks, restorePlaybackOrder } from "./playerQueue";
 import { queueEntries, queueEntryKey } from "./queueEntries";
 import { radioEntry, withRadioEntry } from "./radioEntries";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { updateSession } from "./playerDatabase";
+import { checkedTracks } from "./playbackTracks";
 import { createSessionWriter } from "./usePlayerStorage";
 
 beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
@@ -14,10 +16,69 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const track = (id: string) => ({
+  id,
+  title: "Title",
+  artistId: "artist",
+  artistName: "Name",
+  durationSeconds: 30,
+});
 const read = () => createSessionWriter("alice").restore();
 
+it.each([
+  { queue: [null], index: 0 },
+  { queue: [track("a")], index: 0.5 },
+  { queue: [track("a")], index: 1 },
+  { queue: [{ id: "a" }], index: 0 },
+  { queue: [track("a"), { ...track("b"), artists: [null] }], index: 0 },
+])("drops malformed legacy queues but retains independent preferences %#", async (invalid) => {
+  const data = JSON.stringify({
+    ...invalid,
+    volume: 0.4,
+    muted: true,
+    position: 23,
+    repeat: "all",
+  });
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => (key.endsWith(":alice") ? data : null),
+      removeItem: vi.fn(),
+      setItem: vi.fn(),
+    },
+  });
+  expect(await read()).toMatchObject({
+    queue: [],
+    index: -1,
+    position: 0,
+    volume: 0.4,
+    muted: true,
+    repeat: "all",
+  });
+});
+
+it("validates stored chunks, time and gain independently", async () => {
+  await sharedStorage();
+  await updateSession("alice", async (tx, cursor) => {
+    await tx
+      .objectStore("sessions")
+      .put({ ...cursor!, position: Infinity, volume: 2, muted: true }, "alice");
+  });
+  expect(await read()).toMatchObject({ index: 0, position: 0, volume: 1, muted: true });
+  await updateSession("alice", async (tx) => {
+    const chunks = tx.objectStore("chunks");
+    const value = await chunks.get(["alice", 0]);
+    value!.entries[0].track = 42;
+    await chunks.put(value!, ["alice", 0]);
+  });
+  expect(await read()).toMatchObject({ queue: [], index: -1, muted: true });
+});
+it("rejects malformed entries before API lists reach playback", () => {
+  expect(() => checkedTracks([null as never])).toThrow();
+  expect(() => checkedTracks([{ ...track("a"), durationSeconds: NaN } as never])).toThrow();
+});
+
 it("does not restore another user's queue or the legacy shared queue", async () => {
-  const privateQueue = JSON.stringify({ queue: [{ id: "private-alice-track" }], index: 0 });
+  const privateQueue = JSON.stringify({ queue: [track("private-alice-track")], index: 0 });
   const data = new Map([
     ["music-streaming.player", privateQueue],
     ["music-streaming.player:alice", privateQueue],
@@ -39,9 +100,7 @@ it("does not restore another user's queue or the legacy shared queue", async () 
 });
 
 async function sharedStorage() {
-  const data = new Map([
-    ["music-streaming.player:alice", JSON.stringify({ queue: [{ id: "a" }] })],
-  ]);
+  const data = new Map([["music-streaming.player:alice", JSON.stringify({ queue: [track("a")] })]]);
   vi.stubGlobal("window", {
     localStorage: {
       getItem: (key: string) => data.get(key) ?? null,
@@ -226,7 +285,7 @@ it("rolls back a partially written queue on quota failure and warns once", async
 });
 
 it("keeps the legacy queue and matching checkpoint if IndexedDB is unavailable", async () => {
-  const value = JSON.stringify({ queue: [{ id: "legacy" }], owner: "first", revision: 5 });
+  const value = JSON.stringify({ queue: [track("legacy")], owner: "first", revision: 5 });
   const data = new Map([
     ["music-streaming.player:alice", value],
     [
@@ -270,7 +329,7 @@ it("retains the previous queue if the transaction aborts before the cursor commi
 });
 
 it("retains the old local snapshot until migration commits", async () => {
-  const legacy = JSON.stringify({ queue: [{ id: "a" }], owner: "legacy", revision: 1 });
+  const legacy = JSON.stringify({ queue: [track("a")], owner: "legacy", revision: 1 });
   const data = new Map([
     ["music-streaming.player:alice", legacy],
     [

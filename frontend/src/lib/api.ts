@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { checkedTracks, checkedCollection } from "./playback/playbackTracks";
 import { deviceId, flushEvents } from "@/lib/events";
 import { isDesktop } from "@/desktop/runtime";
 import { fileForm, qs, request } from "@/lib/http";
@@ -181,7 +182,9 @@ export const api = {
   mergeDuplicates: (keepId: string, removeIds: string[]) =>
     request<void>("/library/duplicates/merge", { method: "POST", body: { keepId, removeIds } }),
   lookupTracks: (ids: string[], signal?: AbortSignal) =>
-    request<Track[]>("/tracks/lookup", { method: "POST", body: { ids }, signal }),
+    request<Track[]>("/tracks/lookup", { method: "POST", body: { ids }, signal }).then(
+      checkedTracks,
+    ),
 
   tracks: (params: TrackListParams, signal?: AbortSignal) =>
     request<Paged<Track>>(`/tracks${qs(params)}`, { signal }),
@@ -203,7 +206,8 @@ export const api = {
     },
     signal?: AbortSignal,
   ) => request<Paged<Album>>(`/albums${qs(params)}`, { signal }),
-  album: (id: string, signal?: AbortSignal) => request<AlbumDetail>(`/albums/${id}`, { signal }),
+  album: (id: string, signal?: AbortSignal) =>
+    request<AlbumDetail>(`/albums/${id}`, { signal }).then(checkedCollection),
   genres: (signal?: AbortSignal) => request<Genre[]>("/genres", { signal }),
   genreTracks: (id: string, params: PageParams, signal?: AbortSignal) =>
     request<Paged<Track>>(`/genres/${id}/tracks${qs(params)}`, { signal }),
@@ -269,7 +273,7 @@ export const api = {
   playlists: () => request<Playlist[]>("/playlists"),
   publicPlaylists: () => request<Playlist[]>("/playlists/public"),
   playlist: (id: string, signal?: AbortSignal) =>
-    request<PlaylistDetail>(`/playlists/${id}`, { signal }),
+    request<PlaylistDetail>(`/playlists/${id}`, { signal }).then(checkedCollection),
   createPlaylist: (name: string, description?: string, isPublic = false) =>
     request<Playlist>("/playlists", { method: "POST", body: { name, description, isPublic } }),
   createPlaylistWithTracks: (body: {

@@ -40,18 +40,42 @@ export async function loadSession(userId: string) {
     const tx = db.transaction(stores);
     const cursor = await tx.objectStore("sessions").get(userId);
     if (!cursor) return null;
+    const discarded = () => ({
+      ...cursor,
+      queue: [] as Track[],
+      index: -1,
+      originalRanks: undefined,
+      radioSession: null,
+    });
+    if (
+      !Number.isSafeInteger(cursor.length) ||
+      cursor.length < 0 ||
+      (cursor.length > 0 &&
+        (!Number.isInteger(cursor.index) || cursor.index < 0 || cursor.index >= cursor.length))
+    )
+      return discarded();
     const queue: Track[] = [];
     const originalRanks = cursor.shuffle ? new Map<string, number>() : undefined;
     for (let i = 0; i < cursor.length; i += CHUNK_SIZE) {
       const chunk = await tx.objectStore("chunks").get([userId, i]);
-      if (!chunk) throw new Error("Missing playback queue chunk");
-      unpackChunk(chunk, queue, originalRanks);
+      if (
+        !chunk ||
+        !Array.isArray(chunk.entries) ||
+        chunk.entries.length !== Math.min(CHUNK_SIZE, cursor.length - i)
+      )
+        return discarded();
+      try {
+        unpackChunk(chunk, queue, originalRanks);
+      } catch {
+        return discarded();
+      }
     }
-    if (queue.length !== cursor.length) throw new Error("Incomplete playback queue");
+    if (queue.length !== cursor.length) return discarded();
     let progress = await tx.objectStore("progress").openCursor(range(userId));
     while (progress) {
       const entry = radioEntry(queue[progress.key[1]]);
-      if (entry?.impressionId === progress.value.impressionId) Object.assign(entry, progress.value);
+      if (entry && entry.impressionId === progress.value?.impressionId)
+        Object.assign(entry, progress.value);
       progress = await progress.continue();
     }
     const radioSession = await tx.objectStore("radio").get(userId);
