@@ -66,7 +66,6 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     private var account: String? = null
     private var generation = 0L
     private var selection = 0L
-    private var fallenBackFrom: Long? = null
     private var snapshot = ConnectSnapshot()
     private var wantsLocal = false
     private var receivedAt = 0L
@@ -89,7 +88,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     init {
         container.scope.launch(Dispatchers.Main) {
             for (item in outbound) {
-                if (item.selection != selection && !fellBack(item.selection)) continue
+                if (item.selection != selection) continue
                 try { send(item.target, item.command, item.revision, item.musicHandoff, item.selection) }
                 catch (error: Exception) {
                     if (error is CancellationException && error !is TimeoutCancellationException) throw error
@@ -402,7 +401,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         } else if (device.available) {
             // Let the remote music session settle before the book takes audio focus.
             withTimeoutOrNull(2_000) {
-                try { send(target, ConnectCommand.SetPlaying(false), recover = false) }
+                try { send(target, ConnectCommand.SetPlaying(false)) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* Local playback can still start. */ }
             }
@@ -425,14 +424,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         revision: Long? = null,
         musicHandoff: (() -> Unit)? = null,
         expectedSelection: Long = selection,
-        recover: Boolean = true,
-        replay: Boolean = true,
     ) = sending.withLock {
-        val localCommand = command.takeIf { replay && revision == null }
-        if (fellBack(expectedSelection)) {
-            if (recover && localCommand != null) replayOnPhone(localCommand, musicHandoff)
-            return@withLock
-        }
         if (expectedSelection != selection || current.value.selectedId != target) return@withLock
         val connection = checkNotNull(connectionId)
         check(current.value.available)
@@ -443,32 +435,9 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                 if (next.playback?.let { it.deviceId == target && (it.isPlaying || it.buffering) } == true) musicHandoff?.invoke()
                 accept(next)
             }
-        } catch (error: Exception) {
-            if (!recover || (error is CancellationException && error !is TimeoutCancellationException) ||
-                !fellBack(expectedSelection)) throw error
-            if (localCommand != null) replayOnPhone(localCommand, musicHandoff)
         } finally {
             if (expectedSelection == selection && connection == connectionId) current.value = current.value.copy(pending = false)
         }
-    }
-
-    private fun fellBack(previousSelection: Long) =
-        fallenBackFrom == previousSelection && selection == previousSelection + 1 && !isRemote
-
-    private suspend fun replayOnPhone(command: ConnectCommand, musicHandoff: (() -> Unit)?) {
-        val render = renderer ?: return
-        val selected = selection
-        val playable = if (command is ConnectCommand.Play && !current.value.connected) command.downloaded() ?: return
-            else command
-        when (playable) {
-            is ConnectCommand.Play -> {
-                render(playable.copy(playing = false))
-                if (playable.playing && selection == selected) container.player.resume()
-            }
-            is ConnectCommand.SetPlaying -> if (playable.playing) container.player.resume() else render(playable)
-            else -> render(playable)
-        }
-        if (selection == selected) musicHandoff?.invoke()
     }
 
     private fun selectPhone() {
@@ -486,14 +455,13 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             val handoff = active.handoff(position() / 1000.0)
             if (offline) handoff?.downloaded() else handoff
         }
-        fallenBackFrom = if (automatic) selection else null
         selectPhone()
         val render = renderer ?: return
         if (transfer == null) return
         val phoneSelection = selection
         render(transfer.copy(playing = false))
         // The controller lets Media3 bring the service to the foreground before requesting audio focus.
-        if (transfer.playing && snapshot.audiobook == null && selection == phoneSelection) container.player.resume()
+        if (!automatic && transfer.playing && snapshot.audiobook == null && selection == phoneSelection) container.player.resume()
     }
 
     private fun ConnectState.handoff(position: Double) = takeIf { trackIds.isNotEmpty() }?.let {
@@ -539,7 +507,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             receivedAt = SystemClock.elapsedRealtime()
             current.value = current.value.copy(playback = source.copy(deviceId = target))
             display()
-            send(target, command, replay = false)
+            send(target, command)
         }
     }
 
