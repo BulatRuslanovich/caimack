@@ -52,12 +52,15 @@ class LibrarySyncDeviceTest {
             val dropFirstResponse = AtomicBoolean(true)
             val corruptReplacement = AtomicBoolean(true)
             val partialManifest = AtomicBoolean(false)
+            val artworkMissing = AtomicBoolean(true)
+            val snapshots = java.util.concurrent.atomic.AtomicInteger()
             val ranges = ConcurrentLinkedQueue<Pair<String, Int>>()
             val acknowledged = ConcurrentLinkedQueue<String>()
 
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (val path = request.url.encodedPath) {
                     "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
+                        snapshots.incrementAndGet()
                         val current = tracks.get()
                         put("tracks", json.encodeToJsonElement(current))
                         if (!partialManifest.get()) putJsonArray("files") {
@@ -104,7 +107,8 @@ class LibrarySyncDeviceTest {
                             }.build()
                         }
                     }
-                    "/$coverPath" -> MockResponse.Builder().body(Buffer().write(cover)).build()
+                    "/$coverPath" -> if (artworkMissing.get()) MockResponse.Builder().code(404).build()
+                        else MockResponse.Builder().body(Buffer().write(cover)).build()
                     else -> MockResponse.Builder().code(404).build()
                 }
             }
@@ -119,9 +123,22 @@ class LibrarySyncDeviceTest {
             assertTrue(upgraded.active)
             assertEquals(oldAudio, upgraded.audio(first.id))
 
+            assertEquals(SyncOutcome.SUCCESS, sync.run())
+            assertNotNull(store.status.value.message)
+            assertEquals(2, store.status.value.completed)
+            assertArrayEquals(mp3, read(downloads, first.id))
+            artworkMissing.set(false)
             sync.run()
             assertNull(store.status.value.message)
-            assertEquals(2, store.status.value.completed)
+            val revision = store.catalogRevision.value
+            val signal = SyncAction(kind = "signal", payload = buildJsonObject {})
+            assertTrue(store.enqueue(signal))
+            val before = snapshots.get()
+            assertEquals(SyncOutcome.SUCCESS, sync.run(activityOnly = true))
+            assertEquals(before, snapshots.get())
+            assertEquals(revision, store.catalogRevision.value)
+            assertEquals(listOf(signal.id), acknowledged.toList())
+            acknowledged.clear()
             assertTrue(ranges.any { (id, start) -> id == first.id && start > 0 })
             assertArrayEquals(mp3, read(downloads, first.id))
             assertArrayEquals(mp3, read(downloads, second.id))

@@ -81,6 +81,22 @@ class SyncStoreProjectionTest {
             store.updateIndex { it.copy(files = emptyMap()) }
             assertEquals(0L, store.audioBytes())
             assertTrue(store.tracks().isEmpty())
+            val journal = store.directory.resolve("actions.json")
+            val prior = journal.readText()
+            journal.writeText("[{")
+            val broken = SyncStore(isolated, json, server).apply { session(user) }
+            assertNotNull(broken.snapshot)
+            assertTrue(runCatching { broken.enqueue(edit) }.exceptionOrNull() is java.io.IOException)
+            assertEquals("[{", journal.readText())
+            assertEquals("[{", store.directory.resolve("actions.json.damaged").readText())
+            journal.writeText(prior)
+            assertTrue(store.enqueue(edit))
+            val snapshot = store.directory.resolve("snapshot.json")
+            snapshot.writeText("""{"protocol":99}""")
+            val degraded = SyncStore(isolated, json, server).apply { session(user) }
+            assertNull(degraded.snapshot)
+            assertEquals(listOf(edit), degraded.pending())
+            assertTrue(degraded.reclaimable().isEmpty())
             store.logout()
             assertTrue(store.tracks().isEmpty())
         } finally {
