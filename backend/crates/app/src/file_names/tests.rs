@@ -337,7 +337,7 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
     let (queue, receivers) = TranscodeQueue::new();
     let quality = crate::library::settings::AudioQuality::Low;
     let master = crate::streaming::hls_master(&db, &storage, &queue, track.id, quality, true).await?;
-    assert!(master.playlist.is_none());
+    assert_eq!(master.playlist, Err(crate::streaming::HlsUnavailable::Preparing));
     assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.renamed, 1);
     put(&storage, &track.file_path, b"a different recording now occupies the old name")?;
     let cancel = CancellationToken::new();

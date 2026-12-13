@@ -101,7 +101,7 @@ export const GATEWAY_STATUSES = new Set([
 
 const RETRY_DELAYS_MS = [400, 1200];
 
-function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+export function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const abort = () => {

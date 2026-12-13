@@ -30,7 +30,6 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import okhttp3.Request
 
 @OptIn(UnstableApi::class)
 data class Offline(val download: Download, val track: Track?) {
@@ -163,18 +162,11 @@ class Downloads(
 
         val master = server.audioUrl(track.id, track.mediaVersion, settings.quality) ?: return original
 
-        val variant = withContext(Dispatchers.IO) {
-            runCatching {
-                http.newCall(Request.Builder().url(master).build()).execute().use { response ->
-                    if (response.code != 200) return@use null
-                    response.body.string().lines()
-                        .zipWithNext()
-                        .filter { (info, _) -> info.startsWith("#EXT-X-STREAM-INF") }
-                        .maxByOrNull { (info, _) -> BANDWIDTH.find(info)?.groupValues?.get(1)?.toLong() ?: 0 }
-                        ?.let { (_, path) -> master.resolve(path) }
-                }
-            }.getOrNull()
-        }
+        val variant = http.hlsMaster(master)?.lines()
+            ?.zipWithNext()
+            ?.filter { (info, _) -> info.startsWith("#EXT-X-STREAM-INF") }
+            ?.maxByOrNull { (info, _) -> BANDWIDTH.find(info)?.groupValues?.get(1)?.toLong() ?: 0 }
+            ?.let { (_, path) -> master.resolve(path) }
         return variant?.let { it.toString() to MimeTypes.APPLICATION_M3U8 } ?: original
     }
 

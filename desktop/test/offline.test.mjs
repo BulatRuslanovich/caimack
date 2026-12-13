@@ -235,6 +235,30 @@ test("a downloaded original cannot shadow a replacement with the same ID", async
   assert.deepEqual(Buffer.from(await offline.arrayBuffer()), previous);
 });
 
+test("downloads the original immediately when HLS would not save bandwidth", async (t) => {
+  const { state, request, client } = await context(t);
+  state.quality = "Normal";
+  state.hlsStatuses = ["original"];
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(state.masterRequests, 1);
+  assert.equal(client().status().localTracks[track.id], "original");
+});
+
+test("retries a pending HLS download and cancels the wait on removal", async (t) => {
+  const { state, request, client } = await context(t);
+  state.quality = "Normal";
+  state.hlsStatuses = ["busy"];
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => state.masterRequests === 1);
+  await request("/desktop/downloads/" + track.id, {});
+  state.hlsStatuses = ["preparing"];
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(state.masterRequests, 3);
+  assert.equal(client().status().localTracks[track.id], "hls");
+});
+
 for (const prefix of ["", "c".repeat(64) + "/"]) {
   test(
     "individual downloads preserve a " +

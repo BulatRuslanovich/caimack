@@ -65,7 +65,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -127,8 +126,13 @@ class PlaybackService : MediaLibraryService() {
         }
         val errors = object : DefaultLoadErrorHandlingPolicy(NETWORK_RETRIES) {
             override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                val status = statusOf(info.exception)
-                return if (status in 400..499 || status == HTTP_ACCEPTED) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+                val response = info.exception as? HttpDataSource.InvalidResponseCodeException
+                if (response?.responseCode == HTTP_ACCEPTED) {
+                    val reason = response.headerFields.entries.firstOrNull { it.key.equals(HLS_STATUS, ignoreCase = true) }
+                        ?.value?.firstOrNull()
+                    return hlsRetryDelay(reason, info.errorCount) ?: C.TIME_UNSET
+                }
+                return if (response?.responseCode in 400..499) C.TIME_UNSET else super.getRetryDelayMsFor(info)
             }
         }
 
@@ -265,11 +269,9 @@ class PlaybackService : MediaLibraryService() {
                 if (playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
                     bufferingRecovery = container.scope.launch(Dispatchers.Main) {
                         delay(4000)
-                        var retryDelay = 5000L
-                        while (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
-                            if (tryLighterStream(container, player)) break
-                            delay(retryDelay + kotlin.random.Random.nextLong(1000))
-                            retryDelay = (retryDelay * 2).coerceAtMost(60_000L)
+                        // The master probe already bounds retries for this buffering episode.
+                        if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+                            tryLighterStream(container, player)
                         }
                     }
                 }
@@ -532,11 +534,7 @@ class PlaybackService : MediaLibraryService() {
         val master = container.server.audioUrl(item.mediaId, container.tracks[item.mediaId]?.mediaVersion, NORMAL)
             ?: return false
         // Keep the original and its buffer until a compatible rendition actually exists.
-        val ready = withContext(Dispatchers.IO) {
-            runCatching {
-                container.http.newCall(Request.Builder().url(master).build()).execute().use { it.code == 200 }
-            }.getOrDefault(false)
-        }
+        val ready = container.http.hlsMaster(master) != null
         if (!ready || player.currentMediaItem != item || !player.playWhenReady ||
             container.settings.value.quality != ORIGINAL || player.playbackState == Player.STATE_READY) return false
         val index = player.currentMediaItemIndex

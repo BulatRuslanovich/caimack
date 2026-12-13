@@ -36,8 +36,15 @@ pub async fn open_track(db: &PgPool, storage: &Storage, id: Uuid) -> AppResult<T
     Ok(TrackFile { source, content_type: track.mime_type, etag: format!("\"{}\"", track.content_hash) })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsUnavailable {
+    Original,
+    Preparing,
+    Busy,
+}
+
 pub struct HlsMaster {
-    pub playlist: Option<String>,
+    pub playlist: Result<String, HlsUnavailable>,
     pub etag: String,
 }
 
@@ -61,7 +68,7 @@ pub async fn hls_master(
     .ok_or_else(|| AppError::not_found("Track not found."))?;
 
     if !fixed_quality && !transcode::worthwhile(max_quality, codec.as_deref(), bitrate_kbps) {
-        return Ok(HlsMaster { playlist: None, etag: format!("\"{cache_hash}-original\"") });
+        return Ok(HlsMaster { playlist: Err(HlsUnavailable::Original), etag: format!("\"{cache_hash}-original\"") });
     }
 
     let mut ready = Vec::new();
@@ -78,12 +85,15 @@ pub async fn hls_master(
         }
     }
     let request = |quality| TranscodeRequest { track_id: id, cache_hash: cache_hash.clone(), quality };
+    let mut preparing = false;
     for quality in pending {
-        queue.try_enqueue_urgent(request(quality));
+        preparing |= queue.ensure_urgent(request(quality));
     }
 
     if ready.is_empty() {
-        return Ok(HlsMaster { playlist: None, etag: format!("\"{cache_hash}-hls-preparing\"") });
+        let (reason, state) =
+            if preparing { (HlsUnavailable::Preparing, "preparing") } else { (HlsUnavailable::Busy, "busy") };
+        return Ok(HlsMaster { playlist: Err(reason), etag: format!("\"{cache_hash}-hls-{state}\"") });
     }
 
     let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
@@ -96,7 +106,7 @@ pub async fn hls_master(
         ));
     }
     let version = ready.iter().map(|q| q.slug()).collect::<Vec<_>>().join("-");
-    Ok(HlsMaster { playlist: Some(playlist), etag: format!("\"{cache_hash}-hls-v2-{version}\"") })
+    Ok(HlsMaster { playlist: Ok(playlist), etag: format!("\"{cache_hash}-hls-v2-{version}\"") })
 }
 
 #[derive(Clone)]

@@ -81,8 +81,18 @@ impl TranscodeQueue {
         (queue, TranscodeReceivers { urgent: urgent_rx, warmup: warmup_rx })
     }
 
-    pub fn try_enqueue_urgent(&self, request: TranscodeRequest) -> bool {
-        self.urgent.try_reserve().is_ok_and(|permit| enqueue(permit, &self.urgent_keys, request))
+    /// True if this rendition is queued or being encoded, including a previous request.
+    pub(crate) fn ensure_urgent(&self, request: TranscodeRequest) -> bool {
+        let Ok(mut keys) = self.urgent_keys.lock() else { return false };
+        if !self.urgent.is_closed() && keys.contains(&request) {
+            return true;
+        }
+        let Ok(permit) = self.urgent.try_reserve() else {
+            return !self.warmup.is_closed() && self.warmup_keys.lock().is_ok_and(|keys| keys.contains(&request));
+        };
+        keys.insert(request.clone());
+        permit.send(request);
+        true
     }
 
     pub fn try_enqueue_warmup(&self, request: TranscodeRequest) -> bool {
@@ -103,7 +113,7 @@ fn enqueue(
     true
 }
 
-fn dequeued(keys: &Mutex<HashSet<TranscodeRequest>>, request: &TranscodeRequest) {
+fn finished(keys: &Mutex<HashSet<TranscodeRequest>>, request: &TranscodeRequest) {
     if let Ok(mut queued) = keys.lock() {
         queued.remove(request);
     }
@@ -150,8 +160,8 @@ pub fn spawn(
                 request = urgent.recv() => request,
             };
             let Some(request) = request else { break };
-            dequeued(&urgent_keys, &request);
-            transcode(&db_u, &storage_u, &running_u, request, true, &cancel_u).await;
+            transcode(&db_u, &storage_u, &running_u, &request, true, &cancel_u).await;
+            finished(&urgent_keys, &request);
         }
     }));
 
@@ -169,8 +179,8 @@ pub fn spawn(
                     request = async { warmup.lock().await.recv().await } => request,
                 };
                 let Some(request) = request else { break };
-                dequeued(&keys, &request);
-                transcode(&db, &storage, &running, request, false, &cancel).await;
+                transcode(&db, &storage, &running, &request, false, &cancel).await;
+                finished(&keys, &request);
             }
         }));
     }
@@ -190,7 +200,7 @@ async fn transcode(
     db: &PgPool,
     storage: &Storage,
     running: &Mutex<HashSet<String>>,
-    request: TranscodeRequest,
+    request: &TranscodeRequest,
     on_demand: bool,
     cancel: &CancellationToken,
 ) {

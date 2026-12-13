@@ -38,7 +38,20 @@ Resolve HLS links relative to the containing playlist. A master can link to
 that versioned directory. The server can retain this rendition across tag edits.
 Keep the path intact and reload the master if the rendition disappears.
 Legacy unversioned assets require revalidation. Preserve range and cache
-headers when proxying. Initial HLS requests can wait for FFmpeg to prepare a rendition.
+headers when proxying.
+
+A master request can return an empty, non-cacheable `202` response. Check
+the optional `X-Caimack-HLS-Status` header before retrying.
+
+| Value | Meaning | Client action |
+| --- | --- | --- |
+| `original` | Transcoding would not reduce the bitrate. | Play the original immediately. |
+| `preparing` | At least one requested rendition is queued or running. | Retry after two seconds. |
+| `busy` | The queue could not accept a requested rendition and none is pending. | Retry after two seconds. |
+
+Only the two temporary states include `Retry-After: 2`. Clients retry them up
+to twice, then fall back to the original for automatic playback. A fixed
+quality request skips the bitrate check. Older servers can omit the header.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
 body and a percent-encoded filename in `X-File-Name`. The separate

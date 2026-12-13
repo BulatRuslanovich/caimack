@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use app::library::settings::AudioQuality;
-use app::streaming;
+use app::streaming::{self, HlsUnavailable};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -13,6 +13,7 @@ use crate::files::{FileReply, etag_matches};
 use crate::problem::{ApiError, ApiResult, validation_problem};
 use crate::state::AppState;
 
+const HLS_STATUS: &str = "x-caimack-hls-status";
 const REVALIDATE: &str = "private, no-cache";
 
 pub(super) async fn stream(
@@ -86,7 +87,7 @@ fn master_response(master: streaming::HlsMaster, request: &HeaderMap) -> Respons
         headers.insert(header::ETAG, etag);
     }
     match master.playlist {
-        Some(playlist) => {
+        Ok(playlist) => {
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(REVALIDATE));
             if etag_matches(request, &master.etag) {
                 return (StatusCode::NOT_MODIFIED, headers).into_response();
@@ -94,9 +95,17 @@ fn master_response(master: streaming::HlsMaster, request: &HeaderMap) -> Respons
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.apple.mpegurl"));
             (StatusCode::OK, headers, playlist).into_response()
         }
-        None => {
+        Err(reason) => {
+            let status = match reason {
+                HlsUnavailable::Original => "original",
+                HlsUnavailable::Preparing => "preparing",
+                HlsUnavailable::Busy => "busy",
+            };
+            headers.insert(HLS_STATUS, HeaderValue::from_static(status));
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            if reason != HlsUnavailable::Original {
+                headers.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            }
             (StatusCode::ACCEPTED, headers).into_response()
         }
     }
@@ -184,7 +193,7 @@ mod tests {
     #[test]
     fn revalidate_the_master_even_when_a_previous_rendition_was_cached() {
         let master =
-            |etag: &str| streaming::HlsMaster { playlist: Some("#EXTM3U\n".into()), etag: format!("\"{etag}\"") };
+            |etag: &str| streaming::HlsMaster { playlist: Ok("#EXTM3U\n".into()), etag: format!("\"{etag}\"") };
         let mut request = HeaderMap::new();
         request.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         for (etag, status) in [("old", StatusCode::NOT_MODIFIED), ("new", StatusCode::OK)] {
@@ -192,9 +201,17 @@ mod tests {
             assert_eq!(response.status(), status);
             assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-cache");
         }
-        let pending = streaming::HlsMaster { playlist: None, etag: "\"old\"".into() };
-        let response = master_response(pending, &request);
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        for (reason, status, retry) in [
+            (HlsUnavailable::Original, "original", None),
+            (HlsUnavailable::Preparing, "preparing", Some("2")),
+            (HlsUnavailable::Busy, "busy", Some("2")),
+        ] {
+            let pending = streaming::HlsMaster { playlist: Err(reason), etag: "\"old\"".into() };
+            let response = master_response(pending, &request);
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(response.headers()[HLS_STATUS], status);
+            assert_eq!(response.headers().get(header::RETRY_AFTER).map(|h| h.to_str().unwrap()), retry);
+        }
     }
 }

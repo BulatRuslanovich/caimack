@@ -144,7 +144,7 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         assert_eq!(retained.3.timestamp(), 1_577_836_800);
         let (queue, _) = TranscodeQueue::new();
         let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low, false).await?;
-        assert!(master.playlist.is_some());
+        assert!(master.playlist.is_ok());
         let mut segment = streaming::hls_asset(
             &db,
             &storage,
@@ -186,7 +186,7 @@ async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Re
         ));
         let (queue, _receiver) = TranscodeQueue::new();
         let master = streaming::hls_master(&db, &storage, &queue, id, quality, true).await?;
-        assert!(master.playlist.is_none());
+        assert_eq!(master.playlist, Err(crate::streaming::HlsUnavailable::Preparing));
         tokio::fs::write(path, bytes).await?;
     }
     assert!(storage.hls_variant_ready(&hash, quality).await?);

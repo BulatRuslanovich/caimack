@@ -53,6 +53,8 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     audioRequests: [],
     streamRequests: [],
     hlsPrefix: "",
+    hlsStatuses: [],
+    masterRequests: 0,
     actions: new Map(),
     interrupted: false,
     streamGate: null,
@@ -374,6 +376,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (path === "/api/tracks/" + track.id + "/waveform")
       return json({ peaks: [1, 2] });
     if (path.endsWith("/hls/master.m3u8")) {
+      state.masterRequests++;
+      const status = state.hlsStatuses.shift();
+      if (status)
+        return response
+          .writeHead(202, { "X-Caimack-HLS-Status": status })
+          .end();
       return response
         .writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end(

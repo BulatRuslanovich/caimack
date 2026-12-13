@@ -114,7 +114,7 @@ internal class StreamCache(
                     checkOwner(origin)
                     val length = source.open(dataSpec)
                     if (source.responseCode == HTTP_ACCEPTED && dataSpec.uri.path.orEmpty().endsWith(".m3u8")) {
-                        // Caimack sends an empty 202 while the renditions are being generated.
+                        // Preserve the 202 headers for the retry policy and never cache an empty playlist.
                         throw InvalidResponseCodeException(
                             HTTP_ACCEPTED, null, null, source.responseHeaders, dataSpec, byteArrayOf(),
                         )

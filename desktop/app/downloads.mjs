@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   checkedBody,
   download,
@@ -340,13 +341,19 @@ export class Downloads {
   async hls(work, directory, signal) {
     const { item } = work;
     const base = "/api/tracks/" + item.track.id + "/hls/";
-    const response = await this.server.request(
-      versionedAudio(
-        base + "master.m3u8?maxQuality=" + item.quality,
-        item.track,
-      ),
-      { signal },
+    const master = versionedAudio(
+      base + "master.m3u8?maxQuality=" + item.quality,
+      item.track,
     );
+    let response = await this.server.request(master, { signal });
+    for (let retries = 0; response.status === 202; retries++) {
+      const status = response.headers.get("X-Caimack-HLS-Status");
+      await response.body?.cancel();
+      if (retries >= 2 || (status !== "preparing" && status !== "busy"))
+        return false;
+      await delay(2000, undefined, { signal });
+      response = await this.server.request(master, { signal });
+    }
     if (
       response.status === 204 ||
       response.status === 404 ||
@@ -489,8 +496,7 @@ export class Downloads {
         await response.body?.cancel();
       }
       if (attempt < 4) {
-        const { setTimeout } = await import("node:timers/promises");
-        await setTimeout(15000, undefined, { signal });
+        await delay(15000, undefined, { signal });
       }
     }
   }

@@ -4,7 +4,7 @@ import type Hls from "hls.js";
 import type { ErrorData, HlsConfig } from "hls.js";
 import { preparePlaybackAudio } from "./equalizer";
 import { createSessionAwareLoader } from "@/lib/playback/hlsSessionLoader";
-import { fetchWithSession } from "@/lib/http";
+import { delay, fetchWithSession } from "@/lib/http";
 import { mediaUrl } from "@/lib/media";
 import { localSource } from "@/desktop/api";
 import type { AudioQuality } from "@/lib/types";
@@ -28,6 +28,20 @@ interface PlaybackCallbacks {
 
 const HLS_RETRY_DELAYS = [800, 2500, 6000];
 const MANIFEST_TIMEOUT_MS = 5_000;
+const HLS_STATUS = "X-Caimack-HLS-Status";
+const PREPARATION_RETRY_MS = 2_000;
+
+function shouldWait(status: string | null, retries: number): boolean {
+  return retries < 2 && (status === "preparing" || status === "busy");
+}
+
+// hls.js exposes either the underlying XHR or the Fetch response.
+function manifestStatus(details?: XMLHttpRequest | Response | null): string | null {
+  if (!details) return null;
+  return "getResponseHeader" in details
+    ? details.getResponseHeader(HLS_STATUS)
+    : (details.headers?.get(HLS_STATUS) ?? null);
+}
 
 export const STREAM_CHANGE = "streamchange";
 
@@ -224,17 +238,25 @@ export class AdaptivePlayback {
       this.manifestParsed = true;
       this.resumeAt(startAt);
     });
+    let preparationRetries = 0;
     hls.on(Events.ERROR, (_, data) => {
-      if (data.fatal && !this.manifestParsed && this.request?.autoQuality === false) {
-        if (
-          !this.scheduleRetry(() => {
-            if (this.hls === hls) hls.loadSource(url);
-          })
-        )
-          this.callbacks.onFatalError();
-        return;
-      }
+      if (this.hls !== hls) return;
       if (data.fatal && !this.manifestParsed) {
+        const status = data.response?.code === 202 ? manifestStatus(data.networkDetails) : null;
+        const reload = () => {
+          if (this.hls === hls) hls.loadSource(url);
+        };
+        if (shouldWait(status, preparationRetries)) {
+          preparationRetries++;
+          this.clearRetryTimer();
+          this.retryTimer = window.setTimeout(reload, PREPARATION_RETRY_MS);
+          return;
+        }
+        if (this.request?.autoQuality === false) {
+          // A fixed tier must not silently switch to a different quality.
+          if (status || !this.scheduleRetry(reload)) this.callbacks.onFatalError();
+          return;
+        }
         queueMicrotask(() => {
           if (this.hls === hls) this.attachProgressive(startAt);
         });
@@ -331,9 +353,13 @@ export class AdaptivePlayback {
     const timeout = window.setTimeout(() => controller.abort(), MANIFEST_TIMEOUT_MS);
 
     try {
-      const response = await fetchWithSession(url, { signal: controller.signal });
-      await response.body?.cancel().catch(() => {});
-      return response.ok && response.status !== 202;
+      for (let retries = 0; ; retries++) {
+        const response = await fetchWithSession(url, { signal: controller.signal });
+        await response.body?.cancel().catch(() => {});
+        if (response.status !== 202) return response.ok;
+        if (!shouldWait(response.headers.get(HLS_STATUS), retries)) return false;
+        await delay(PREPARATION_RETRY_MS, controller.signal);
+      }
     } catch {
       return false;
     } finally {
