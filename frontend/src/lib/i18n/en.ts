@@ -1172,9 +1172,11 @@ export const en = {
   "duplicates.dismiss": "Different tracks",
   "duplicates.keepTitle": "Keep “{title}”?",
   "duplicates.keepDescription": {
-    one: "The other copy is deleted; its likes, playlists and history move here.",
-    other: "The other {count} copies are deleted; their likes, playlists and history move here.",
+    one: "The other version will be removed from the library.",
+    other: "The other {count} versions will be removed from the library.",
   },
+  "duplicates.mergeEffects":
+    "Check that these are the same recording. The selected track will replace the other versions in everyone’s favorites and playlists. Each listener’s history and listening stats will combine all versions.",
   "duplicates.merged": "Duplicates merged",
   "duplicates.dismissed": "Marked as different tracks",
 

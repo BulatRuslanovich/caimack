@@ -68,6 +68,7 @@ pub struct ListeningArtist {
 #[derive(Debug, sqlx::FromRow)]
 struct Event {
     session_id: Uuid,
+    attempt_id: Option<Uuid>,
     track_id: Uuid,
     kind: i32,
     occurred_at: DateTime<Utc>,
@@ -99,13 +100,16 @@ fn monday(day: NaiveDate) -> NaiveDate {
 /// Keep the state across week boundaries, so a heartbeat cannot count twice.
 fn accumulate(events: &[Event], first: NaiveDate, weeks: usize) -> Vec<Totals> {
     let mut totals: Vec<Totals> = (0..weeks).map(|_| Totals::default()).collect();
-    let mut attempts: HashMap<Uuid, (Uuid, i32, bool)> = HashMap::new();
+    let mut attempts = HashMap::new();
     for event in events {
+        // Two attempts can share a session and, after a merge, a track ID.
+        // Older reports without an attempt ID still use the start/track boundaries.
+        let key = (event.session_id, event.attempt_id);
         if event.kind == 1 {
-            attempts.insert(event.session_id, (event.track_id, 0, false));
+            attempts.insert(key, (event.track_id, 0, false));
             continue;
         }
-        let attempt = attempts.entry(event.session_id).or_insert((event.track_id, 0, false));
+        let attempt = attempts.entry(key).or_insert((event.track_id, 0, false));
         if attempt.0 != event.track_id {
             *attempt = (event.track_id, 0, false);
         }
@@ -154,13 +158,13 @@ pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
     // Deduplicate retries from clients predating stable event identifiers. The
     // timestamp and cumulative counter identify the same report, not a repeat play.
     let events = sqlx::query_as::<_, Event>(
-        "SELECT e.session_id, e.track_id, e.type AS kind, e.occurred_at,
+        "SELECT e.session_id, e.attempt_id, e.track_id, e.type AS kind, e.occurred_at,
                 (e.occurred_at AT TIME ZONE $2)::date AS local_date,
-                e.listened_seconds, t.duration_seconds
-         FROM (SELECT DISTINCT ON (session_id, track_id, type, occurred_at, listened_seconds) *
+                e.listened_seconds, COALESCE(NULLIF(e.duration_seconds, 0), t.duration_seconds) AS duration_seconds
+         FROM (SELECT DISTINCT ON (session_id, attempt_id, track_id, type, occurred_at, listened_seconds) *
                FROM playback_events WHERE user_id=$1 AND track_id IS NOT NULL AND type IN (1,2,3,4)
                  AND occurred_at >= now() - make_interval(days => $3) AND occurred_at <= now()
-               ORDER BY session_id, track_id, type, occurred_at, listened_seconds, id) e
+               ORDER BY session_id, attempt_id, track_id, type, occurred_at, listened_seconds, id) e
          JOIN tracks t ON t.id=e.track_id
          ORDER BY e.session_id, e.occurred_at, e.id",
     )
@@ -278,6 +282,7 @@ mod tests {
     fn event(track: u128, kind: i32, seconds: i32, day: NaiveDate) -> Event {
         Event {
             session_id: Uuid::nil(),
+            attempt_id: None,
             track_id: Uuid::from_u128(track),
             kind,
             occurred_at: DateTime::UNIX_EPOCH,

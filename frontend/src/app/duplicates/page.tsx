@@ -71,6 +71,7 @@ function DuplicateCard({ group }: { group: DuplicateGroup }) {
     onSuccess: () => {
       notify(t("duplicates.merged"), "success");
       invalidate("library", "playlists", "favorites", "history");
+      void client.invalidateQueries({ queryKey: queries.listeningStats().queryKey });
     },
   });
 
@@ -87,7 +88,7 @@ function DuplicateCard({ group }: { group: DuplicateGroup }) {
   const askToKeep = (track: Track) =>
     confirm({
       title: t("duplicates.keepTitle", { title: track.title }),
-      description: t("duplicates.keepDescription", { count: ids.length - 1 }),
+      description: `${t("duplicates.keepDescription", { count: ids.length - 1 })} ${t("duplicates.mergeEffects")}`,
       confirmLabel: t("duplicates.keep"),
       destructive: true,
       action: () => merge.mutate(track),

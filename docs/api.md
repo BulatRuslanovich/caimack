@@ -89,6 +89,20 @@ Audiobook uploads use separate handlers and
 limits. See [upload routes](../backend/crates/api/src/routes/media/upload.rs)
 and [request size settings](configuration.md).
 
+## Merging duplicate tracks
+
+An administrator confirms that the tracks represent the same recording by
+calling `POST /api/library/duplicates/merge` with `keepId` and `removeIds`.
+Check the recordings first. Similar audio or matching tags can also identify
+different versions. Use `POST /api/library/duplicates/dismiss` to keep them separate.
+
+The merge removes the other tracks and moves each listener's favorites,
+playlist entries, history, playback events and recommendation impressions
+to the retained track in one transaction. Each impression keeps its original
+ranking inputs, score, position and outcome. Event IDs, attempt IDs and
+links to impressions stay intact. Retrying the same merge returns `204`
+while the retained track exists.
+
 ## Synchronization and compatibility
 
 Playback sessions and device Connect use server-sent events. Keep

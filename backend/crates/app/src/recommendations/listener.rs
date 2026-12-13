@@ -57,6 +57,14 @@ impl Listeners {
     pub fn forget(&self, user: Uuid) {
         self.0.invalidate(&user);
     }
+
+    pub(super) fn forget_tracks(&self, removed: &[Uuid]) {
+        for (user, listener) in self.0.iter() {
+            if removed.iter().any(|id| listener.tracks.contains_key(id)) {
+                self.forget(*user);
+            }
+        }
+    }
 }
 
 pub async fn local_day(db: &PgPool, user: Uuid) -> AppResult<i64> {
