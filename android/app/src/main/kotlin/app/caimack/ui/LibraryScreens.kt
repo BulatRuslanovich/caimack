@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.api.withNetworkRetries
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import app.caimack.api.withNetworkRetries
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll

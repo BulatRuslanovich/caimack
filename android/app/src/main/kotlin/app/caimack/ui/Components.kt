@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.api.withNetworkRetries
+
 import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -48,9 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.caimack.AppContainer
 import app.caimack.R
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -167,17 +167,6 @@ private fun RefreshFailure(retry: () -> Unit) {
         TextButton(onClick = retry) { Text(stringResource(R.string.action_try_again)) }
     }
 }
-suspend fun <T> withNetworkRetries(load: suspend () -> T): T {
-    for (pause in NETWORK_RETRY_PAUSES) {
-        try {
-            return load()
-        } catch (_: IOException) {
-            delay(pause)
-        }
-    }
-    return load()
-}
-private val NETWORK_RETRY_PAUSES = listOf(1_000L, 3_000L)
 @Composable
 fun Failure(retry: () -> Unit) {
     val palette = LocalPalette.current

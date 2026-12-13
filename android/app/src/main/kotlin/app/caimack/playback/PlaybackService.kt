@@ -51,7 +51,7 @@ import app.caimack.api.ConnectState
 import app.caimack.api.ConnectSleep
 import app.caimack.session.SessionState
 import app.caimack.ui.Appearance
-import app.caimack.ui.withNetworkRetries
+import app.caimack.api.withNetworkRetries
 import java.net.HttpURLConnection.HTTP_ACCEPTED
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
