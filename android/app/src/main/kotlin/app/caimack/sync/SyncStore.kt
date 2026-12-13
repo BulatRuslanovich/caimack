@@ -130,6 +130,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
     @Volatile private var signedIn: String? = null
     @Volatile private var ownerKey: String? = null
     val status = MutableStateFlow(SyncStatus())
+    val enabledState = MutableStateFlow(false)
     private var initialized = false
 
     init { if (!deferLoad) initialize() }
@@ -156,6 +157,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             completed = index.files.size, total = decodedTracks.size,
             lastSync = prefs.getLong("lastSync", 0),
         )
+        enabledState.value = enabled
         initialized = true
         catalogChanged(metadata = true)
     }
@@ -264,6 +266,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             throw IOException(context.getString(R.string.sync_sign_in_again))
         prefs.edit().putBoolean("enabled", value).commit()
         catalogChanged()
+        enabledState.value = value
         status.value = status.value.copy(enabled = value, message = null)
     }
 

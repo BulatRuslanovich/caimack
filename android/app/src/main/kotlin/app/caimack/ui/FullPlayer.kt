@@ -115,6 +115,7 @@ import app.caimack.haptics.PlayerHaptic
 import app.caimack.haptics.SeekHaptics
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
@@ -145,22 +146,26 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     container.favorites.state.collectAsState().value
     val liked = container.favorites.isFavorite(track)
     val note = displayedRadio().notes[track.id]
-    val peaks by produceState<List<Int>?>(null, track.id, track.mediaVersion) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val peaks by produceState<List<Int>?>(null, track.id, track.mediaVersion, lifecycle) {
         value = null
-        while (true) {
-            val response = try {
-                container.api.waveform(track.id, track.mediaVersion)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                break
+        var attempts = 0
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (value == null && attempts++ < 3) {
+                val response = try {
+                    container.api.waveform(track.id, track.mediaVersion)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    break
+                }
+                val waveform = response.body()
+                value = waveform?.takeIf { it.version == app.caimack.api.Waveform.VERSION }?.peaks?.takeIf { it.isNotEmpty() }
+                if (value != null || (!response.isSuccessful && response.code() != 404)) break
+                // Old waveforms are rebuilt in the background after an analysis
+                // upgrade. Show the regular seekbar until fresh data is ready.
+                delay(15_000)
             }
-            val waveform = response.body()
-            value = waveform?.takeIf { it.version == app.caimack.api.Waveform.VERSION }?.peaks?.takeIf { it.isNotEmpty() }
-            if (value != null || (!response.isSuccessful && response.code() != 404)) break
-            // Old waveforms are rebuilt in the background after an analysis
-            // upgrade. Show the regular seekbar until fresh data is ready.
-            delay(15_000)
         }
     }
     val snackbar = remember { SnackbarHostState() }
@@ -177,15 +182,14 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
     if (sleeping) SleepSheet { sleeping = false }
     var scrub by remember { mutableStateOf<Long?>(null) }
-    val live = rememberPosition(state)
-    val position = scrub ?: live
+    val live = positionState(state)
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
 
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
             when (panel) {
                 Panel.None -> PlayerArtwork(scene, { scrub = it }, Modifier.fillMaxSize())
-                Panel.Lyrics -> LyricsPanel(track, position, state.playing, duration, state.clipStartMs)
+                Panel.Lyrics -> LyricsPanel(track, scrub ?: live.value, state.playing, duration, state.clipStartMs)
                 Panel.Queue -> QueuePanel(state, undoable)
             }
         }
@@ -227,12 +231,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                 IconAction(Lucide.Plus, stringResource(R.string.playlist_memberships)) { playlistsFor = track }
             }
             if (panel != Panel.Queue) {
-                Seekbar(position, duration, peaks) { player.seekTo(it) }
-                Row {
-                    Text(clock(position), style = Type.tiny, color = palette.muted)
-                    Spacer(Modifier.weight(1f))
-                    Text(clock(duration), style = Type.tiny, color = palette.muted)
-                }
+                PlayerProgress(live, scrub, duration, peaks, player::seekTo)
             }
             if (state.failed) Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.TextButton(onClick = player::resume) {
@@ -705,6 +704,19 @@ internal fun RecordArtwork(
             placeholder = if (festive) ({ NewYearRecordSleeve(vertical) }) else null)
     }
 }
+@Composable
+private fun PlayerProgress(live: androidx.compose.runtime.State<Long>, scrub: Long?, duration: Long,
+    peaks: List<Int>?, seek: (Long) -> Unit) {
+    val position = scrub ?: live.value
+    val palette = LocalPalette.current
+    Seekbar(position, duration, peaks) { seek(it) }
+    Row {
+        Text(clock(position), style = Type.tiny, color = palette.muted)
+        Spacer(Modifier.weight(1f))
+        Text(clock(duration), style = Type.tiny, color = palette.muted)
+    }
+}
+
 internal fun lyricSeek(at: Long, clipStart: Long, duration: Long) = (at - clipStart).coerceIn(0L, duration.coerceAtLeast(0L))
 
 @Composable
@@ -715,21 +727,26 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
     val offline = LocalOfflineLibrary.current
     val revision = if (offline) container.syncStore.catalogRevision.collectAsStateWithLifecycle().value else 0L
     val lyricsKey = "lyrics:${track.id}"
-    val framePosition = produceState(positionMs, track.id, playing) {
-        if (playing) while (true) withFrameNanos { value = container.player.position }
-        else value = positionMs
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val framePosition = produceState(positionMs, track.id, playing, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (playing) while (true) withFrameNanos { value = container.player.position }
+            else value = positionMs
+        }
     }
-    LaunchedEffect(remote, lyricsKey, offline) {
+    LaunchedEffect(remote, lyricsKey, offline, lifecycle) {
         if (offline) return@LaunchedEffect
-        if (!container.syncStore.active) delay(15_000)
-        while (true) {
-            val current = remote.cache[lyricsKey] as? Lyrics
-            if (current?.source == "Manual" || (current?.lines?.isNotEmpty() == true && current.lines.all { it.text.isBlank() || it.words.isNotEmpty() })) break
-            try {
-                remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { /* Keep the last text while this source is unavailable. */ }
-            delay(15_000)
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            if (!container.syncStore.active) delay(15_000)
+            for (attempt in 1..4) {
+                val current = remote.cache[lyricsKey] as? Lyrics
+                if (current?.source == "Manual" || (current?.lines?.isNotEmpty() == true && current.lines.all { it.text.isBlank() || it.words.isNotEmpty() })) break
+                try {
+                    remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* Keep the last text while this source is unavailable. */ }
+                delay(15_000)
+            }
         }
     }
 

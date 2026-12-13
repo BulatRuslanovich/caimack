@@ -25,6 +25,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -179,9 +180,9 @@ fun TrackRow(
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
     val container = LocalContainer.current
-    val playback = container.player.state.collectAsState().value
-    val synchronization by container.syncStore.status.collectAsState()
-    val librarySync = synchronization.enabled && container.syncStore.active
+    val playback = container.player.state.collectAsStateWithLifecycle().value
+    val synchronization by container.syncStore.enabledState.collectAsStateWithLifecycle()
+    val librarySync = synchronization && container.syncStore.active
     val showDownloadBadge = !librarySync && track.id in LocalAvailableTracks.current
     val available = !LocalOfflineLibrary.current || track.id in LocalAvailableTracks.current
     val current = playback.current?.id == track.id

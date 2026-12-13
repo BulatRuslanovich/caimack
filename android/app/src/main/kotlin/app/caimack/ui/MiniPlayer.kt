@@ -61,20 +61,26 @@ import app.caimack.playback.PlayerState
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sign
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun rememberPosition(state: PlayerState): Long {
+internal fun rememberPosition(state: PlayerState): Long = positionState(state).value
+
+@Composable
+internal fun positionState(state: PlayerState): androidx.compose.runtime.State<Long> {
     val player = LocalContainer.current.player
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val revision by player.positionRevision.collectAsStateWithLifecycle()
-    val position by produceState(player.position, state.current?.id, state.index, state.playing, revision) {
-        while (true) {
-            value = player.position
-            delay(if (state.playing) 250 else 1000)
+    return produceState(player.position, state.current?.id, state.index, state.playing, revision, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            do {
+                value = player.position
+                if (state.playing) delay(250)
+            } while (state.playing)
         }
     }
-    return position
 }
 internal fun clock(ms: Long) = durationOf((ms / 1000).toInt())
 @Composable
@@ -85,7 +91,7 @@ fun MiniPlayer(state: PlayerState, onOpen: () -> Unit) {
     val player = container.player
     val connect by container.connect.state.collectAsStateWithLifecycle()
     val track = state.current ?: return
-    val position = rememberPosition(state)
+    val position = positionState(state)
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
     val scope = rememberCoroutineScope()
     val skipPx = with(LocalDensity.current) { 64.dp.toPx() }
@@ -107,7 +113,8 @@ fun MiniPlayer(state: PlayerState, onOpen: () -> Unit) {
 
     MiniPlayerLayout(
         artwork = PlayerArtworkRef(track.id, trackCover(track), track.albumTitle ?: track.title),
-        position = position,
+        position = 0,
+        livePosition = { position.value },
         duration = duration,
         playing = state.playing,
         buffering = state.buffering,
@@ -202,6 +209,7 @@ internal fun MiniPlayerLayout(
     toggle: () -> Unit,
     save: () -> Unit,
     gestures: Modifier = Modifier,
+    livePosition: () -> Long = { position },
     leadingControl: (@Composable (Color, Color) -> Unit)? = null,
     metadata: @Composable (Modifier) -> Unit,
 ) {
@@ -250,7 +258,7 @@ internal fun MiniPlayerLayout(
         }
         Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp)
             .fillMaxWidth().height(1.5.dp).clip(CircleShape).background(foreground.copy(alpha = 0.18f))) {
-            val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val progress = if (duration > 0) (livePosition().toFloat() / duration).coerceIn(0f, 1f) else 0f
             Box(Modifier.fillMaxWidth(progress).height(1.5.dp).background(foreground.copy(alpha = 0.9f)))
         }
     }
