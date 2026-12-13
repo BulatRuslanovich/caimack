@@ -486,6 +486,70 @@ mod tests {
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn replacement_hides_analysis_until_the_next_pass(db: PgPool) -> anyhow::Result<()> {
+        use crate::{AppError, catalog::tracks, streaming, sync};
+        use serde_json::{Value, json};
+
+        async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> anyhow::Result<Value> {
+            let export = sync::snapshot(db, storage, user).await?.finish().await?;
+            Ok(serde_json::from_reader(export.file.into_std().await)?)
+        }
+
+        let root = tempfile::tempdir()?;
+        let storage = Storage::open(root.path())?;
+        let file = "music/replaced.flac";
+        let path = root.path().join(file);
+        let id = insert_track(&db, file, Utc::now()).await?;
+        let user = Uuid::now_v7();
+        sqlx::query("INSERT INTO users(id,username,password_hash,created_at) VALUES ($1,'offline','unused',now())")
+            .bind(user)
+            .execute(&db)
+            .await?;
+        let index = EmbeddingIndex::default();
+        let cancel = CancellationToken::new();
+        let mut previous = Vec::new();
+        for source in ["sine=frequency=440:duration=6", "sine=frequency=880:duration=5,adelay=1000"] {
+            let output = tokio::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", source])
+                .arg(&path)
+                .output()
+                .await?;
+            anyhow::ensure!(output.status.success(), "ffmpeg fixture failed: {:?}", output.stderr);
+            let (size, hash) = crate::storage::hash_file(&path)?;
+            sqlx::query("UPDATE tracks SET content_hash=$2, file_size=$3, duration_seconds=6 WHERE id=$1")
+                .bind(id)
+                .bind(&hash)
+                .bind(size)
+                .execute(&db)
+                .await?;
+
+            let dto = tracks::get(&db, user, id).await?;
+            assert_eq!(dto.media_version, hash);
+            assert!(dto.cues.is_none() && dto.loudness.is_none() && dto.key.is_none());
+            assert!(matches!(streaming::waveform(&db, id).await, Err(AppError::NotFound(_))));
+            let pending = snapshot(&db, &storage, user).await?;
+            assert_eq!(pending["tracks"][0]["mediaVersion"], hash);
+            for field in ["cues", "loudness", "key"] {
+                assert!(pending["tracks"][0][field].is_null());
+            }
+            assert!(pending["waveforms"].get(id.to_string()).is_none());
+
+            assert_eq!(run_pass(&db, &storage, None, &index, &cancel).await?, 1);
+            let dto = tracks::get(&db, user, id).await?;
+            assert!(dto.cues.is_some() && dto.loudness.is_some());
+            let peaks = streaming::waveform(&db, id).await?;
+            assert!(!peaks.is_empty());
+            assert_ne!(peaks, previous);
+            let ready = snapshot(&db, &storage, user).await?;
+            assert_eq!(ready["tracks"][0], json!(dto));
+            assert_eq!(ready["waveforms"][id.to_string()]["peaks"], json!(peaks));
+            previous = peaks;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
     async fn loading_model_does_not_starve_cpu_work_behind_embedding_backlog(db: PgPool) -> anyhow::Result<()> {
         use crate::mert::tests::{health, server};
 

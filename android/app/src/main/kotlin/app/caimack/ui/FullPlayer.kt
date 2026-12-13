@@ -145,11 +145,11 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     container.favorites.state.collectAsState().value
     val liked = container.favorites.isFavorite(track)
     val note = displayedRadio().notes[track.id]
-    val peaks by produceState<List<Int>?>(null, track.id) {
+    val peaks by produceState<List<Int>?>(null, track.id, track.mediaVersion) {
         value = null
         while (true) {
             val response = try {
-                container.api.waveform(track.id)
+                container.api.waveform(track.id, track.mediaVersion)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

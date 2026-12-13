@@ -135,6 +135,22 @@ describe("library navigation cache", () => {
 });
 
 describe("waveform analysis upgrades", () => {
+  it("discards cached peaks when audio changes under the same track ID", async () => {
+    const client = new QueryClient();
+    const request = vi
+      .spyOn(api, "waveform")
+      .mockResolvedValueOnce({ peaks: [42], version: WAVEFORM_VERSION })
+      .mockRejectedValueOnce(new ApiError(404, "Not ready"));
+    try {
+      expect(await client.fetchQuery(queries.waveform("track", "old"))).toEqual([42]);
+      expect(await client.fetchQuery(queries.waveform("track", "new"))).toBeNull();
+      expect(request).toHaveBeenLastCalledWith("track", "new");
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+
   it.each(["not ready", "obsolete"])(
     "refetches a %s waveform instead of caching it forever",
     async (state) => {

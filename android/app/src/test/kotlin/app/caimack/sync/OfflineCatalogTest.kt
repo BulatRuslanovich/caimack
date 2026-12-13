@@ -9,6 +9,24 @@ import org.junit.Test
 
 class OfflineCatalogTest {
     @Test
+    fun offlineWaveformRequiresMatchingAudioVersion() {
+        val data = Json.parseToJsonElement("""{
+            "tracks":[{"id":"a","mediaVersion":"old"}],
+            "waveforms":{"a":{"peaks":[23],"version":4}}
+        }""").jsonObject
+        val path = "tracks/a/waveform"
+        fun request(query: String) = OfflineCatalog.read(
+            path,
+            "http://192.168.1.2/api/$path$query".toHttpUrl(),
+            buildJsonObject {},
+            data,
+        )!!
+        assertEquals(200, request("").code)
+        assertEquals(200, request("?mediaVersion=old").code)
+        assertEquals(404, request("?mediaVersion=new").code)
+    }
+
+    @Test
     fun savedCardsUseCatalogMetadataAndPreserveUnloadedPlaylistTotals() {
         val data = Json.parseToJsonElement("""{
             "tracks":[],"albums":[{"id":"a","title":"Album","artistName":"Artist","year":2024,"trackCount":10,"durationSeconds":1800}],

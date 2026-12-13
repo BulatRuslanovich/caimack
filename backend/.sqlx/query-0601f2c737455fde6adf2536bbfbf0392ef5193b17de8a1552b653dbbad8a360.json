@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.track_id, e.vector, e.dimension, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,\n                  t.created_at, t.content_hash, t.title, ar.name AS artist_name,\n                  COALESCE(s.popularity_score, 0) AS \"popularity!\",\n                  c.tempo_bpm AS \"tempo_bpm?\", c.musical_key AS \"musical_key?\", c.loudness_lufs AS \"loudness_lufs?\",\n                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS \"credits!\",\n                  CASE WHEN e.strategy = $2 THEN e.radio_sections END AS \"radio_sections?\"\n           FROM track_embeddings e\n           JOIN tracks t ON t.id = e.track_id\n           JOIN artists ar ON ar.id = t.artist_id\n           LEFT JOIN track_stats s ON s.track_id = t.id\n           LEFT JOIN track_cues c ON c.track_id = t.id\n           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n             AND e.source_hash = t.content_hash\n           ORDER BY e.track_id",
+  "query": "SELECT e.track_id, e.vector, e.dimension, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,\n                  t.created_at, t.content_hash, t.title, ar.name AS artist_name,\n                  COALESCE(s.popularity_score, 0) AS \"popularity!\",\n                  c.tempo_bpm AS \"tempo_bpm?\", c.musical_key AS \"musical_key?\", c.loudness_lufs AS \"loudness_lufs?\",\n                  ARRAY(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position) AS \"credits!\",\n                  CASE WHEN e.strategy = $2 THEN e.radio_sections END AS \"radio_sections?\"\n           FROM track_embeddings e\n           JOIN tracks t ON t.id = e.track_id\n           JOIN artists ar ON ar.id = t.artist_id\n           LEFT JOIN track_stats s ON s.track_id = t.id\n           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded\n           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n             AND e.source_hash = t.content_hash\n           ORDER BY e.track_id",
   "describe": {
     "columns": [
       {
@@ -192,7 +192,8 @@
         "Text",
         "Text",
         "Int4",
-        "Varchar"
+        "Varchar",
+        "Int4"
       ]
     },
     "nullable": [
@@ -216,5 +217,5 @@
       null
     ]
   },
-  "hash": "9ead2003a267793e40f6330981c806dd1fc25d9569ddf0cd9daa5571ae67355d"
+  "hash": "0601f2c737455fde6adf2536bbfbf0392ef5193b17de8a1552b653dbbad8a360"
 }

@@ -123,11 +123,13 @@ async fn shuffle_applies_the_same_search_tempo_and_key_filters_as_the_track_list
         .await?;
         sqlx::query(
             "INSERT INTO track_cues(track_id,source_hash,version,succeeded,audio_start_seconds,audio_end_seconds,
-            outro_start_seconds,tempo_bpm,musical_key,analyzed_at) VALUES ($1,'test',1,true,0,180,175,$2,$3,now())",
+            outro_start_seconds,tempo_bpm,musical_key,analyzed_at)
+            SELECT id,content_hash,$4,true,0,180,175,$2,$3,now() FROM tracks WHERE id=$1",
         )
         .bind(track)
         .bind(bpm)
         .bind(key)
+        .bind(media::cues::VERSION)
         .execute(&db)
         .await?;
     }
@@ -140,6 +142,26 @@ async fn shuffle_applies_the_same_search_tempo_and_key_filters_as_the_track_list
         shuffled.iter().map(|t| t.id).collect::<Vec<_>>(),
         listed.items.iter().map(|t| t.id).collect::<Vec<_>>()
     );
+
+    let track = &listed.items[0];
+    let hash = track.media_version.as_str();
+    let current = media::cues::VERSION;
+    for (version, succeeded, source) in [(current - 1, true, hash), (current, false, hash), (current, true, "old")] {
+        sqlx::query("UPDATE track_cues SET version=$2, succeeded=$3, source_hash=$4 WHERE track_id=$1")
+            .bind(track.id)
+            .bind(version)
+            .bind(succeeded)
+            .bind(source)
+            .execute(&db)
+            .await?;
+        let dto = tracks::get(&db, user, track.id).await?;
+        assert!(dto.cues.is_none() && dto.key.is_none());
+        let listed =
+            tracks::list(&db, user, PageRequest::default(), TrackSort::Title, None, Some("slow"), &filter).await?;
+        assert_eq!(listed.total, 0);
+        assert!(listed.items.is_empty());
+        assert!(tracks::shuffle(&db, user, None, Some("slow"), &filter).await?.is_empty());
+    }
     Ok(())
 }
 

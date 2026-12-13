@@ -27,13 +27,18 @@ async fn seed(db: &PgPool) -> sqlx::Result<()> {
          INSERT INTO track_artists(track_id, artist_id, position)
          SELECT t.id, a.id, (a.id<>t.artist_id)::int FROM tracks t CROSS JOIN artists a;
          INSERT INTO favorites(user_id, track_id, created_at)
-         SELECT u.id, t.id, now() FROM users u CROSS JOIN tracks t WHERE t.duration_seconds=181;
-         INSERT INTO track_cues(track_id, source_hash, version, succeeded, audio_start_seconds,
+         SELECT u.id, t.id, now() FROM users u CROSS JOIN tracks t WHERE t.duration_seconds=181;",
+    )
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO track_cues(track_id, source_hash, version, succeeded, audio_start_seconds,
                                 audio_end_seconds, outro_start_seconds, tempo_bpm, loudness_lufs,
                                 true_peak_db, musical_key, analyzed_at)
-         SELECT id, content_hash, 1, true, 0, 180, 175, 90+track_number, -12+track_number,
+         SELECT id, content_hash, $1, true, 0, 180, 175, 90+track_number, -12+track_number,
                 -1, track_number, now() FROM tracks WHERE album_id IS NOT NULL;",
     )
+    .bind(media::cues::VERSION)
     .execute(db)
     .await?;
     Ok(())

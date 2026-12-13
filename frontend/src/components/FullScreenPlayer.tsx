@@ -115,6 +115,7 @@ function FullScreenProgress({ track, chrome }: { track: Track; chrome: string })
     <div className="fullscreen-player-progress flex flex-col gap-0.5">
       <WaveformSeekbar
         trackId={track.id}
+        mediaVersion={track.mediaVersion}
         cues={smartTransitions ? track.cues : null}
         transition={
           plan && nextTrack

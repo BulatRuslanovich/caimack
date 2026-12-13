@@ -54,7 +54,7 @@ export function ShareCardDialog({
   } | null>(null);
 
   const lyrics = useQuery({ ...queries.lyrics(track.id), enabled: track.hasLyrics });
-  const waveform = useQuery(queries.waveform(track.id));
+  const waveform = useQuery(queries.waveform(track.id, track.mediaVersion));
 
   const lines = lyrics.data?.lines ?? [];
   const lineIndex = activeLineAt(lines, positionSeconds * 1000);

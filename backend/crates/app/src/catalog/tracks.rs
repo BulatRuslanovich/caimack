@@ -16,11 +16,17 @@ use media::key::MusicalKey;
 pub const MAX_SHUFFLE_TRACKS: i64 = 200;
 pub const MAX_LOOKUP: usize = 500;
 
-const TRACK_JOINS: &str = "
-    LEFT JOIN albums al ON al.id = t.album_id
-    LEFT JOIN genres g ON g.id = t.genre_id
-    LEFT JOIN track_cues c ON c.track_id = t.id
-    LEFT JOIN track_stats s ON s.track_id = t.id";
+// Keep counts, pagination, filters and DTOs on the same analysis revision.
+fn push_track_joins(query: &mut QueryBuilder<Postgres>) {
+    query.push(
+        " LEFT JOIN albums al ON al.id = t.album_id
+          LEFT JOIN genres g ON g.id = t.genre_id
+          LEFT JOIN track_stats s ON s.track_id = t.id
+          LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash
+              AND c.succeeded AND c.version = ",
+    );
+    query.push_bind(media::cues::VERSION);
+}
 
 pub const POPULARITY: &str = "COALESCE(s.popularity_score, 0)";
 
@@ -48,7 +54,6 @@ pub(crate) struct TrackRow {
     bitrate_kbps: Option<i32>,
     sample_rate_hz: Option<i32>,
     bits_per_sample: Option<i32>,
-    cues_succeeded: Option<bool>,
     audio_start_seconds: Option<f64>,
     audio_end_seconds: Option<f64>,
     outro_start_seconds: Option<f64>,
@@ -61,8 +66,8 @@ pub(crate) struct TrackRow {
 
 impl From<TrackRow> for TrackDto {
     fn from(row: TrackRow) -> Self {
-        let cues = match (row.cues_succeeded, row.audio_start_seconds, row.audio_end_seconds, row.outro_start_seconds) {
-            (Some(true), Some(audio_start), Some(audio_end), Some(outro_start)) => {
+        let cues = match (row.audio_start_seconds, row.audio_end_seconds, row.outro_start_seconds) {
+            (Some(audio_start), Some(audio_end), Some(outro_start)) => {
                 Some(TrackCuesDto { audio_start, audio_end, outro_start, bpm: row.tempo_bpm })
             }
             _ => None,
@@ -118,11 +123,12 @@ pub fn select(user: Uuid) -> QueryBuilder<Postgres> {
             al.cover_path IS NOT NULL AS has_cover,
             EXISTS (SELECT 1 FROM track_lyrics l WHERE l.track_id = t.id) AS has_lyrics,
             t.created_at, t.codec, t.bitrate_kbps, t.sample_rate_hz, t.bits_per_sample,
-            c.succeeded AS cues_succeeded, c.audio_start_seconds, c.audio_end_seconds,
+            c.audio_start_seconds, c.audio_end_seconds,
             c.outro_start_seconds, c.tempo_bpm, c.loudness_lufs, c.true_peak_db, c.loudness_range_lu,
             c.musical_key",
     );
-    query.push(" FROM tracks t JOIN artists ar ON ar.id = t.artist_id").push(TRACK_JOINS);
+    query.push(" FROM tracks t JOIN artists ar ON ar.id = t.artist_id");
+    push_track_joins(&mut query);
     query
 }
 
@@ -134,7 +140,8 @@ pub async fn fetch<'e>(db: impl sqlx::PgExecutor<'e>, mut query: QueryBuilder<Po
 fn push_page_from(query: &mut QueryBuilder<Postgres>) {
     // tracks.artist_id is a required foreign key. A left join lets PostgreSQL
     // skip artists entirely when counting or sorting without artist fields.
-    query.push(" FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id").push(TRACK_JOINS);
+    query.push(" FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id");
+    push_track_joins(query);
 }
 
 pub async fn page(

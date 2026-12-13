@@ -96,14 +96,15 @@ pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
            JOIN tracks t ON t.id = e.track_id
            JOIN artists ar ON ar.id = t.artist_id
            LEFT JOIN track_stats s ON s.track_id = t.id
-           LEFT JOIN track_cues c ON c.track_id = t.id
+           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded
            WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
              AND e.source_hash = t.content_hash
            ORDER BY e.track_id"#,
         media::mert::MODEL_ID,
         media::mert::windows::STRATEGY,
         media::mert::DIMENSION as i32,
-        media::mert::windows::LEGACY_STRATEGY
+        media::mert::windows::LEGACY_STRATEGY,
+        media::cues::VERSION
     )
     .fetch_all(db)
     .await?;

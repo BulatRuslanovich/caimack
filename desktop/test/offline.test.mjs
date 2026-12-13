@@ -378,3 +378,25 @@ test("cross-platform file names and server origins are constrained", () => {
     "https://example.com",
   );
 });
+
+test("offline waveforms stay with the audio version they describe", async (t) => {
+  const { client } = await context(t);
+  const catalog = client().account.catalog;
+  const path = "/api/tracks/" + track.id + "/waveform";
+  const read = (mediaVersion) =>
+    catalog.read(path, new URLSearchParams({ v: "4", mediaVersion }), "GET");
+  const old = { peaks: [21], version: 4 };
+  catalog.cache(path, old);
+  catalog.cache(path + "?mediaVersion=old", old);
+  assert.deepEqual(read("old"), old);
+  catalog.accept(
+    { tracks: [{ ...track, mediaVersion: "old" }], detailsRevision: "first" },
+    [],
+  );
+  catalog.db.set(catalog.detailPrefix("first") + "waveform:" + track.id, old);
+  assert.deepEqual(read("new").peaks, []);
+  catalog.accept({ tracks: [{ ...track, mediaVersion: "new" }] }, []);
+  assert.deepEqual(read("new").peaks, []);
+  catalog.cache(path + "?mediaVersion=new", { peaks: [78], version: 4 });
+  assert.deepEqual(read("new").peaks, [78]);
+});

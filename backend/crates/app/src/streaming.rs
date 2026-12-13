@@ -174,7 +174,9 @@ pub async fn hls_asset(
 
 pub async fn waveform(db: &PgPool, id: Uuid) -> AppResult<Vec<i32>> {
     let waveform = sqlx::query_scalar!(
-        r#"SELECT waveform AS "waveform!" FROM track_cues WHERE track_id = $1 AND version = $2 AND succeeded AND waveform IS NOT NULL"#,
+        r#"SELECT c.waveform AS "waveform!"
+           FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash
+           WHERE c.track_id = $1 AND c.version = $2 AND c.succeeded AND c.waveform IS NOT NULL"#,
         id,
         media::cues::VERSION
     )

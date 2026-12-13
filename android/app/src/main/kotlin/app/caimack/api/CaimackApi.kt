@@ -86,7 +86,7 @@ interface CaimackApi {
 
     @Headers("Cache-Control: no-cache")
     @GET("api/tracks/{id}/waveform?v=" + Waveform.VERSION)
-    suspend fun waveform(@Path("id") id: String): Response<Waveform>
+    suspend fun waveform(@Path("id") id: String, @Query("mediaVersion") mediaVersion: String? = null): Response<Waveform>
 
     @POST("api/playback/signals")
     suspend fun signals(@Body batch: SignalBatch)

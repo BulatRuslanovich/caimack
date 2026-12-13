@@ -157,12 +157,13 @@ export class Assets {
   }
 }
 
-function versionedAudio(path, track) {
+function versionedAudio(path, track, parameter = "v") {
   if (!track.mediaVersion) return path;
   return (
     path +
     (path.includes("?") ? "&" : "?") +
-    "v=" +
+    parameter +
+    "=" +
     encodeURIComponent(track.mediaVersion)
   );
 }
@@ -470,7 +471,11 @@ export class Downloads {
   }
 
   async waveform(track, signal) {
-    const path = "/api/tracks/" + track.id + "/waveform";
+    const path = versionedAudio(
+      "/api/tracks/" + track.id + "/waveform",
+      track,
+      "mediaVersion",
+    );
     const result = await this.server.json(path, { signal });
     this.catalog.cache(path, result);
   }

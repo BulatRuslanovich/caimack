@@ -93,8 +93,11 @@ pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<M
     out.array("genres", genres.fetch(&mut *tx)).await?;
     out.object("lyrics", lyrics::all(&mut tx).map_ok(|lyric| (lyric.track_id, lyric))).await?;
     let waveforms = sqlx::query_as::<_, Waveform>(
-        "SELECT track_id,waveform AS peaks,version FROM track_cues WHERE version=$1 AND succeeded AND waveform IS NOT NULL",
-    ).bind(media::cues::VERSION);
+        "SELECT c.track_id, c.waveform AS peaks, c.version
+         FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash
+         WHERE c.version = $1 AND c.succeeded AND c.waveform IS NOT NULL",
+    )
+    .bind(media::cues::VERSION);
     out.object("waveforms", waveforms.fetch(&mut *tx).map_ok(|row| (row.track_id, row))).await?;
     let recent = sqlx::query_scalar::<_, Uuid>(
         "SELECT track_id FROM listening_history WHERE user_id=$1 GROUP BY track_id ORDER BY max(played_at) DESC LIMIT 1000"

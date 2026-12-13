@@ -212,9 +212,9 @@ export const api = {
   searchPopular: (signal?: AbortSignal) => request<SearchPopular>("/search/popular", { signal }),
   searchTab: <T extends SearchTab>(tab: T, q: string, params: PageParams, signal?: AbortSignal) =>
     request<SearchTabResult[T]>(`/search/${tab}${qs({ q, ...params })}`, { signal }),
-  waveform: (trackId: string) =>
+  waveform: (trackId: string, mediaVersion?: string) =>
     request<{ peaks: number[]; version?: number }>(
-      `/tracks/${trackId}/waveform?v=${WAVEFORM_VERSION}`,
+      `/tracks/${trackId}/waveform${qs({ v: WAVEFORM_VERSION, mediaVersion })}`,
       {
         headers: { "Cache-Control": "no-cache" },
       },

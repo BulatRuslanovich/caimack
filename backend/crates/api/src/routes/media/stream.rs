@@ -43,7 +43,7 @@ pub(super) async fn waveform(
     RoutePath(id): RoutePath<Uuid>,
 ) -> ApiResult<impl IntoResponse> {
     let peaks = streaming::waveform(&state.db, id).await?;
-    Ok(([(header::CACHE_CONTROL, "private, max-age=86400")], Json(Waveform { peaks, version: media::cues::VERSION })))
+    Ok(([(header::CACHE_CONTROL, REVALIDATE)], Json(Waveform { peaks, version: media::cues::VERSION })))
 }
 
 #[derive(Deserialize)]

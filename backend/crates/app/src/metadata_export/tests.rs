@@ -101,8 +101,16 @@ async fn seed(db: &PgPool, storage: &Storage, audio: &Path) -> anyhow::Result<(U
     .await?;
     sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES($1,ARRAY[1.0]::real[],1,'model','strategy',$2,true,'2020-01-01T00:00Z')")
         .bind(id).bind(&hash).execute(db).await?;
-    sqlx::query("INSERT INTO track_cues(track_id,source_hash,version,succeeded,analyzed_at) VALUES($1,$2,1,true,'2020-01-01T00:00Z')")
-        .bind(id).bind(&hash).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO track_cues(track_id,source_hash,version,succeeded,audio_start_seconds,audio_end_seconds,
+         outro_start_seconds,tempo_bpm,loudness_lufs,true_peak_db,musical_key,waveform,analyzed_at)
+         VALUES($1,$2,$3,true,0,2,1.8,100,-13,-1,5,decode('0102ff','hex'),'2020-01-01T00:00Z')",
+    )
+    .bind(id)
+    .bind(&hash)
+    .bind(media::cues::VERSION)
+    .execute(db)
+    .await?;
     let cache = storage.hls_variant_dir(&hash, AudioQuality::Low)?;
     fs::create_dir_all(&cache)?;
     fs::write(cache.join(media::ffmpeg::HLS_INDEX), "#EXTM3U\n")?;
@@ -136,6 +144,12 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         let current = get_track(&db, id).await?;
         assert_ne!(current.content_hash, old_hash);
         assert_eq!(current.content_hash, storage::hash_file(&audio)?.1);
+        let dto = crate::catalog::tracks::get(&db, Uuid::nil(), id).await?;
+        assert_eq!(dto.media_version, current.content_hash);
+        assert_eq!(dto.cues.context("retained cues")?.bpm, Some(100.0));
+        assert_eq!(dto.loudness.context("retained loudness")?.lufs, -13.0);
+        assert!(dto.key.is_some());
+        assert_eq!(streaming::waveform(&db, id).await?, [1, 2, 255]);
         let retained:(String,String,Vec<f32>,chrono::DateTime<chrono::Utc>)=sqlx::query_as("SELECT t.media_cache_hash,e.source_hash,e.vector,e.analyzed_at FROM tracks t JOIN track_embeddings e ON e.track_id=t.id WHERE t.id=$1")
             .bind(id).fetch_one(&db).await?;
         assert_eq!(retained.0, old_hash);

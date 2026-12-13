@@ -90,12 +90,12 @@ export const queries = {
   homeFeed: () =>
     queryOptions({ queryKey: ["homeFeed"], queryFn: ({ signal }) => api.homeFeed(signal) }),
 
-  waveform: (trackId: string) =>
+  waveform: (trackId: string, mediaVersion?: string) =>
     queryOptions({
-      queryKey: ["waveform", trackId, WAVEFORM_VERSION],
+      queryKey: ["waveform", trackId, WAVEFORM_VERSION, mediaVersion],
       queryFn: async () => {
         try {
-          const waveform = await api.waveform(trackId);
+          const waveform = await api.waveform(trackId, mediaVersion);
           return waveform.version === WAVEFORM_VERSION && waveform.peaks.length > 0
             ? waveform.peaks
             : null;
