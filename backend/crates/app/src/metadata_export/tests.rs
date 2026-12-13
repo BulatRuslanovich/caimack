@@ -253,3 +253,12 @@ async fn tag_exports_preserve_lookup_progress_but_audio_replacements_reset_it(db
     assert_eq!(outcomes, vec![None, None]);
     Ok(())
 }
+
+async fn run(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+) -> anyhow::Result<crate::library_scan::maintenance::Summary> {
+    use crate::library_scan::maintenance::{self, Scope};
+    maintenance::run(db, storage, cancel, Scope::Full, false, true).await
+}

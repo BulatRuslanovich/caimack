@@ -179,6 +179,9 @@ fn russian(template: &str) -> Option<&'static str> {
         "The file is waiting for another scan." => "После ошибки файл ожидает повторной проверки.",
         "The file now has the same content as another track." => "Теперь содержимое файла совпадает с другим треком.",
         "The file could not be processed." => "Файл не удалось обработать.",
+        "Music file maintenance failed. Check the server log." => {
+            "Не удалось обработать музыкальные файлы. Проверьте журнал сервера."
+        }
         "Artwork and lyrics could not be exported. Check write permissions and the server log." => {
             "Не удалось сохранить обложку и текст рядом с музыкой. Проверьте права записи и журнал сервера."
         }

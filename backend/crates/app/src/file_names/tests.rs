@@ -354,3 +354,12 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
     assert!(storage.hls_variant_ready(&hash, quality));
     Ok(())
 }
+
+async fn run(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+) -> anyhow::Result<crate::library_scan::maintenance::Summary> {
+    use crate::library_scan::maintenance::{self, Scope};
+    maintenance::run(db, storage, cancel, Scope::Full, true, false).await
+}

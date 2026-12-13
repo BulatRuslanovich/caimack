@@ -43,10 +43,19 @@ write access to the parent directories. Recreate the API using the server
 manager or your Compose file list. For a native backend set the flags in
 `backend/.env` and restart. See [configuration](configuration.md).
 
-Eligible existing files are processed at startup, and background passes
-handle new uploads or catalog changes independently of recurring scans.
-Check the **Upload** page for result counts and errors. Disabling an option
-stops new work. Journaled operations can still be recovered before a scan.
+At startup and after each scheduled or manual scan, the server checks all
+eligible tracks in batches. This includes checking for external changes to
+artwork and lyric companions. The interval before the next scheduled scan
+starts when the previous scan finishes. With `LIBRARY_SCAN_INTERVAL_MINUTES=0`,
+start a manual scan to pick up external changes after startup.
+
+When either option is enabled, a background pass runs about every 30 seconds
+between scans. It recovers unfinished file operations and processes queued
+uploads, catalog edits and retries. PostgreSQL keeps at most one pending
+revision per track. An edit made during processing stays queued for the next
+pass. Check the **Upload** page for changes and errors, and the server log
+for the number of tracks checked. Disabling an option stops new work for
+that option. Journaled operations can still be recovered before a scan.
 
 ## Rename from catalog metadata
 

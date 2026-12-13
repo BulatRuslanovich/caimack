@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.path, f.size_bytes, f.modified_at, f.content_hash, f.track_id, f.status, f.missing_since,\n                      f.next_attempt_at,\n                      CASE WHEN f.status = $1 THEN\n                               t.id IS NOT NULL AND t.id = f.track_id AND t.file_path = 'library/' || f.path\n                               AND t.file_size = f.size_bytes AND f.problem IS NULL\n                           WHEN f.status = $2 THEN\n                               t.id IS NOT NULL AND t.file_path <> 'library/' || f.path\n                           ELSE false END AS \"consistent!\"\n               FROM library_files f LEFT JOIN tracks t ON t.content_hash = f.content_hash",
+  "query": "SELECT f.path, f.size_bytes, f.modified_at, f.content_hash, f.track_id, f.status, f.missing_since,\n                          f.next_attempt_at,\n                          CASE WHEN f.status = $1 THEN\n                                   t.id IS NOT NULL AND t.id = f.track_id AND t.file_path = 'library/' || f.path\n                                   AND t.file_size = f.size_bytes AND f.problem IS NULL\n                               WHEN f.status = $2 THEN\n                                   t.id IS NOT NULL AND t.file_path <> 'library/' || f.path\n                               ELSE false END AS \"consistent!\"\n                   FROM library_files f LEFT JOIN tracks t ON t.content_hash = f.content_hash\n                   WHERE f.path > $3 ORDER BY f.path LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -101,7 +101,9 @@
     "parameters": {
       "Left": [
         "Int2",
-        "Int2"
+        "Int2",
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -116,5 +118,5 @@
       null
     ]
   },
-  "hash": "8ab389138b7f9fd34746f12f54902949fcf86326cbf2370db911c964039f226b"
+  "hash": "15ef11495abd1069013e16e3d426d95f87cfde153273a405e91379681ec60880"
 }

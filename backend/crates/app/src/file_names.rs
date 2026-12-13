@@ -17,7 +17,8 @@ const SIDECARS: &[&str] = &["lrc", "txt", "srt", "jpg", "jpeg", "png"];
 #[derive(Default)]
 pub(super) struct Report {
     pub renamed: u64,
-    pub problems: Vec<String>,
+    pub checked: u64,
+    pub problems: Vec<(Uuid, String)>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -349,37 +350,56 @@ async fn finish(db: &PgPool, storage: &Storage, job: Job) -> anyhow::Result<()> 
 
 // Caller holds the shared scan/rename lock. Recovery must precede walking the folder.
 pub(super) async fn recover(db: &PgPool, storage: &Storage) -> anyhow::Result<Report> {
-    let jobs: Vec<Job> = sqlx::query_as("SELECT id,track_id,source_path,target_path,moves FROM file_renames WHERE completed_at IS NULL ORDER BY created_at")
-        .fetch_all(db).await?;
     let mut report = Report::default();
-    for job in jobs {
-        let path = job.source_path.clone();
-        match finish(db, storage, job).await {
-            Ok(()) => report.renamed += 1,
-            Err(error) => {
-                tracing::warn!("Renaming {path} failed: {error:#}");
-                report.problems.push(path);
+    let mut after = None::<Uuid>;
+    loop {
+        let jobs: Vec<Job> = sqlx::query_as(
+            "SELECT id,track_id,source_path,target_path,moves FROM file_renames WHERE completed_at IS NULL
+             AND ($1::uuid IS NULL OR track_id > $1) ORDER BY track_id LIMIT 256",
+        )
+        .bind(after)
+        .fetch_all(db)
+        .await?;
+        let Some(last) = jobs.last() else { break };
+        after = Some(last.track_id);
+        for job in jobs {
+            let path = job.source_path.clone();
+            let id = job.track_id;
+            match finish(db, storage, job).await {
+                Ok(()) => report.renamed += 1,
+                Err(error) => {
+                    tracing::warn!("Renaming {path} failed: {error:#}");
+                    report.problems.push((id, path));
+                }
             }
         }
     }
     Ok(report)
 }
 
-pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationToken) -> anyhow::Result<Report> {
-    let Some(_lock) = lock(storage)? else {
-        return Ok(Report::default());
-    };
-    anyhow::ensure!(
-        crate::metadata_export::recover(db, storage).await?.problems.is_empty(),
-        "Pending metadata exports must be recovered before renaming"
-    );
-    let mut report = recover(db, storage).await?;
-    let tracks: Vec<Track> = sqlx::query_as("SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,t.file_name_verified FROM readable_tracks t JOIN artists a ON a.id=t.artist_id WHERE NOT EXISTS(SELECT 1 FROM file_renames r WHERE r.track_id=t.id AND r.completed_at IS NULL) ORDER BY t.created_at,t.id")
-        .fetch_all(db).await?;
+// Caller holds the scan lock and has recovered both journals.
+pub(super) async fn process(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+    ids: &[Uuid],
+) -> anyhow::Result<Report> {
+    let mut report = Report::default();
+    let tracks: Vec<Track> = sqlx::query_as(
+        "SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,t.file_name_verified
+         FROM readable_tracks t JOIN artists a ON a.id=t.artist_id
+         WHERE t.id=ANY($1) AND NOT EXISTS(
+             SELECT 1 FROM file_renames r WHERE r.track_id=t.id AND r.completed_at IS NULL)
+         ORDER BY t.created_at,t.id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
     for track in tracks {
         if cancel.is_cancelled() {
             break;
         }
+        report.checked += 1;
         let Some(desired) = stem(&track.artist, &track.title) else {
             continue;
         };
@@ -391,7 +411,7 @@ pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationTok
                     Ok(_) => continue,
                     Err(error) => {
                         tracing::warn!("Cannot verify {}: {error:#}", track.file_path);
-                        report.problems.push(track.file_path);
+                        report.problems.push((track.id, track.file_path));
                         continue;
                     }
                 };
@@ -426,7 +446,7 @@ pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationTok
             Ok(false) => {}
             Err(error) => {
                 tracing::warn!("Renaming {} failed: {error:#}", track.file_path);
-                report.problems.push(track.file_path);
+                report.problems.push((track.id, track.file_path));
             }
         }
     }

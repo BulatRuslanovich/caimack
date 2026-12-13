@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 mod artwork;
+pub(crate) mod maintenance;
 #[cfg(all(test, feature = "integration-tests"))]
 mod retry_tests;
 
@@ -17,6 +18,8 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use maintenance::Scope;
+
 use crate::catalog::edit;
 use crate::error::Message;
 use crate::i18n::Lang;
@@ -24,6 +27,7 @@ use crate::storage::{self, LIBRARY_DIRECTORY, Storage, StoredFile};
 use crate::upload::Uploads;
 use crate::{AppError, json};
 
+const SCAN_BATCH: i64 = 1024;
 const STARTUP_DELAY: Duration = Duration::from_secs(15);
 const MISSING_GRACE: chrono::Duration = chrono::Duration::days(30);
 const RETRY_DELAY: chrono::Duration = chrono::Duration::minutes(5);
@@ -158,6 +162,8 @@ enum Action {
     Added,
 }
 
+type Missing = (Option<Uuid>, Status, Option<DateTime<Utc>>);
+
 #[derive(Debug)]
 struct Known {
     size: i64,
@@ -255,19 +261,19 @@ impl LibraryScanner {
                 let trigger = tokio::select! {
                     () = cancel.cancelled() => return,
                     () = tokio::time::sleep(Duration::from_secs(30)), if (self.rename_files || self.export_metadata) && !first => {
-                        self.maintain(&cancel).await;
+                        self.maintain(&cancel, Scope::Changes).await;
                         continue;
                     }
                     () = self.wake.notified() => ScanTrigger::Manual,
                     () = tokio::time::sleep_until(next_scan), if first || interval.is_some() => ScanTrigger::Automatic,
                 };
                 first = false;
-                next_scan = tokio::time::Instant::now() + interval.unwrap_or(STARTUP_DELAY);
                 if let Some(root) = self.storage.library_root() {
                     self.scan(&root, &cancel, trigger).await;
                 } else if self.rename_files || self.export_metadata {
-                    self.maintain(&cancel).await;
+                    self.maintain(&cancel, Scope::Full).await;
                 }
+                next_scan = tokio::time::Instant::now() + interval.unwrap_or(STARTUP_DELAY);
             }
         })
     }
@@ -286,7 +292,7 @@ impl LibraryScanner {
             tracing::error!(error = %format!("{error:#}"), "Music folder scan failed");
             self.problem(String::new(), message("The music folder could not be scanned."));
         } else if self.rename_files || self.export_metadata {
-            self.maintain(cancel).await;
+            self.maintain(cancel, Scope::Full).await;
         }
         let status = self.status(Lang::En);
         let outcome = if cancel.is_cancelled() {
@@ -355,53 +361,71 @@ impl LibraryScanner {
             self.failed(&path.to_string_lossy(), message("The file could not be read."));
         }
 
-        let mut known: HashMap<String, Known> = sqlx::query!(
-            r#"SELECT f.path, f.size_bytes, f.modified_at, f.content_hash, f.track_id, f.status, f.missing_since,
-                      f.next_attempt_at,
-                      CASE WHEN f.status = $1 THEN
-                               t.id IS NOT NULL AND t.id = f.track_id AND t.file_path = 'library/' || f.path
-                               AND t.file_size = f.size_bytes AND f.problem IS NULL
-                           WHEN f.status = $2 THEN
-                               t.id IS NOT NULL AND t.file_path <> 'library/' || f.path
-                           ELSE false END AS "consistent!"
-               FROM library_files f LEFT JOIN tracks t ON t.content_hash = f.content_hash"#,
-            Status::Linked as i16,
-            Status::Skipped as i16
-        )
-        .fetch_all(&self.db)
-        .await?
-        .into_iter()
-        .map(|row| {
-            let known = Known {
-                size: row.size_bytes,
-                modified: row.modified_at,
-                content_hash: row.content_hash,
-                track_id: row.track_id,
-                status: Status::from_db(row.status),
-                missing_since: row.missing_since,
-                next_attempt_at: row.next_attempt_at,
-                consistent: row.consistent,
-            };
-            (row.path, known)
-        })
-        .collect();
-
-        if walked.files.is_empty() && known.values().any(|row| row.track_id.is_some()) {
+        if walked.files.is_empty()
+            && sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM library_files WHERE track_id IS NOT NULL)")
+                .fetch_one(&self.db)
+                .await?
+        {
             tracing::warn!("The music folder is empty: assuming it is not mounted and keeping every track");
             self.problem(String::new(), message("The music folder is empty. Is the drive connected?"));
             return Ok(());
         }
 
-        let on_disk: HashSet<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
-        let missing = |path: &str| !on_disk.contains(path) && walked.could_inspect(path);
-        let mut gone: HashMap<String, (String, Uuid)> = known
-            .iter()
-            .filter(|(path, row)| missing(path) && row.status == Status::Linked && row.consistent)
-            .filter_map(|(path, row)| Some((row.content_hash.clone()?, (path.clone(), row.track_id?))))
-            .collect();
+        // Match each page against the sorted walk. Keep only the action for
+        // present files and the missing records needed for move detection.
+        let mut actions: Vec<_> = (0..walked.files.len()).map(|_| Action::Added).collect();
+        let mut missing = HashMap::new();
+        let mut gone = HashMap::new();
+        let mut after = String::new();
+        while !cancel.is_cancelled() {
+            let rows = sqlx::query!(
+                r#"SELECT f.path, f.size_bytes, f.modified_at, f.content_hash, f.track_id, f.status, f.missing_since,
+                          f.next_attempt_at,
+                          CASE WHEN f.status = $1 THEN
+                                   t.id IS NOT NULL AND t.id = f.track_id AND t.file_path = 'library/' || f.path
+                                   AND t.file_size = f.size_bytes AND f.problem IS NULL
+                               WHEN f.status = $2 THEN
+                                   t.id IS NOT NULL AND t.file_path <> 'library/' || f.path
+                               ELSE false END AS "consistent!"
+                   FROM library_files f LEFT JOIN tracks t ON t.content_hash = f.content_hash
+                   WHERE f.path > $3 ORDER BY f.path LIMIT $4"#,
+                Status::Linked as i16,
+                Status::Skipped as i16,
+                after,
+                SCAN_BATCH
+            )
+            .fetch_all(&self.db)
+            .await?;
+            let Some(last) = rows.last() else { break };
+            after.clone_from(&last.path);
+            for row in rows {
+                let status = Status::from_db(row.status);
+                if let Ok(index) = walked.files.binary_search_by(|file| file.path.cmp(&row.path)) {
+                    let known = Known {
+                        size: row.size_bytes,
+                        modified: row.modified_at,
+                        content_hash: row.content_hash,
+                        track_id: row.track_id,
+                        status,
+                        missing_since: row.missing_since,
+                        next_attempt_at: row.next_attempt_at,
+                        consistent: row.consistent,
+                    };
+                    actions[index] = known.action(&walked.files[index], trigger);
+                } else if walked.could_inspect(&row.path) {
+                    if status == Status::Linked
+                        && row.consistent
+                        && let (Some(hash), Some(track)) = (row.content_hash, row.track_id)
+                    {
+                        gone.insert(hash, (row.path.clone(), track));
+                    }
+                    missing.insert(row.path, (row.track_id, status, row.missing_since));
+                }
+            }
+        }
 
         let mut reported = std::time::Instant::now();
-        for file in &walked.files {
+        for (file, action) in walked.files.iter().zip(actions) {
             if cancel.is_cancelled() {
                 return Ok(());
             }
@@ -418,7 +442,6 @@ impl LibraryScanner {
                 );
                 reported = std::time::Instant::now();
             }
-            let action = known.get(&file.path).map_or(Action::Added, |row| row.action(file, trigger));
             match action {
                 Action::Unchanged => {}
                 Action::Deferred => self.failed(&file.path, message("The file is waiting for another scan.")),
@@ -426,24 +449,20 @@ impl LibraryScanner {
                     Self::remember(&self.db, file, content_hash.as_deref(), None, Status::Removed, None).await?;
                 }
                 Action::Changed { track } => self.changed(root, file, track).await?,
-                Action::Added => self.added(root, file, &mut gone, &mut known).await?,
+                Action::Added => self.added(root, file, &mut gone, &mut missing).await?,
             }
         }
 
         let now = Utc::now();
-        for (path, row) in &known {
+        for (path, (track, status, missing_since)) in missing {
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            if !missing(path) {
-                continue;
-            }
-            let track = row.track_id;
-            if track.is_none() && row.status != Status::Removed {
+            if track.is_none() && status != Status::Removed {
                 sqlx::query!("DELETE FROM library_files WHERE path = $1", path).execute(&self.db).await?;
                 continue;
             }
-            match row.missing_since {
+            match missing_since {
                 None => {
                     sqlx::query!("UPDATE library_files SET missing_since = $2 WHERE path = $1", path, now)
                         .execute(&self.db)
@@ -457,7 +476,7 @@ impl LibraryScanner {
                         let still_here = sqlx::query_scalar!(
                             r#"SELECT EXISTS (SELECT 1 FROM tracks WHERE id = $1 AND file_path = $2) AS "exists!""#,
                             track,
-                            library_path(path)
+                            library_path(&path)
                         )
                         .fetch_one(&self.db)
                         .await?;
@@ -473,71 +492,6 @@ impl LibraryScanner {
             }
         }
         artwork::fill_missing(&self.db, &self.storage, root, cancel).await
-    }
-
-    async fn maintain(&self, cancel: &CancellationToken) {
-        if self.rename_files {
-            self.rename(cancel).await;
-        }
-        if self.export_metadata {
-            match crate::metadata_export::run(&self.db, &self.storage, cancel).await {
-                Ok(report) => {
-                    if report.exported > 0 {
-                        tracing::info!(
-                            exported = report.exported,
-                            failed = report.problems.len(),
-                            "Artwork and lyrics export finished"
-                        );
-                    }
-                    self.update(|p| p.status.exported += report.exported);
-                    for path in report.problems {
-                        self.failed(
-                            &path,
-                            message(
-                                "Artwork and lyrics could not be exported. Check write permissions and the server log.",
-                            ),
-                        );
-                    }
-                }
-                Err(error) => {
-                    tracing::error!(error = %format!("{error:#}"), "Artwork and lyrics export failed");
-                    self.problem(
-                        String::new(),
-                        message(
-                            "Artwork and lyrics could not be exported. Check write permissions and the server log.",
-                        ),
-                    );
-                }
-            }
-        }
-    }
-
-    async fn rename(&self, cancel: &CancellationToken) {
-        match crate::file_names::run(&self.db, &self.storage, cancel).await {
-            Ok(report) => {
-                if report.renamed > 0 {
-                    tracing::info!(
-                        renamed = report.renamed,
-                        failed = report.problems.len(),
-                        "Music file renaming finished"
-                    );
-                }
-                self.update(|p| p.status.renamed += report.renamed);
-                for path in report.problems {
-                    self.failed(
-                        &path,
-                        message("The file could not be renamed. Check folder write permissions and the server log."),
-                    );
-                }
-            }
-            Err(error) => {
-                tracing::error!(error = %format!("{error:#}"), "Music file renaming failed");
-                self.problem(
-                    String::new(),
-                    message("The file could not be renamed. Check folder write permissions and the server log."),
-                );
-            }
-        }
     }
 
     async fn changed(&self, root: &Path, file: &DiskFile, track: Uuid) -> anyhow::Result<()> {
@@ -622,7 +576,7 @@ impl LibraryScanner {
         root: &Path,
         file: &DiskFile,
         gone: &mut HashMap<String, (String, Uuid)>,
-        known: &mut HashMap<String, Known>,
+        missing: &mut HashMap<String, Missing>,
     ) -> anyhow::Result<()> {
         let Some(format) = formats::for_file_name(&file.path) else { return Ok(()) };
         let hash = match file.inspect(root.join(&file.path), |_| Ok(())).await {
@@ -648,7 +602,7 @@ impl LibraryScanner {
                 sqlx::query!("DELETE FROM library_files WHERE path = $1", old_path).execute(&mut *tx).await?;
                 Self::remember(&mut *tx, file, Some(&hash), Some(track), Status::Linked, None).await?;
                 tx.commit().await?;
-                known.remove(&old_path);
+                missing.remove(&old_path);
                 self.update(|progress| progress.status.moved += 1);
                 return Ok(());
             }
