@@ -110,7 +110,9 @@ function PlayerSessionProvider({
     queueRef,
     orderRef,
     originalQueueRef,
+    updateQueue,
     applyQueue,
+    editRevision,
     currentTrack,
     nextTrack,
     restoreSession,
@@ -159,7 +161,7 @@ function PlayerSessionProvider({
     autoplay: autoplay && localOutput,
     queueRef,
     orderRef,
-    applyQueue,
+    applyQueue: updateQueue,
     setCurrentIndex,
   });
 
@@ -221,7 +223,7 @@ function PlayerSessionProvider({
       radioSession,
       collection,
     },
-    isPlaying,
+    { isPlaying, localOutput, editRevision },
     {
       restoreQueue: restoreSession,
       restorePreferences,
@@ -482,6 +484,7 @@ function PlayerSessionProvider({
     orderRef,
     live,
     applyQueue,
+    updateQueue,
     setCurrentIndex,
     noteRadioInsert,
   });

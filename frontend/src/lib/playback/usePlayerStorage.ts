@@ -7,7 +7,8 @@ import type { PlaybackCollection, RadioSessionState, RepeatMode } from "@/lib/pl
 import { validRadioSession } from "@/lib/playback/radioSession";
 import { readStoredJson, writeStored, writeStoredJson } from "@/lib/storage";
 import type { Track } from "@/lib/types";
-import { useEffect, useRef } from "react";
+import { randomUuid } from "@/lib/randomUuid";
+import { useEffect, useRef, useState } from "react";
 
 const STORAGE_KEY = "music-streaming.player";
 
@@ -36,7 +37,12 @@ export function readPersistedPlayer(userId: string | null): PersistedPlayer | nu
   const stored = readStoredJson(`${STORAGE_KEY}:${userId}`);
   if (stored === null || typeof stored !== "object") return null;
 
-  const saved = stored as Partial<PersistedPlayer>;
+  const saved = stored as Partial<PersistedPlayer> & Partial<Version>;
+  const checkpoint = readStoredJson(positionKey(userId)) as (Version & { position: number }) | null;
+  const position =
+    saved.owner && checkpoint?.owner === saved.owner && checkpoint.revision === saved.revision
+      ? checkpoint.position
+      : saved.position;
   const queue = Array.isArray(saved.queue) ? saved.queue : [];
   const index = typeof saved.index === "number" ? saved.index : 0;
   const collection = saved.collection;
@@ -44,7 +50,7 @@ export function readPersistedPlayer(userId: string | null): PersistedPlayer | nu
   return {
     queue,
     index: index >= 0 && index < queue.length ? index : -1,
-    position: typeof saved.position === "number" ? saved.position : 0,
+    position: typeof position === "number" ? position : 0,
     volume: typeof saved.volume === "number" ? saved.volume : 1,
     muted: saved.muted === true,
     shuffle: saved.shuffle === true,
@@ -63,76 +69,119 @@ export function readPersistedPlayer(userId: string | null): PersistedPlayer | nu
   };
 }
 
+interface Version {
+  owner: string;
+  revision: number;
+}
+
+const positionKey = (userId: string) => `${STORAGE_KEY}:${userId}:position`;
+
+export interface SessionActivity {
+  isPlaying: boolean;
+  localOutput: boolean;
+  editRevision: number;
+}
+
+const preferenceKeys = [
+  "volume",
+  "muted",
+  "repeat",
+  "crossfade",
+  "smartTransitions",
+  "normalizeVolume",
+  "autoplay",
+] as const;
+type PreferenceKey = (typeof preferenceKeys)[number];
+
+export function createSessionWriter(userId: string) {
+  const key = `${STORAGE_KEY}:${userId}`;
+  const owner = randomUuid();
+  let revision = 0;
+
+  const current = () => readStoredJson(key) as (PersistedPlayer & Partial<Version>) | null;
+  const owns = (saved: Partial<Version> | null) =>
+    saved?.owner === owner && saved.revision === revision;
+
+  function save(
+    snapshot: PersistedPlayer,
+    mode: "claim" | "update",
+    changed: PreferenceKey[] = [],
+  ) {
+    const commit = () => {
+      const saved = current();
+      if (mode === "update" && !owns(saved)) {
+        // A paused, restored tab may adjust preferences without publishing its old queue.
+        if (changed.length) {
+          const preferences = Object.fromEntries(changed.map((key) => [key, snapshot[key]]));
+          writeStoredJson(key, { ...saved, ...preferences });
+        }
+        return;
+      }
+      revision = (saved?.revision ?? 0) + 1;
+      writeStoredJson(key, { ...snapshot, owner, revision });
+    };
+
+    // Serialize the ownership check and the write across same-origin tabs.
+    if (navigator.locks) return navigator.locks.request(key, commit);
+    commit();
+  }
+
+  function checkpoint(position: number) {
+    // pagehide cannot wait for an asynchronous lock. A late position can never
+    // replace a queue and is ignored on restore unless both versions match.
+    if (revision && owns(current())) {
+      writeStoredJson(positionKey(userId), { owner, revision, position });
+    }
+  }
+
+  return { save, checkpoint };
+}
+
 export function usePersistedPlayer(
   userId: string | null,
   snapshot: PersistedPlayer,
   ready: boolean,
-  isPlaying: boolean,
+  activity: SessionActivity,
 ) {
-  const key = userId ? `${STORAGE_KEY}:${userId}` : null;
+  const [writer] = useState(() => (userId ? createSessionWriter(userId) : null));
   const latest = useRef(snapshot);
+  const previous = useRef<{ snapshot: PersistedPlayer; activity: SessionActivity } | null>(null);
+  const { isPlaying, localOutput } = activity;
 
   useEffect(() => {
     latest.current = snapshot;
+    if (!ready || !writer) return;
+    const last = previous.current;
+    previous.current = { snapshot, activity };
+    if (!localOutput || !last) return;
+
+    const claim =
+      activity.editRevision !== last.activity.editRevision ||
+      (isPlaying && !last.activity.isPlaying);
+    const before = last.snapshot;
+    const changed = preferenceKeys.filter((key) => snapshot[key] !== before[key]);
+    if (
+      claim ||
+      changed.length ||
+      snapshot.queue !== before.queue ||
+      snapshot.index !== before.index ||
+      snapshot.shuffle !== before.shuffle ||
+      snapshot.radioSession !== before.radioSession ||
+      snapshot.collection !== before.collection
+    ) {
+      void writer.save(snapshot, claim ? "claim" : "update", changed);
+    }
   });
 
-  const {
-    queue,
-    index,
-    volume,
-    muted,
-    shuffle,
-    repeat,
-    crossfade,
-    smartTransitions,
-    normalizeVolume,
-    autoplay,
-    radioSession,
-    collection,
-  } = snapshot;
-
   useEffect(() => {
-    if (ready && key) writeStoredJson(key, latest.current);
-  }, [
-    ready,
-    key,
-    queue,
-    index,
-    volume,
-    muted,
-    shuffle,
-    repeat,
-    crossfade,
-    smartTransitions,
-    normalizeVolume,
-    autoplay,
-    radioSession,
-    collection,
-  ]);
-
-  useEffect(() => {
-    if (!ready || !key) return;
-
-    const save = () => writeStoredJson(key, latest.current);
+    if (!ready || !writer || !localOutput) return;
+    const save = () => writer.checkpoint(latest.current.position);
     window.addEventListener("pagehide", save);
-
+    const timer = isPlaying ? window.setInterval(save, POSITION_SAVE_INTERVAL_MS) : null;
     return () => {
       window.removeEventListener("pagehide", save);
+      if (timer !== null) window.clearInterval(timer);
       save();
     };
-  }, [ready, key]);
-
-  useEffect(() => {
-    if (!ready || !isPlaying || !key) return;
-
-    const timer = window.setInterval(
-      () => writeStoredJson(key, latest.current),
-      POSITION_SAVE_INTERVAL_MS,
-    );
-
-    return () => {
-      window.clearInterval(timer);
-      writeStoredJson(key, latest.current);
-    };
-  }, [ready, isPlaying, key]);
+  }, [ready, writer, localOutput, isPlaying]);
 }

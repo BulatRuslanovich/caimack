@@ -19,6 +19,7 @@ interface QueueEditingInput {
   orderRef: RefObject<number[]>;
   live: RefObject<{ currentIndex: number; shuffle: boolean }>;
   applyQueue: (queue: Track[], order: number[]) => void;
+  updateQueue: (queue: Track[], order: number[]) => void;
   setCurrentIndex: Dispatch<SetStateAction<number>>;
   noteRadioInsert: (at: number, previousLength: number) => void;
   pinRadioTrack: (trackId: string) => void;
@@ -29,6 +30,7 @@ export function useQueueEditing({
   orderRef,
   live,
   applyQueue,
+  updateQueue,
   setCurrentIndex,
   noteRadioInsert,
   pinRadioTrack,
@@ -103,12 +105,12 @@ export function useQueueEditing({
 
   const patchTrack = useCallback(
     (trackId: string, changes: Partial<Track>) => {
-      applyQueue(
+      updateQueue(
         queueRef.current.map((track) => (track.id === trackId ? { ...track, ...changes } : track)),
         orderRef.current,
       );
     },
-    [applyQueue, orderRef, queueRef],
+    [updateQueue, orderRef, queueRef],
   );
 
   return { addToQueue, playNext, removeFromQueue, moveInQueue, patchTrack };

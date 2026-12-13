@@ -475,8 +475,9 @@ try {
   const browserInfo = await (await fetch(`http://127.0.0.1:${debugging}/json/version`)).json();
   const browserSession = await Cdp.open(browserInfo.webSocketDebuggerUrl);
   sessions.push(browserSession);
-  const page = async (savedPlayer) => {
-    const { browserContextId } = await browserSession.send("Target.createBrowserContext");
+  const page = async (savedPlayer, context) => {
+    const { browserContextId } =
+      context ?? (await browserSession.send("Target.createBrowserContext"));
     const { targetId } = await browserSession.send("Target.createTarget", {
       url: "about:blank",
       browserContextId,
@@ -489,7 +490,7 @@ try {
     await page.send("Page.addScriptToEvaluateOnNewDocument", {
       // Effects are off by default. Enable one explicitly for the fullscreen
       // renderer checks instead of depending on a previous browser preference.
-      source: `localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
+      source: `if (location.origin === "${frontendUrl}") localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
     });
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
@@ -521,8 +522,72 @@ try {
         ),
       "track list hydration",
     );
-    return { page, targetId };
+    return { page, targetId, browserContextId };
   };
+  {
+    const first = await page();
+    const second = await page(undefined, first);
+    const saved = `JSON.parse(localStorage.getItem("music-streaming.player:${user.id}"))`;
+    const leave = async (tab) => {
+      await tab.send("Page.navigate", { url: "about:blank" });
+      await until(() => tab.eval("location.href === 'about:blank'"), "tab left the player");
+    };
+    await until(() => devices.size === 2, "two tabs sharing storage");
+    await first.page.send("Page.bringToFront");
+    await click(first.page, "Play First tone");
+    await until(() => playing(first.page), "first tab playing");
+    await click(first.page, "Pause");
+    await until(async () => !(await playing(first.page)), "first tab paused");
+    await until(
+      () => second.page.eval(`${saved}?.queue.length === 3`),
+      "queue visible across tabs",
+    );
+    await leave(second.page);
+    assert.equal(await first.page.eval(`${saved}.queue.length`), 3, "idle tab preserves the queue");
+    await leave(first.page);
+    await until(() => devices.size === 0, "both tabs disconnected");
+    const restored = await page(undefined, first);
+    await until(
+      () =>
+        restored.page.eval(
+          "document.querySelector('footer.player-shell')?.innerText.includes('First tone')",
+        ),
+      "paused queue restored",
+    );
+    await click(restored.page, "Playback queue");
+    await until(
+      () =>
+        restored.page.eval(`(() => {
+      const clear = [...document.querySelectorAll('[data-queue-panel] button')].find(b => b.textContent.trim() === 'Clear');
+      clear?.click();
+      return !!clear;
+    })()`),
+      "explicitly clear restored queue",
+    );
+    await until(() => restored.page.eval(`${saved}.queue.length === 0`), "clear persisted");
+    // Leave the owner first. Returning through history may resume a cached, stale player.
+    await leave(restored.page);
+    const history = await first.page.send("Page.getNavigationHistory");
+    await first.page.send("Page.navigateToHistoryEntry", {
+      entryId: history.entries[history.currentIndex - 1].id,
+    });
+    await until(
+      () => first.page.eval(`!!document.querySelector('[aria-label="Play First tone"]')`),
+      "first tab returned through history",
+    );
+    await leave(first.page);
+    const reopened = await page(undefined, first);
+    assert.equal(await reopened.page.eval(`${saved}.queue.length`), 0, "clear survives both tabs");
+    await browserSession.send("Target.disposeBrowserContext", {
+      browserContextId: first.browserContextId,
+    });
+    for (const tab of [first, second, restored, reopened])
+      sessions.splice(sessions.indexOf(tab.page), 1);
+    await until(() => devices.size === 0, "shared profile disconnected");
+    console.log("Shared profile queue persistence passed");
+  }
+  const stateRequests = () => requests.get("PUT /api/playback/connect/state") ?? 0;
+  const initialReports = stateRequests();
   {
     const { page: player, targetId } = await page({
       queue: tracks.slice(0, 2),
@@ -756,9 +821,8 @@ try {
   );
   await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "renderer audio started");
-  const stateRequests = () => requests.get("PUT /api/playback/connect/state") ?? 0;
   await delay(2200);
-  assert.equal(stateRequests(), 0, "a lone renderer does not publish playback state");
+  assert.equal(stateRequests(), initialReports, "a lone renderer does not publish playback state");
 
   const controller = await page();
   await until(() => devices.size === 2, "both playback devices online");

@@ -2,12 +2,17 @@
 
 import { useEffect, useState } from "react";
 import type { RadioSessionState } from "./playerTypes";
-import { readPersistedPlayer, usePersistedPlayer, type PersistedPlayer } from "./usePlayerStorage";
+import {
+  readPersistedPlayer,
+  usePersistedPlayer,
+  type PersistedPlayer,
+  type SessionActivity,
+} from "./usePlayerStorage";
 
 export function usePlayerSession(
   userId: string | null,
   snapshot: PersistedPlayer,
-  isPlaying: boolean,
+  activity: SessionActivity,
   {
     restoreQueue,
     restorePreferences,
@@ -32,5 +37,5 @@ export function usePlayerSession(
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRestored(true);
   }, [userId, restoreQueue, restorePreferences, restoreRadio, resumeAt]);
-  usePersistedPlayer(userId, snapshot, restored, isPlaying);
+  usePersistedPlayer(userId, snapshot, restored, activity);
 }
