@@ -87,9 +87,23 @@ async fn snapshot(State(state): State<AppState>, CurrentUser(user): CurrentUser)
     Ok(download(snapshot.finish().await?, permit))
 }
 
-async fn vectors(State(state): State<AppState>) -> ApiResult<Response> {
+#[derive(Deserialize)]
+struct VectorQuery {
+    version: Option<String>,
+}
+
+async fn vectors(State(state): State<AppState>, Query(query): Query<VectorQuery>) -> ApiResult<Response> {
     let permit = reserve_export()?;
-    Ok(download(sync::vectors(&state.db).await?, permit))
+    let result = sync::vectors(&state.db, query.version.as_deref()).await?;
+    Ok(vector_response(result, permit))
+}
+
+fn vector_response(result: sync::VectorExport, permit: SemaphorePermit<'static>) -> Response {
+    let response = match result.export {
+        Some(export) => download(export, permit),
+        None => (StatusCode::PRECONDITION_FAILED, [(header::CACHE_CONTROL, "private, no-store")]).into_response(),
+    };
+    ([(header::ETAG, format!("\"{}\"", result.version))], response).into_response()
 }
 
 async fn actions(
@@ -139,6 +153,28 @@ async fn audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn vector_download_reports_the_current_version_even_on_mismatch() -> anyhow::Result<()> {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let file = tokio::fs::File::open("Cargo.toml").await?;
+        let length = file.metadata().await?.len();
+        let response = vector_response(
+            sync::VectorExport { version: "current".into(), export: Some(sync::Export { file, length }) },
+            SLOT.try_acquire()?,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::ETAG], "\"current\"");
+        drop(response);
+
+        let response =
+            vector_response(sync::VectorExport { version: "next".into(), export: None }, SLOT.try_acquire()?);
+        assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+        assert_eq!(response.headers()[header::ETAG], "\"next\"");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert!(axum::body::to_bytes(response.into_body(), 1).await?.is_empty());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn dropping_an_unfinished_download_frees_an_export_slot() -> anyhow::Result<()> {

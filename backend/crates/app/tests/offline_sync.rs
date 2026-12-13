@@ -5,6 +5,7 @@
 use app::library::playlists::{self, MembershipChange, PlaylistRequest};
 use app::sync::actions::{self, Action, Batch};
 use chrono::{Duration, Utc};
+use media::mert;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -478,29 +479,65 @@ async fn snapshot_preserves_playlist_order_visibility_and_missing_dates(db: PgPo
 }
 
 #[sqlx::test(migrations = "../../../db/migrations")]
-async fn vector_export_keeps_the_protocol_for_empty_and_populated_libraries(db: PgPool) -> anyhow::Result<()> {
-    let empty = app::sync::vectors(&db).await?;
-    let data: Value = serde_json::from_reader(empty.file.into_std().await)?;
+async fn vector_export_keeps_protocol_one_and_checks_the_snapshot_version(db: PgPool) -> anyhow::Result<()> {
+    let empty = app::sync::vectors(&db, None).await?;
+    let data: Value = serde_json::from_reader(empty.export.unwrap().file.into_std().await)?;
     assert_eq!(data, json!({"protocol":1,"items":[]}));
 
-    let (_, _, tracks) = fixture(&db).await?;
+    let (user, _, tracks) = fixture(&db).await?;
+    let directory = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(directory.path())?;
+    let mut vector = vec![0.0_f32; mert::DIMENSION];
+    vector[..2].copy_from_slice(&[0.25, -0.5]);
     sqlx::query(
         "INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at)
-         VALUES ($1,ARRAY[0.25,-0.5]::real[],2,'model','all','hash0',true,now()),
-                ($2,'{}',0,'model','all','hash1',false,now())",
+         VALUES ($1,$2,$3,$4,$5,'hash0',true,now())",
     )
     .bind(tracks[0])
-    .bind(tracks[1])
+    .bind(&vector)
+    .bind(mert::DIMENSION as i32)
+    .bind(mert::MODEL_ID)
+    .bind(mert::windows::STRATEGY)
     .execute(&db)
     .await?;
-    let export = app::sync::vectors(&db).await?;
-    let data: Value = serde_json::from_reader(export.file.into_std().await)?;
+    let snapshot = snapshot_json(&db, &storage, user).await?;
+    let expected = snapshot["vectorVersion"].as_str().unwrap();
+    assert_ne!(expected, empty.version);
+    let result = app::sync::vectors(&db, Some(expected)).await?;
+    assert_eq!(result.version, expected);
+    let data: Value = serde_json::from_reader(result.export.unwrap().file.into_std().await)?;
     assert_eq!(
         data,
         json!({"protocol":1,"items":[{
-            "trackId":tracks[0],"modelId":"model","strategy":"all","dimension":2,
-            "sourceHash":"hash0","vector":[0.25,-0.5]
+            "trackId":tracks[0],"modelId":mert::MODEL_ID,"strategy":mert::windows::STRATEGY,
+            "dimension":mert::DIMENSION,"sourceHash":"hash0","vector":vector
         }]})
     );
+
+    // A backfill can replace the vector without changing the source or timestamp.
+    sqlx::query("UPDATE track_embeddings SET vector[1] = 0.75").execute(&db).await?;
+    let changed = app::sync::vectors(&db, Some(expected)).await?;
+    assert!(changed.export.is_none());
+    assert_ne!(changed.version, expected);
+    assert_eq!(snapshot_json(&db, &storage, user).await?["vectorVersion"], changed.version);
+
+    // Replacing audio invalidates the old embedding even before reanalysis.
+    sqlx::query("UPDATE tracks SET content_hash = 'replacement' WHERE id = $1").bind(tracks[0]).execute(&db).await?;
+    let stale = app::sync::vectors(&db, Some(&changed.version)).await?;
+    assert!(stale.export.is_none());
+    assert_eq!(stale.version, empty.version);
+    sqlx::query("UPDATE track_embeddings SET analyzed_at = now()").execute(&db).await?;
+    let retry = app::sync::vectors(&db, Some(&stale.version)).await?;
+    let data: Value = serde_json::from_reader(retry.export.unwrap().file.into_std().await)?;
+    assert_eq!(data, json!({"protocol":1,"items":[]}));
+
+    sqlx::query("UPDATE track_embeddings SET source_hash = 'replacement'").execute(&db).await?;
+    let fresh = snapshot_json(&db, &storage, user).await?;
+    let expected = fresh["vectorVersion"].as_str().unwrap();
+    assert_ne!(expected, stale.version);
+    let result = app::sync::vectors(&db, Some(expected)).await?;
+    let data: Value = serde_json::from_reader(result.export.unwrap().file.into_std().await)?;
+    assert_eq!(data["items"][0]["sourceHash"], "replacement");
+    assert_eq!(data["items"][0]["vector"][0], 0.75);
     Ok(())
 }

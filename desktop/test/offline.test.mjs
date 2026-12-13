@@ -294,6 +294,46 @@ for (const prefix of ["", "c".repeat(64) + "/"]) {
   );
 }
 
+test("sync publishes vectors only when the server confirms the snapshot version", async (t) => {
+  const { state, request, client, folder } = await context(t);
+  await request("/desktop/sync/folder", {});
+  await request("/desktop/sync/config", { enabled: true });
+  const run = async () => {
+    await request("/desktop/sync/run", {});
+    await waitFor(() => !client().status().sync.running);
+    assert.equal(client().status().sync.error, null);
+    return client().account.sync.mirror.item("vectors")?.version;
+  };
+  const initial = state.vectorVersion;
+  assert.equal(await run(), initial);
+  const vectors = join(
+    folder,
+    (await readdir(folder))[0],
+    ".caimack",
+    "vectors.json",
+  );
+  const original = await readFile(vectors, "utf8");
+  const next = "b".repeat(64);
+  state.vectorVersion = next;
+  state.vectorItems = [{ trackId: track.id }];
+  state.vectorStatus = 412;
+  state.vectorEtag = "c".repeat(64);
+  assert.equal(await run(), initial);
+  state.vectorStatus = 200;
+  assert.equal(await run(), initial);
+  state.vectorEtag = null;
+  assert.equal(await run(), initial);
+  assert.equal(await readFile(vectors, "utf8"), original);
+  state.vectorEtag = next;
+  assert.equal(await run(), next);
+  assert.deepEqual(
+    JSON.parse(await readFile(vectors, "utf8")).items,
+    state.vectorItems,
+  );
+  assert.equal(await run(), next);
+  assert.deepEqual(state.vectorRequests, [initial, next, next, next, next]);
+});
+
 test("sync exports a verified mirror, patches tags and replays durable changes once", async (t) => {
   const { state, request, client, folder, restart } = await context(t);
   await request("/desktop/sync/folder", {});

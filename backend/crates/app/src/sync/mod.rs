@@ -131,23 +131,43 @@ pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<M
     Ok(out)
 }
 
-// Preserve the exact bytes of the previous comma-separated string_agg.
+// Match the one-dimensional, one-based array expected by SQLx and the
+// length checked by Snapshot::push. Inspect the array shape only once.
+macro_rules! export_embeddings {
+    ($select:tt) => {
+        crate::recommendations::index::current_embeddings!(
+            $select,
+            "AND array_dims(e.vector) = ('[1:' || e.dimension || ']') ORDER BY e.track_id"
+        )
+    };
+}
+
 async fn vector_version(db: &mut sqlx::PgConnection) -> AppResult<String> {
-    let mut rows = sqlx::query_scalar::<_, String>(
-        "SELECT track_id::text || source_hash || analyzed_at::text FROM track_embeddings WHERE succeeded ORDER BY track_id"
-    ).fetch(db);
+    // As in the online index, xmin catches replacements at the same analyzed_at
+    // without serializing every float on each sync. Keep the timestamp as well
+    // because transaction IDs wrap and are local to the database.
+    let mut rows = export_embeddings!(
+        r#"SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash,
+                  e.analyzed_at, e.xmin::text AS "revision!"
+           FROM track_embeddings e JOIN tracks t ON t.id = e.track_id"#
+    )
+    .fetch(db);
     let mut digest = Sha256::new();
-    let mut first = true;
     while let Some(row) = rows.try_next().await? {
-        if !std::mem::take(&mut first) {
-            digest.update(b",");
+        digest.update(row.track_id.as_bytes());
+        for value in [row.model_id, row.strategy, row.source_hash] {
+            digest.update(value.as_bytes());
+            digest.update([0]);
         }
-        digest.update(row.as_bytes());
+        digest.update(row.dimension.to_le_bytes());
+        digest.update(row.analyzed_at.timestamp_micros().to_le_bytes());
+        digest.update(row.revision.as_bytes());
+        digest.update([0]);
     }
     Ok(hex_lower(&digest.finalize()))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Vector {
     track_id: Uuid,
@@ -158,11 +178,37 @@ struct Vector {
     vector: Vec<f32>,
 }
 
-pub async fn vectors(db: &PgPool) -> AppResult<Export> {
+pub struct VectorExport {
+    pub version: String,
+    /// Absent when the requested snapshot is no longer current.
+    pub export: Option<Export>,
+}
+
+pub async fn vectors(db: &PgPool, expected: Option<&str>) -> AppResult<VectorExport> {
     let mut out = Manifest::start().await?;
-    let rows = sqlx::query_as::<_, Vector>(
-        "SELECT track_id,model_id,strategy,dimension,source_hash,vector FROM track_embeddings WHERE succeeded ORDER BY track_id",
+    let mut tx = db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let version = vector_version(&mut tx).await?;
+    if expected.is_some_and(|expected| expected != version) {
+        tx.commit().await?;
+        return Ok(VectorExport { version, export: None });
+    }
+    let rows = export_embeddings!(
+        "SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash, e.vector
+         FROM track_embeddings e JOIN tracks t ON t.id = e.track_id"
     );
-    out.array("items", rows.fetch(db)).await?;
-    out.finish().await
+    out.array(
+        "items",
+        rows.fetch(&mut *tx).map_ok(|row| Vector {
+            track_id: row.track_id,
+            model_id: row.model_id,
+            strategy: row.strategy,
+            dimension: row.dimension,
+            source_hash: row.source_hash,
+            vector: row.vector,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(VectorExport { version, export: Some(out.finish().await?) })
 }

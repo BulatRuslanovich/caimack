@@ -22,11 +22,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
 import okhttp3.Call
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+
+internal class VectorRequest(source: HttpUrl, private val version: String) {
+    val request = Request.Builder()
+        .url(source.newBuilder().addQueryParameter("version", version).build())
+        // Compression proxies can rewrite the ETag for encoded representations.
+        .header("Accept-Encoding", "identity")
+        .build()
+
+    fun matches(response: Response) = response.code == 200 && response.header("ETag") == "\"$version\""
+}
 
 @OptIn(ExperimentalSerializationApi::class)
 class LibrarySync(
@@ -117,13 +128,17 @@ class LibrarySync(
 
     private fun url(path: String) = server.resolve(path) ?: throw IOException("No server address")
 
-    private suspend fun execute(client: OkHttpClient, request: Request): Response {
+    private suspend fun execute(
+        client: OkHttpClient,
+        request: Request,
+        allowPreconditionFailed: Boolean = false,
+    ): Response {
         checkActive()
         val call = client.newCall(request)
         currentCall = call
         checkActive()
         val response = call.execute()
-        if (!response.isSuccessful) {
+        if (!response.isSuccessful && !(allowPreconditionFailed && response.code == 412)) {
             val code = response.code
             response.close()
             throw IOException(if (code == 401) context.getString(R.string.sync_sign_in_again) else "Sync HTTP $code")
@@ -164,7 +179,7 @@ class LibrarySync(
                 checkActive()
                 val target = store.assetFile(path, version)
                 if (previous[path] == version && target.isFile) continue
-                save(client, path, AtomicFile(target))
+                execute(client, Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
                 saved[path] = version
                 changed = true
             }
@@ -183,29 +198,32 @@ class LibrarySync(
 
     private suspend fun syncVectors(client: OkHttpClient, version: String) {
         if (version.isEmpty() || (store.index.vectorVersion == version && store.vectorFile.baseFile.isFile)) return
-        save(client, "api/sync/vectors", store.vectorFile)
+        val vectors = VectorRequest(url("api/sync/vectors"), version)
+        execute(client, vectors.request, allowPreconditionFailed = true).use { response ->
+            // Retry with the next snapshot if the server cannot confirm this version.
+            if (!vectors.matches(response)) return
+            save(response, store.vectorFile)
+        }
         store.updateIndex { it.copy(vectorVersion = version) }
     }
 
-    private suspend fun save(client: OkHttpClient, path: String, file: AtomicFile) {
-        execute(client, Request.Builder().url(url(path)).build()).use { response ->
-            val output = file.startWrite()
-            try {
-                response.body.byteStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        checkActive()
-                        val count = input.read(buffer)
-                        if (count == -1) break
-                        output.write(buffer, 0, count)
-                    }
+    private suspend fun save(response: Response, file: AtomicFile) {
+        val output = file.startWrite()
+        try {
+            response.body.byteStream().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    checkActive()
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    output.write(buffer, 0, count)
                 }
-                checkActive()
-                file.finishWrite(output)
-            } catch (error: Throwable) {
-                file.failWrite(output)
-                throw error
             }
+            checkActive()
+            file.finishWrite(output)
+        } catch (error: Throwable) {
+            file.failWrite(output)
+            throw error
         }
     }
 }

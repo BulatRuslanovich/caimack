@@ -76,22 +76,43 @@ struct Signature {
     fingerprint: Option<i64>,
 }
 
+// Keep the checked SQL for online and offline reads on the same model,
+// strategies and source revision. The caller joins embeddings e to tracks t.
+macro_rules! current_embeddings {
+    ($select:tt, $suffix:tt $(, $extra:expr)* $(,)?) => {
+        sqlx::query!(
+            $select + " WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
+                          AND e.source_hash = t.content_hash " + $suffix,
+            media::mert::MODEL_ID,
+            media::mert::windows::STRATEGY,
+            media::mert::DIMENSION as i32,
+            media::mert::windows::LEGACY_STRATEGY,
+            $($extra,)*
+        )
+    };
+}
+pub(crate) use current_embeddings;
+
 // Hash row versions without reading the TOASTed vectors. A late commit can
 // change an existing embedding without changing count or max(analyzed_at).
 async fn signature(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<Signature> {
-    sqlx::query_as!(Signature,
+    let row = current_embeddings!(
         r#"SELECT last_value AS "revision!", recording_revision AS "recording_revision!",
                   v.vectors AS "vectors!", v.fingerprint
            FROM catalog_revision CROSS JOIN (
                SELECT count(*) AS vectors,
                       bit_xor(hash_record_extended(ROW(e.track_id, e.xmin, c.tempo_bpm, c.musical_key, c.loudness_lufs), 0)) AS fingerprint
                FROM track_embeddings e JOIN tracks t ON t.id = e.track_id
-               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded
-               WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
-                 AND e.source_hash = t.content_hash
-           ) v"#,
-        mert::MODEL_ID, mert::windows::STRATEGY, mert::DIMENSION as i32, mert::windows::LEGACY_STRATEGY, media::cues::VERSION
-    ).fetch_one(db).await
+               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded"#,
+        ") v",
+        media::cues::VERSION
+    ).fetch_one(db).await?;
+    Ok(Signature {
+        revision: row.revision,
+        recording_revision: row.recording_revision,
+        vectors: row.vectors,
+        fingerprint: row.fingerprint,
+    })
 }
 
 async fn read_snapshot(db: &PgPool, previous: Option<&Signature>) -> crate::AppResult<Option<(Signature, Snapshot)>> {
@@ -119,7 +140,7 @@ async fn load_rows(db: &mut PgConnection, count: usize) -> crate::AppResult<Snap
         .ok_or_else(|| anyhow::anyhow!("Recommendation matrix size overflow"))?;
     tracing::info!(count, matrix_bytes, "Allocating recommendation matrix");
     let mut snapshot = Snapshot::try_with_capacity(mert::DIMENSION, count).map_err(crate::AppError::internal)?;
-    let mut rows = sqlx::query!(
+    let mut rows = current_embeddings!(
         r#"SELECT e.track_id, e.vector, t.artist_id, t.album_id, t.genre_id, t.duration_seconds, t.year,
                   t.created_at, t.content_hash, t.title, ar.name AS artist_name,
                   COALESCE(s.popularity_score, 0) AS "popularity!",
@@ -129,14 +150,8 @@ async fn load_rows(db: &mut PgConnection, count: usize) -> crate::AppResult<Snap
            JOIN tracks t ON t.id = e.track_id
            JOIN artists ar ON ar.id = t.artist_id
            LEFT JOIN track_stats s ON s.track_id = t.id
-           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded
-           WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
-             AND e.source_hash = t.content_hash
-           ORDER BY e.track_id"#,
-        mert::MODEL_ID,
-        mert::windows::STRATEGY,
-        mert::DIMENSION as i32,
-        mert::windows::LEGACY_STRATEGY,
+           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded"#,
+        "ORDER BY e.track_id",
         media::cues::VERSION
     )
     .fetch(db);

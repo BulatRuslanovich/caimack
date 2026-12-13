@@ -51,6 +51,8 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     malformed: false,
     quality: "Original",
     audioRequests: [],
+    vectorRequests: [],
+    vectorVersion: sha("empty vectors"),
     streamRequests: [],
     hlsPrefix: "",
     hlsStatuses: [],
@@ -331,13 +333,22 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         playlistTracks: {},
         generatedAt: "2026-01-01T00:00:00Z",
         assets: [],
-        vectorVersion: sha("empty vectors"),
+        vectorVersion: state.vectorVersion,
         lyrics: state.present ? { [track.id]: text } : {},
         waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
         radio: { tracks: [] },
         mixes: {},
       });
-    if (path === "/api/sync/vectors") return json({ protocol: 1, items: [] });
+    if (path === "/api/sync/vectors") {
+      state.vectorRequests.push(url.searchParams.get("version"));
+      const etag =
+        state.vectorEtag === undefined ? state.vectorVersion : state.vectorEtag;
+      return json(
+        { protocol: 1, items: state.vectorItems ?? [] },
+        state.vectorStatus ?? 200,
+        etag ? { ETag: `"${etag}"` } : {},
+      );
+    }
     if (path === "/api/sync/actions") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);

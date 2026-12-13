@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash,\n                  e.analyzed_at, e.xmin::text AS \"revision!\"\n           FROM track_embeddings e JOIN tracks t ON t.id = e.track_id WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n                          AND e.source_hash = t.content_hash AND array_dims(e.vector) = ('[1:' || e.dimension || ']') ORDER BY e.track_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "strategy",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "strategy"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "dimension",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "dimension"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source_hash",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "source_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "analyzed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "track_embeddings",
+            "name": "analyzed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Varchar",
+        "Int4",
+        "Varchar"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "64360f226da6536fe49b668c5dc3ad172a2d99012a37c68b9b6869a87670f384"
+}

@@ -641,28 +641,7 @@ export class LibrarySync {
 
     const mirror = this.mirror;
     this.progress.total = snapshot.files.length;
-    const vector = mirror.item("vectors");
-    if (
-      vector?.version !== snapshot.vectorVersion ||
-      !(await mirror.existing(vector))
-    ) {
-      const partial = await mirror.partial("vectors");
-      const response = await this.server.request("/api/sync/vectors", {
-        signal,
-        lan: true,
-      });
-      const size = await transfer(response, partial, { signal });
-      await mirror.publish(
-        "vectors",
-        ".caimack/vectors.json",
-        partial,
-        {
-          size,
-          version: snapshot.vectorVersion,
-        },
-        signal,
-      );
-    }
+    await this.vectors(mirror, snapshot.vectorVersion, signal);
     for (const asset of snapshot.assets) {
       signal.throwIfAborted();
       if (typeof asset.path !== "string" || typeof asset.version !== "string")
@@ -690,6 +669,38 @@ export class LibrarySync {
     await mirror.clean(signal);
     this.config.lastAt = new Date().toISOString();
     this.db.set(this.scope + ":sync", this.config);
+  }
+
+  async vectors(mirror, version, signal) {
+    const previous = mirror.item("vectors");
+    if (previous?.version === version && (await mirror.existing(previous)))
+      return;
+    const response = await this.server.request(
+      "/api/sync/vectors?version=" + version,
+      {
+        signal,
+        lan: true,
+      },
+    );
+    // Leave the previous file intact and retry with the next snapshot.
+    if (
+      response.status === 412 ||
+      (response.ok &&
+        (response.status !== 200 ||
+          response.headers.get("etag") !== `"${version}"`))
+    ) {
+      await response.body?.cancel();
+      return;
+    }
+    const partial = await mirror.partial("vectors");
+    const size = await transfer(response, partial, { signal });
+    await mirror.publish(
+      "vectors",
+      ".caimack/vectors.json",
+      partial,
+      { size, version },
+      signal,
+    );
   }
 
   async audio(mirror, file, track, signal) {
