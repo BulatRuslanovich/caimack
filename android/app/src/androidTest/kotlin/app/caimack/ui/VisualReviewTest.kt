@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -325,6 +326,90 @@ class VisualReviewTest {
     @Test fun darkTheme() = review(dark = true, fontScale = 1f, prefix = "dark")
     @Test fun lightTheme() = review(dark = false, fontScale = 1f, prefix = "light")
     @Test fun largerText() = review(dark = true, fontScale = 1.3f, prefix = "large-text")
+
+    private fun tab(id: Int) = compose.onNode(hasText(label(id)) and
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))
+
+    private fun awaitLabel(value: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun libraryRestoresFolderFilterAndScrollAfterVisitingSearch() {
+        val oldGrid = container.appearance.libraryGrid.value
+        val previous = web.dispatcher
+        val songs = List(45) { original.first().copy(id = "s$it", title = "Song $it") }
+        val record = AlbumDetail("test-album", "Nested album", "artist", "Artist", tracks = songs)
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = when (request.url.encodedPath) {
+                    "/api/me/library" -> """[{"kind":"album","id":"test-album","title":"Nested album","folderId":"review-folder","subtitle":"Artist","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":45}]"""
+                    "/api/albums/test-album" -> Json.encodeToString(record)
+                    else -> return previous.dispatch(request)
+                }
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
+            }
+        }
+        try {
+            container.appearance.setLanguage("ru")
+            container.appearance.setLibraryGrid(false)
+            compose.activityRule.scenario.recreate()
+            tab(R.string.nav_library).performClick()
+            awaitLabel("На вечер")
+            compose.onNodeWithContentDescription(label(R.string.collection_grid)).performClick()
+            assertTrue(Appearance(context).libraryGrid.value)
+            compose.onNodeWithText("На вечер").performClick()
+            compose.onNodeWithText(label(R.string.nav_albums)).performClick()
+            compose.onNodeWithText("Nested album").performClick()
+            awaitLabel("Song 0")
+            val list = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            compose.onNode(list).performScrollToIndex(22)
+            val row = compose.onNodeWithText("Song 21").assertIsDisplayed()
+            val before = row.fetchSemanticsNode().boundsInRoot.top
+            tab(R.string.nav_search).performClick().assertIsSelected()
+            tab(R.string.nav_library).performClick().assertIsSelected()
+            row.assertIsDisplayed()
+            assertEquals(before, row.fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            compose.onNodeWithText("Nested album").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.nav_albums)).assertIsSelected()
+            compose.onNodeWithContentDescription(label(R.string.collection_list)).assertIsDisplayed()
+            tab(R.string.nav_library).performClick()
+            compose.onNodeWithText("Nested album").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.nav_albums)).assertIsNotSelected()
+        } finally {
+            container.appearance.setLibraryGrid(oldGrid)
+        }
+    }
+
+    @Test fun pagedSearchRestoresScrollAndReselectionReturnsToTop() {
+        val previous = web.dispatcher
+        val songs = List(120) { original.first().copy(id = "s$it", title = "Song $it") }
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath != "/api/tracks") return previous.dispatch(request)
+                val page = request.url.queryParameter("page")!!.toInt()
+                val tracks = songs.drop((page - 1) * TRACK_PAGE_SIZE).take(TRACK_PAGE_SIZE)
+                val body = Json.encodeToString(Paged(tracks, songs.size, page, TRACK_PAGE_SIZE))
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
+            }
+        }
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithText(label(R.string.nav_tracks)).performClick()
+        awaitLabel("Song 0")
+        val list = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        compose.onNode(list).performScrollToIndex(50)
+        awaitLabel("Song 50")
+        compose.onNode(list).performScrollToIndex(79)
+        compose.onNodeWithText("Song 76").assertIsDisplayed()
+        tab(R.string.nav_library).performClick()
+        tab(R.string.nav_search).performClick()
+        awaitLabel("Song 76")
+        compose.onNodeWithText("Song 76").assertIsDisplayed()
+        tab(R.string.nav_search).performClick()
+        awaitLabel("Song 0")
+    }
 
     @Test fun auditLibraryAndQueue() {
         container.appearance.setLanguage("ru")

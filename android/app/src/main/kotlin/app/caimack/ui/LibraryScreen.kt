@@ -141,7 +141,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     var organizing by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val failure = stringResource(R.string.collection_failed)
-    var grid by rememberSaveable { mutableStateOf(false) }
+    val grid by container.appearance.libraryGrid.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -252,7 +252,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.nav_recently_played))
             }
-            IconButton(onClick = { grid = !grid }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
+            IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
         }
         Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true) { library ->
             val eligible = if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library

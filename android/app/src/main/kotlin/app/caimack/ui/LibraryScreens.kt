@@ -25,10 +25,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,11 +60,18 @@ import kotlinx.coroutines.CancellationException
 const val TRACK_PAGE_SIZE = 50
 const val CARD_PAGE_SIZE = 60
 
-class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspend (Int) -> Paged<T>) {
+class Pager<T : Any>(
+    private val scope: CoroutineScope,
+    private val restorePage: Int = 0,
+    private val load: suspend (Int) -> Paged<T>,
+) {
     val items = mutableStateListOf<T>()
     var total by mutableStateOf<Int?>(null)
     var failed by mutableStateOf(false)
     private var page = 0
+    internal val savedPage: Int get() = if (restoring) restorePage else page
+    internal var restoring by mutableStateOf(restorePage > 0)
+        private set
     private var busy = false
     private var request: Job? = null
     fun cancel() { request?.cancel() }
@@ -73,14 +82,22 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspen
         busy = true
         failed = false
         request = scope.launch {
-            runCatching { withNetworkRetries { load(page + 1) } }
-                .onSuccess {
-                    page = it.page
-                    items += it.items
-                    total = it.total
-                }
-                .onFailure { if (it is CancellationException) throw it; failed = true }
-            busy = false
+            try {
+                do {
+                    val batch = withNetworkRetries { load(page + 1) }
+                    check(batch.page == page + 1)
+                    page = batch.page
+                    items += batch.items
+                    total = batch.total
+                } while (page < restorePage && items.size < batch.total && batch.items.isNotEmpty())
+                restoring = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                busy = false
+            }
         }
     }
 }
@@ -89,7 +106,13 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspen
 fun <T : Any> rememberPager(key: String, load: suspend (Int) -> Paged<T>): Pager<T> {
     val scope = rememberCoroutineScope()
     val local = LocalOfflineLibrary.current
-    val pager = remember(key, local) { Pager(scope, load) }
+    // Restoring an index against a spinner or just page one would clamp it to the start.
+    // Save only the page number, never thousands of media objects in the activity bundle.
+    val pager = key(key, local) {
+        rememberSaveable(saver = Saver<Pager<T>, Int>(
+            save = { it.savedPage }, restore = { Pager(scope, it, load) },
+        )) { Pager(scope, load = load) }
+    }
     LaunchedEffect(pager) { pager.more() }
     DisposableEffect(pager) { onDispose { pager.cancel() } }
     return pager
@@ -122,6 +145,10 @@ fun <T : Any> PagedColumn(
     header: LazyListScope.() -> Unit,
     row: @Composable (Int, T) -> Unit,
 ) {
+    if (pager.restoring) {
+        if (pager.failed) Failure { pager.more() } else Loading()
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 16.dp)) {
         header()
         itemsIndexed(pager.items) { index, item ->
@@ -149,6 +176,10 @@ fun <T : Any> PagedGrid(
     header: LazyGridScope.() -> Unit,
     cell: @Composable (T) -> Unit,
 ) {
+    if (pager.restoring) {
+        if (pager.failed) Failure { pager.more() } else Loading()
+        return
+    }
     val density = LocalLibraryDensity.current
     LazyVerticalGrid(
         GridCells.Adaptive(density.cardWidth),
@@ -185,7 +216,7 @@ internal fun TrackPage(
     val snackbar = LocalSnackbar.current
     val failure = stringResource(R.string.error_load)
     var preparing by remember(key) { mutableStateOf(false) }
-    var preparedIds by rememberSaveable(key) { mutableStateOf<List<String>?>(null) }
+    var preparedIds by remember(key) { mutableStateOf<List<String>?>(null) }
     var preparation by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(key) { onDispose { preparation?.cancel() } }
     val prepare: () -> Unit = {

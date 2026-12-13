@@ -94,10 +94,12 @@ class NavigationTest {
     }
 
     @Test
-    fun returningHomeDoesNotRestoreThePreviousDetailScreen() {
+    fun homeRestoresThePreviousDetailAndReselectionReturnsToItsRoot() {
         start()
         compose.runOnIdle { nav.navigate(AlbumRoute("album")) }
         tapTab(R.string.nav_search)
+        tapTab(R.string.nav_home)
+        compose.onNodeWithTag("album").assertIsDisplayed()
         tapTab(R.string.nav_home)
         compose.onNodeWithTag("home").assertIsDisplayed()
     }
@@ -150,14 +152,14 @@ class NavigationTest {
     }
 
     @Test
-    fun libraryButtonReturnsToTheOverviewFromAnotherTabAndReselection() {
+    fun libraryRestoresDetailsAndOnlyReselectionReturnsToTheOverview() {
         start()
         tapTab(R.string.nav_library)
         tapTab(R.string.nav_favorites)
         compose.onNodeWithTag("favorites").assertIsDisplayed()
         tapTab(R.string.nav_search)
         tapTab(R.string.nav_library)
-        compose.onNodeWithTag("library").assertIsDisplayed()
+        compose.onNodeWithTag("favorites").assertIsDisplayed()
         tapTab(R.string.nav_library)
         compose.onNodeWithTag("library").assertIsDisplayed()
     }

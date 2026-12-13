@@ -284,7 +284,9 @@ private fun Block(block: HomeBlock, nav: NavController, shown: Set<String>, seen
         block.baseKey in setOf("forYou", "artistsForYou") -> block.reason?.let { reasonLabel(it) }
         else -> null
     }
-    val seeAll = blockLink(block)?.let { route -> { nav.navigate(route) } }
+    val seeAll = blockLink(block)?.let { route ->
+        { if (route is SearchRoute) nav.openSection(route) else nav.navigate(route) }
+    }
     val tracks = block.tracks.orEmpty()
 
     when (block.layout) {

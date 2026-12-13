@@ -56,7 +56,7 @@ internal fun LibraryDragGrid(
     onParentDropActive: (Boolean) -> Unit = {},
     content: @Composable (String) -> Unit,
 ) {
-    val state = rememberLazyGridState()
+    val state = key(scopeKey) { rememberLazyGridState() }
     val density = LocalLibraryDensity.current
     val pixels = LocalDensity.current
     val haptic = LocalUiHaptics.current
@@ -128,7 +128,6 @@ internal fun LibraryDragGrid(
     }
     LaunchedEffect(scopeKey, enabled) { reset() }
     LaunchedEffect(destination == "up") { latestParentDropActive(destination == "up") }
-    LaunchedEffect(scopeKey) { state.scrollToItem(0) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { gridOrigin = it.positionInRoot() }
         .testTag("library-drag-grid").pointerInput(enabled, scopeKey, pendingKeys != null, haptic) {
         if (!enabled || pendingKeys != null) return@pointerInput

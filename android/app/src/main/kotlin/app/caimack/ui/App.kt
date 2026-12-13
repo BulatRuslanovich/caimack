@@ -4,6 +4,8 @@ package app.caimack.ui
 
 import app.caimack.haptics.PlayerHaptic
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -114,12 +116,6 @@ data class SearchRoute(val category: String = "") {
 
 private data class Tab(val route: Any, val type: KClass<*>, val label: Int, val icon: ImageVector)
 
-private val library = listOf(
-    Tab(FavoritesRoute, FavoritesRoute::class, R.string.nav_favorites, Lucide.Heart),
-    Tab(RecentRoute, RecentRoute::class, R.string.nav_recently_played, Lucide.History),
-    Tab(DownloadsRoute, DownloadsRoute::class, R.string.downloads_title, Lucide.Download),
-)
-
 private val tabs = listOf(
     Tab(HomeRoute, HomeRoute::class, R.string.nav_home, Lucide.House),
     Tab(SearchRoute(), SearchRoute::class, R.string.nav_search, Lucide.Search),
@@ -128,24 +124,41 @@ private val tabs = listOf(
 
 internal fun NavDestination.primaryTabIndex(): Int = tabs.indexOfFirst { hasRoute(it.type) }
 
+private const val RESELECT = "tab-reselection"
+
+@Composable
+private fun NavBackStackEntry.reselection(): Int =
+    savedStateHandle.getStateFlow(RESELECT, 0).collectAsStateWithLifecycle().value
+
 internal fun NavController.openSection(route: Any) {
     // Settings belongs to the account, not to a tab's saved navigation history.
+    var closingSettings = false
     while (currentDestination?.let { it.hasRoute(SettingsRoute::class) || it.hasRoute(SettingsSectionRoute::class) || it.hasRoute(ListeningRoute::class) } == true) {
+        closingSettings = true
         if (!popBackStack()) break
     }
-    if (currentDestination?.hasRoute(route::class) == true) return
-
-    // Reselecting an open section returns to its root without duplicating it.
-    if (route != HomeRoute && runCatching { getBackStackEntry(route::class) }.isSuccess) {
-        popBackStack(route::class, inclusive = false)
+    val root = when {
+        currentDestination?.hasRoute(route::class) == true -> currentBackStackEntry
+        currentDestination?.primaryTabIndex() == -1 -> runCatching { getBackStackEntry(route::class) }.getOrNull()
+        else -> null
+    }
+    if (root != null) {
+        val atRoot = root == currentBackStackEntry
+        if (!atRoot) popBackStack(route::class, inclusive = false)
+        // Closing a search result returns to its query. Only an explicit reselection resets a tab.
+        if (!closingSettings && (atRoot || route !is SearchRoute)) {
+            root.savedStateHandle[RESELECT] = (root.savedStateHandle.get<Int>(RESELECT) ?: 0) + 1
+        }
         return
     }
 
+    // A Home shortcut requests a particular search category, even if an old search is saved.
+    if (route is SearchRoute && route.category.isNotEmpty()) clearBackStack(SearchRoute::class)
     navigate(route) {
-        popUpTo(HomeRoute) { saveState = true }
+        // Save the whole tab, including Home, so each tab owns its detail stack.
+        popUpTo(graph.id) { saveState = true }
         launchSingleTop = true
-        // Restoring Home can bring back the screen that was saved above it.
-        restoreState = route != HomeRoute && route != LibraryRoute
+        restoreState = true
     }
 }
 
@@ -211,8 +224,9 @@ private fun AppContent(
             )
         ) container.audiobookStore.requestRefreshIfStale()
     }
-    var homeCategory by rememberSaveable { mutableStateOf("all") }
-    var homeDownloads by rememberSaveable { mutableStateOf(false) }
+    BackHandler((searchPage || destination?.hasRoute<LibraryRoute>() == true) && nav.previousBackStackEntry == null) {
+        nav.openSection(HomeRoute)
+    }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var account by rememberSaveable { mutableStateOf(false) }
@@ -340,10 +354,7 @@ private fun AppContent(
             }
         },
         bottomBar = {
-            BottomBar(nav) {
-                homeCategory = "all"
-                homeDownloads = false
-            }
+            BottomBar(nav)
         },
         miniPlayer = {
             if (activeAudiobook != null && bookPlayback != null) {
@@ -361,14 +372,18 @@ private fun AppContent(
                 ))
                 .fillMaxSize().background(palette.background),
         ) {
-            composable<HomeRoute> {
-                HomeScreen(nav, homeCategory, homeDownloads) { category, downloads ->
-                    homeCategory = category
-                    homeDownloads = downloads
+            composable<HomeRoute> { entry ->
+                key(entry.reselection()) {
+                    var category by rememberSaveable { mutableStateOf("all") }
+                    var downloads by rememberSaveable { mutableStateOf(false) }
+                    HomeScreen(nav, category, downloads) { selected, downloaded ->
+                        category = selected
+                        downloads = downloaded
+                    }
                 }
             }
-            composable<SearchRoute> { SearchScreen(nav, play, it.toRoute<SearchRoute>().initialCategory()) }
-            composable<LibraryRoute> { LibraryScreen(nav) }
+            composable<SearchRoute> { SearchScreen(nav, play, it.toRoute<SearchRoute>().initialCategory(), it.reselection()) }
+            composable<LibraryRoute> { entry -> key(entry.reselection()) { LibraryScreen(nav) } }
             composable<SavedAudiobooksRoute> { LibraryScreen(nav, initialFilter = if (audiobooksEnabled) "audiobook" else "all") }
             composable<AudiobookRoute> {
                 if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
@@ -491,27 +506,22 @@ private fun AccountButton(user: User, onAccount: () -> Unit) {
 }
 
 @Composable
-internal fun BottomBar(nav: NavController, onHomeSelected: () -> Unit = {}) {
+internal fun BottomBar(nav: NavController) {
     val palette = LocalPalette.current
     val focus = LocalFocusManager.current
     val entry by nav.currentBackStackEntryAsState()
     val section = remember(entry) {
-        val sections = tabs + library
-        entry?.destination?.takeIf { destination -> sections.any { destination.hasRoute(it.type) } }
-            // Home stays at the bottom of every stack, so check it last.
-            ?: (library + tabs.asReversed()).firstNotNullOfOrNull { tab ->
-                runCatching { nav.getBackStackEntry(tab.type).destination }.getOrNull()
-            }
+        entry?.destination?.takeIf { it.primaryTabIndex() >= 0 } ?: tabs.asReversed().firstNotNullOfOrNull { tab ->
+            runCatching { nav.getBackStackEntry(tab.type).destination }.getOrNull()
+        }
     }
-    val inLibrary = section?.hasRoute(LibraryRoute::class) == true || library.any { section?.hasRoute(it.type) == true }
     Column(Modifier.background(palette.card).navigationBarsPadding()) {
         HorizontalDivider(color = palette.border)
         Row(Modifier.fillMaxWidth().height(62.dp).selectableGroup()) {
             tabs.forEach { tab ->
-                val active = if (tab.route == LibraryRoute) inLibrary else section?.hasRoute(tab.type) == true
+                val active = section?.hasRoute(tab.type) == true
                 TabItem(stringResource(tab.label), tab.icon, active) {
                     focus.clearFocus()
-                    if (tab.route == HomeRoute) onHomeSelected()
                     nav.openSection(tab.route)
                 }
             }

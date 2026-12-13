@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,14 +88,14 @@ internal fun SearchCategoryFilters(category: SearchCategory?, audiobooksEnabled:
 }
 
 @Composable
-fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null) {
+fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null, reselection: Int = 0) {
     val container = LocalContainer.current
     val focus = LocalFocusManager.current
     var input by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(initialCategory) }
     var inputFocused by remember { mutableStateOf(false) }
-    val categoryState = rememberSaveableStateHolder()
+    val categoryState = key(reselection) { rememberSaveableStateHolder() }
     val catalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
     val selected = category.takeUnless { it == SearchCategory.Audiobooks && !audiobooksEnabled }
@@ -145,7 +146,7 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
         SearchCategoryFilters(selected, audiobooksEnabled) { category = it }
 
         if (selected != null) {
-            categoryState.SaveableStateProvider(selected.name) {
+            categoryState.SaveableStateProvider("$reselection:${selected.name}") {
                 when (selected) {
                     SearchCategory.Tracks -> TracksScreen(query, playFound)
                     SearchCategory.Audiobooks -> AudiobookSearchResults(bookMatches, catalog, query, open)
@@ -159,7 +160,8 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
         }
 
         if (query.length < MIN_LENGTH) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 24.dp, bottom = 24.dp + LocalMiniPlayerInset.current)) {
+            val scroll = key(reselection) { rememberScrollState() }
+            Column(Modifier.weight(1f).verticalScroll(scroll).padding(top = 24.dp, bottom = 24.dp + LocalMiniPlayerInset.current)) {
                 RecentSearches { recent ->
                     input = recent
                     query = recent
@@ -185,7 +187,7 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
                 else AllResults(SearchResults(), previewBooks, catalog, open, playFound)
             },
         ) { results ->
-            AllResults(results, previewBooks, catalog, open, playFound)
+            key(reselection, query) { AllResults(results, previewBooks, catalog, open, playFound) }
         }
     }
 }
