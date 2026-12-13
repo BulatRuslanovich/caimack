@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { api, type SearchTab } from "@/lib/api";
+import { settingsOptions } from "./settingsWrites";
 import { ApiError } from "@/lib/http";
 import { defaultMapProjection } from "@/lib/mapProjection";
 import { WAVEFORM_VERSION } from "@/lib/waveform";
@@ -59,12 +60,7 @@ export const queries = {
   config: () =>
     queryOptions({ queryKey: ["config"], queryFn: () => api.config(), staleTime: Infinity }),
 
-  settings: () =>
-    queryOptions({
-      queryKey: ["settings"],
-      queryFn: () => api.settings(),
-      meta: { hasOfflineFallback: true },
-    }),
+  settings: settingsOptions,
 
   sessions: () => queryOptions({ queryKey: ["sessions"], queryFn: () => api.sessions() }),
   signIns: () => queryOptions({ queryKey: ["signIns"], queryFn: () => api.signIns() }),

@@ -155,7 +155,7 @@ export const api = {
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   me: (signal?: AbortSignal) => request<User>("/auth/me", { allowUnauthenticated: true, signal }),
   config: () => request<ClientConfig>("/config"),
-  settings: () => request<UserSettings>("/me/settings"),
+  settings: (signal?: AbortSignal) => request<UserSettings>("/me/settings", { signal }),
   updateSettings: (changes: Partial<UserSettings>) =>
     request<UserSettings>("/me/settings", { method: "PUT", body: changes }),
   changePassword: (currentPassword: string, newPassword: string) =>

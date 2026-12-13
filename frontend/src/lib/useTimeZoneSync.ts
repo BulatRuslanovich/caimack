@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { api } from "./api";
+import { writeSettings } from "./settingsWrites";
 import { queries } from "./queries";
 
 // A session side effect, separate from reading settings. Deferring one microtask
@@ -18,8 +18,7 @@ export function useTimeZoneSync(userId: string | null) {
         if (cancelled) return;
         const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         if (!timeZone || timeZone === saved.timeZone) return;
-        const updated = await api.updateSettings({ timeZone });
-        if (!cancelled) client.setQueryData(queries.settings().queryKey, updated);
+        await writeSettings(client, { timeZone });
       })
       .catch(() => undefined);
     return () => {
