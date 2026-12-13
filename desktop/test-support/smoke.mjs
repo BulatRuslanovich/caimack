@@ -222,6 +222,50 @@ try {
     mobile: false,
   };
   await command("Emulation.setDeviceMetricsOverride", desktopViewport);
+  const section = (title) => `[...document.querySelectorAll("#content h2")]
+    .find(heading => heading.textContent === ${JSON.stringify(title)})?.closest("section")`;
+  const popularSection = section("Most played tracks");
+  const popularList = `${popularSection}?.querySelector("ol")`;
+  const albums = section("Most played albums");
+  const artists = section("Most played artists");
+  async function checkWidths(check) {
+    for (const width of [1440, 390]) {
+      await command("Emulation.setDeviceMetricsOverride", {
+        ...desktopViewport,
+        width,
+      });
+      await check(width);
+    }
+    await command("Emulation.setDeviceMetricsOverride", desktopViewport);
+  }
+  await until(
+    () =>
+      evaluate(`${popularList}?.children.length === 10 &&
+      ${albums}?.innerText.includes("Another Album") &&
+      ${artists}?.innerText.includes("Another Artist")`),
+    "popular tracks, albums and artists on Home",
+  );
+  await checkWidths(async (width) => {
+    assert.equal(
+      await evaluate(`getComputedStyle(${popularSection}).backgroundColor`),
+      "rgba(0, 0, 0, 0)",
+    );
+    assert.equal(
+      await evaluate(
+        `[...${popularList}.children].filter(row => row.getClientRects().length).length`,
+      ),
+      10,
+      "visible popular tracks at " + width,
+    );
+    for (const shelf of [albums, artists]) {
+      assert.equal(
+        await evaluate(`[...${shelf}.querySelectorAll(".library-card-shelf > *")]
+        .filter(card => card.getClientRects().length).length`),
+        2,
+        "popular cards at " + width,
+      );
+    }
+  });
   await evaluate(`document.querySelector('aside a[href="/search"]').click()`);
   const categories = '[role="group"][aria-label="Result types"]';
   const categoryButtons = `[...document.querySelectorAll(${JSON.stringify(categories + " button")})]`;
@@ -233,41 +277,33 @@ try {
     await evaluate(`${categoryButtons}.map(button => button.textContent)`),
     ["All", "Tracks", "Albums", "Artists", "Playlists", "Genres"],
   );
-  const popularSection = `[...document.querySelectorAll("#content h2")]
-    .find(heading => heading.textContent === "Most played tracks")?.closest("section")`;
-  const popularList = `${popularSection}?.querySelector("ol")`;
+  const genres = section("Browse by genre");
   await until(
-    () => evaluate(`${popularList}?.children.length === 10`),
-    "popular search tracks",
-  );
-  assert.deepEqual(
-    await evaluate(
-      `[...document.querySelectorAll("#content h2")].map(heading => heading.textContent)`,
-    ),
-    [
-      "Browse by genre",
-      "Most played tracks",
-      "Most played albums",
-      "Most played artists",
-    ],
-  );
-  for (const width of [1440, 390]) {
-    await command("Emulation.setDeviceMetricsOverride", {
-      ...desktopViewport,
-      width,
-    });
-    assert.equal(
-      await evaluate(`getComputedStyle(${popularSection}).backgroundColor`),
-      "rgba(0, 0, 0, 0)",
-    );
-    assert.equal(
-      await evaluate(
-        `[...${popularList}.children].filter(row => row.getClientRects().length).length`,
+    () =>
+      evaluate(
+        `${genres}?.innerText.includes("Rock") && ${albums}?.innerText.includes("Another Album")`,
       ),
-      10,
+    "genres and popular albums on Search",
+  );
+  await checkWidths(async (width) => {
+    assert.deepEqual(
+      await evaluate(
+        `[...document.querySelectorAll("#content h2")].map(heading => heading.innerText)`,
+      ),
+      ["Browse by genre", "Most played albums"],
+      "search sections at " + width,
     );
-  }
-  await command("Emulation.setDeviceMetricsOverride", desktopViewport);
+    assert.ok(
+      await evaluate(
+        `${genres}.querySelector('a[href="/search?tab=genres&id=rock"]')?.getClientRects().length`,
+      ),
+    );
+    assert.ok(
+      await evaluate(
+        `${albums}.querySelector('a[href="/albums/${albumId}"]')?.getClientRects().length`,
+      ),
+    );
+  });
   await evaluate(
     `${categoryButtons}.find(button => button.textContent === "Tracks").click()`,
   );
@@ -298,7 +334,7 @@ try {
       "Track toolbar should fit above the table",
     );
     assert.ok(roundPlay, "The playback button should be round");
-    assert.equal(controls.length, wide ? 7 : 3);
+    assert.equal(controls.length, wide ? 7 : 4);
     assert.ok(
       controls.every(
         (control) => Math.abs(control.height - controls[0].height) <= 1,
@@ -321,20 +357,23 @@ try {
     width: 390,
   });
   await assertTrackToolbar(false);
-  const filterButton = `document.querySelector('.track-catalog button[aria-controls]')`;
-  const sortButton = `document.querySelector('.track-catalog button[aria-label="Sort by"]')`;
+  const filterButton = `document.querySelector('.track-catalog button[title="Filters"]')`;
+  const sortButton = `document.querySelector('.track-catalog button[aria-label^="Sort by"]')`;
+  const tempoButton = `document.querySelector('.track-catalog button[aria-label="Tempo"]')`;
+  assert.ok(await evaluate(`${sortButton}.getClientRects().length`));
   await evaluate(`${filterButton}.click()`);
   assert.equal(
     await evaluate(`${filterButton}.getAttribute('aria-expanded')`),
     "true",
   );
-  assert.ok(await evaluate(`Boolean(${sortButton}?.getClientRects().length)`));
+  assert.ok(await evaluate(`${tempoButton}.getClientRects().length`));
   await evaluate(`${filterButton}.click()`);
   assert.equal(
     await evaluate(`${filterButton}.getAttribute('aria-expanded')`),
     "false",
   );
-  assert.equal(await evaluate(`${sortButton}?.getClientRects().length`), 0);
+  assert.equal(await evaluate(`${tempoButton}.getClientRects().length`), 0);
+  assert.ok(await evaluate(`${sortButton}.getClientRects().length`));
   await command("Emulation.setDeviceMetricsOverride", desktopViewport);
   await evaluate(
     `document.querySelector(${JSON.stringify(pagination + " button:last-child")}).click()`,
@@ -364,7 +403,8 @@ try {
       const panel = toolbar.getBoundingClientRect();
       const content = document.querySelector("#content");
       return {
-        topGap: panel.top - tabs.bottom,
+        topGap: panel.top - document.querySelector(".search-controls").getBoundingClientRect().bottom,
+        pageGap: parseFloat(getComputedStyle(document.querySelector(".search-page")).rowGap),
         leftGap: panel.left - tabs.left,
         contained: content.scrollWidth <= content.clientWidth + 1,
         centers: [...toolbar.children].map(child => {
@@ -374,8 +414,8 @@ try {
       };
     })()`);
     assert.ok(
-      measure.topGap >= 0 && measure.topGap <= 14,
-      name + " tab spacing",
+      Math.abs(measure.topGap - measure.pageGap) <= 1,
+      `${name} tab spacing at ${width}: ${measure.topGap} (expected ${measure.pageGap})`,
     );
     assert.ok(
       Math.abs(measure.leftGap) <= 1 && measure.contained,
@@ -435,16 +475,26 @@ try {
       ),
     "combined search results",
   );
-  assert.equal(
-    await evaluate(`(() => {
-    const card = document.querySelector("#content .listening-panel");
-    const play = card.querySelector('button').getBoundingClientRect();
-    const panel = card.getBoundingClientRect();
-    return panel.height < 112 && Math.abs(play.top + play.height / 2 - panel.top - panel.height / 2) <= 1;
-  })()`),
-    true,
-    "Top result should be compact and its playback button centered",
-  );
+  await checkWidths(async (width) => {
+    const result = await evaluate(`(() => {
+      const card = document.querySelector("#content .search-top-result");
+      const play = card.querySelector('button[aria-label="Play Offline Track"]').getBoundingClientRect();
+      const title = card.querySelector("h3").getBoundingClientRect();
+      const panel = card.getBoundingClientRect();
+      const tracks = card.closest("section").nextElementSibling.getBoundingClientRect();
+      return {
+        fits: play.width > 0 && play.left >= title.right && play.right <= panel.right &&
+          play.top >= panel.top && play.bottom <= panel.bottom,
+        beside: panel.right <= tracks.left,
+        above: panel.bottom <= tracks.top,
+      };
+    })()`);
+    assert.ok(result.fits, "Top result playback button at " + width);
+    assert.ok(
+      width === 1440 ? result.beside : result.above,
+      "Top result layout at " + width,
+    );
+  });
   await evaluate(
     `${categoryButtons}.find(button => button.textContent === "Tracks").click()`,
   );
@@ -475,18 +525,15 @@ try {
     const buttons = [...document.querySelectorAll("#content li button[aria-label$='Yandex Track']")].map(button => button.getBoundingClientRect());
     return buttons.length === 2 && buttons[0].left === buttons[1].left && buttons[0].right === buttons[1].right;
   })()`;
-  for (const width of [1440, 390]) {
-    await command("Emulation.setDeviceMetricsOverride", {
-      ...desktopViewport,
-      width,
-    });
+  await checkWidths(async () => {
     assert.ok(
       await evaluate(yandexActionsAlign),
       "Yandex Music actions should share a column",
     );
-  }
-  await command("Emulation.setDeviceMetricsOverride", desktopViewport);
-  await evaluate(`localStorage.removeItem("music-streaming.yandexMusic.token");`);
+  });
+  await evaluate(
+    `localStorage.removeItem("music-streaming.yandexMusic.token");`,
+  );
   await evaluate(`history.pushState(null, "", "/albums/${albumId}")`);
   await until(
     () =>
@@ -588,6 +635,7 @@ try {
   );
   const lyrics = await request("/api/tracks/" + track.id + "/lyrics");
   assert.equal(lyrics.body.plain, "hello");
+  assert.deepEqual(messages, []);
   await stop();
 
   server.state.online = false;
@@ -606,28 +654,30 @@ try {
   await until(
     () =>
       evaluate(
-        "document.querySelector('.radio-status')?.textContent.includes('From your local collection')",
+        "document.querySelector('.radio-start')?.getAttribute('aria-label') === 'My radio: Play radio'",
       ),
     "local radio on offline home",
   );
-  await evaluate("document.querySelector('.radio-start').click()");
-  await until(
-    () =>
-      evaluate(
-        "[...document.querySelectorAll('audio')].some(audio => !audio.paused && audio.currentTime > 0)",
-      ),
-    "offline radio playback",
-  );
-  await evaluate("document.querySelector('.radio-start').click()");
-  await evaluate("document.querySelector('.daily-mix-header button').click()");
-  await until(
-    () =>
-      evaluate(
-        "[...document.querySelectorAll('audio')].some(audio => !audio.paused && audio.currentTime > 0)",
-      ),
-    "playback from offline home",
-  );
-  await evaluate("document.querySelector('.daily-mix-header button').click()");
+  const offline = (await request("/desktop/status")).body;
+  assert.equal(offline.online, false);
+  assert.ok(offline.localTracks[track.id]);
+  const playing = () =>
+    evaluate(`[...document.querySelectorAll('audio')].some(audio =>
+    audio.dataset.trackId === "${track.id}" && !audio.paused && audio.currentTime > 0)`);
+  for (const selector of [".radio-start", ".daily-mix-header button"]) {
+    const click = () =>
+      evaluate(`document.querySelector("${selector}").click()`);
+    await click();
+    await until(playing, "offline playback from " + selector);
+    await click();
+    await until(
+      () =>
+        evaluate(
+          "[...document.querySelectorAll('audio')].every(a => a.paused)",
+        ),
+      "offline pause from " + selector,
+    );
+  }
   await evaluate("document.querySelector('a[href=\"/downloads\"]').click()");
   await until(
     () =>
@@ -639,13 +689,7 @@ try {
   await evaluate(
     `[...document.querySelectorAll("main button")].find(button => button.textContent.trim() === ${JSON.stringify(track.title)}).click()`,
   );
-  await until(
-    () =>
-      evaluate(
-        "[...document.querySelectorAll('audio')].some(audio => !audio.paused && audio.currentTime > 0)",
-      ),
-    "offline audio decoder",
-  );
+  await until(playing, "offline audio decoder");
   assert.deepEqual(messages, []);
   console.log(
     "Electron opened the shared web library, downloaded audio, and played it after an offline restart.",

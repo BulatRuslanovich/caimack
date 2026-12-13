@@ -232,7 +232,20 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       };
       return json(
         path === "/api/home/feed"
-          ? { blocks: [], stats }
+          ? {
+              // Keep the downloaded track out of the online shelf so the offline
+              // restart still exercises the Downloads fallback.
+              blocks: state.present && otherTracks.length
+                ? [{
+                    key: "topTracks",
+                    baseKey: "topTracks",
+                    zone: "Browse",
+                    layout: "Chart",
+                    tracks: otherTracks.slice(0, 10),
+                  }]
+                : [],
+              stats,
+            }
           : {
               stats,
               recentTracks: [],
