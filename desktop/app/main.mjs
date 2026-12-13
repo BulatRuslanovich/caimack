@@ -222,6 +222,7 @@ if (!app.requestSingleInstanceLock()) {
         show: !smokeProfile,
         webPreferences: {
           session: browser,
+          preload: join(app.getAppPath(), "app", "resume.cjs"),
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
@@ -252,7 +253,10 @@ if (!app.requestSingleInstanceLock()) {
       contents.on("will-attach-webview", (event) => event.preventDefault());
       Menu.setApplicationMenu(null);
       if (!smokeProfile) window.on("focus", () => client.tick());
-      powerMonitor.on("resume", () => client.tick());
+      powerMonitor.on("resume", () => {
+        client.tick();
+        if (!contents.isDestroyed()) contents.send("caimack:resume");
+      });
       ticker = setInterval(() => client.tick(), 12000);
       client.tick();
       await window.loadURL(origin + "/");

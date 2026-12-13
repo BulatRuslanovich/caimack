@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { Client } from "../app/client.mjs";
 import { origin, serverOrigin } from "../app/server.mjs";
 import { Storage } from "../app/storage.mjs";
-import { safeName } from "../app/sync.mjs";
+import { Mirror, safeName } from "../app/sync.mjs";
 import { fixture, track, user } from "../test-support/server.mjs";
 
 async function waitFor(read) {
@@ -97,6 +97,54 @@ async function context(t) {
       client = new Client(database, cookies, options);
     },
   };
+}
+
+for (const count of [1000, 100000]) {
+  test(
+    "idle status reuses the mirror index for " + count + " tracks",
+    async (t) => {
+      const { client, database, folder, request } = await context(t);
+      const account = client().currentAccount();
+      const mirror = new Mirror(database, account.scope, folder, "test");
+      account.sync.mirror = mirror;
+      const prefix = mirror.prefix + "file:audio:";
+      let scans = 0;
+      const entries = database.entries.bind(database);
+      database.entries = (key) => {
+        if (key !== prefix) return entries(key);
+        scans++;
+        return Array.from({ length: count }, (_, index) => [
+          prefix + index,
+          { size: 2 },
+        ]);
+      };
+      const first = client().status();
+      assert.equal(first.sync.size, 2 * count);
+      assert.equal(Object.keys(first.localTracks).length, count);
+      for (let i = 0; i < 6; i++) {
+        const delta = await (
+          await request("/desktop/status?revision=" + first.revision)
+        ).json();
+        assert.equal(delta.localTracks, undefined);
+        assert.equal(delta.downloads, undefined);
+        assert.ok(JSON.stringify(delta).length < 2000);
+      }
+      assert.equal(scans, 1);
+      mirror.commit(
+        "journal",
+        "audio:new",
+        { size: 5, path: "new.flac" },
+        null,
+      );
+      const added = client().status(first.revision);
+      assert.equal(added.sync.size, 2 * count + 5);
+      assert.equal(added.localTracks.new, "original");
+      mirror.retire("audio:new");
+      assert.equal(client().status(added.revision).localTracks.new, undefined);
+      account.sync.mirror = null;
+      assert.deepEqual(client().status(first.revision).localTracks, {});
+    },
+  );
 }
 
 test("offline home preserves playable feed cards and falls back to downloads", async (t) => {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Catalog, browse } from "./catalog.mjs";
@@ -76,16 +77,33 @@ class Account {
     this.enrich();
   }
 
-  ready() {
-    return {
-      ...Object.fromEntries(
-        this.downloads
-          .entries()
-          .filter((item) => item.status === "complete")
-          .map((item) => [item.track.id, item.source]),
-      ),
-      ...Object.fromEntries(this.sync.ready().map((id) => [id, "original"])),
+  inventory() {
+    const mirror = this.sync.mirror?.audioIndex();
+    if (
+      this.cached?.mirror === mirror?.revision &&
+      this.cached?.downloadsRevision === this.downloads.revision
+    )
+      return this.cached;
+    const localTracks = {};
+    const downloads = this.downloads
+      .entries()
+      .map(({ track, status, bytes, total, error, source }) => {
+        if (status === "complete") localTracks[track.id] = source;
+        return { track, status, bytes, total, error };
+      });
+    if (mirror) for (const id of mirror.ids) localTracks[id] = "original";
+    this.cached = {
+      mirror: mirror?.revision,
+      downloadsRevision: this.downloads.revision,
+      revision: randomUUID(),
+      localTracks,
+      downloads,
     };
+    return this.cached;
+  }
+
+  ready() {
+    return this.inventory().localTracks;
   }
 
   async close() {
@@ -186,23 +204,41 @@ export class Client {
     return this.account;
   }
 
-  status() {
+  status(knownRevision) {
     const account = this.currentAccount();
+    const inventory = account?.inventory();
+    const revision = inventory?.revision ?? "empty";
+    const progress = Array.from(
+      account?.downloads.jobs.values() ?? [],
+      ({ item }) => ({
+        id: item.track.id,
+        bytes: item.bytes,
+        total: item.total,
+      }),
+    );
     return {
       ...this.settings,
       user: this.db.get("user"),
       online: this.online,
       keepInTray: this.db.get("keepInTray", false),
       autoDownloads: account?.autoDownloads ?? false,
-      downloads:
-        account?.downloads.entries().map((item) => ({
-          track: item.track,
-          status: item.status,
-          bytes: item.bytes,
-          total: item.total,
-          error: item.error,
-        })) ?? [],
-      localTracks: account?.ready() ?? {},
+      revision,
+      progress,
+      ...(knownRevision === revision
+        ? {}
+        : {
+            downloads: progress.length
+              ? inventory.downloads.map((item) => {
+                  const current = account.downloads.jobs.get(
+                    item.track.id,
+                  )?.item;
+                  return current
+                    ? { ...item, bytes: current.bytes, total: current.total }
+                    : item;
+                })
+              : (inventory?.downloads ?? []),
+            localTracks: inventory?.localTracks ?? {},
+          }),
       sync: account?.sync.status() ?? {
         folder: null,
         enabled: false,
@@ -319,7 +355,9 @@ export class Client {
       );
     }
     if (request.method === "GET" && path === "/desktop/status")
-      return responseJson(this.status());
+      return responseJson(
+        this.status(new URL(request.url).searchParams.get("revision")),
+      );
     if (
       request.method !== "POST" ||
       !request.headers.get("content-type")?.startsWith("application/json")

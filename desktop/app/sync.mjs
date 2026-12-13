@@ -231,6 +231,28 @@ export class Mirror {
       ]);
   }
 
+  audioIndex() {
+    if (!this.audio) {
+      const ids = new Set();
+      let size = 0;
+      for (const [key, item] of this.db.entries(this.prefix + "file:audio:")) {
+        ids.add(key.slice((this.prefix + "file:audio:").length));
+        size += item.size;
+      }
+      this.audio = { ids, size, revision: randomUUID() };
+    }
+    return this.audio;
+  }
+
+  updateAudio(index, previous, record) {
+    if (!this.audio || !index.startsWith("audio:")) return;
+    this.audio.size += (record?.size ?? 0) - (previous?.size ?? 0);
+    if (!!previous === !!record) return;
+    if (record) this.audio.ids.add(index.slice(6));
+    else this.audio.ids.delete(index.slice(6));
+    this.audio.revision = randomUUID();
+  }
+
   async existing(record) {
     if (!record) return null;
     const path = await this.path(record.path);
@@ -251,6 +273,7 @@ export class Mirror {
     ) {
       const record = { ...previous, ...metadata, hash };
       this.db.set(this.prefix + "file:" + index, record);
+      this.updateAudio(index, previous, record);
       await rm(partial, { force: true });
       return record;
     }
@@ -283,6 +306,7 @@ export class Mirror {
       this.db.delete(journal);
       if (previous && previous.path !== record.path) this.queueDelete(previous);
     });
+    this.updateAudio(index, previous, record);
   }
 
   queueDelete(record) {
@@ -296,6 +320,7 @@ export class Mirror {
       this.db.delete(this.prefix + "file:" + index);
       this.queueDelete(record);
     });
+    this.updateAudio(index, record, null);
   }
 
   async clean(signal) {
@@ -462,6 +487,11 @@ export class LibrarySync {
     if (!snapshot || !this.config.folder) return null;
     const identity =
       snapshot.serverId.slice(0, 8) + "-" + this.user.id.slice(0, 8);
+    if (
+      this.mirror?.binding === identity &&
+      this.mirror.folder === this.config.folder
+    )
+      return this.mirror;
     return new Mirror(this.db, this.scope, this.config.folder, identity);
   }
 
@@ -487,23 +517,14 @@ export class LibrarySync {
   }
 
   status() {
-    const items = (this.mirror?.items() ?? []).filter(([key]) =>
-      key.startsWith("audio:"),
-    );
     return {
       ...this.config,
       ...this.progress,
       running: !!this.work,
-      size: items.reduce((size, [, item]) => size + item.size, 0),
+      size: this.mirror?.audioIndex().size ?? 0,
       pending: this.catalog.outbox().length,
       rejected: this.catalog.rejections(),
     };
-  }
-
-  ready() {
-    return (this.mirror?.items() ?? [])
-      .filter(([key]) => key.startsWith("audio:"))
-      .map(([key]) => key.slice(6));
   }
 
   async serve(request, path, version) {

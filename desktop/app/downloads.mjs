@@ -178,6 +178,7 @@ export class Downloads {
     this.assets = assets;
     this.canRun = canRun;
     this.jobs = new Map();
+    this.revision = 0;
     this.removing = new Set();
     this.detailsInFlight = new Map();
     this.detailChecks = new Map();
@@ -227,6 +228,7 @@ export class Downloads {
         });
       }
     });
+    this.revision++;
     this.pump();
   }
 
@@ -248,6 +250,7 @@ export class Downloads {
         done: null,
       };
       this.jobs.set(id, work);
+      this.revision++;
       this.db.set(this.prefix + id, work.item);
       work.done = this.run(work)
         .catch((error) => {
@@ -260,6 +263,7 @@ export class Downloads {
         })
         .finally(() => {
           this.jobs.delete(id);
+          this.revision++;
           this.pump();
         });
     }
@@ -284,6 +288,7 @@ export class Downloads {
       await work?.done;
       await rm(this.path(id), { recursive: true, force: true, maxRetries: 3 });
       this.db.delete(this.prefix + id);
+      this.revision++;
     } finally {
       this.removing.delete(id);
       this.pump();
