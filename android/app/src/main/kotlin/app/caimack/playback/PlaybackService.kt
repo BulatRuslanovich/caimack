@@ -218,10 +218,11 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
+                    oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId) {
+                    signals.tracker.reposition(newPosition.positionMs / 1000.0)
+                }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    if (oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId) {
-                        signals.tracker.reposition(newPosition.positionMs / 1000.0)
-                    }
                     queueEdited = true
                     if (!container.connect.isRemote) NowPlayingWidget.progress(this@PlaybackService, player.currentPosition, player.duration)
                 }
@@ -337,11 +338,13 @@ class PlaybackService : MediaLibraryService() {
                     playbackLease = true
                     failures = 0
                     listen(player)
+                    signals.tracker.reposition(player.currentPosition / 1000.0)
                     continueWithRadio(container, player)
                     ticks.post(tick)
                     exclusive.hold()
                 } else {
                     if (playbackLease && !container.connect.isRemote) exclusive.hold() else exclusive.release()
+                    if (player.currentMediaItem?.mediaId == listening) signals.tracker.accumulate(player.currentPosition / 1000.0)
                     signals.tracker.checkpoint()
                     signals.flush()
                     save(container, player)

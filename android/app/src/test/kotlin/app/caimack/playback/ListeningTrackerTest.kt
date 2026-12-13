@@ -56,6 +56,19 @@ class ListeningTrackerTest {
         assertEquals(listOf("trackStarted", "trackCompleted", "trackStarted"), recorded.map { it.type })
     }
 
+    @Test fun delayedTicksCountPlaybackButNotPausedTimeOrSeeks() {
+        var time = 0L
+        val clocked = ListeningTracker(nanoTime = { time }) {}
+        clocked.begin("x", 300)
+        time += 12_500_000_000
+        clocked.accumulate(12.5)
+        time += 90_000_000_000
+        clocked.reposition(140.0)
+        time += 3_500_000_000
+        clocked.accumulate(143.5)
+        assertEquals(16, clocked.listenedSeconds)
+    }
+
     private val events = mutableListOf<ListeningEvent>()
     private val tracker = ListeningTracker { events += it }
 

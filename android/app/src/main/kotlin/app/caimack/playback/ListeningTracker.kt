@@ -21,6 +21,7 @@ data class ListeningEvent(
 )
 
 class ListeningTracker(
+    private val nanoTime: () -> Long = System::nanoTime,
     private val sourceOf: (String) -> String? = PlaySources::of,
     private val record: (ListeningEvent) -> Unit,
 ) {
@@ -29,6 +30,7 @@ class ListeningTracker(
     private var duration = 0
     private var listened = 0.0
     val listenedSeconds: Int get() = listened.toInt()
+    private var sampledAt = nanoTime()
     private var position = 0.0
     private var heartbeatAt = 0.0
     private val heard = mutableSetOf<String>()
@@ -46,7 +48,7 @@ class ListeningTracker(
         listened = entry?.listenedSeconds ?: 0.0
         segmentId = entry?.let { UUID.randomUUID().toString() }
         segmentSeconds = 0.0
-        position = 0.0
+        reposition(0.0)
         heartbeatAt = listened
         source = attribution?.let { if (it.mode == "personal") "radio" else "radio:${it.mode}" } ?: sourceOf(id)
 
@@ -62,7 +64,11 @@ class ListeningTracker(
         if (trackId.isEmpty()) return
 
         val delta = seconds - position
-        if (delta > 0 && delta < MAX_LISTENING_STEP_SECONDS) {
+        val now = nanoTime()
+        val elapsed = (now - sampledAt).coerceAtLeast(0) / 1_000_000_000.0
+        sampledAt = now
+        // Discontinuities reset the baseline. Allow normal position sampling jitter.
+        if (delta > 0 && delta <= maxOf(1.5, elapsed + 0.5)) {
             listened += delta
             segmentSeconds += delta
         }
@@ -75,6 +81,7 @@ class ListeningTracker(
     }
 
     fun reposition(seconds: Double) {
+        sampledAt = nanoTime()
         position = seconds
     }
 
@@ -120,7 +127,6 @@ class ListeningTracker(
         const val SKIPPED = "trackSkipped"
         const val INTERRUPTED = "interrupted"
 
-        private const val MAX_LISTENING_STEP_SECONDS = 2.0
         private const val HEARTBEAT_INTERVAL_SECONDS = 30.0
         private const val HISTORY_THRESHOLD_SECONDS = 30
 
