@@ -256,7 +256,7 @@ class AppContainer(context: Context) {
     val favorites = Favorites(api, scope, signals, identity = { accountKey }, savedPreference = playbackSync::favorite)
 
     val downloads by lazy {
-        Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }) { !syncStore.active }
+        Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey }) { !syncStore.active }
     }
 
     internal val streamCache by lazy { StreamCache(context.applicationContext, http, ::playbackOwner) }
@@ -465,6 +465,7 @@ class AppContainer(context: Context) {
         scope.launch {
             session.state.collect { state ->
                 favorites.refreshAccount()
+                kotlinx.coroutines.withContext(Dispatchers.Main) { downloads.refreshOwner() }
                 syncStore.session((state as? SessionState.SignedIn)?.user)
                 if (state is SessionState.SignedIn) {
                     refreshDownloadMetadata()

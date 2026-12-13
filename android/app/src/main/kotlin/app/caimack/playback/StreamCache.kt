@@ -77,10 +77,13 @@ internal class StreamCache(
     fun canPreload(item: MediaItem): Boolean =
         (item.localConfiguration?.tag as? StreamOrigin)?.let { it.owner != null && it.owner == owner() } == true
 
-    fun playbackFactory(local: DataSource.Factory, errors: LoadErrorHandlingPolicy): MediaSource.Factory {
+    fun playbackFactory(local: DataSource.Factory, errors: LoadErrorHandlingPolicy, downloads: Downloads? = null): MediaSource.Factory {
         val offline = DefaultMediaSourceFactory(local).setLoadErrorHandlingPolicy(errors)
         return object : MediaSource.Factory by offline {
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val id = mediaItem.localConfiguration?.tag as? String
+                if (id != null && downloads != null) return DefaultMediaSourceFactory(downloads.offlineSources(id))
+                    .setLoadErrorHandlingPolicy(errors).createMediaSource(mediaItem)
                 val origin = mediaItem.localConfiguration?.tag as? StreamOrigin
                     ?: return offline.createMediaSource(mediaItem)
                 return DefaultMediaSourceFactory(sources(origin, http))

@@ -13,6 +13,9 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
+import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
+import app.caimack.sync.sha256
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
@@ -44,6 +47,7 @@ class Downloads(
     private val server: Server,
     private val json: Json,
     private val libraryOwner: () -> String?,
+    private val account: () -> String? = libraryOwner,
     private val canDownload: () -> Boolean,
 ) {
     private val database = StandaloneDatabaseProvider(context)
@@ -56,15 +60,48 @@ class Downloads(
 
     val state: StateFlow<Map<String, Offline>> = current
 
-    val manager = DownloadManager(context, database, cache, upstream, executor).apply {
+    private val indexed = java.util.concurrent.ConcurrentHashMap<String, Offline>()
+    @Volatile private var lastAccount: String? = null
+    @Volatile private var prefix: String? = null
+
+    @Synchronized private fun owner(): String? {
+        val key = account()
+        if (key != lastAccount) {
+            prefix = key?.let { sha256(it.encodeToByteArray()) + ":" }
+            lastAccount = key
+        }
+        return prefix
+    }
+
+    fun refreshOwner() {
+        current.value = indexed.values.filter(::visible).sortedBy { it.download.request.id.contains(":manual:") }
+            .associateBy { it.track!!.id }
+    }
+
+    private fun sources(id: String) = CacheDataSource.Factory().setCache(cache)
+        .setCacheKeyFactory { spec -> spec.key ?: "$id|${spec.uri}" }
+
+    fun offlineSources(id: String) = sources(id).setCacheWriteDataSinkFactory(null)
+
+    val manager = DownloadManager(context, DefaultDownloadIndex(database)) { request ->
+        val network = OkHttpDataSource.Factory { call ->
+            if (owner()?.let { request.id.startsWith(it) } != true) throw java.io.IOException("Download account changed")
+            http.newCall(call)
+        }
+        DefaultDownloaderFactory(sources(request.id).setUpstreamDataSourceFactory(network), executor)
+            .createDownloader(request)
+    }.apply {
         maxParallelDownloads = 2
         addListener(object : DownloadManager.Listener {
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
-                current.value = current.value + (download.request.id to offlineOf(download))
+                val entry = offlineOf(download)
+                indexed[download.request.id] = entry
+                if (visible(entry)) current.value = current.value + (entry.track!!.id to entry)
             }
 
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
-                current.value = current.value - download.request.id
+                indexed.remove(download.request.id)
+                refreshOwner()
             }
         })
     }
@@ -79,11 +116,15 @@ class Downloads(
         manager.downloadIndex.getDownloads().use { cursor ->
             while (cursor.moveToNext()) all[cursor.download.request.id] = offlineOf(cursor.download)
         }
-        current.value = all + current.value
+        all.forEach { (id, value) -> indexed.putIfAbsent(id, value) }
+        refreshOwner()
     }
 
-    fun visible(entry: Offline): Boolean = server.url.value?.toString()
-        ?.let { entry.download.request.uri.toString().startsWith(it) } == true
+    fun visible(entry: Offline): Boolean = entry.track != null &&
+        owner()?.let { entry.download.request.id.startsWith(it) } == true
+
+    fun automaticIds(): Set<String> = indexed.values.filter { visible(it) && it.download.request.id.startsWith("${owner()}auto:") }
+        .mapNotNullTo(hashSetOf()) { it.track?.id }
 
     internal fun libraryEntries(): List<Offline> = libraryOwner()?.let(library::entries).orEmpty()
 
@@ -96,10 +137,11 @@ class Downloads(
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     suspend fun add(tracks: List<Track>, settings: UserSettings, active: () -> Boolean) {
+        val prefix = owner() ?: return
         for (track in missing(tracks)) {
             if (!active()) return
-            val request = request(track, settings)
-            if (!active() || !canDownload()) return
+            val request = request(track, settings, prefix + "manual:")
+            if (prefix != owner() || !active() || !canDownload()) return
             DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
         }
     }
@@ -107,11 +149,12 @@ class Downloads(
     suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> {
         withContext(Dispatchers.Main) { if (active() && canDownload()) manager.resumeDownloads() }
         val added = mutableListOf<String>()
+        val prefix = owner() ?: return added
         for (track in missing(tracks)) {
             if (!active()) break
-            val request = request(track, settings)
+            val request = request(track, settings, prefix + "auto:")
             withContext(Dispatchers.Main) {
-                if (active() && canDownload()) {
+                if (prefix == owner() && active() && canDownload()) {
                     manager.addDownload(request)
                     added += track.id
                 }
@@ -122,8 +165,8 @@ class Downloads(
     }
 
     fun removeInBackground(trackIds: Collection<String>): List<String> {
-        val owned = trackIds.filter { current.value[it]?.let(::visible) == true }
-        owned.forEach { manager.removeDownload(it) }
+        val owned = trackIds.intersect(automaticIds()).toList()
+        owned.forEach { manager.removeDownload("${owner()}auto:$it") }
         return owned
     }
 
@@ -133,9 +176,11 @@ class Downloads(
         if (!canDownload()) emptyList()
         else tracks.filter { entry(it.id)?.download?.state.let { state -> state == null || state == Download.STATE_FAILED } }
 
-    private suspend fun request(track: Track, settings: UserSettings): DownloadRequest {
+    private suspend fun request(track: Track, settings: UserSettings, prefix: String): DownloadRequest {
         val (uri, mime) = sourceOf(track, settings)
-        return DownloadRequest.Builder(track.id, uri.toUri())
+        val id = prefix + track.id
+        return DownloadRequest.Builder(id, uri.toUri())
+            .setCustomCacheKey(if (mime == null) id else null)
             .setMimeType(mime)
             .setData(json.encodeToString(Track.serializer(), track).toByteArray())
             .build()
@@ -143,8 +188,8 @@ class Downloads(
 
     fun remove(trackIds: Collection<String>) {
         if (canDownload()) libraryOwner()?.let { library.remove(it, trackIds) }
-        trackIds.filter { current.value[it]?.let(::visible) == true }.forEach {
-            DownloadService.sendRemoveDownload(context, OfflineService::class.java, it, false)
+        indexed.values.filter { visible(it) && it.track?.id in trackIds }.forEach {
+            DownloadService.sendRemoveDownload(context, OfflineService::class.java, it.download.request.id, false)
         }
     }
 

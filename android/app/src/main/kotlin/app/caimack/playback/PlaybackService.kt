@@ -137,7 +137,7 @@ class PlaybackService : MediaLibraryService() {
 
         val player = ExoPlayer.Builder(this)
             .setLoadControl(nextTrackPreload.loadControl())
-            .setMediaSourceFactory(container.streamCache.playbackFactory(local, errors))
+            .setMediaSourceFactory(container.streamCache.playbackFactory(local, errors, container.downloads))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setHapticChannelsMuted(!container.haptics.musicEnabled.value).build(),
@@ -557,7 +557,7 @@ class PlaybackService : MediaLibraryService() {
                 .setMimeType(request.mimeType)
                 .setCustomCacheKey(request.customCacheKey)
                 .setStreamKeys(request.streamKeys)
-                .setTag(null)
+                .setTag(request.id)
                 .build()
         }
         container.syncStore.audio(item.mediaId, localVersion)?.let { uri ->

@@ -129,12 +129,10 @@ class AutoDownloadJob : ContainerJob() {
         val wanted = (daily + liked).distinctBy { it.id }
         val wantedIds = wanted.map { it.id }.toSet()
 
-        val added = container.downloads.addInBackground(wanted, settings, ::active)
+        container.downloads.addInBackground(wanted, settings, ::active)
         withContext(Dispatchers.Main) {
             if (!active()) return@withContext
-            val stale = prefs.autoDownloaded - wantedIds
-            val removed = container.downloads.removeInBackground(stale)
-            prefs.autoDownloaded = prefs.autoDownloaded - removed.toSet() + added
+            container.downloads.removeInBackground(container.downloads.automaticIds() - wantedIds)
         }
 
         if (active()) container.downloads.awaitIdle()

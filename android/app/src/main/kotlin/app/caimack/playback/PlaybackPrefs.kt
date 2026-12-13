@@ -47,10 +47,6 @@ class PlaybackPrefs(private val context: Context) {
         Background.schedule(context)
     }
 
-    var autoDownloaded: Set<String>
-        get() = preferences.getStringSet(AUTO_DOWNLOADED, emptySet()).orEmpty()
-        set(value) = preferences.edit { putStringSet(AUTO_DOWNLOADED, value) }
-
     var recapNotifiedMonth: String?
         get() = preferences.getString(RECAP_NOTIFIED, null)
         set(value) = preferences.edit { putString(RECAP_NOTIFIED, value) }
@@ -60,7 +56,6 @@ class PlaybackPrefs(private val context: Context) {
         const val SMART_TRANSITIONS = "smart_transitions"
         const val NORMALIZE_VOLUME = "normalize_volume"
         const val AUTO_DOWNLOAD = "auto_download"
-        const val AUTO_DOWNLOADED = "auto_downloaded"
         const val RECAP_REMINDER = "recap_reminder"
         const val RECAP_NOTIFIED = "recap_notified"
     }
