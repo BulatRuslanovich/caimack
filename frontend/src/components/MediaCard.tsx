@@ -28,7 +28,7 @@ export function Card<T extends string>({
   onClick,
   actionLabel,
   active = false,
-  prefetch,
+  trackCount,
   cover,
   title,
   subtitle,
@@ -45,7 +45,7 @@ export function Card<T extends string>({
   onClick?: () => void;
   actionLabel?: string;
   active?: boolean;
-  prefetch?: () => void;
+  trackCount?: number;
   cover: ReactNode;
   title: string;
   subtitle: ReactNode;
@@ -128,13 +128,7 @@ export function Card<T extends string>({
       )}
     >
       {href ? (
-        <Link
-          href={href}
-          prefetch={false}
-          className={cn(shell, "flex-1")}
-          onMouseEnter={prefetch}
-          onFocus={prefetch}
-        >
+        <Link href={href} trackCount={trackCount} className={cn(shell, "flex-1")}>
           {body}
         </Link>
       ) : (
@@ -168,7 +162,6 @@ export const SavedLibraryCard = memo(function SavedLibraryCard({
 }) {
   const t = useT();
   const format = useFormat();
-  const client = useQueryClient();
   const kind = t(
     item.kind === "album"
       ? "albums.kind"
@@ -186,16 +179,11 @@ export const SavedLibraryCard = memo(function SavedLibraryCard({
   ]
     .filter(Boolean)
     .join(" · ");
-  const prefetch = () => {
-    if (item.kind === "album") void client.prefetchQuery(queries.album(item.id));
-    else if (item.kind === "artist") void client.prefetchQuery(queries.artist(item.id));
-    else void client.prefetchQuery(queries.playlist(item.id));
-  };
   return (
     <Card
       layout={layout}
       href={`/${item.kind}s/${item.id}`}
-      prefetch={prefetch}
+      trackCount={item.trackCount}
       title={item.title}
       subtitle={[kind, item.subtitle, item.year].filter(Boolean).join(" · ")}
       details={details}
@@ -230,13 +218,16 @@ export const SavedLibraryCard = memo(function SavedLibraryCard({
 export const AlbumCard = memo(function AlbumCard({ album }: { album: Album }) {
   const client = useQueryClient();
   const { currentAlbumId } = useNowPlaying();
-  const detail = useQuery({ ...queries.album(album.id), enabled: currentAlbumId === album.id });
-  const prefetch = () => void client.prefetchQuery(queries.album(album.id));
+  const detail = useQuery({
+    ...queries.album(album.id),
+    enabled: currentAlbumId === album.id,
+    subscribed: currentAlbumId === album.id,
+  });
 
   return (
     <Card
       href={`/albums/${album.id}`}
-      prefetch={prefetch}
+      trackCount={album.trackCount}
       title={album.title}
       menu={<LibraryItemMenu kind="album" id={album.id} title={album.title} />}
       subtitle={album.year ? `${album.artistName}, ${album.year}` : album.artistName}
@@ -264,13 +255,11 @@ export const ArtistCard = memo(function ArtistCard({
   bare?: boolean;
 }) {
   const t = useT();
-  const client = useQueryClient();
-  const prefetch = () => void client.prefetchQuery(queries.artist(artist.id));
 
   return (
     <Card
       href={`/artists/${artist.id}`}
-      prefetch={prefetch}
+      trackCount={artist.trackCount}
       round
       bare={bare}
       title={artist.name}
@@ -295,8 +284,12 @@ export const PlaylistCard = memo(function PlaylistCard({
   const t = useT();
   const format = useFormat();
   const client = useQueryClient();
-  const detail = useQuery({ ...queries.playlist(playlist.id), enabled: false });
-  const prefetch = () => void client.prefetchQuery(queries.playlist(playlist.id));
+  const { collection } = useNowPlaying();
+  const detail = useQuery({
+    ...queries.playlist(playlist.id),
+    enabled: false,
+    subscribed: collection?.kind === "playlist" && collection.id === playlist.id,
+  });
 
   const tail = showOwner
     ? ` · ${t("playlists.by", { name: playlist.ownerName })}`
@@ -307,7 +300,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   return (
     <Card
       href={`/playlists/${playlist.id}`}
-      prefetch={prefetch}
+      trackCount={playlist.trackCount}
       title={playlist.name}
       menu={<LibraryItemMenu kind="playlist" id={playlist.id} title={playlist.name} />}
       subtitle={t("count.tracks", { count: playlist.trackCount }) + tail}

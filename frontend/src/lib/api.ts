@@ -191,8 +191,8 @@ export const api = {
     request<Paged<Artist>>(`/artists${qs(params)}`, { signal }),
   artist: (id: string, params: PageParams, signal?: AbortSignal) =>
     request<ArtistDetail>(`/artists/${id}${qs(params)}`, { signal }),
-  artistTopTracks: (id: string) =>
-    request<Track[]>(`/artists/${id}/top-tracks${qs({ limit: 10 })}`),
+  artistTopTracks: (id: string, signal?: AbortSignal) =>
+    request<Track[]>(`/artists/${id}/top-tracks${qs({ limit: 10 })}`, { signal }),
   albums: (
     params: PageParams & {
       artistId?: string;
@@ -268,7 +268,8 @@ export const api = {
     request<void>(`/tracks/${trackId}/favorite`, { method: "DELETE" }),
   playlists: () => request<Playlist[]>("/playlists"),
   publicPlaylists: () => request<Playlist[]>("/playlists/public"),
-  playlist: (id: string) => request<PlaylistDetail>(`/playlists/${id}`),
+  playlist: (id: string, signal?: AbortSignal) =>
+    request<PlaylistDetail>(`/playlists/${id}`, { signal }),
   createPlaylist: (name: string, description?: string, isPublic = false) =>
     request<Playlist>("/playlists", { method: "POST", body: { name, description, isPublic } }),
   createPlaylistWithTracks: (body: {

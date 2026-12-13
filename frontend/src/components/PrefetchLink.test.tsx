@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrefetchLink } from "./PrefetchLink";
 import { prefetchRouteData } from "@/lib/queries";
 
@@ -13,7 +13,13 @@ vi.mock("next/link", () => ({
   },
 }));
 vi.mock("@/lib/queries", () => ({ prefetchRouteData: vi.fn(async () => {}) }));
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("intent prefetch", () => {
   it.each(["onPointerEnter", "onFocus", "onTouchStart"])(
@@ -27,9 +33,29 @@ describe("intent prefetch", () => {
       );
       expect(calls.props.prefetch).toBe(false);
       (calls.props[event] as (event: unknown) => void)({});
-      expect(prefetchRouteData).toHaveBeenCalledWith(client, "/artists/artist");
+      expect(prefetchRouteData).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(prefetchRouteData).toHaveBeenCalledWith(client, "/artists/artist", undefined);
     },
   );
+
+  it("skips a quick pass over 20 playlists", () => {
+    const client = new QueryClient();
+    for (let i = 0; i < 20; i++) {
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <PrefetchLink href={`/playlists/${i}`} trackCount={12}>
+            List
+          </PrefetchLink>
+        </QueryClientProvider>,
+      );
+      (calls.props.onPointerEnter as () => void)();
+      vi.advanceTimersByTime(50);
+      (calls.props.onPointerLeave as () => void)();
+    }
+    vi.advanceTimersByTime(200);
+    expect(prefetchRouteData).not.toHaveBeenCalled();
+  });
 
   it("keeps caller handlers and leaves external links alone", () => {
     const focus = vi.fn();

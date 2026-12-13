@@ -31,6 +31,9 @@ function keepPreviousOf<TData>(id: string | null): PlaceholderDataFunction<TData
 }
 
 export const SEARCH_MIN_LENGTH = 3;
+const DETAIL_GC_MS = 10 * 60_000;
+const SEARCH_GC_MS = 2 * 60_000;
+const MAX_PREFETCH_TRACKS = 500;
 const popularSearchKey = ["search", "popular", "start"] as const;
 
 export const queries = {
@@ -131,6 +134,7 @@ export const queries = {
   tracks: (params: TrackListParams) =>
     queryOptions({
       queryKey: ["tracks", params],
+      ...(params.q ? { gcTime: SEARCH_GC_MS } : {}),
       queryFn: ({ signal }) => api.tracks(params, signal),
       placeholderData: keepPreviousData,
     }),
@@ -151,7 +155,11 @@ export const queries = {
     }),
 
   album: (id: string) =>
-    queryOptions({ queryKey: ["album", id], queryFn: ({ signal }) => api.album(id, signal) }),
+    queryOptions({
+      queryKey: ["album", id],
+      gcTime: DETAIL_GC_MS,
+      queryFn: ({ signal }) => api.album(id, signal),
+    }),
 
   albumsFeed: ({
     recentFirst = false,
@@ -166,6 +174,7 @@ export const queries = {
   } = {}) =>
     infiniteQueryOptions({
       queryKey: ["albums", "feed", { recentFirst, sort, direction, q }],
+      ...(q ? { gcTime: SEARCH_GC_MS } : {}),
       queryFn: ({ pageParam, signal }) =>
         api.albums(
           {
@@ -186,6 +195,7 @@ export const queries = {
   artistsFeed: ({ q }: { q?: string } = {}) =>
     infiniteQueryOptions({
       queryKey: ["artists", "feed", { q }],
+      ...(q ? { gcTime: SEARCH_GC_MS } : {}),
       queryFn: ({ pageParam, signal }) =>
         api.artists({ page: pageParam, pageSize: CARD_PAGE_SIZE, q }, signal),
       initialPageParam: 1,
@@ -196,12 +206,17 @@ export const queries = {
   artist: (id: string, page = 1) =>
     queryOptions({
       queryKey: ["artist", id, page],
+      gcTime: DETAIL_GC_MS,
       queryFn: ({ signal }) => api.artist(id, { page, pageSize: TRACK_PAGE_SIZE }, signal),
       placeholderData: keepPreviousOf<ArtistDetail>(id),
     }),
 
   artistTopTracks: (id: string) =>
-    queryOptions({ queryKey: ["artist", id, "top"], queryFn: () => api.artistTopTracks(id) }),
+    queryOptions({
+      queryKey: ["artist", id, "top"],
+      gcTime: DETAIL_GC_MS,
+      queryFn: ({ signal }) => api.artistTopTracks(id, signal),
+    }),
 
   genres: () => queryOptions({ queryKey: ["genres"], queryFn: ({ signal }) => api.genres(signal) }),
 
@@ -217,6 +232,7 @@ export const queries = {
     queryOptions({
       queryKey: ["search", q],
       queryFn: ({ signal }) => api.search(q, 25, signal),
+      gcTime: SEARCH_GC_MS,
       enabled: q.length >= SEARCH_MIN_LENGTH,
       meta: { handlesError: true },
     }),
@@ -231,6 +247,7 @@ export const queries = {
     queryOptions({
       queryKey: ["search", tab, q, params],
       queryFn: ({ signal }) => api.searchTab(tab, q, params, signal),
+      gcTime: SEARCH_GC_MS,
       enabled: q.length >= SEARCH_MIN_LENGTH,
       placeholderData: (previous, query) => (query?.queryKey[1] === tab ? previous : undefined),
     }),
@@ -275,7 +292,11 @@ export const queries = {
     queryOptions({ queryKey: ["playlists", "public"], queryFn: () => api.publicPlaylists() }),
 
   playlist: (id: string) =>
-    queryOptions({ queryKey: ["playlist", id], queryFn: () => api.playlist(id) }),
+    queryOptions({
+      queryKey: ["playlist", id],
+      gcTime: DETAIL_GC_MS,
+      queryFn: ({ signal }) => api.playlist(id, signal),
+    }),
 
   playlistMemberships: (trackId: string) =>
     queryOptions({
@@ -349,7 +370,11 @@ export const navigationPrefetch: Record<string, (client: QueryClient) => Promise
     client.prefetchQuery(queries.recentlyPlayed({ page: 1, pageSize: TRACK_PAGE_SIZE })),
 };
 
-export async function prefetchRouteData(client: QueryClient, href: string): Promise<void> {
+export async function prefetchRouteData(
+  client: QueryClient,
+  href: string,
+  trackCount?: number,
+): Promise<void> {
   const path = href.split(/[?#]/)[0];
   if (path === "/search") {
     const params = new URLSearchParams(href.split("?")[1]?.split("#")[0]);
@@ -361,6 +386,8 @@ export async function prefetchRouteData(client: QueryClient, href: string): Prom
   const detail = /^\/(albums|artists|playlists)\/([^/]+)$/.exec(path);
   if (!detail) return;
   const [, kind, id] = detail;
+  // Artist tracks are paginated. Album and playlist details contain the entire list.
+  if (kind !== "artists" && (trackCount == null || trackCount > MAX_PREFETCH_TRACKS)) return;
   if (kind === "albums") await client.prefetchQuery(queries.album(id));
   else if (kind === "playlists") await client.prefetchQuery(queries.playlist(id));
   else

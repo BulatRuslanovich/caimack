@@ -15,6 +15,23 @@ import { CARD_PAGE_SIZE } from "./pageSizes";
 import type { Album, LibraryMap, Paged } from "./types";
 
 describe("library navigation cache", () => {
+  it("warms only bounded full details and forwards cancellation", async () => {
+    const client = new QueryClient();
+    const request = vi.spyOn(api, "playlist").mockImplementation(() => new Promise(() => {}));
+    try {
+      await prefetchRouteData(client, "/playlists/big", 501);
+      await prefetchRouteData(client, "/playlists/unknown");
+      expect(request).not.toHaveBeenCalled();
+      const pending = prefetchRouteData(client, "/playlists/small", 500);
+      expect(request).toHaveBeenCalledTimes(1);
+      await client.cancelQueries();
+      await pending;
+      expect(request.mock.calls[0][1]?.aborted).toBe(true);
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
   it.each(["asc", "desc"] as const)(
     "keeps year sorting %s across album pages",
     async (direction) => {

@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import type { Route } from "next";
 import type { UrlObject } from "url";
 import { prefetchRouteData } from "@/lib/queries";
@@ -11,14 +11,28 @@ import { isDesktop } from "@/desktop/runtime";
 
 /** Warm both the route code and its query data on intent, never every link in a list. */
 export function PrefetchLink<T extends string>({
+  trackCount,
+  onPointerLeave,
+  onBlur,
+  onTouchEnd,
+  onTouchCancel,
   onPointerEnter,
   onFocus,
   onTouchStart,
   onClick,
   ...props
-}: Omit<ComponentProps<typeof Link>, "href"> & { href: Route<T> | UrlObject }) {
+}: Omit<ComponentProps<typeof Link>, "href"> & {
+  href: Route<T> | UrlObject;
+  trackCount?: number;
+}) {
   const [intent, setIntent] = useState(false);
   const client = useQueryClient();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  useEffect(() => cancel, [props.href, trackCount]);
   const warm = () => {
     if (
       typeof props.href !== "string" ||
@@ -29,13 +43,36 @@ export function PrefetchLink<T extends string>({
     // `true` asks Next for the complete page. router.prefetch() defaults to a
     // partial loading boundary, which still makes the click wait for Flight.
     setIntent(true);
-    void prefetchRouteData(client, props.href);
+    const href = props.href;
+    if (!/^\/(albums|artists|playlists)\//.test(href)) {
+      void prefetchRouteData(client, href);
+      return;
+    }
+    cancel();
+    timer.current = setTimeout(() => void prefetchRouteData(client, href, trackCount), 200);
   };
   return (
     <Link
       {...props}
       prefetch={intent}
+      onPointerLeave={(event) => {
+        cancel();
+        onPointerLeave?.(event);
+      }}
+      onTouchCancel={(event) => {
+        cancel();
+        onTouchCancel?.(event);
+      }}
+      onTouchEnd={(event) => {
+        cancel();
+        onTouchEnd?.(event);
+      }}
+      onBlur={(event) => {
+        cancel();
+        onBlur?.(event);
+      }}
       onClick={(event) => {
+        cancel();
         onClick?.(event);
         if (
           !event.defaultPrevented &&
