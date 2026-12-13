@@ -8,10 +8,6 @@
     <string name="tracks_no_match">По вашему запросу треков нет</string>
     <string name="settings_downloads">Загрузки</string>
     <string name="settings_playback_intro">Качество, переходы и громкость</string>
-    <string name="settings_equalizer_intro">Пресеты и настройка звучания</string>
-    <string name="settings_appearance_intro">Темы, язык и эффекты плеера</string>
-    <string name="settings_downloads_intro">Музыка, доступная без интернета</string>
-    <string name="settings_account_intro">Напоминания и вход</string>
     <string name="settings_preset">Пресет</string>
     <string name="settings_preset_custom">Свои настройки</string>
     <string name="notifications_explanation">Разрешите уведомления, чтобы получать напоминание о месячных итогах прослушивания. Для воспроизведения это разрешение не требуется.</string>

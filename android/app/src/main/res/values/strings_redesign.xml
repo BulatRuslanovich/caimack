@@ -8,10 +8,6 @@
     <string name="tracks_no_match">No tracks match your search</string>
     <string name="settings_downloads">Downloads</string>
     <string name="settings_playback_intro">Quality, transitions and loudness</string>
-    <string name="settings_equalizer_intro">Presets and sound adjustment</string>
-    <string name="settings_appearance_intro">Themes, language and player effects</string>
-    <string name="settings_downloads_intro">Music available without a connection</string>
-    <string name="settings_account_intro">Reminders and sign-in</string>
     <string name="settings_preset">Preset</string>
     <string name="settings_preset_custom">Custom</string>
     <string name="notifications_explanation">Enable notifications for your monthly listening recap. Playback does not need this permission.</string>

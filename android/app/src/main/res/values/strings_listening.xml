@@ -28,7 +28,6 @@
     </plurals>
     <string name="listening_moved_up">Moved up %1$d</string>
     <string name="listening_moved_down">Moved down %1$d</string>
-    <string name="listening_new">New</string>
     <string name="listening_rank">Rank %1$d</string>
     <string name="listening_decade">You were deep in the %1$ds</string>
     <string name="listening_decade_note">%1$d%% of your listening time was music from the %2$ds.</string>

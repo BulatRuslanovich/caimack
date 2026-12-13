@@ -19,8 +19,6 @@
     <string name="audiobook_position_of">%1$s / %2$s</string>
     <string name="audiobook_book_summary">Прослушано %1$d%% · Осталось %2$s</string>
     <string name="audiobook_actions">Действия с аудиокнигой</string>
-    <string name="audiobook_save">Добавить в медиатеку</string>
-    <string name="audiobook_unsave">Убрать из медиатеки</string>
     <string name="audiobook_download">Скачать аудиокнигу</string>
     <string name="audiobook_remove_download">Удалить загрузку</string>
     <string name="audiobook_download_progress">Загрузка %1$d%%</string>

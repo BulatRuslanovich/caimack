@@ -19,8 +19,6 @@
     <string name="audiobook_position_of">%1$s / %2$s</string>
     <string name="audiobook_book_summary">%1$d%% listened · %2$s remaining</string>
     <string name="audiobook_actions">Audiobook actions</string>
-    <string name="audiobook_save">Save to library</string>
-    <string name="audiobook_unsave">Remove from library</string>
     <string name="audiobook_download">Download audiobook</string>
     <string name="audiobook_remove_download">Remove download</string>
     <string name="audiobook_download_progress">Downloading %1$d%%</string>

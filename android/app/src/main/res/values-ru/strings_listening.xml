@@ -28,7 +28,6 @@
     </plurals>
     <string name="listening_moved_up">Выше на %1$d</string>
     <string name="listening_moved_down">Ниже на %1$d</string>
-    <string name="listening_new">Впервые в топе</string>
     <string name="listening_rank">Место: %1$d</string>
     <string name="listening_decade">Вы погрузились в %1$d-е</string>
     <string name="listening_decade_note">%1$d%% времени вы слушали музыку из %2$d-х.</string>
