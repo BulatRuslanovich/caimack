@@ -1,0 +1,29 @@
+Людвиг ван Бетховен (1770–1827)
+Соната для фортепиано № 14 до-диез минор, соч. 27 № 2
+Часть I. Adagio sostenuto, такты 1–9
+
+Фрагмент длится 44 секунды. Для Caimack его исполнили на виртуальном
+фортепиано с сэмплами FreePats Upright Piano KW. Темп, динамика
+и реверберация подобраны специально для этого фрагмента.
+Нотный источник, авторы сэмплов и условия лицензии приведены ниже.
+
+Ludwig van Beethoven (1770–1827)
+Piano Sonata No. 14 in C-sharp minor, Op. 27 No. 2
+I. Adagio sostenuto, bars 1–9
+
+This 44-second excerpt was rendered for Caimack with custom timing,
+dynamics and reverb. No existing performance was used.
+
+Score reference
+The Mutopia Project, engraving by Stewart Holmes (2007)
+based on the Berners 1908 edition, edited by A. Winterberger.
+https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=276
+
+Piano samples
+FreePats Upright Piano KW (2022-02-21), recorded by Gonzalo and Roberto.
+https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW
+CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+
+The audio rendering is shared under the same license as the Mutopia
+engraving, Creative Commons Attribution-ShareAlike 2.5.
+https://creativecommons.org/licenses/by-sa/2.5/

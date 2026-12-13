@@ -80,14 +80,21 @@ def main():
         shutil.copyfile(ROOT / source, assets / filename)
 
     landing = ROOT / "landing"
-    html = (landing / "index.html").read_text(encoding="utf-8")
-    html = html.replace("../frontend/public/", "assets/").replace("../docs/", "docs/")
-    (SITE / "index.html").write_text(GITHUB_DOC_LINK.sub(documentation_url, html), encoding="utf-8")
+    for page in landing.glob("**/index.html"):
+        relative = page.relative_to(landing)
+        prefix = "../" * len(relative.parent.parts)
+        html = page.read_text(encoding="utf-8")
+        html = html.replace("../frontend/public/", "assets/").replace("../docs/", "docs/")
+        html = GITHUB_DOC_LINK.sub(lambda match: prefix + documentation_url(match), html)
+        target = SITE / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(html, encoding="utf-8")
 
     css = (landing / "styles.css").read_text(encoding="utf-8")
     css = css.replace("../android/app/src/main/res/font/", "assets/")
     (SITE / "styles.css").write_text(css, encoding="utf-8")
-    shutil.copyfile(landing / "landing.js", SITE / "landing.js")
+    for filename in ("landing.js", "icons.svg", "moonlight.mp3", "moonlight.svg", "moonlight.txt"):
+        shutil.copyfile(landing / filename, SITE / filename)
 
 
 if __name__ == "__main__":
