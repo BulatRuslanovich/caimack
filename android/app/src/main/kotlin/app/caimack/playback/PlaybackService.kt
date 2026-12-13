@@ -16,7 +16,6 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
-import androidx.core.util.writeText
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -771,10 +770,8 @@ class PlaybackService : MediaLibraryService() {
         val tracks = ids.mapNotNull { container.tracks[it] }
         if (tracks.size != ids.size) return
         val saved = SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
-            radioState(container, player), owner).takeIf { tracks.isNotEmpty() }
-        container.scope.launch(container.queueIo) {
-            if (saved == null) container.queue.delete() else container.queue.writeText(container.json.encodeToString(SavedQueue.serializer(), saved))
-        }
+            radioState(container, player), owner)
+        container.queueWriter.submit(saved)
     }
 
     private fun report(container: AppContainer, player: Player) {

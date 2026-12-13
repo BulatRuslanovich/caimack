@@ -483,6 +483,17 @@ class AppContainer(context: Context) {
     val queue = AtomicFile(File(context.filesDir, "queue.json"))
     internal val queueIo = Dispatchers.IO.limitedParallelism(1)
 
+    internal val queueWriter = app.caimack.playback.QueueWriter<app.caimack.playback.SavedQueue>(
+        CoroutineScope(scope.coroutineContext + queueIo)
+    ) { saved ->
+        if (saved.tracks.isEmpty()) {
+            java.nio.file.Files.deleteIfExists(queue.baseFile.toPath())
+            queue.delete()
+        } else app.caimack.playback.replaceFile(queue.baseFile) {
+            it.write(json.encodeToString(app.caimack.playback.SavedQueue.serializer(), saved).encodeToByteArray())
+        }
+    }
+
     suspend fun flushSignals() {
         withTimeoutOrNull(SIGNALS_FLUSH_WAIT_MS) {
             signals.send()
