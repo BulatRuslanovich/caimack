@@ -39,7 +39,6 @@ class OfflineAccountDeviceTest {
         store.session(user)
         assertTrue(store.active && container.synchronizedTracks().size >= 2 && container.sync.network.available())
         val wasPaused = store.paused
-        val oldOfflineQueue = store.offlineQueue
         val initialIds = store.pending().map { it.id }.toSet()
         var controller: MediaController? = null
         var playlistId: String? = null
@@ -78,6 +77,7 @@ class OfflineAccountDeviceTest {
             )
             assertTrue(container.locallyAvailable(ready.first().id))
             val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
+            assertTrue(batch.offline)
             assertTrue(batch.tracks.isNotEmpty() && batch.tracks.size <= 100)
 
             val player =
@@ -179,7 +179,6 @@ class OfflineAccountDeviceTest {
                         container.api.deletePlaylist(id)
                 }
             }
-            store.offlineQueue = oldOfflineQueue
             store.paused = wasPaused
         }
     }
