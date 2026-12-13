@@ -22,6 +22,15 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
     private var metadataFor: String? = null
     private var cachedMetadata: JsonObject = buildJsonObject {}
 
+    internal fun artworkIndex(available: List<Track>): Map<String, String> {
+        val account = identity() ?: return emptyMap()
+        val server = address() ?: return emptyMap()
+        val paths = DownloadedArtwork.paths(available) + playlists(account).map { "api/playlists/${it.id}/cover" }
+        return buildMap {
+            paths.forEach { path -> artwork.asset(server, path, account)?.let { put(path, it) } }
+        }
+    }
+
     fun asset(path: String): String? {
         val server = address() ?: return null
         val account = identity() ?: return null

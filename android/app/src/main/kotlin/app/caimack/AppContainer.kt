@@ -44,6 +44,7 @@ import app.caimack.session.Server
 import app.caimack.session.Session
 import app.caimack.session.SessionAuthenticator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -203,11 +204,22 @@ class AppContainer(context: Context) {
         onLogin = { user -> syncStore.login(user); loggingOut = false },
         onLogout = { loggingOut = true; syncStore.logout() })
 
+    private data class ArtworkIndex(val owner: String, val paths: Map<String, String>)
+    private val artworkIndex = MutableStateFlow<ArtworkIndex?>(null)
+    val artworkIndexRevision = MutableStateFlow(0L)
+
+    private fun localArtwork(path: String) = artworkIndex.value?.takeIf { it.owner == accountKey }?.paths?.get(path)
+
     val media = Media(server,
-        local = { path -> syncStore.asset(path) ?: downloadedCatalog.asset(path) },
+        local = ::localArtwork,
         changed = { path ->
-            downloadedCatalog.invalidateArtwork(path)
-            scope.launch { downloadedCatalog.cacheArtwork(listOf(path), http) }
+            val owner = accountKey
+            scope.launch {
+                if (owner == accountKey) {
+                    downloadedCatalog.invalidateArtwork(path)
+                    downloadedCatalog.cacheArtwork(listOf(path), http)
+                }
+            }
         })
 
     val settings = MutableStateFlow(UserSettings())
@@ -280,7 +292,7 @@ class AppContainer(context: Context) {
     fun cachedArtwork(url: String): String? {
         val address = server.url.value?.toString() ?: return null
         if (!url.startsWith(address)) return null
-        return syncStore.asset(url.removePrefix(address).substringBefore('?')) ?: downloadedCatalog.cachedUrl(url)
+        return localArtwork(url.removePrefix(address).substringBefore('?'))
     }
 
     val downloadedCatalog by lazy { app.caimack.playback.DownloadedCatalog(File(context.filesDir, "downloaded-catalog"), json,
@@ -408,6 +420,28 @@ class AppContainer(context: Context) {
 
     init {
         playbackSync.start(scope)
+        scope.launch {
+            indexesReady.await()
+            combine(localLibrary, downloadedCatalog.revision, syncStore.artworkRevision) { library, _, _ -> library }
+                .collectLatest { library ->
+                    val owner = library.account ?: return@collectLatest
+                    if (owner != accountKey) return@collectLatest
+                    kotlinx.coroutines.delay(150)
+                    val paths = downloadedCatalog.artworkIndex(library.availableTracks).toMutableMap()
+                    if (syncStore.downloadOwner != null) syncStore.index.assets.forEach { (path, version) ->
+                        val file = syncStore.assetFile(path, version)
+                        if (file.isFile) paths[path] = file.toURI().toString()
+                    }
+                    library.availableTracks.forEach { track ->
+                        paths["api/albums/${track.albumId}/cover"]?.let { paths.putIfAbsent("api/tracks/${track.id}/cover", it) }
+                    }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (owner == accountKey) {
+                        artworkIndex.value = ArtworkIndex(owner, paths)
+                        artworkIndexRevision.value++
+                    }
+                }
+        }
         scope.launch(Dispatchers.Main) {
             combine(session.state, server.url) { state, address ->
                 val user = (state as? SessionState.SignedIn)?.user

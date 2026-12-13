@@ -168,7 +168,7 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
     val toneEnabled by container.appearance.coverTone.collectAsStateWithLifecycle()
     val newYearMode by container.appearance.newYearMode.collectAsStateWithLifecycle()
     val newYear = rememberNewYearActive(newYearMode)
-    val artworkRevision by container.downloadedCatalog.revision.collectAsStateWithLifecycle()
+    val artworkRevision by container.artworkIndexRevision.collectAsStateWithLifecycle()
     val syncArtworkRevision by container.syncStore.artworkRevision.collectAsStateWithLifecycle()
     val resolveArtwork = remember(container, user.id) { container::cachedArtwork }
     CompositionLocalProvider(
