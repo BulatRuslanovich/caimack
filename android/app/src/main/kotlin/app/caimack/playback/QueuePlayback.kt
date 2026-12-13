@@ -37,7 +37,7 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
     init { player.addListener(this) }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        if (editing) return
+        if (editing || reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) return
         val next = windowIds()
         val previous = windows.toSet()
         val replaced = next.isNotEmpty() && next.none(previous::contains)

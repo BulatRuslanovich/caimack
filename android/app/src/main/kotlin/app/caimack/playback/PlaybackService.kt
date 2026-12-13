@@ -60,6 +60,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -83,6 +84,7 @@ data class SavedQueue(
 class PlaybackService : MediaLibraryService() {
     private var libraryTree: LibraryTree? = null
     private var session: MediaLibrarySession? = null
+    private var queueIds: List<String>? = null
     private var checkpoint: SavedQueue? = null
     private var queueRestore: Job? = null
     private val fellBack = mutableSetOf<String>()
@@ -208,6 +210,7 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    queueIds = null
                     checkpoint = null
                     queueEdited = true
                 }
@@ -301,7 +304,7 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onEvents(ignored: Player, events: Player.Events) {
                 nextTrackPreload.update(player)
-                if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                if (queueEdited && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     for (index in 0 until player.mediaItemCount) player.getMediaItemAt(index).radioEntry()?.let(signals::accept)
                 }
                 if (queueEdited || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -501,7 +504,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     if (container.syncStore.active) container.syncStore.index.files.forEach { (id, file) -> put(id, file.fileHash) }
                 }
-            }.distinctUntilChanged().collect {
+            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect {
                 refreshSources(container, player, quality = false)
                 if (player.playerError != null && player.playWhenReady) refreshCurrent(container, player)
             }
@@ -513,14 +516,7 @@ class PlaybackService : MediaLibraryService() {
                 bufferingRecovery?.cancel()
                 fellBack.clear()
                 reduced.clear()
-                val index = player.currentMediaItemIndex
-                val position = player.currentPosition
-                val items = (0 until player.mediaItemCount).map { resolve(container, player.getMediaItemAt(it)) }
-                items.forEachIndexed { slot, item -> player.replaceMediaItem(slot, item) }
-                if (items.isNotEmpty()) {
-                    player.seekTo(index, position)
-                    player.prepare()
-                }
+                refreshSources(container, player, quality = true)
             }
         }
 
@@ -888,7 +884,9 @@ class PlaybackService : MediaLibraryService() {
         container.scope.launch { runCatching { container.api.reportPlayback(report) } }
     }
 
-    private fun idsOf(player: Player) = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+    private fun idsOf(player: Player): List<String> =
+        queueIds?.takeIf { it.size == player.mediaItemCount }
+            ?: (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.also { queueIds = it }
 
     private fun radioState(container: AppContainer, player: Player): app.caimack.api.ConnectRadio? {
         val state = container.radio.state.value
@@ -899,13 +897,8 @@ class PlaybackService : MediaLibraryService() {
 
     private fun connectState(container: AppContainer, player: Player): ConnectState {
         val ids = idsOf(player)
-        val order = buildList {
-            var index = player.currentTimeline.getFirstWindowIndex(player.shuffleModeEnabled)
-            while (index != C.INDEX_UNSET) {
-                add(index)
-                index = player.currentTimeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
-            }
-        }
+        // QueuePlayback maintains the timeline in visible playback order.
+        val order = ids.indices.toList()
         val sleep = when (val timer = container.sleepTimer.state.value) {
             is SleepTimerState.Minutes -> ConnectSleep("minutes", timer.minutes, System.currentTimeMillis() + timer.remainingMs)
             SleepTimerState.TrackEnd -> ConnectSleep("trackEnd")

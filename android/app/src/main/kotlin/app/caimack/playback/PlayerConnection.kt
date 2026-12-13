@@ -352,7 +352,7 @@ class PlayerConnection(
                     }
                     built.addListener(object : Player.Listener {
                         override fun onEvents(player: Player, events: Player.Events) {
-                            publish(built)
+                            publish(built, events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_METADATA_CHANGED))
                             if (remotePosition == null && events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                                 positionChanges.value++
                             }
@@ -364,10 +364,10 @@ class PlayerConnection(
         future.addListener({ runCatching { future.get() }.getOrNull()?.let(action) }, context.mainExecutor)
     }
 
-    private fun publish(player: MediaController) {
+    private fun publish(player: MediaController, rebuild: Boolean = true) {
         if (remoteSelected?.invoke() == true) return
         val buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
-        val queue = (0 until player.mediaItemCount).map { position ->
+        val queue = if (!rebuild && local.queue.size == player.mediaItemCount) local.queue else (0 until player.mediaItemCount).map { position ->
             val item = player.getMediaItemAt(position)
             known[item.mediaId] ?: item.mediaMetadata.let {
                 Track(
@@ -395,7 +395,7 @@ class PlayerConnection(
             nextIndex = player.nextMediaItemIndex,
             volume = localVolume,
             muted = localMuted,
-            collection = player.playbackCollection(),
+            collection = if (rebuild) player.playbackCollection() else local.collection,
         )
         if (remotePosition == null) current.value = local
     }
