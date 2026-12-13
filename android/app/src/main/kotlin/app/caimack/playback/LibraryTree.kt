@@ -162,33 +162,44 @@ class LibraryTree(
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = future {
         if (!signedIn()) return@future LibraryResult.ofError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED)
 
+        val owner = container.accountKey
         val items = try {
             when {
                 parentId.startsWith(ROOT_PREFIX) ->
-                    tabLimit(parentId).let { rootTabs(it).take(it) }
+                    tabLimit(parentId).let { rootTabs(it).take(it) }.browserSlice(page, pageSize)
                 parentId.startsWith(FOR_YOU_PREFIX) -> {
                     val limit = tabLimit(parentId)
-                    listOf(radio()) + rootTabs(limit).drop(limit.coerceAtLeast(1)) + recommendations()
+                    (listOf(radio()) + rootTabs(limit).drop(limit.coerceAtLeast(1)) + recommendations()).browserSlice(page, pageSize)
                 }
                 parentId == LIBRARY -> listOf(
                     folder(PLAYLISTS, strings.getString(R.string.nav_playlists)),
                     folder(ALBUMS, strings.getString(R.string.nav_albums)),
                     folder(RECENT, strings.getString(R.string.nav_recently_played)),
-                )
-                parentId == PLAYLISTS -> container.api.playlists().map {
+                ).browserSlice(page, pageSize)
+                parentId == PLAYLISTS -> container.api.playlists().browserSlice(page, pageSize).map {
                     folder(PLAYLIST + it.id, it.name, it.ownerName, container.media.playlistCover(it.id, it.hasCover, it.coverTrackId, small = true))
                 }
-                parentId == ALBUMS -> container.api.albums(1, LIMIT).items.map {
+                parentId == ALBUMS -> browserPage(page, pageSize) { container.api.albums(it, LIMIT) }.map {
                     folder(ALBUM + it.id, it.title, it.artistName, container.media.albumCover(it, small = true))
                 }
-                else -> (lists[parentId]?.takeIf { page > 0 } ?: tracksOf(parentId)).map { playable(parentId, it) }
+                parentId == FAVORITES || parentId == RECENT -> {
+                    val tracks = browserPage(page, pageSize) {
+                        if (parentId == FAVORITES) container.api.favorites(it, LIMIT) else container.api.recentlyPlayed(it, LIMIT)
+                    }
+                    if (owner != container.accountKey) throw CancellationException("Account changed")
+                    val context = "$parentId:$page:$pageSize"
+                    lists[context] = tracks
+                    tracks.forEach { container.tracks[it.id] = it }
+                    tracks.map { playable(context, it) }
+                }
+                else -> (lists[parentId]?.takeIf { page > 0 } ?: tracksOf(parentId))
+                    .browserSlice(page, pageSize).map { playable(parentId, it) }
             }
         } catch (failure: Exception) {
             return@future LibraryResult.ofError(libraryError(failure))
         }
 
-        val from = (page.toLong() * pageSize).coerceAtMost(items.size.toLong()).toInt()
-        LibraryResult.ofItemList(items.drop(from).take(pageSize), params)
+        LibraryResult.ofItemList(items, params)
     }
 
     override fun onGetItem(
@@ -235,9 +246,8 @@ class LibraryTree(
         val match = searches.snapshot().entries.lastOrNull { (_, result) ->
             result.browser == browser && result.query == query && result.account == account
         }
-        val found = match?.let { (id, result) -> result.tracks.map { playable(id, it) } }.orEmpty()
-        val from = (page.toLong() * pageSize).coerceAtMost(found.size.toLong()).toInt()
-        return Futures.immediateFuture(LibraryResult.ofItemList(found.drop(from).take(pageSize), params))
+        val found = match?.let { (id, result) -> result.tracks.browserSlice(page, pageSize).map { playable(id, it) } }.orEmpty()
+        return Futures.immediateFuture(LibraryResult.ofItemList(found, params))
     }
 
     override fun onAddMediaItems(
@@ -418,6 +428,12 @@ class LibraryTree(
             parentId.startsWith(PICK_MIX) -> container.api.homeMix(parentId.removePrefix(PICK_MIX)).tracks
             parentId.startsWith(PICK_SHELF) -> container.api.homeFeed().blocks
                 .firstOrNull { it.key == parentId.removePrefix(PICK_SHELF) }?.tracks.orEmpty()
+            parentId.startsWith("$FAVORITES:") || parentId.startsWith("$RECENT:") -> {
+                val (kind, page, size) = parentId.split(':')
+                browserPage(page.toInt(), size.toInt()) {
+                    if (kind == FAVORITES) container.api.favorites(it, LIMIT) else container.api.recentlyPlayed(it, LIMIT)
+                }
+            }
             parentId == FAVORITES -> container.api.favorites(1, LIMIT).items
             parentId == RECENT -> container.api.recentlyPlayed(1, LIMIT).items
             parentId == DOWNLOADS -> (container.synchronizedTracks() + container.downloads.tracks()).distinctBy { it.id }
