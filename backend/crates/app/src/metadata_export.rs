@@ -69,10 +69,14 @@ struct Prepared {
 impl Drop for Prepared {
     fn drop(&mut self) {
         if !self.journaled {
-            for path in &self.stages {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_dir_all(&self.backup_dir);
+            let stages = std::mem::take(&mut self.stages);
+            let backups = std::mem::take(&mut self.backup_dir);
+            media::cleanup::defer(move || {
+                for path in stages {
+                    storage::remove_file(&path);
+                }
+                media::cleanup::remove_dir(&backups);
+            });
         }
     }
 }
@@ -119,11 +123,15 @@ fn cover(storage: &Storage, base: Option<&str>) -> anyhow::Result<Option<(PathBu
     };
     for size in [CoverSize::Large, CoverSize::Full, CoverSize::Thumb] {
         let relative = Storage::cover_variant(base, size);
-        if let Some(path) = storage.existing(&relative) {
-            let meta = fs::metadata(&path)?;
-            let stamp = meta.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
-            return Ok(Some((path, format!("{relative}:{stamp}:{}", meta.len()))));
-        }
+        let path = storage.resolve(&relative)?;
+        let meta = match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let stamp = meta.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
+        return Ok(Some((path, format!("{relative}:{stamp}:{}", meta.len()))));
     }
     bail!("The catalog artwork file is missing");
 }
@@ -314,10 +322,17 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
     );
     let fs_storage = storage.clone();
     let files = job.files.0.clone();
-    tokio::task::spawn_blocking(move || install(&fs_storage, &files)).await??;
-    let audio = crate::file_names::checked(storage, &job.source_path)?;
-    let meta = fs::metadata(&audio)?;
-    anyhow::ensure!(storage::hash_file(&audio)?.1 == job.new_hash, "Exported file hash differs from its journal");
+    let source = job.source_path.clone();
+    let (size, hash, modified) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        install(&fs_storage, &files)?;
+        let audio = crate::file_names::checked(&fs_storage, &source)?;
+        let (size, hash) = storage::hash_file(&audio)?;
+        let metadata = fs::metadata(&audio)?;
+        anyhow::ensure!(i64::try_from(metadata.len())? == size, "Exported file changed during verification");
+        Ok((size, hash, chrono::DateTime::<chrono::Utc>::from(metadata.modified()?)))
+    })
+    .await??;
+    anyhow::ensure!(hash == job.new_hash, "Exported file hash differs from its journal");
     if job.old_hash != job.new_hash {
         sqlx::query(
             "UPDATE tracks SET media_cache_hash=COALESCE(media_cache_hash,$2),content_hash=$3,file_size=$4 WHERE id=$1",
@@ -325,7 +340,7 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
         .bind(job.track_id)
         .bind(&job.old_hash)
         .bind(&job.new_hash)
-        .bind(i64::try_from(meta.len())?)
+        .bind(size)
         .execute(&mut *tx)
         .await?;
         for query in [
@@ -336,10 +351,9 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
             sqlx::query(query).bind(job.track_id).bind(&job.old_hash).bind(&job.new_hash).execute(&mut *tx).await?;
         }
     }
-    let modified = chrono::DateTime::<chrono::Utc>::from(meta.modified()?);
     sqlx::query("UPDATE library_files SET size_bytes=$2,modified_at=$3,content_hash=$4 WHERE track_id=$1 AND status=1")
         .bind(job.track_id)
-        .bind(i64::try_from(meta.len())?)
+        .bind(size)
         .bind(modified)
         .bind(&job.new_hash)
         .execute(&mut *tx)

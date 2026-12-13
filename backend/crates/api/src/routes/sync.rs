@@ -126,7 +126,7 @@ async fn audio(
         return Ok(StatusCode::PRECONDITION_FAILED.into_response());
     }
     Ok(FileReply {
-        path: track.path,
+        source: track.source,
         content_type: track.content_type,
         etag: track.etag,
         cache_control: "private, no-store",

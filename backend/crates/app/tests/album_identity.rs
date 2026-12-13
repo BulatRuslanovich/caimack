@@ -114,7 +114,7 @@ async fn featured_track_attaches_embedded_cover_to_its_album(db: PgPool) -> anyh
             .fetch_one(&db)
             .await?;
     assert_eq!(attached.0, target);
-    assert!(uploads.storage.existing(&attached.1).is_some());
+    assert!(uploads.storage.existing(&attached.1).await.is_some());
     let legacy_cover: String =
         sqlx::query_scalar("SELECT cover_path FROM albums WHERE id = $1").bind(legacy).fetch_one(&db).await?;
     assert_eq!(legacy_cover, "covers/legacy.webp");

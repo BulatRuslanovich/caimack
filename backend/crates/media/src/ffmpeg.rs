@@ -36,12 +36,9 @@ pub struct PartialHls(PathBuf);
 
 impl Drop for PartialHls {
     fn drop(&mut self) {
-        // This also runs when the caller drops the future. HLS has only a few
-        // files; normal completion uses async cleanup below.
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(directory = %self.0.display(), %error, "Cannot remove incomplete HLS files");
+        if !self.0.as_os_str().is_empty() {
+            let path = std::mem::take(&mut self.0);
+            crate::cleanup::defer(move || crate::cleanup::remove_dir(&path));
         }
     }
 }
@@ -74,8 +71,13 @@ pub enum HlsOutcome {
 }
 
 impl PartialHls {
+    async fn discard(mut self) {
+        let path = std::mem::take(&mut self.0);
+        crate::cleanup::run(move || crate::cleanup::remove_dir(&path)).await;
+    }
+
     /// The caller verifies the source version before making the rendition visible.
-    pub async fn publish(self, target: &Path) -> anyhow::Result<()> {
+    pub async fn publish(mut self, target: &Path) -> anyhow::Result<()> {
         if tokio::fs::try_exists(target).await? {
             tokio::fs::remove_dir_all(target)
                 .await
@@ -83,7 +85,9 @@ impl PartialHls {
         }
         tokio::fs::rename(&self.0, target)
             .await
-            .with_context(|| format!("Could not move HLS into {}", target.display()))
+            .with_context(|| format!("Could not move HLS into {}", target.display()))?;
+        self.0.clear();
+        Ok(())
     }
 }
 
@@ -127,8 +131,12 @@ async fn run_hls(
     if cancel.is_cancelled() {
         return Ok(HlsOutcome::Cancelled);
     }
-    let partial = PartialHls(target.with_extension(format!("{}.part", uuid::Uuid::now_v7().simple())));
-    tokio::fs::create_dir_all(&partial.0).await.with_context(|| format!("Could not create {}", partial.0.display()))?;
+    let path = target.with_extension(format!("{}.part", uuid::Uuid::now_v7().simple()));
+    let partial = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        std::fs::create_dir_all(&path).with_context(|| format!("Could not create {}", path.display()))?;
+        Ok(PartialHls(path))
+    })
+    .await??;
 
     // Pass the already-open MP3/FLAC as stdin. Reopening its name can pick up a replacement.
     let mut child = command
@@ -150,22 +158,33 @@ async fn run_hls(
         biased;
         () = cancel.cancelled() => {
             child.kill().await.context("Could not stop ffmpeg")?;
+            partial.discard().await;
             return Ok(HlsOutcome::Cancelled);
         }
         () = tokio::time::sleep(timeout) => {
             child.kill().await.context("Could not stop timed-out ffmpeg")?;
             tracing::warn!(timeout_secs = timeout.as_secs(), bitrate_kbps,
                 stderr = String::from_utf8_lossy(&stderr).trim(), "HLS transcoding timed out");
+            partial.discard().await;
             return Ok(HlsOutcome::TimedOut);
         }
         result = async { tokio::try_join!(child.wait(), read_tail(pipe, &mut stderr)) } => result?.0,
     };
-    if !status.success() || !partial.0.join(HLS_INDEX).is_file() || !partial.0.join(HLS_MEDIA).is_file() {
+    if !status.success() || !is_file(&partial.0.join(HLS_INDEX)).await? || !is_file(&partial.0.join(HLS_MEDIA)).await? {
         tracing::warn!(exit_status = %status, bitrate_kbps,
             stderr = String::from_utf8_lossy(&stderr).trim(), "ffmpeg failed to prepare HLS rendition");
+        partial.discard().await;
         return Ok(HlsOutcome::Failed);
     }
     Ok(HlsOutcome::Ready(partial))
+}
+
+async fn is_file(path: &Path) -> std::io::Result<bool> {
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn remux_flac(source: &Path, target: &Path) -> anyhow::Result<bool> {
@@ -177,7 +196,7 @@ pub async fn remux_flac(source: &Path, target: &Path) -> anyhow::Result<bool> {
         .output()
         .await
         .context("ffmpeg could not be started")?;
-    if output.status.success() && target.is_file() {
+    if output.status.success() && is_file(target).await? {
         return Ok(true);
     }
     tracing::warn!(
@@ -385,7 +404,12 @@ mod tests {
         ready.await?;
         task.abort();
         assert!(task.await.is_err());
-        assert!(!path.exists());
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
         Ok(())
     }
 

@@ -235,7 +235,7 @@ mod tests {
         fs::write(album_dir.join("imagine_dragons_mercury_act2.png"), &png)?;
         fill_missing(&db, &storage, &library, &cancel).await?;
         let saved = cover_path().await?.expect("cover for the existing album");
-        assert!(storage.existing(&saved).is_some());
+        assert!(storage.existing(&saved).await.is_some());
         fs::write(album_dir.join("cover.png"), &png)?;
         fill_missing(&db, &storage, &library, &cancel).await?;
         assert_eq!(cover_path().await?.as_deref(), Some(saved.as_str()));

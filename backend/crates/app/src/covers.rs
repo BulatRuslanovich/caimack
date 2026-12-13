@@ -140,7 +140,7 @@ impl Target {
         }
         tx.commit().await?;
         if let Some(old) = old {
-            storage.delete_cover(&old);
+            storage.delete_cover(&old).await;
         }
         Ok(())
     }
@@ -211,7 +211,7 @@ mod tests {
             set_playlist_cover(&db, &storage, owner, id, image())
         )?;
         let path = Target::Playlist { id, user: owner }.lock_path(&db).await?.unwrap();
-        assert!(storage.existing(&path).is_some());
+        assert!(storage.existing(&path).await.is_some());
         assert_eq!(remove_playlist_cover(&db, &storage, Uuid::nil(), id).await.unwrap_err().status(), 404);
         for _ in 0..2 {
             remove_playlist_cover(&db, &storage, owner, id).await?;

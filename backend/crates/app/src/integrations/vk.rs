@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::path::PathBuf;
+use super::music::audio::Scratch;
 
 use media::formats::{FLAC, MP3};
 use media::tags::{self, AudioTags};
@@ -23,18 +23,6 @@ pub struct VkAudio<'a> {
     pub cover: Option<&'a [u8]>,
 }
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, "Could not remove temporary VK import files");
-        }
-    }
-}
-
 pub async fn import(uploads: &Uploads, user: Uuid, request: VkAudio<'_>, lang: Lang) -> AppResult<UploadResult> {
     let title = name(request.title)?;
     let artist = name(request.artist)?;
@@ -53,11 +41,10 @@ pub async fn import(uploads: &Uploads, user: Uuid, request: VkAudio<'_>, lang: L
     }
 
     let permit = background::permit().await.map_err(AppError::internal)?;
-    let scratch = Scratch(std::env::temp_dir().join(format!("caimack-vk-{}", Uuid::now_v7())));
-    tokio::fs::create_dir(&scratch.0).await.map_err(AppError::internal)?;
-    let audio = scratch.0.join(format!("audio{}", format.extension));
+    let scratch = Scratch::new().await?;
+    let audio = scratch.file(&format!("audio{}", format.extension));
     if request.format == "stream" {
-        let source = scratch.0.join("stream");
+        let source = scratch.file("stream");
         tokio::fs::write(&source, request.audio).await.map_err(AppError::internal)?;
         if !media::ffmpeg::convert_uploaded_audio_to_mp3(&source, &audio).await? {
             return Err(invalid_audio());

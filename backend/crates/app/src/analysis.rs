@@ -780,7 +780,7 @@ mod tests {
             let artist = Uuid::now_v7();
             let track = Uuid::now_v7();
             let file = format!("music/sample-{index}.flac");
-            anyhow::ensure!(storage.existing(&file).is_some(), "Missing fixture {file}");
+            anyhow::ensure!(storage.existing(&file).await.is_some(), "Missing fixture {file}");
             sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,$2,$2,now())")
                 .bind(artist)
                 .bind(format!("Artist {index}"))

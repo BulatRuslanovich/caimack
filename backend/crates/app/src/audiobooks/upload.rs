@@ -125,13 +125,7 @@ impl BookUpload {
 
 impl Drop for BookUpload {
     fn drop(&mut self) {
-        let staging = std::mem::take(&mut self.staging);
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = std::fs::remove_dir_all(&staging)
-                && error.kind() != ErrorKind::NotFound
-            {
-                tracing::warn!(path = %staging.display(), %error, "Could not clean up the audiobook upload");
-            }
-        });
+        let path = std::mem::take(&mut self.staging);
+        media::cleanup::defer(move || media::cleanup::remove_dir(&path));
     }
 }

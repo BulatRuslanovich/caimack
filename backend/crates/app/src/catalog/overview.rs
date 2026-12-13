@@ -94,7 +94,7 @@ pub async fn stats(db: &PgPool, storage: &Storage, cache: &StatsCache, user: Uui
         album_count: row.albums,
         total_duration_seconds: row.duration_seconds,
         total_bytes: row.total_bytes,
-        free_bytes: i64::try_from(storage.available_bytes()).unwrap_or(i64::MAX),
+        free_bytes: i64::try_from(storage.available_bytes().await).unwrap_or(i64::MAX),
         favorite_count: row.favorites,
     };
     cache.0.insert(user, stats);

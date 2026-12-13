@@ -165,7 +165,7 @@ async fn transcode(
             () = cancel.cancelled() => return Ok(()),
             permit = crate::background::permit() => permit?,
         };
-        if storage.hls_variant_ready(&request.content_hash, request.quality) {
+        if storage.hls_variant_ready(&request.content_hash, request.quality).await? {
             return Ok(());
         }
         let target = storage.hls_variant_dir(&request.content_hash, request.quality)?;
@@ -247,7 +247,13 @@ async fn schedule_warmup(
             tracks
                 .into_iter()
                 .flat_map(|(_, hash, codec, rate)| warmup_for(&hash, codec.as_deref(), rate))
-                .filter(|request| !disk.hls_variant_ready(&request.content_hash, request.quality))
+                .filter(|request| match disk.check_variant(&request.content_hash, request.quality) {
+                    Ok(ready) => !ready,
+                    Err(error) => {
+                        tracing::warn!(%error, hash = %request.content_hash, "Cannot check HLS rendition");
+                        false
+                    }
+                })
                 .collect::<Vec<_>>()
         })
         .await?;
@@ -263,7 +269,7 @@ async fn schedule_warmup(
                 () = cancel.cancelled() => return Ok(()),
                 permit = queue.warmup.reserve() => permit?,
             };
-            if !storage.hls_variant_ready(&request.content_hash, request.quality)
+            if !storage.hls_variant_ready(&request.content_hash, request.quality).await?
                 && enqueue(permit, &queue.warmup_keys, request)
             {
                 scheduled += 1;

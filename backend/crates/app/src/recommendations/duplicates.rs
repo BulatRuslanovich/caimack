@@ -135,8 +135,8 @@ impl Recommendations {
             .await?;
         let (_, leftovers) = edit::delete_track_rows(&mut tx, &remove).await?;
         tx.commit().await?;
-        leftovers.remove(storage);
         self.index.request_reload();
+        leftovers.remove(storage).await;
         Ok(())
     }
 }

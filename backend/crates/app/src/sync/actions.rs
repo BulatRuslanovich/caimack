@@ -85,7 +85,7 @@ pub async fn exchange(db: &PgPool, storage: &Storage, user: Uuid, batch: Batch) 
             .await?;
         tx.commit().await?;
         if let Some(deleted) = deleted {
-            deleted.cleanup(storage);
+            deleted.cleanup(storage).await;
         }
         results.push(result);
     }

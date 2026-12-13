@@ -32,7 +32,7 @@ pub(super) async fn library_scan(
     Admin(_): Admin,
     RequestLang(lang): RequestLang,
 ) -> impl IntoResponse {
-    Json(state.library.status(lang))
+    Json(state.library.status(lang).await)
 }
 
 pub(super) async fn rescan_library(
@@ -42,7 +42,7 @@ pub(super) async fn rescan_library(
 ) -> impl IntoResponse {
     state.library.request();
     state.audiobooks.request_scan();
-    (StatusCode::ACCEPTED, Json(state.library.status(lang)))
+    (StatusCode::ACCEPTED, Json(state.library.status(lang).await))
 }
 
 pub(super) async fn upload(

@@ -60,14 +60,21 @@ pub(crate) struct Leftovers {
 }
 
 impl Leftovers {
-    pub(crate) fn remove(self, storage: &Storage) {
-        for cover in self.covers {
-            storage.delete_cover(&cover);
+    pub(crate) async fn remove(self, storage: &Storage) {
+        if self.covers.is_empty() && self.tracks.is_empty() {
+            return;
         }
-        for (file_path, content_hash) in self.tracks {
-            storage.delete(&file_path);
-            storage.delete_transcodes(&content_hash);
-        }
+        let storage = storage.clone();
+        media::cleanup::run(move || {
+            for cover in self.covers {
+                storage.delete_cover_blocking(&cover);
+            }
+            for (file_path, content_hash) in self.tracks {
+                storage.delete_blocking(&file_path);
+                storage.delete_transcodes_blocking(&content_hash);
+            }
+        })
+        .await;
     }
 }
 
@@ -212,7 +219,7 @@ pub async fn update_track(
         sqlx::query("UPDATE tracks SET file_name_verified=true WHERE id=$1").bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    leftovers.remove(storage);
+    leftovers.remove(storage).await;
 
     tracks::get(db, user, id).await
 }
@@ -233,7 +240,7 @@ pub async fn delete_tracks(db: &PgPool, storage: &Storage, ids: &[Uuid]) -> AppR
     let mut tx = db.begin().await?;
     let (result, leftovers) = delete_track_rows(&mut tx, &wanted).await?;
     tx.commit().await?;
-    leftovers.remove(storage);
+    leftovers.remove(storage).await;
     if result.deleted > 0 {
         tracing::info!("Deleted {} tracks", result.deleted);
     }

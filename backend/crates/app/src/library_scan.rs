@@ -231,7 +231,7 @@ impl LibraryScanner {
         self
     }
 
-    pub fn status(&self, lang: Lang) -> ScanStatusDto {
+    pub async fn status(&self, lang: Lang) -> ScanStatusDto {
         let mut status = self
             .progress
             .lock()
@@ -245,7 +245,7 @@ impl LibraryScanner {
                 status
             })
             .unwrap_or_default();
-        status.configured = self.storage.library_root().is_some();
+        status.configured = self.storage.library_root().await.is_some();
         status
     }
 
@@ -268,7 +268,7 @@ impl LibraryScanner {
                     () = tokio::time::sleep_until(next_scan), if first || interval.is_some() => ScanTrigger::Automatic,
                 };
                 first = false;
-                if let Some(root) = self.storage.library_root() {
+                if let Some(root) = self.storage.library_root().await {
                     self.scan(&root, &cancel, trigger).await;
                 } else if self.rename_files || self.export_metadata {
                     self.maintain(&cancel, Scope::Full).await;
@@ -294,7 +294,7 @@ impl LibraryScanner {
         } else if self.rename_files || self.export_metadata {
             self.maintain(cancel, Scope::Full).await;
         }
-        let status = self.status(Lang::En);
+        let status = self.status(Lang::En).await;
         let outcome = if cancel.is_cancelled() {
             "cancelled"
         } else if result.is_err() {
@@ -326,7 +326,7 @@ impl LibraryScanner {
     }
 
     async fn run(&self, root: &Path, cancel: &CancellationToken, trigger: ScanTrigger) -> anyhow::Result<()> {
-        let Some(_lock) = crate::file_names::lock(&self.storage)? else {
+        let Some(_lock) = crate::file_names::lock(&self.storage).await? else {
             tracing::debug!("Music folder scan skipped: another process holds the library lock");
             return Ok(());
         };
@@ -431,7 +431,7 @@ impl LibraryScanner {
             }
             self.update(|progress| progress.status.checked += 1);
             if reported.elapsed() >= Duration::from_secs(30) {
-                let status = self.status(Lang::En);
+                let status = self.status(Lang::En).await;
                 tracing::info!(
                     files = status.files,
                     checked = status.checked,
@@ -549,8 +549,8 @@ impl LibraryScanner {
                 Self::remember(&mut *tx, file, Some(&hash), Some(track), Status::Linked, None).await?;
                 tx.commit().await?;
                 if previous != hash {
-                    self.storage.delete_transcodes(&cache);
                     self.uploads.hashes.forget(track);
+                    self.storage.delete_transcodes(&cache).await;
                     self.update(|progress| progress.status.updated += 1);
                 }
             }

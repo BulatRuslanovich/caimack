@@ -373,12 +373,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scratch_folder_is_removed_on_drop() -> AppResult<()> {
+    async fn scratch_folder_is_removed_on_drop() -> anyhow::Result<()> {
         let scratch = Scratch::new().await?;
         let file = scratch.file("test.mp3");
-        tokio::fs::write(&file, b"audio").await.map_err(AppError::internal)?;
+        tokio::fs::write(&file, b"audio").await?;
         drop(scratch);
-        assert!(!file.exists());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while tokio::fs::try_exists(file.parent().unwrap()).await.unwrap() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
         Ok(())
     }
 

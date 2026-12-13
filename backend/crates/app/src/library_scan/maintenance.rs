@@ -153,7 +153,7 @@ pub(crate) async fn run(
     export: bool,
 ) -> anyhow::Result<Summary> {
     let mut summary = Summary::default();
-    let Some(_lock) = file_names::lock(storage)? else { return Ok(summary) };
+    let Some(_lock) = file_names::lock(storage).await? else { return Ok(summary) };
     let mut failed = HashSet::new();
     let recovered = metadata_export::recover(db, storage).await?;
     summary.exported += recovered.exported;

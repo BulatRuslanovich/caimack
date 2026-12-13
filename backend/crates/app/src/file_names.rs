@@ -21,7 +21,7 @@ pub(super) struct Report {
     pub problems: Vec<(Uuid, String)>,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 struct Track {
     id: Uuid,
     file_path: String,
@@ -48,18 +48,17 @@ struct Job {
 }
 
 // Scanning and renaming use the same OS lock, including across API processes.
-pub(super) fn lock(storage: &Storage) -> anyhow::Result<Option<File>> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(storage.resolve(".file-names.lock")?)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
-    }
+pub(super) async fn lock(storage: &Storage) -> anyhow::Result<Option<File>> {
+    let path = storage.resolve(".file-names.lock")?;
+    tokio::task::spawn_blocking(move || {
+        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    })
+    .await?
 }
 
 fn clean(value: &str) -> String {
@@ -157,15 +156,17 @@ fn companions(storage: &Storage, source: &str) -> anyhow::Result<Vec<String>> {
     Ok(result)
 }
 
-async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> anyhow::Result<Option<Job>> {
+fn next_candidate(
+    storage: &Storage,
+    track: &Track,
+    desired: &str,
+    first: usize,
+) -> anyhow::Result<(usize, String, Vec<Move>)> {
     let source = Path::new(&track.file_path);
     let extension = source.extension().and_then(|s| s.to_str()).context("Missing audio extension")?;
     let old_stem = source.file_stem().and_then(|s| s.to_str()).context("Invalid file name")?;
-    if canonical(old_stem, desired) {
-        return Ok(None);
-    }
     let sources = companions(storage, &track.file_path)?;
-    for number in 1..=10_000 {
+    for number in first..=10_000 {
         let name = if number == 1 { desired.to_owned() } else { format!("{desired} ({number})") };
         let target = source.with_file_name(format!("{name}.{extension}"));
         let target = target.to_str().context("Invalid target")?.replace('\\', "/");
@@ -182,7 +183,7 @@ async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> a
             }
             checked(storage, &to)?;
             let path = checked(storage, from)?;
-            let (_, hash) = tokio::task::spawn_blocking(move || storage::hash_file(&path)).await??;
+            let (_, hash) = storage::hash_file(&path)?;
             if from == &track.file_path && hash != track.content_hash {
                 bail!("Audio changed since the last scan");
             }
@@ -191,6 +192,24 @@ async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> a
         if occupied {
             continue;
         }
+        return Ok((number, target, moves));
+    }
+    bail!("No free destination name");
+}
+
+async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> anyhow::Result<Option<Job>> {
+    let source = Path::new(&track.file_path);
+    let old_stem = source.file_stem().and_then(|s| s.to_str()).context("Invalid file name")?;
+    if canonical(old_stem, desired) {
+        return Ok(None);
+    }
+    let mut first = 1;
+    loop {
+        let disk = storage.clone();
+        let item = track.clone();
+        let stem = desired.to_owned();
+        let (number, target, moves) =
+            tokio::task::spawn_blocking(move || next_candidate(&disk, &item, &stem, first)).await??;
         let mut tx = db.begin().await?;
         // Reject catalog edits or replacements racing with preparation of the plan.
         let current: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tracks t JOIN artists a ON a.id=t.artist_id WHERE t.id=$1 AND t.file_path=$2 AND t.content_hash=$3 AND t.title=$4 AND a.name=$5)")
@@ -203,6 +222,7 @@ async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> a
             .bind(&target).bind(target.strip_prefix("library/").unwrap_or(""))
             .fetch_one(&mut *tx).await?;
         if occupied {
+            first = number + 1;
             continue;
         }
         let id = Uuid::now_v7();
@@ -223,7 +243,6 @@ async fn plan(db: &PgPool, storage: &Storage, track: &Track, desired: &str) -> a
             moves: sqlx::types::Json(moves),
         }));
     }
-    bail!("No free destination name");
 }
 
 fn reserve(storage: &Storage, moves: &[Move]) -> anyhow::Result<()> {
@@ -406,22 +425,28 @@ pub(super) async fn process(
         let verified = match track.file_name_verified {
             Some(value) => value,
             None => {
-                let path = match checked(storage, &track.file_path) {
-                    Ok(path) if path.is_file() => path,
-                    Ok(_) => continue,
+                let disk = storage.clone();
+                let source = track.file_path.clone();
+                let verified = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    let path = checked(&disk, &source)?;
+                    if !path.is_file() {
+                        return Ok(None);
+                    }
+                    Ok(Some(media::tags::read(&path).is_some_and(|tags| {
+                        tags.title.is_some_and(|s| !s.trim().is_empty())
+                            && tags.artists.iter().chain(&tags.album_artists).any(|s| !s.trim().is_empty())
+                    })))
+                })
+                .await?;
+                let verified = match verified {
+                    Ok(Some(verified)) => verified,
+                    Ok(None) => continue,
                     Err(error) => {
                         tracing::warn!("Cannot verify {}: {error:#}", track.file_path);
                         report.problems.push((track.id, track.file_path));
                         continue;
                     }
                 };
-                let verified = tokio::task::spawn_blocking(move || {
-                    media::tags::read(&path).is_some_and(|tags| {
-                        tags.title.is_some_and(|s| !s.trim().is_empty())
-                            && tags.artists.iter().chain(&tags.album_artists).any(|s| !s.trim().is_empty())
-                    })
-                })
-                .await?;
                 sqlx::query("UPDATE tracks SET file_name_verified=$2 WHERE id=$1 AND file_name_verified IS NULL")
                     .bind(track.id)
                     .bind(verified)

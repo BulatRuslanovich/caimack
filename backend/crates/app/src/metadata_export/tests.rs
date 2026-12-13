@@ -145,16 +145,85 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         let (queue, _) = TranscodeQueue::new();
         let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low, false).await?;
         assert!(master.playlist.is_some());
-        let segment =
+        let mut segment =
             streaming::hls_asset(&db, &storage, &HashCache::default(), id, AudioQuality::Low, media::ffmpeg::HLS_MEDIA)
                 .await?;
-        assert_eq!(fs::read(segment.path)?, b"cached audio");
+        let mut received = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut segment.source.file, &mut received).await?;
+        assert_eq!(received, b"cached audio");
         let modified = fs::metadata(&audio)?.modified()?;
         assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.exported, 0);
         assert_eq!(fs::metadata(&audio)?.modified()?, modified);
         // Only the track belonging to this filesystem participates in the next iteration.
         sqlx::query("DELETE FROM tracks WHERE id=$1").bind(id).execute(&db).await?;
     }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+#[cfg_attr(not(feature = "integration-tests"), ignore = "requires PostgreSQL and ffmpeg")]
+async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Result<()> {
+    let (_folder, storage, audio) = fixture("mp3")?;
+    let (id, hash) = seed(&db, &storage, &audio).await?;
+    let quality = AudioQuality::Low;
+    let dir = storage.hls_variant_dir(&hash, quality)?;
+    let hashes = HashCache::default();
+    for name in [media::ffmpeg::HLS_MEDIA, media::ffmpeg::HLS_INDEX] {
+        assert!(storage.hls_variant_ready(&hash, quality).await?);
+        let path = dir.join(name);
+        let bytes = tokio::fs::read(&path).await?;
+        tokio::fs::remove_file(&path).await?;
+        assert!(matches!(
+            streaming::hls_asset(&db, &storage, &hashes, id, quality, name).await,
+            Err(crate::AppError::NotFound(_))
+        ));
+        let (queue, _receiver) = TranscodeQueue::new();
+        let master = streaming::hls_master(&db, &storage, &queue, id, quality, true).await?;
+        assert!(master.playlist.is_none());
+        tokio::fs::write(path, bytes).await?;
+    }
+    assert!(storage.hls_variant_ready(&hash, quality).await?);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+#[cfg_attr(not(feature = "integration-tests"), ignore = "requires PostgreSQL and ffmpeg")]
+async fn cancelled_export_recovers_after_install_before_commit(db: PgPool) -> anyhow::Result<()> {
+    let (_folder, storage, audio) = fixture("flac")?;
+    let (id, old_hash) = seed(&db, &storage, &audio).await?;
+    let (job, mut guard) = prepare(&storage, &get_track(&db, id).await?, Uuid::now_v7())?;
+    journal(&db, &job).await?;
+    guard.journaled = true;
+    let new_hash = job.new_hash.clone();
+    assert_ne!(new_hash, old_hash);
+
+    // Stop the transaction at save_state, after installation and verification.
+    let mut blocker = db.begin().await?;
+    sqlx::query("LOCK TABLE file_metadata_state IN ACCESS EXCLUSIVE MODE").execute(&mut *blocker).await?;
+    let pool = db.clone();
+    let store = storage.clone();
+    let task = tokio::spawn(async move { finish(&pool, &store, &job).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='file_metadata_state'::regclass
+             AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted)",
+        )
+        .fetch_one(&mut *blocker)
+        .await?
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    blocker.rollback().await?;
+    assert_eq!(storage::hash_file(&audio)?.1, new_hash);
+    assert_eq!(get_track(&db, id).await?.content_hash, old_hash);
+    assert_eq!(recover(&db, &storage).await?.exported, 1);
+    assert_eq!(get_track(&db, id).await?.content_hash, new_hash);
+    assert_eq!(recover(&db, &storage).await?.exported, 0);
     Ok(())
 }
 

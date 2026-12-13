@@ -48,6 +48,25 @@ impl CoverSize {
     }
 }
 
+/// Keep the bytes, metadata and HTTP validators tied to one open file even
+/// if the catalog renames it or replaces its directory entry.
+pub struct OpenedFile {
+    pub file: tokio::fs::File,
+    pub metadata: std::fs::Metadata,
+}
+
+impl OpenedFile {
+    pub async fn open(path: &Path) -> AppResult<Option<Self>> {
+        let file = match tokio::fs::File::open(path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(AppError::internal(error)),
+        };
+        let metadata = file.metadata().await.map_err(AppError::internal)?;
+        Ok(metadata.is_file().then_some(Self { file, metadata }))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StoredFile {
     pub relative_path: String,
@@ -88,16 +107,18 @@ impl Storage {
         Ok(self.root.join(path))
     }
 
-    pub fn existing(&self, relative: &str) -> Option<PathBuf> {
-        self.resolve(relative).ok().filter(|path| path.is_file())
+    pub async fn existing(&self, relative: &str) -> Option<PathBuf> {
+        let path = self.resolve(relative).ok()?;
+        tokio::fs::metadata(&path).await.ok()?.is_file().then_some(path)
     }
 
     pub fn is_library(relative: &str) -> bool {
         Path::new(relative).components().next() == Some(Component::Normal(LIBRARY_DIRECTORY.as_ref()))
     }
 
-    pub fn library_root(&self) -> Option<PathBuf> {
-        Some(self.root.join(LIBRARY_DIRECTORY)).filter(|path| path.is_dir())
+    pub async fn library_root(&self) -> Option<PathBuf> {
+        let root = self.root.join(LIBRARY_DIRECTORY);
+        tokio::fs::metadata(&root).await.ok()?.is_dir().then_some(root)
     }
 
     pub fn audiobooks_root(&self) -> PathBuf {
@@ -116,7 +137,7 @@ impl Storage {
         Ok(())
     }
 
-    pub fn delete(&self, relative: &str) {
+    pub(crate) fn delete_blocking(&self, relative: &str) {
         if relative.trim().is_empty() {
             return;
         }
@@ -203,9 +224,15 @@ impl Storage {
         Ok(full_path)
     }
 
-    pub fn delete_cover(&self, cover_path: &str) {
+    pub(crate) async fn delete_cover(&self, cover_path: &str) {
+        let storage = self.clone();
+        let path = cover_path.to_owned();
+        media::cleanup::run(move || storage.delete_cover_blocking(&path)).await;
+    }
+
+    pub(crate) fn delete_cover_blocking(&self, cover_path: &str) {
         for size in [CoverSize::Full, CoverSize::Thumb, CoverSize::Large] {
-            self.delete(&Self::cover_variant(cover_path, size));
+            self.delete_blocking(&Self::cover_variant(cover_path, size));
         }
     }
 
@@ -213,38 +240,60 @@ impl Storage {
         self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}/{}", quality.slug()))
     }
 
-    pub fn hls_variant_ready(&self, content_hash: &str, quality: AudioQuality) -> bool {
+    pub async fn hls_variant_ready(&self, content_hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
         let key = format!("{content_hash}:{}", quality.slug());
         if self.ready_variants.lock().is_ok_and(|ready| ready.contains(&key)) {
-            return true;
+            return Ok(true);
         }
-        let Ok(directory) = self.hls_variant_dir(content_hash, quality) else { return false };
-        let ready = directory.join(HLS_INDEX).is_file() && directory.join(HLS_MEDIA).is_file();
-        if ready && let Ok(mut known) = self.ready_variants.lock() {
-            known.insert(key);
-        }
-        ready
+        let storage = self.clone();
+        let hash = content_hash.to_owned();
+        tokio::task::spawn_blocking(move || storage.check_variant(&hash, quality)).await?
     }
 
-    pub fn delete_transcodes(&self, content_hash: &str) {
-        if let Ok(mut known) = self.ready_variants.lock() {
-            for quality in crate::transcode::WARMUP_QUALITIES {
-                known.remove(&format!("{content_hash}:{}", quality.slug()));
-            }
-        }
-        match self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}")) {
-            Ok(path) if path.exists() => {
-                if let Err(error) = std::fs::remove_dir_all(&path) {
-                    tracing::error!("Could not delete storage directory {}: {error}", path.display());
+    // Also called from the blocking warmup batch.
+    pub(crate) fn check_variant(&self, content_hash: &str, quality: AudioQuality) -> anyhow::Result<bool> {
+        let directory = self.hls_variant_dir(content_hash, quality)?;
+        for name in [HLS_INDEX, HLS_MEDIA] {
+            match directory.join(name).metadata() {
+                Ok(meta) if meta.is_file() => continue,
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {
+                    self.forget_variant(content_hash, quality);
+                    return Ok(false);
                 }
             }
-            Ok(_) => {}
+        }
+        if let Ok(mut known) = self.ready_variants.lock() {
+            known.insert(format!("{content_hash}:{}", quality.slug()));
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn forget_variant(&self, content_hash: &str, quality: AudioQuality) {
+        if let Ok(mut known) = self.ready_variants.lock() {
+            known.remove(&format!("{content_hash}:{}", quality.slug()));
+        }
+    }
+
+    pub(crate) async fn delete_transcodes(&self, content_hash: &str) {
+        let storage = self.clone();
+        let hash = content_hash.to_owned();
+        media::cleanup::run(move || storage.delete_transcodes_blocking(&hash)).await;
+    }
+
+    pub(crate) fn delete_transcodes_blocking(&self, content_hash: &str) {
+        for quality in crate::transcode::WARMUP_QUALITIES {
+            self.forget_variant(content_hash, quality);
+        }
+        match self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}")) {
+            Ok(path) => media::cleanup::remove_dir(&path),
             Err(error) => tracing::error!("Could not delete the transcodes of {content_hash}: {error}"),
         }
     }
 
-    pub fn available_bytes(&self) -> u64 {
-        fs4::available_space(self.root.join(MUSIC_DIRECTORY)).unwrap_or(0)
+    pub async fn available_bytes(&self) -> u64 {
+        let path = self.root.join(MUSIC_DIRECTORY);
+        tokio::task::spawn_blocking(move || fs4::available_space(path).unwrap_or(0)).await.unwrap_or(0)
     }
 }
 
@@ -262,8 +311,8 @@ impl PartialUpload {
 
 impl Drop for PartialUpload {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            remove_file(path);
+        if let Some(path) = self.0.take() {
+            media::cleanup::defer(move || remove_file(&path));
         }
     }
 }
@@ -314,7 +363,7 @@ pub fn hash_file(path: &Path) -> std::io::Result<(i64, String)> {
     Ok((size, hex_lower(&hasher.finalize())))
 }
 
-fn remove_file(path: &Path) {
+pub(crate) fn remove_file(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -352,20 +401,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn files_in_the_music_folder_are_never_deleted() {
+    #[tokio::test]
+    async fn files_in_the_music_folder_are_never_deleted() {
         let dir = std::env::temp_dir().join(format!("caimack-storage-{}", Uuid::now_v7().simple()));
         let storage = Storage::open(&dir).unwrap();
         std::fs::create_dir_all(dir.join("library/Artist")).unwrap();
         std::fs::write(dir.join("library/Artist/song.mp3"), b"music").unwrap();
         std::fs::write(dir.join("music/upload.mp3"), b"upload").unwrap();
 
-        storage.delete("library/Artist/song.mp3");
-        storage.delete("music/upload.mp3");
+        storage.delete_blocking("library/Artist/song.mp3");
+        storage.delete_blocking("music/upload.mp3");
 
         assert!(dir.join("library/Artist/song.mp3").is_file());
         assert!(!dir.join("music/upload.mp3").exists());
-        assert_eq!(storage.library_root(), Some(storage.root.join("library")));
+        assert_eq!(storage.library_root().await, Some(storage.root.join("library")));
         assert!(Storage::is_library("library/x.mp3") && !Storage::is_library("music/library/x.mp3"));
         assert_eq!(hash_file(&dir.join("library/Artist/song.mp3")).unwrap().0, 5);
         std::fs::remove_dir_all(dir).unwrap();
@@ -381,7 +430,12 @@ mod tests {
         writer.write_all(b"ab").await?;
         upload.abort();
         assert!(upload.await.unwrap_err().is_cancelled());
-        assert!(!walkdir::WalkDir::new(&dir).into_iter().any(|entry| entry.unwrap().file_type().is_file()));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while walkdir::WalkDir::new(&dir).into_iter().any(|entry| entry.unwrap().file_type().is_file()) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

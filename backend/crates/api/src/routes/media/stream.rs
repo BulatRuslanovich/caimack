@@ -20,7 +20,7 @@ pub(super) async fn stream(
 ) -> ApiResult<Response> {
     let track = streaming::open_track(&state.db, &state.storage, id).await?;
     let reply = FileReply {
-        path: track.path,
+        source: track.source,
         content_type: track.content_type,
         etag: track.etag,
         cache_control: "private, max-age=604800",
@@ -107,7 +107,7 @@ pub(super) async fn hls_asset(
     match streaming::hls_asset(&state.db, &state.storage, &state.hashes, id, quality, &file_name).await {
         Ok(asset) => {
             let reply = FileReply {
-                path: asset.path,
+                source: asset.source,
                 content_type: asset.content_type.to_owned(),
                 etag: asset.etag,
                 cache_control: "private, max-age=31536000, immutable",

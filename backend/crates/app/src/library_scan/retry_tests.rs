@@ -105,9 +105,11 @@ async fn changed_audio_refreshes_technical_fields_after_retry_and_preserves_edit
     .fetch_one(&db)
     .await?;
     assert_eq!((size, hash.clone()), storage::hash_file(&path)?);
-    let stream = streaming::open_track(&db, &scanner.storage, id).await?;
+    let mut stream = streaming::open_track(&db, &scanner.storage, id).await?;
     assert_eq!(stream.etag, format!("\"{hash}\""));
-    assert!(fs::read(stream.path)? == bytes);
+    let mut received = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut stream.source.file, &mut received).await?;
+    assert!(received == bytes);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -151,9 +153,11 @@ async fn conflicting_change_blocks_audio_until_the_original_is_restored(db: PgPo
     }
     fs::write(&a, &original)?;
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
-    let stream = streaming::open_track(&db, &scanner.storage, id).await?;
+    let mut stream = streaming::open_track(&db, &scanner.storage, id).await?;
     assert_eq!(stream.etag, format!("\"{hash}\""));
-    assert!(fs::read(stream.path)? == original);
+    let mut received = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut stream.source.file, &mut received).await?;
+    assert!(received == original);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -167,7 +171,7 @@ async fn skipped_copy_is_reconsidered_when_its_duplicate_is_gone(db: PgPool) -> 
     fs::copy(&a, library.join("b.flac"))?;
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
     let id: Uuid = sqlx::query_scalar("SELECT id FROM tracks").fetch_one(&db).await?;
-    assert_eq!(scanner.status(Lang::En).skipped, 1);
+    assert_eq!(scanner.status(Lang::En).await.skipped, 1);
     edit::delete_track(&db, &scanner.storage, id).await?;
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
     let path: String = sqlx::query_scalar("SELECT file_path FROM tracks").fetch_one(&db).await?;

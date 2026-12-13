@@ -36,7 +36,7 @@ async fn image_reply(image: AppResult<ImageFile>, headers: &HeaderMap) -> Respon
     match image {
         Ok(image) => {
             let reply = FileReply {
-                path: image.path,
+                source: image.source,
                 content_type: image.content_type.to_owned(),
                 etag: image.etag,
                 cache_control: IMAGE_CACHE,

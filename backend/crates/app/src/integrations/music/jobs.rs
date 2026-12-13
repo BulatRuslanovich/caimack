@@ -230,7 +230,7 @@ impl Music {
         if metadata.codec != Some("flac") || !self.same_audio(&local, &audio).await {
             return Err(AppError::conflict("The source no longer has the verified FLAC copy."));
         }
-        if let Some(path) = self.uploads.storage.existing(&local.file_path)
+        if let Some(path) = self.uploads.storage.existing(&local.file_path).await
             && let Some(current) =
                 tokio::task::spawn_blocking(move || tags::read(&path)).await.map_err(AppError::internal)?
         {
@@ -631,7 +631,7 @@ impl Music {
     }
 
     async fn same_audio(&self, local: &LocalTrack, audio: &Audio) -> bool {
-        let Some(path) = self.uploads.storage.existing(&local.file_path) else { return false };
+        let Some(path) = self.uploads.storage.existing(&local.file_path).await else { return false };
         let candidate = audio.path.clone();
         tokio::task::spawn_blocking(move || {
             let reference = media::analysis::analyze(&path, None).ok()?.fingerprint?;

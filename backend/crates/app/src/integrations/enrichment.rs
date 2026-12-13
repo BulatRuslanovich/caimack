@@ -78,12 +78,14 @@ enum Outcome {
 }
 
 impl Enrichment {
-    fn image_exists(&self, path: Option<&str>) -> bool {
-        path.is_some_and(|path| {
-            [CoverSize::Full, CoverSize::Thumb, CoverSize::Large]
-                .into_iter()
-                .any(|size| self.storage.existing(&Storage::cover_variant(path, size)).is_some())
-        })
+    async fn image_exists(&self, path: Option<&str>) -> bool {
+        let Some(path) = path else { return false };
+        for size in [CoverSize::Full, CoverSize::Thumb, CoverSize::Large] {
+            if self.storage.existing(&Storage::cover_variant(path, size)).await.is_some() {
+                return true;
+            }
+        }
+        false
     }
 
     async fn track_cover(&self, track: Uuid) -> anyhow::Result<Outcome> {
@@ -96,10 +98,11 @@ impl Enrichment {
         )
         .fetch_optional(&self.db)
         .await?;
-        let Some(row) = row.filter(|row| !self.image_exists(row.cover_path.as_deref())) else {
+        let Some(row) = row else { return Ok(Outcome::Skipped) };
+        if self.image_exists(row.cover_path.as_deref()).await {
             return Ok(Outcome::Skipped);
-        };
-        let embedded = if let Some(path) = self.storage.existing(&row.file_path) {
+        }
+        let embedded = if let Some(path) = self.storage.existing(&row.file_path).await {
             tokio::task::spawn_blocking(move || {
                 media::tags::read(&path).and_then(|tags| tags.cover.map(|bytes| (bytes, tags.album)))
             })
@@ -144,7 +147,7 @@ impl Enrichment {
         let current_path = sqlx::query_scalar!("SELECT cover_path FROM albums WHERE id=$1 FOR UPDATE", album)
             .fetch_one(&mut *tx)
             .await?;
-        if self.image_exists(current_path.as_deref()) {
+        if self.image_exists(current_path.as_deref()).await {
             if current.album_id.is_none() {
                 sqlx::query!("UPDATE tracks SET album_id = $2 WHERE id = $1", track, album).execute(&mut *tx).await?;
                 tx.commit().await?;
@@ -160,7 +163,7 @@ impl Enrichment {
         }
         .await;
         if let Err(error) = result {
-            self.storage.delete_cover(&path);
+            self.storage.delete_cover(&path).await;
             return Err(error);
         }
         Ok(Outcome::Saved)
@@ -169,9 +172,10 @@ impl Enrichment {
     async fn artist_image(&self, artist: Uuid) -> anyhow::Result<Outcome> {
         let row =
             sqlx::query!("SELECT name, image_path FROM artists WHERE id = $1", artist).fetch_optional(&self.db).await?;
-        let Some(row) = row.filter(|row| !self.image_exists(row.image_path.as_deref())) else {
+        let Some(row) = row else { return Ok(Outcome::Skipped) };
+        if self.image_exists(row.image_path.as_deref()).await {
             return Ok(Outcome::Skipped);
-        };
+        }
 
         let Some(bytes) = self.deezer.artist_image(&row.name).await? else { return Ok(Outcome::NotFound) };
         if bytes.is_empty() {
@@ -192,11 +196,11 @@ impl Enrichment {
         match updated {
             Ok(done) if done.rows_affected() == 1 => Ok(Outcome::Saved),
             Ok(_) => {
-                self.storage.delete_cover(&path);
+                self.storage.delete_cover(&path).await;
                 Ok(Outcome::Skipped)
             }
             Err(error) => {
-                self.storage.delete_cover(&path);
+                self.storage.delete_cover(&path).await;
                 Err(error.into())
             }
         }
@@ -579,9 +583,9 @@ mod tests {
                 .bind(track)
                 .fetch_one(&db)
                 .await?;
-        assert!(storage.existing(&path).is_some());
+        assert!(storage.existing(&path).await.is_some());
         assert_eq!(enrichment.track_cover(track).await?, Outcome::Skipped);
-        storage.delete_cover(&path);
+        storage.delete_cover(&path).await;
         assert_eq!(enrichment.track_cover(track).await?, Outcome::Saved);
         std::fs::remove_dir_all(root)?;
         Ok(())

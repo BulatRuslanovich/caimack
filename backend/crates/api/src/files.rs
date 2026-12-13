@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::io::SeekFrom;
-use std::path::PathBuf;
 
+use app::storage::OpenedFile;
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -12,7 +12,7 @@ use tokio_util::io::ReaderStream;
 use crate::problem::ApiError;
 
 pub struct FileReply {
-    pub path: PathBuf,
+    pub source: OpenedFile,
     pub content_type: String,
     pub etag: String,
     pub cache_control: &'static str,
@@ -36,8 +36,8 @@ impl FileReply {
             return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
         }
 
-        let mut file = tokio::fs::File::open(&self.path).await?;
-        let length = file.metadata().await?.len();
+        let mut file = self.source.file;
+        let length = self.source.metadata.len();
 
         insert(&mut headers, header::CONTENT_TYPE, &self.content_type);
         if self.ranges {
@@ -167,7 +167,7 @@ mod tests {
             let mut headers = with_range("bytes=3-");
             headers.insert(header::IF_RANGE, HeaderValue::from_static(validator));
             let reply = FileReply {
-                path: path.clone(),
+                source: OpenedFile::open(&path).await?.unwrap(),
                 content_type: "audio/mpeg".into(),
                 etag: r#""current""#.into(),
                 cache_control: "private",
@@ -178,6 +178,31 @@ mod tests {
             assert_eq!(axum::body::to_bytes(response.into_body(), 6).await?, expected);
         }
         tokio::fs::remove_file(path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ranges_use_the_open_file_after_its_path_is_replaced() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("caimack-open-{}", uuid::Uuid::now_v7()));
+        let moved = path.with_extension("moved");
+        tokio::fs::write(&path, b"original").await?;
+        let source = OpenedFile::open(&path).await?.unwrap();
+        tokio::fs::rename(&path, &moved).await?;
+        tokio::fs::write(&path, b"new").await?;
+        let reply = FileReply {
+            source,
+            content_type: "audio/mpeg".into(),
+            etag: r#""original""#.into(),
+            cache_control: "private",
+            ranges: true,
+        };
+        let response = reply.send(&with_range("bytes=3-")).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 3-7/8");
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "5");
+        assert_eq!(axum::body::to_bytes(response.into_body(), 5).await?, "ginal");
+        tokio::fs::remove_file(path).await?;
+        tokio::fs::remove_file(moved).await?;
         Ok(())
     }
 

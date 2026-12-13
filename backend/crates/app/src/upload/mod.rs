@@ -128,8 +128,8 @@ impl Uploads {
 
     async fn finish_import(&self, stored: &StoredFile, saved: Saved) -> Imported {
         if let Some((old_path, old_hash)) = &saved.replaced {
-            self.storage.delete_transcodes(old_hash);
             self.hashes.forget(saved.id);
+            self.storage.delete_transcodes(old_hash).await;
             if Storage::is_library(old_path) {
                 if let Err(error) = library_scan::release(&self.db, old_path).await {
                     tracing::error!("Could not release {old_path} after a lossless replacement: {error}");
@@ -160,6 +160,7 @@ impl Uploads {
         let path = self
             .storage
             .existing(&stored.relative_path)
+            .await
             .ok_or_else(|| AppError::validation("The uploaded file could not be read back."))?;
 
         let mut metadata =
