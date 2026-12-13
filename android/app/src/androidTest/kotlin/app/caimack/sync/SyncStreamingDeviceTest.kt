@@ -50,13 +50,13 @@ class SyncStreamingDeviceTest {
                 MockResponse.Builder().body("missing version").build(),
             )) {
                 response.set { reply }
-                sync.run()
+                sync.run(includeVectors = true)
                 assertNotEquals(store.status.value.message, 0L, store.status.value.lastSync)
                 assertEquals("", store.index.vectorVersion)
                 assertFalse(store.vectorFile.baseFile.isFile)
             }
             response.set(valid)
-            sync.run()
+            sync.run(includeVectors = true)
             assertEquals("v1", store.index.vectorVersion)
             assertEquals(4, requests.get())
         }
@@ -85,7 +85,7 @@ class SyncStreamingDeviceTest {
                     override fun writeTo(sink: BufferedSink) { payload { sink.write(it); sink.emitCompleteSegments() } }
                 }).build()
             }
-            sync.run()
+            sync.run(includeVectors = true)
             assertNotEquals(store.status.value.message, 0L, store.status.value.lastSync)
             assertEquals("v1", store.index.vectorVersion)
             val vectors = store.vectorFile.baseFile
@@ -100,7 +100,7 @@ class SyncStreamingDeviceTest {
                 }
             }
             assertArrayEquals(expected, actual.digest())
-            sync.run()
+            sync.run(includeVectors = true)
             assertEquals("An unchanged vectors file must not be fetched again", 1, requests.get())
             val restored = SyncStore(context, json, server).apply { session(user) }
             assertEquals("v1", restored.index.vectorVersion)
@@ -111,7 +111,7 @@ class SyncStreamingDeviceTest {
     @Test fun interruptedVectorTransferKeepsTheCompleteCopyAndRetriesAfterResume() = runBlocking {
         withLibrarySync {
             val (response, requests) = vectorServer()
-            sync.run()
+            sync.run(includeVectors = true)
             val vectors = store.vectorFile.baseFile
             val original = vectors.readBytes()
             // Simulate a newer server version while retaining the complete local export.
@@ -128,7 +128,7 @@ class SyncStreamingDeviceTest {
                 }).build()
             }
             try {
-                val task = async(Dispatchers.IO) { sync.run() }
+                val task = async(Dispatchers.IO) { sync.run(includeVectors = true) }
                 assertTrue(started.await(10, TimeUnit.SECONDS))
                 withTimeout(10_000) { while (!File(vectors.path + ".new").exists()) delay(10) }
                 sync.pause()
@@ -139,7 +139,7 @@ class SyncStreamingDeviceTest {
                 assertFalse(store.status.value.running)
                 response.set { vectorsResponse().body("{\"protocol\":1,\"items\":[{\"trackId\":\"new\"}]}").build() }
                 store.paused = false
-                sync.run()
+                sync.run(includeVectors = true)
                 assertEquals("v1", store.index.vectorVersion)
                 assertTrue(vectors.readText().contains("new"))
                 assertEquals(3, requests.get())

@@ -8,4 +8,5 @@
     <string name="sync_pending_before_change">Перед сменой аккаунта или сервера синхронизируйте накопленные действия.</string>
     <string name="sync_change_while_running">Дождитесь остановки синхронизации перед сменой аккаунта или сервера.</string>
     <string name="sync_audio_failed">Не удалось загрузить треки (%1$d). Возобновите синхронизацию, чтобы повторить попытку.</string>
+    <string name="sync_metadata_incomplete">Музыка готова. Часть обложек или метаданных недоступна.</string>
 </resources>

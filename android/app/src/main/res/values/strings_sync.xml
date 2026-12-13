@@ -8,4 +8,5 @@
     <string name="sync_pending_before_change">Synchronize pending actions before switching the account or server.</string>
     <string name="sync_change_while_running">Wait for synchronization to stop before switching the account or server.</string>
     <string name="sync_audio_failed">Failed to download %1$d tracks. Resume synchronization to retry.</string>
+    <string name="sync_metadata_incomplete">Music is ready. Some artwork or metadata is unavailable.</string>
 </resources>

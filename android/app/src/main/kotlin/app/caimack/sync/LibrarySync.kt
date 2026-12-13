@@ -62,7 +62,7 @@ class LibrarySync(
         store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
     }
 
-    suspend fun run(): SyncOutcome = withContext(Dispatchers.IO) {
+    suspend fun run(includeVectors: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
         if (store.paused) return@withContext SyncOutcome.PAUSED
         if (!store.active) return@withContext SyncOutcome.INACTIVE
         if (!running.tryLock()) return@withContext SyncOutcome.BUSY
@@ -74,13 +74,14 @@ class LibrarySync(
             val owner = checkNotNull(store.downloadOwner)
             client = network.client(baseClient())
             uploadActions(client)
-            syncSnapshot(client, owner)
+            var incomplete = syncSnapshot(client, owner, includeVectors)
             if (store.pending().isNotEmpty()) {
                 uploadActions(client)
-                syncSnapshot(client, owner)
+                incomplete = syncSnapshot(client, owner, includeVectors)
             }
             checkActive()
             store.finish()
+            if (incomplete) store.status.update { it.copy(message = context.getString(R.string.sync_metadata_incomplete)) }
             SyncOutcome.SUCCESS
         } catch (error: CancellationException) {
             store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
@@ -108,7 +109,7 @@ class LibrarySync(
         }
     }
 
-    private suspend fun syncSnapshot(client: OkHttpClient, owner: String) {
+    private suspend fun syncSnapshot(client: OkHttpClient, owner: String, includeVectors: Boolean): Boolean {
         val snapshot = execute(client, Request.Builder().url(url("api/sync/snapshot")).build()).use {
             SnapshotJson(store.json).read(it.body.byteStream())
         }
@@ -124,14 +125,21 @@ class LibrarySync(
         checkActive()
         store.accept(snapshot)
         store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }) }
-        syncAssets(client, snapshot)
-        syncVectors(client, snapshot.string("vectorVersion"))
         val library = withContext(Dispatchers.Main) { downloads().library }
         library.sync(owner, files, client, { store.active && !store.paused && store.downloadOwner == owner }) { count, bytes, total ->
             store.status.update { it.copy(completed = count, bytes = bytes, totalBytes = total) }
         }
         // Existing exports stay in the user's folder. Playback can now use the private copies.
         store.updateIndex { it.copy(files = emptyMap()) }
+        checkActive()
+        var incomplete = syncAssets(client, snapshot)
+        if (includeVectors) try {
+            syncVectors(client, snapshot.string("vectorVersion"))
+        } catch (_: IOException) {
+            checkActive()
+            incomplete = true
+        }
+        return incomplete
     }
 
     private suspend fun checkActive() {
@@ -180,7 +188,8 @@ class LibrarySync(
         }
     }
 
-    private suspend fun syncAssets(client: OkHttpClient, snapshot: JsonObject) {
+    private suspend fun syncAssets(client: OkHttpClient, snapshot: JsonObject): Boolean {
+        var incomplete = false
         val desired = snapshot.objects("assets").associate { it.string("path") to it.string("version") }
         val previous = store.index.assets
         val saved = previous.toMutableMap()
@@ -190,7 +199,13 @@ class LibrarySync(
                 checkActive()
                 val target = store.assetFile(path, version)
                 if (previous[path] == version && target.isFile) continue
-                execute(client, Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
+                try {
+                    execute(client, Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
+                } catch (_: IOException) {
+                    checkActive()
+                    incomplete = true
+                    continue
+                }
                 saved[path] = version
                 changed = true
             }
@@ -205,6 +220,7 @@ class LibrarySync(
             }
             if (changed) store.artworkRevision.update { it + 1 }
         }
+        return incomplete
     }
 
     private suspend fun syncVectors(client: OkHttpClient, version: String) {
