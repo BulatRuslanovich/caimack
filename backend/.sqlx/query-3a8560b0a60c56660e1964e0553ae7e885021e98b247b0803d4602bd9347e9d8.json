@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_value AS \"revision!\", recording_revision AS \"recording_revision!\",\n                  (SELECT count(*) FROM track_embeddings WHERE succeeded) AS \"vectors!\",\n                  (SELECT max(analyzed_at) FROM track_embeddings WHERE succeeded) AS analyzed_at,\n                  (SELECT count(*) FROM tracks) AS \"tracks!\" FROM catalog_revision",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "catalog_revision",
+            "name": "last_value"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "recording_revision!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "catalog_revision",
+            "name": "recording_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "vectors!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "analyzed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "tracks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3a8560b0a60c56660e1964e0553ae7e885021e98b247b0803d4602bd9347e9d8"
+}

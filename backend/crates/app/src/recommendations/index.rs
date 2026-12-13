@@ -60,6 +60,7 @@ impl EmbeddingIndex {
 #[derive(Debug, PartialEq, Eq)]
 struct Signature {
     revision: i64,
+    recording_revision: i64,
     vectors: i64,
     analyzed_at: Option<DateTime<Utc>>,
     tracks: i64,
@@ -67,14 +68,20 @@ struct Signature {
 
 async fn signature(db: &PgPool) -> sqlx::Result<Signature> {
     let row = sqlx::query!(
-        r#"SELECT (SELECT count(*) FROM track_embeddings WHERE succeeded) AS "vectors!",
+        r#"SELECT last_value AS "revision!", recording_revision AS "recording_revision!",
+                  (SELECT count(*) FROM track_embeddings WHERE succeeded) AS "vectors!",
                   (SELECT max(analyzed_at) FROM track_embeddings WHERE succeeded) AS analyzed_at,
-                  (SELECT count(*) FROM tracks) AS "tracks!""#
+                  (SELECT count(*) FROM tracks) AS "tracks!" FROM catalog_revision"#
     )
     .fetch_one(db)
     .await?;
-    let revision = sqlx::query_scalar("SELECT last_value FROM catalog_revision").fetch_one(db).await?;
-    Ok(Signature { revision, vectors: row.vectors, analyzed_at: row.analyzed_at, tracks: row.tracks })
+    Ok(Signature {
+        revision: row.revision,
+        recording_revision: row.recording_revision,
+        vectors: row.vectors,
+        analyzed_at: row.analyzed_at,
+        tracks: row.tracks,
+    })
 }
 
 pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
@@ -143,53 +150,51 @@ pub async fn load(db: &PgPool) -> crate::AppResult<Snapshot> {
     .map_err(crate::AppError::internal)
 }
 
+async fn refresh(
+    db: &PgPool,
+    index: &EmbeddingIndex,
+    last: &mut Option<Signature>,
+    forced: bool,
+) -> crate::AppResult<()> {
+    // Record the revision seen before loading. A commit during the build
+    // remains visible as a change on the next check.
+    let current = signature(db).await?;
+    if !forced && last.as_ref() == Some(&current) {
+        return Ok(());
+    }
+
+    let started = Instant::now();
+    let matches = index.sound.for_snapshot(db, current.recording_revision).await?;
+    let mut snapshot = load(db).await?;
+    let dismissed = sound::dismissed(db).await?;
+    let (count, dimension) = (snapshot.len(), snapshot.dimension());
+    let index = index.clone();
+    tokio::task::spawn_blocking(move || {
+        snapshot.set_sound_alikes(&sound::groups(&matches, &dismissed));
+        index.publish(snapshot);
+    })
+    .await
+    .map_err(crate::AppError::internal)?;
+    *last = Some(current);
+    tracing::info!(
+        tracks = count,
+        dimension,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "Recommendation index rebuilt"
+    );
+    Ok(())
+}
+
 pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut last: Option<Signature> = None;
+        let mut last = None;
         let mut forced = true;
         loop {
-            match signature(&db).await {
-                Ok(current) if forced || last.as_ref() != Some(&current) => {
-                    let started = Instant::now();
-                    match load(&db).await {
-                        Ok(mut snapshot) => {
-                            let dismissed = match sound::dismissed(&db).await {
-                                Ok(dismissed) => Some(dismissed),
-                                Err(error) => {
-                                    tracing::error!(%error, "Cannot load dismissed duplicates; retaining available similarity data");
-                                    None
-                                }
-                            };
-                            let (count, dimension) = (snapshot.len(), snapshot.dimension());
-                            let index = index.clone();
-                            let published = tokio::task::spawn_blocking(move || {
-                                if let Some(dismissed) = dismissed {
-                                    snapshot.set_sound_alikes(&sound::groups(&index.sound.cached(), &dismissed));
-                                }
-                                index.publish(snapshot);
-                            })
-                            .await;
-                            if let Err(error) = published {
-                                tracing::error!(%error, "Embedding index publishing task failed; retrying on the next refresh");
-                            } else {
-                                tracing::info!(
-                                    tracks = count,
-                                    dimension,
-                                    elapsed_ms = started.elapsed().as_millis() as u64,
-                                    "Recommendation index rebuilt"
-                                );
-                                last = Some(current);
-                            }
-                        }
-                        Err(error) => {
-                            tracing::error!(error = %format!("{error:#}"), retry_after_secs = CHECK_EVERY.as_secs(), "Cannot rebuild recommendation index; keeping the previous index")
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::error!(%error, retry_after_secs = CHECK_EVERY.as_secs(), "Cannot check recommendation index for changes")
-                }
+            if let Err(error) = refresh(&db, &index, &mut last, forced).await {
+                // A failed forced reload can have the same signature as the
+                // last publication (for example after dismissing duplicates).
+                last = None;
+                tracing::error!(error = %format!("{error:#}"), retry_after_secs = CHECK_EVERY.as_secs(), "Cannot rebuild recommendation index; keeping the previous index");
             }
             tokio::select! {
                 () = cancel.cancelled() => return,
@@ -199,3 +204,6 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
         }
     })
 }
+
+#[cfg(all(test, feature = "integration-tests"))]
+mod tests;

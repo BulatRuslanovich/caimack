@@ -168,7 +168,11 @@ async fn bulk_delete_tracks(
     Admin(_): Admin,
     Json(request): Json<IdsRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(edit::delete_tracks(&state.db, &state.storage, &request.ids.unwrap_or_default()).await?))
+    let result = edit::delete_tracks(&state.db, &state.storage, &request.ids.unwrap_or_default()).await?;
+    if result.deleted > 0 {
+        state.recommendations.index.request_reload();
+    }
+    Ok(Json(result))
 }
 
 async fn update_track(
@@ -177,7 +181,9 @@ async fn update_track(
     RoutePath(id): RoutePath<Uuid>,
     Json(request): Json<UpdateTrackRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(edit::update_track(&state.db, &state.storage, user.user_id, id, request).await?))
+    let track = edit::update_track(&state.db, &state.storage, user.user_id, id, request).await?;
+    state.recommendations.index.request_reload();
+    Ok(Json(track))
 }
 
 async fn delete_track(
@@ -186,6 +192,7 @@ async fn delete_track(
     RoutePath(id): RoutePath<Uuid>,
 ) -> ApiResult<StatusCode> {
     edit::delete_track(&state.db, &state.storage, id).await?;
+    state.recommendations.index.request_reload();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -217,7 +224,9 @@ async fn replace_lyrics(
     RoutePath(id): RoutePath<Uuid>,
     Json(request): Json<LyricsRequest>,
 ) -> ApiResult<Response> {
-    Ok(match lyrics::replace(&state.db, id, request.text.as_deref()).await? {
+    let saved = lyrics::replace(&state.db, id, request.text.as_deref()).await?;
+    state.recommendations.index.request_reload();
+    Ok(match saved {
         Some(saved) => Json(saved).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
@@ -265,7 +274,9 @@ async fn update_album(
     RoutePath(id): RoutePath<Uuid>,
     Json(request): Json<UpdateAlbumRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(edit::update_album(&state.db, id, request).await?))
+    let album = edit::update_album(&state.db, id, request).await?;
+    state.recommendations.index.request_reload();
+    Ok(Json(album))
 }
 
 #[derive(Deserialize)]
@@ -313,7 +324,9 @@ async fn rename_artist(
     RoutePath(id): RoutePath<Uuid>,
     Json(request): Json<UpdateArtistRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(edit::rename_artist(&state.db, id, request).await?))
+    let artist = edit::rename_artist(&state.db, id, request).await?;
+    state.recommendations.index.request_reload();
+    Ok(Json(artist))
 }
 
 async fn list_genres(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
