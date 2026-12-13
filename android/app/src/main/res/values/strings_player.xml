@@ -25,6 +25,8 @@
     <string name="player_playing_elsewhere">Paused — playback moved to another device.</string>
     <string name="player_playing_on">Paused — now playing on %1$s.</string>
     <string name="downloads_title">Downloads</string>
+    <string name="downloads_confirm_remove">Remove these downloads?</string>
+    <string name="downloads_confirm_hint">Tracks will remain on the server. You will need to download them again to listen offline.</string>
     <string name="downloads_add">Download</string>
     <string name="downloads_cancel">Cancel download</string>
     <string name="downloads_retry">Retry download</string>

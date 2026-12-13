@@ -24,6 +24,10 @@ offers **Cancel download** while queued or running, **Retry download** after
 a failure, and **Remove download** once complete. Removing a download leaves
 the original server file in place.
 
+For an album or playlist, tap the progress indicator to cancel unfinished
+downloads. Tracks already on your phone stay available. Once the collection
+is complete, removing its local copies requires confirmation.
+
 Configured automatic downloads still run. Opening a page does not download its
 audio. A download also leaves your list of saved albums, artists, and playlists
 as it was.

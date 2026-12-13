@@ -24,7 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -33,12 +38,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.offline.Download
 import androidx.navigation.NavController
 import app.caimack.R
 import app.caimack.api.Album
 import app.caimack.api.Track
 import app.caimack.sync.OfflineCatalog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Composable
@@ -159,9 +165,10 @@ internal fun Actions(
     onMore: (() -> Unit)? = null,
     libraryAction: (@Composable () -> Unit)? = null,
     prominentPlay: Boolean = false,
+    downloadTracks: List<Track> = tracks,
     beforeDownload: suspend () -> Unit = {},
 ) {
-    if (tracks.isEmpty()) {
+    if (tracks.isEmpty() && downloadTracks.isEmpty()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             libraryAction?.invoke()
             onMore?.let { MoreButton(it) }
@@ -170,34 +177,49 @@ internal fun Actions(
     }
     val palette = LocalPalette.current
     val container = LocalContainer.current
-    val api = catalogApi()
     val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val failed = stringResource(R.string.downloads_failed)
+    val cancel = stringResource(R.string.downloads_cancel)
+    val preparing by container.downloads.preparing.collectAsStateWithLifecycle()
+    var confirmRemoval by remember(downloadTracks) { mutableStateOf(false) }
     val offline by container.downloads.state.collectAsStateWithLifecycle()
     val synchronization by container.syncStore.status.collectAsStateWithLifecycle()
     val librarySync = synchronization.enabled && container.syncStore.active
-    val mine = if (librarySync) emptyList() else tracks.mapNotNull { container.downloads.entry(it.id, offline) }
-        .filter { it.download.state != Download.STATE_FAILED }
-    val pending = mine.any { !it.done }
-    val complete = mine.count { it.done } == tracks.size
-    val enabled = !LocalOfflineLibrary.current || tracks.any { it.id in LocalAvailableTracks.current }
+    val mine = if (librarySync) emptyList() else downloadTracks.mapNotNull { container.downloads.entry(it.id, offline) }
+        .filter { it.pending || it.done }
+    val pending = mine.any { it.pending } || downloadTracks.any { it.id in preparing }
+    val complete = mine.count { it.done } == downloadTracks.size
+    val enabled = tracks.isNotEmpty() && (!LocalOfflineLibrary.current || tracks.any { it.id in LocalAvailableTracks.current })
 
+    if (confirmRemoval) ConfirmDownloadRemoval({ confirmRemoval = false }) {
+        confirmRemoval = false
+        if (complete) container.downloads.remove(downloadTracks.map { it.id })
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!prominentPlay) PlayActions(Modifier.weight(1f), enabled, tracks.map { it.id }) { play(tracks, 0) }
         libraryAction?.invoke()
-        if (!librarySync && !LocalOfflineLibrary.current) Box(
+        if (downloadTracks.isNotEmpty() && !librarySync && (pending || !LocalOfflineLibrary.current)) Box(
             Modifier.size(48.dp).clip(CircleShape).clickable {
-                if (pending || complete) container.downloads.remove(mine.mapNotNull { it.track?.id })
-                else scope.launch {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { beforeDownload() }
-                    container.downloads.add(tracks, container.settings.value)
+                if (pending) {
+                    container.downloads.cancelPending(downloadTracks.map { it.id })
+                } else if (complete) confirmRemoval = true
+                else container.scope.launch(Dispatchers.Main.immediate) {
+                    try {
+                        container.downloads.add(downloadTracks, container.settings.value, beforeDownload)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        scope.launch { snackbar.showSnackbar(failed) }
+                    }
                 }
             },
             contentAlignment = Alignment.Center,
         ) {
             when {
                 pending -> CircularProgressIndicator(
-                    progress = { mine.sumOf { if (it.done) 1.0 else it.percent / 100.0 }.toFloat() / tracks.size },
-                    modifier = Modifier.size(22.dp),
+                    progress = { mine.sumOf { if (it.done) 1.0 else it.percent / 100.0 }.toFloat() / downloadTracks.size },
+                    modifier = Modifier.size(22.dp).semantics { contentDescription = cancel },
                     color = palette.primary,
                     trackColor = palette.raised,
                     strokeWidth = 2.5.dp,

@@ -74,6 +74,8 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
@@ -457,6 +459,52 @@ class VisualReviewTest {
         awaitLabel("Вечерний маршрут")
         tab(R.string.nav_search).performClick()
         compose.onNodeWithText("Northern lights").assertIsDisplayed()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun playlistPreparationCanBeCancelledAfterChangingTabs() {
+        serveSilentTracks()
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val playlist = PlaylistDetail("review", "Вечерний маршрут", tracks = original)
+        container.downloadedCatalog.remember(playlist)
+        val saved = original.last()
+        val release = CompletableDeferred<Unit>()
+        val downloads = container.downloads
+        val ids = original.map { it.id }
+        try {
+            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings()) }
+            compose.waitUntil(15_000) { downloads.completed(saved.id) != null }
+            tab(R.string.nav_library).performClick()
+            awaitLabel(playlist.name)
+            compose.onNodeWithText(playlist.name).performClick()
+            awaitLabel(saved.title)
+            val adding = container.scope.launch {
+                downloads.add(original, app.caimack.api.UserSettings()) { release.await() }
+            }
+            compose.waitUntil(10_000) { downloads.preparing.value.contains(original.first().id) }
+            tab(R.string.nav_search).performClick()
+            tab(R.string.nav_library).performClick()
+            compose.onNodeWithContentDescription(label(R.string.downloads_cancel)).performClick()
+            release.complete(Unit)
+            runBlocking { adding.join() }
+            assertTrue(downloads.preparing.value.none { it in ids })
+            assertEquals(listOf(saved.id), ids.filter { it in downloads.state.value })
+            compose.onNodeWithContentDescription(label(R.string.downloads_add)).performClick()
+            compose.waitUntil(15_000) { ids.all { downloads.completed(it) != null } }
+            compose.onNodeWithContentDescription(label(R.string.downloads_remove)).performClick()
+            compose.onNodeWithText(label(R.string.downloads_confirm_remove)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.action_cancel)).performClick()
+            assertTrue(ids.all { downloads.completed(it) != null })
+        } finally {
+            release.complete(Unit)
+            compose.runOnIdle {
+                container.player.stop()
+                downloads.cancelPending(ids)
+                downloads.remove(ids)
+            }
+            compose.waitUntil(10_000) { ids.none { it in downloads.state.value } }
+        }
     }
 
     @Test fun auditLibraryAndQueue() {

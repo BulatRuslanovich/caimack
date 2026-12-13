@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -34,6 +35,10 @@ import okhttp3.Request
 @OptIn(UnstableApi::class)
 data class Offline(val download: Download, val track: Track?) {
     val done: Boolean get() = download.state == Download.STATE_COMPLETED
+    val pending: Boolean get() = when (download.state) {
+        Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_STOPPED, Download.STATE_RESTARTING -> true
+        else -> false
+    }
     val percent: Float get() = download.percentDownloaded.coerceIn(0f, 100f)
 }
 
@@ -56,11 +61,25 @@ class Downloads(
 
     val state: StateFlow<Map<String, Offline>> = current
 
+    // A request can still be resolving a stream or waiting for the service to accept it.
+    // Keep ownership here so scrolling the header off screen cannot lose a batch.
+    private class Submission(var sent: Boolean = false, var cancelled: Boolean = false)
+    private val submissions = mutableMapOf<String, Submission>()
+    private val submitting = MutableStateFlow<Set<String>>(emptySet())
+    internal val preparing: StateFlow<Set<String>> = submitting
+
     val manager = DownloadManager(context, database, cache, upstream, executor).apply {
         maxParallelDownloads = 2
         addListener(object : DownloadManager.Listener {
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
-                current.value = current.value + (download.request.id to offlineOf(download))
+                val id = download.request.id
+                val entry = offlineOf(download)
+                current.value = current.value + (id to entry)
+                if (submissions[id]?.sent == true) {
+                    val request = submissions.remove(id)
+                    submitting.value = submitting.value - id
+                    if (request?.cancelled == true && entry.pending && visible(entry)) downloadManager.removeDownload(id)
+                }
             }
 
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
@@ -95,11 +114,34 @@ class Downloads(
     fun tracks(): List<Track> = (libraryEntries() + current.value.values.filter(::visible))
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
-    suspend fun add(tracks: List<Track>, settings: UserSettings) {
-        for (track in missing(tracks)) {
-            val request = request(track, settings)
-            if (!canDownload()) return
-            DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
+    suspend fun add(
+        tracks: List<Track>, settings: UserSettings, beforeDownload: suspend () -> Unit = {},
+    ) = withContext(Dispatchers.Main.immediate) {
+        val origin = server.url.value ?: return@withContext
+        val batch = missing(tracks).filterNot { it.id in submissions }.associateBy { it.id }
+        if (batch.isEmpty()) return@withContext
+        val requests = batch.mapValues { Submission() }
+        submissions.putAll(requests)
+        submitting.value = submissions.keys.toSet()
+        try {
+            withContext(Dispatchers.IO) { beforeDownload() }
+            for ((id, track) in batch) {
+                val submission = requests.getValue(id)
+                if (submission.cancelled) continue
+                if (!canDownload() || server.url.value != origin) break
+                val request = request(track, settings)
+                if (submission.cancelled || completed(id) != null) continue
+                if (!canDownload() || server.url.value != origin) break
+                DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
+                submission.sent = true
+                yield()
+            }
+        } finally {
+            // Sent requests stay cancellable until Media3 reports their first state.
+            for ((id, submission) in requests) {
+                if (!submission.sent) submissions.remove(id, submission)
+            }
+            submitting.value = submissions.keys.toSet()
         }
     }
 
@@ -134,6 +176,20 @@ class Downloads(
             .setMimeType(mime)
             .setData(json.encodeToString(Track.serializer(), track).toByteArray())
             .build()
+    }
+
+    /** Cancel only unfinished manual entries. A completed sync copy may share the same track ID. */
+    @androidx.annotation.MainThread
+    fun cancelPending(trackIds: Collection<String>) {
+        trackIds.forEach { id ->
+            submissions[id]?.let {
+                it.cancelled = true
+                if (!it.sent) submissions.remove(id)
+            }
+            val entry = current.value[id] ?: return@forEach
+            if (entry.pending && visible(entry)) manager.removeDownload(id)
+        }
+        submitting.value = submissions.keys.toSet()
     }
 
     fun remove(trackIds: Collection<String>) {
