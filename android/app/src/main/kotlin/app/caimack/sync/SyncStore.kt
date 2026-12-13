@@ -31,7 +31,7 @@ internal fun JsonObject.with(vararg values: Pair<String, JsonElement>): JsonObje
     JsonObject(this + values)
 
 internal fun sha256(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
 @Serializable
 data class SyncAction(

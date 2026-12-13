@@ -15,8 +15,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import app.caimack.api.Track
 import app.caimack.api.PlaylistCoverTrack
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -76,13 +79,16 @@ fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Bool
             }
             // A recycled image painter must never display the previous song while loading.
             key(resolvedUrl, offline) {
-                SubcomposeAsyncImage(
+                var showFallback by remember { mutableStateOf(false) }
+                if (showFallback) fallback()
+                AsyncImage(
                     model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    loading = { fallback() },
-                    error = { fallback() },
+                    onLoading = { showFallback = true },
+                    onError = { showFallback = true },
+                    onSuccess = { showFallback = false },
                 )
             }
         }

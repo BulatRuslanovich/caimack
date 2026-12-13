@@ -2,11 +2,11 @@
 package app.caimack.playback
 
 import app.caimack.api.Track
+import app.caimack.sync.sha256
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,16 +23,30 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
     private var invalidationRevision = 0L
 
     @Serializable private data class Entry(val file: String, val etag: String? = null)
-    private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    private fun record(server: String, path: String, account: String) = File(directory, hash("$account\n$server\n$path".toByteArray()) + ".json")
-    private fun entry(record: File): Entry? = runCatching { Json.decodeFromString<Entry>(record.readText()) }.getOrNull()
-        ?.takeIf { it.file.startsWith(record.nameWithoutExtension + "-") && it.file.matches(Regex("[a-f0-9-]+")) }
+    private val entries = object : LinkedHashMap<File, Entry?>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<File, DownloadedArtwork.Entry?>?) = size > 256
+    }
+
+    private fun record(server: String, path: String, account: String) = File(directory, sha256("$account\n$server\n$path".toByteArray()) + ".json")
+    private fun entry(record: File): Entry? {
+        if (entries.containsKey(record)) return entries[record]
+        if (!record.isFile) {
+            entries[record] = null
+            return null
+        }
+        val entry = runCatching { Json.decodeFromString<Entry>(record.readText()) }.getOrNull()
+            ?.takeIf { it.file.startsWith(record.nameWithoutExtension + "-") && it.file.matches(Regex("[a-f0-9-]+")) }
+            ?: return null
+        entries[record] = entry
+        return entry
+    }
 
     private fun save(record: File, entry: Entry) {
         val temporary = File.createTempFile("artwork-index-", ".part", directory)
         try {
             temporary.outputStream().use { it.write(Json.encodeToString(entry).toByteArray()); it.fd.sync() }
             Files.move(temporary.toPath(), record.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            entries[record] = entry
         } finally { temporary.delete() }
     }
 
@@ -43,14 +57,14 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
         if (cached != null) return cached.toURI().toString()
         // The local fork used an account-bound flat cache. Import it without a
         // network request so upgrades keep previously downloaded artwork offline.
-        val legacy = legacyDirectory?.let { File(it, hash((account + path).toByteArray())) }
+        val legacy = legacyDirectory?.let { File(it, sha256((account + path).toByteArray())) }
             ?.takeIf { it.isFile && it.length() > 0 } ?: return null
         return try {
             directory.mkdirs()
             val temporary = File.createTempFile("artwork-migrate-", ".part", directory)
             try {
                 temporary.outputStream().use { output -> legacy.inputStream().use { it.copyTo(output) }; output.fd.sync() }
-                val target = File(directory, record.nameWithoutExtension + "-" + hash(temporary.readBytes()))
+                val target = File(directory, record.nameWithoutExtension + "-" + sha256(temporary.readBytes()))
                 Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 save(record, Entry(target.name))
                 legacy.delete()
@@ -105,6 +119,7 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
                 synchronized(this) {
                     if (revision == invalidationRevision) {
                         record.delete()
+                        entries.remove(record)
                         cached?.delete()
                         changed.value++
                     }
@@ -119,7 +134,7 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
                     output.fd.sync()
                 }
                 if (temporary.length() == 0L) return
-                val target = File(directory, record.nameWithoutExtension + "-" + hash(temporary.readBytes()))
+                val target = File(directory, record.nameWithoutExtension + "-" + sha256(temporary.readBytes()))
                 synchronized(this) {
                     if (revision != invalidationRevision) return
                     Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
