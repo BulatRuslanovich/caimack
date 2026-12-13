@@ -9,4 +9,7 @@
     <string name="sync_change_while_running">Дождитесь остановки синхронизации перед сменой аккаунта или сервера.</string>
     <string name="sync_audio_failed">Не удалось загрузить треки (%1$d). Возобновите синхронизацию, чтобы повторить попытку.</string>
     <string name="sync_metadata_incomplete">Музыка готова. Часть обложек или метаданных недоступна.</string>
+    <string name="sync_space_low">Недостаточно места. Освободите память и повторите синхронизацию.</string>
+    <string name="sync_space_reserve">Для следующей партии нужно свободного места: %1$s</string>
+    <string name="sync_space_clear">Очистить старые снимки и обложки (%1$s)</string>
 </resources>

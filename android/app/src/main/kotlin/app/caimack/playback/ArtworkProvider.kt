@@ -60,6 +60,7 @@ class ArtworkProvider : ContentProvider() {
                 try {
                     partial.outputStream().use { response.body.byteStream().copyTo(it) }
                     if (!partial.renameTo(file) && !file.isFile) throw FileNotFoundException(path)
+                    trimArtwork(folder, file)
                 } finally {
                     partial.delete()
                 }
@@ -67,6 +68,15 @@ class ArtworkProvider : ContentProvider() {
         }
 
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    private fun trimArtwork(folder: File, keep: File) {
+        var retained = keep.length()
+        folder.listFiles().orEmpty().filter { it.isFile && it != keep && it.extension != "part" }
+            .sortedByDescending { it.lastModified() }.forEach {
+                retained += it.length()
+                if (retained > 64L * 1024 * 1024) it.delete()
+            }
     }
 
     private fun placeholder(uri: Uri): ParcelFileDescriptor {
@@ -86,6 +96,7 @@ class ArtworkProvider : ContentProvider() {
                 try {
                     partial.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                     if (!partial.renameTo(file)) throw FileNotFoundException("Could not cache placeholder artwork")
+                    trimArtwork(folder, file)
                 } finally {
                     bitmap.recycle()
                     partial.delete()

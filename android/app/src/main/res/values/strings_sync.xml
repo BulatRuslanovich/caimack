@@ -9,4 +9,7 @@
     <string name="sync_change_while_running">Wait for synchronization to stop before switching the account or server.</string>
     <string name="sync_audio_failed">Failed to download %1$d tracks. Resume synchronization to retry.</string>
     <string name="sync_metadata_incomplete">Music is ready. Some artwork or metadata is unavailable.</string>
+    <string name="sync_space_low">Not enough space. Free storage and retry synchronization.</string>
+    <string name="sync_space_reserve">Free space needed for the next batch: %1$s</string>
+    <string name="sync_space_clear">Clear old snapshots and artwork (%1$s)</string>
 </resources>

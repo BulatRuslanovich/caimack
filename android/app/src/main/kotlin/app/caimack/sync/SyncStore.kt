@@ -75,6 +75,7 @@ data class SyncStatus(
     val rejected: Int = 0,
     val message: String? = null,
     val lastSync: Long = 0,
+    val reserveBytes: Long = 0,
 )
 
 /** Private metadata and action log. The old document index is used during migration. */
@@ -223,7 +224,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
                 throw IOException(context.getString(R.string.sync_pending_before_change))
             val archive =
                 File(directory, "archive-${System.currentTimeMillis()}").apply { mkdirs() }
-            listOf(
+            val files = listOf(
                     snapshotFile,
                     indexFile,
                     actionsFile,
@@ -232,11 +233,12 @@ class SyncStore(private val context: Context, val json: Json, private val server
                     AtomicFile(File(directory, "transfer.json")),
                     AtomicFile(File(directory, "creating.json")),
                 )
-                .forEach { file ->
-                    if (file.baseFile.exists())
-                        file.baseFile.copyTo(File(archive, file.baseFile.name))
-                    file.delete()
-                }
+            // A failed copy must leave every live file in place.
+            files.forEach { file ->
+                if (file.baseFile.exists()) file.baseFile.copyTo(File(archive, file.baseFile.name))
+            }
+            ownerKey?.let { File(archive, "owner").writeText(it) }
+            files.forEach { it.delete() }
             vectorFile.delete()
             snapshot = null
             index = FileIndex()
@@ -259,6 +261,45 @@ class SyncStore(private val context: Context, val json: Json, private val server
                 completed = index.files.size,
                 total = snapshot?.objects("tracks")?.size ?: 0,
             )
+    }
+
+    private fun archives() = directory.listFiles().orEmpty().filter {
+        it.isDirectory && it.name.matches(Regex("archive-[0-9]+"))
+    }
+
+    private fun archiveOwner(folder: File): String? =
+        runCatching { File(folder, "owner").readText() }.getOrNull()?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+
+    /** Only replaceable snapshots and artwork are candidates. Keep export indexes and every journal. */
+    @Synchronized internal fun reclaimable(): List<File> {
+        if (snapshot == null || downloadOwner == null || status.value.running || unreadable.isNotEmpty()) return emptyList()
+        val referenced = index.assets.mapTo(hashSetOf()) { (path, version) -> assetFile(path, version).name }
+        val candidates = mutableListOf<File>()
+        for (folder in archives()) {
+            val files = File(folder, "files.json")
+            val archived = try {
+                if (files.exists()) json.decodeFromString<FileIndex>(files.readText()) else FileIndex()
+            } catch (_: Exception) { return emptyList() }
+            val pending = File(folder, "actions.json")
+            val clean = try {
+                !pending.exists() || json.decodeFromString<List<SyncAction>>(pending.readText()).isEmpty()
+            } catch (_: Exception) { false }
+            if (archiveOwner(folder) == null || !clean || archived.files.isNotEmpty()) {
+                archived.assets.forEach { (path, version) -> referenced += assetFile(path, version).name }
+                continue
+            }
+            candidates += listOf(files, File(folder, "snapshot.json")).filter { it.isFile }
+        }
+        candidates += directory.listFiles().orEmpty().filter {
+            it.isFile && it.name.matches(Regex("asset-[a-f0-9]{64}-[A-Za-z0-9_-]+")) && it.name !in referenced
+        }
+        return candidates
+    }
+
+    @Synchronized internal fun clearUnused(owner: String) {
+        if (owner != downloadOwner) return
+        reclaimable().forEach { it.delete() }
+        artworkRevision.update { it + 1 }
     }
 
     fun enable(value: Boolean) {

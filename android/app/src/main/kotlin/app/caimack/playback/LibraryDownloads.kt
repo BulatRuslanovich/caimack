@@ -170,6 +170,7 @@ internal class LibraryDownloads(
     }
 
     suspend fun sync(
+        reserve: (Long) -> Unit,
         owner: String,
         files: List<LibraryAudio>,
         client: OkHttpClient,
@@ -229,6 +230,13 @@ internal class LibraryDownloads(
             try {
                 for (batch in pending.entries.chunked(BATCH_SIZE)) {
                     if (!active()) throw CancellationException("Library sync stopped")
+                    val required = batch.sumOf { (id, file) ->
+                        (file.size - cache.getCachedBytes("library:$id", 0, file.size)).coerceAtLeast(0)
+                    } + 32L * 1024 * 1024
+                    reserve(required)
+                    if (withContext(Dispatchers.IO) { context.filesDir.usableSpace } < required)
+                        throw IOException(context.getString(R.string.sync_space_low))
+                    if (!active()) throw CancellationException("Library sync stopped")
                     batch.forEach { (id, file) ->
                         manager.addDownload(
                             DownloadRequest.Builder(id, file.url.toString().toUri())
@@ -255,7 +263,10 @@ internal class LibraryDownloads(
                         } else failed++
                     }
                     progress(completed, bytes, totalBytes)
+                    if (failed > 0 && withContext(Dispatchers.IO) { context.filesDir.usableSpace } < required)
+                        throw IOException(context.getString(R.string.sync_space_low))
                 }
+                reserve(0)
                 awaitIdle(manager)
             } finally {
                 manager.pauseDownloads()

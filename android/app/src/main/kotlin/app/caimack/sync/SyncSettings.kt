@@ -64,23 +64,41 @@ fun SyncSettings() {
                 val update: () -> Unit = {
                     updating = true
                     scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) {
-                            if (value) container.syncStore.configure(account) else container.sync.pause()
-                            container.syncStore.enable(value)
+                        try {
+                            withContext(Dispatchers.IO) {
+                                if (value) container.syncStore.configure(account) else container.sync.pause()
+                                container.syncStore.enable(value)
+                            }
+                            if (value) notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) else SyncScheduler.schedule(context)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            error.localizedMessage?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                        } finally {
+                            updating = false
                         }
-                        if (value) notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) else SyncScheduler.schedule(context)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        error.localizedMessage?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                    } finally {
-                        updating = false
-                    }
                     }
                 }
                 if (value) requestLan(update) else update()
             },
         )
+    }
+    val owner = container.syncStore.downloadOwner
+    var revision by remember { mutableStateOf(0) }
+    val reclaimable by androidx.compose.runtime.produceState(0L, owner, state.running, revision) {
+        value = withContext(Dispatchers.IO) { container.syncStore.reclaimable().sumOf { it.length() } }
+    }
+    if (state.reserveBytes > 0) Text(stringResource(R.string.sync_space_reserve,
+        android.text.format.Formatter.formatShortFileSize(context, state.reserveBytes)), style = Type.small)
+    state.message?.let { Text(it, style = Type.small) }
+    if (owner != null && !state.running && reclaimable > 0) {
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                withContext(Dispatchers.IO) { container.syncStore.clearUnused(owner) }
+                revision++
+            }
+        }) {
+            Text(stringResource(R.string.sync_space_clear, android.text.format.Formatter.formatShortFileSize(context, reclaimable)))
+        }
     }
 }

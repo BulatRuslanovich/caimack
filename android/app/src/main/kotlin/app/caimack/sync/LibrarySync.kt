@@ -133,7 +133,7 @@ class LibrarySync(
         store.accept(snapshot)
         store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }) }
         val library = withContext(Dispatchers.Main) { downloads().library }
-        library.sync(owner, files, client, { store.active && !store.paused && store.downloadOwner == owner }) { count, bytes, total ->
+        library.sync({ required -> store.status.update { it.copy(reserveBytes = required) } }, owner, files, client, { store.active && !store.paused && store.downloadOwner == owner }) { count, bytes, total ->
             store.status.update { it.copy(completed = count, bytes = bytes, totalBytes = total) }
         }
         // Existing exports stay in the user's folder. Playback can now use the private copies.
@@ -220,9 +220,7 @@ class LibrarySync(
         } finally {
             if (saved != previous) {
                 store.updateIndex { it.copy(assets = saved) }
-                previous.forEach { (path, version) ->
-                    if (saved[path] != version) store.assetFile(path, version).delete()
-                }
+                // Old assets can still belong to an archived generation. Reconcile on explicit cleanup.
                 changed = true
             }
             if (changed) store.artworkRevision.update { it + 1 }
