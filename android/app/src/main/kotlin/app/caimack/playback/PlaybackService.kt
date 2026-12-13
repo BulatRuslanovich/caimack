@@ -513,19 +513,29 @@ class PlaybackService : MediaLibraryService() {
         sleep = container.scope.launch(Dispatchers.Main) { container.sleepTimer.state.collectLatest { fallAsleep(container, player, it) } }
         leveling = container.scope.launch(Dispatchers.Main) { container.playbackPrefs.normalizeVolume.collect { normalize(container, player) } }
         availability = container.scope.launch(Dispatchers.Main) {
+            var previous = emptyMap<String, String>()
             kotlinx.coroutines.flow.combine(
                 container.downloads.state, container.downloads.library.revision, container.syncStore.catalogRevision
             ) { manual, _, _ ->
                 buildMap {
+                    if (container.syncStore.active) container.syncStore.index.files.forEach { (id, file) -> put(id, file.fileHash) }
                     manual.forEach { (id, entry) -> if (entry.done) put(id, entry.download.request.id) }
                     container.downloads.libraryEntries().forEach { entry ->
                         if (entry.done) put(entry.track!!.id, entry.download.request.id)
                     }
-                    if (container.syncStore.active) container.syncStore.index.files.forEach { (id, file) -> put(id, file.fileHash) }
                 }
-            }.distinctUntilChanged().flowOn(Dispatchers.Default).collect {
-                refreshSources(container, player, quality = false)
-                if (player.playerError != null && player.playWhenReady) refreshCurrent(container, player)
+            }.distinctUntilChanged().map { ready ->
+                val changed = buildSet {
+                    ready.forEach { (id, version) -> if (previous[id] != version) add(id) }
+                    previous.keys.forEach { if (it !in ready) add(it) }
+                }
+                previous = ready
+                changed
+            }.flowOn(Dispatchers.Default).collect { changed ->
+                if (changed.isEmpty()) return@collect
+                refreshSources(container, player, changed)
+                if (player.playerError != null && player.playWhenReady && player.currentMediaItem?.mediaId in changed)
+                    refreshCurrent(container, player)
             }
         }
         qualityChanges = container.scope.launch(Dispatchers.Main) {
@@ -535,7 +545,7 @@ class PlaybackService : MediaLibraryService() {
                 bufferingRecovery?.cancel()
                 fellBack.clear()
                 reduced.clear()
-                refreshSources(container, player, quality = true)
+                refreshSources(container, player)
             }
         }
 
@@ -605,7 +615,8 @@ class PlaybackService : MediaLibraryService() {
         return true
     }
 
-    private fun refreshSources(container: AppContainer, player: ExoPlayer, quality: Boolean) {
+    private fun refreshSources(container: AppContainer, player: ExoPlayer, changed: Set<String>? = null) {
+        val ids = idsOf(player)
         val changes = mutableListOf<MediaItem>()
         fun commit(end: Int) {
             if (changes.isEmpty()) return
@@ -614,7 +625,7 @@ class PlaybackService : MediaLibraryService() {
             changes.clear()
         }
         for (index in 0 until player.mediaItemCount) {
-            if (index == player.currentMediaItemIndex) {
+            if (index == player.currentMediaItemIndex || (changed != null && ids[index] !in changed)) {
                 commit(index)
                 continue
             }
@@ -623,7 +634,7 @@ class PlaybackService : MediaLibraryService() {
             if (next.localConfiguration != old.localConfiguration) changes.add(next) else commit(index)
         }
         commit(player.mediaItemCount)
-        if (quality) refreshCurrent(container, player)
+        if (changed == null) refreshCurrent(container, player)
     }
 
     private fun resolve(container: AppContainer, item: MediaItem): MediaItem = trimSilence(container, source(container, item))
