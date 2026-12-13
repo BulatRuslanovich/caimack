@@ -238,7 +238,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                 androidx.compose.material3.TextButton(onClick = player::resume) {
                     Text(stringResource(R.string.action_try_again))
                 }
-                if (state.playRequested) IconAction(Lucide.Pause, stringResource(R.string.player_pause)) { player.pause() }
+                if (state.playRequested) IconAction(Lucide.Pause, stringResource(R.string.action_pause)) { player.pause() }
             }
             PlayerTransport(
                 playing = state.playing,
