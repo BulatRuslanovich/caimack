@@ -58,7 +58,7 @@ fun PlaybackDevicesButton(
             choosing = true
             try {
                 if (audiobook) container.connect.transferAudiobook(id)
-                else container.connect.select(id)
+                else container.connect.select(id).also { container.connect.reconnectNow() }
                 open = false
             }
             catch (cancelled: CancellationException) { throw cancelled }

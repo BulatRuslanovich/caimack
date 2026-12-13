@@ -50,8 +50,10 @@ class ExclusiveSession(
                     if (!isActive) current.cancel()
                     current.execute().use { response ->
                         if (!response.isSuccessful) return@use false
-                        attempt = 0
-                        watch(response.body.source()) { displacedBy = it }
+                        val started = System.nanoTime()
+                        watch(response.body.source()) { displacedBy = it }.also {
+                            if (System.nanoTime() - started >= 30_000_000_000L) attempt = 0
+                        }
                     }
                 } catch (_: IOException) {
                     false
@@ -61,8 +63,8 @@ class ExclusiveSession(
                     withContext(Dispatchers.Main) { onDisplaced(displacedBy) }
                     return@launch
                 }
-                val pause = RECONNECT_DELAYS_MS.getOrNull(attempt++) ?: return@launch
-                delay(pause)
+                val pause = RECONNECT_DELAYS_MS.getOrNull(attempt++) ?: 120_000L
+                delay(kotlin.random.Random.nextLong(pause / 2, pause + 1))
             }
         }
     }
@@ -93,6 +95,6 @@ class ExclusiveSession(
     }.getOrNull()
 
     private companion object {
-        val RECONNECT_DELAYS_MS = listOf(1_000L, 3_000L, 8_000L)
+        val RECONNECT_DELAYS_MS = listOf(1_000L, 3_000L, 8_000L, 20_000L, 60_000L)
     }
 }

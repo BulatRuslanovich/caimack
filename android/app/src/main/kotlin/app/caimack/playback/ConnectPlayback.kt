@@ -80,6 +80,11 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         val revision: Long?,
         val musicHandoff: (() -> Unit)?,
     )
+    private val reconnect = Channel<Unit>(Channel.CONFLATED)
+    fun reconnectNow() {
+        if (!current.value.connected) reconnect.trySend(Unit)
+    }
+
     private val outbound = Channel<Outbound>(32)
     private val executed = LinkedHashSet<String>()
     private var renderer: (suspend (ConnectCommand) -> Unit)? = null
@@ -154,7 +159,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                         try {
                             if (beats++ % 5 == 0) connectionId?.let { container.api.connectHeartbeat(ConnectHeartbeat(container.deviceId, it)) }
                             reportBook()
-                            if (hasPeer) report()
+                            if (hasPeer && beats % 5 == 0) report()
                         }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { }
@@ -234,7 +239,13 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     private suspend fun watch() {
+        var attempt = 0
         while (currentCoroutineContext().isActive) {
+            if (defaultNetwork == null && !container.sync.network.available()) {
+                withTimeoutOrNull(120_000L) { reconnect.receive() }
+                continue
+            }
+            val started = SystemClock.elapsedRealtime()
             try {
                 val owner = container.audiobookAccount() ?: return
                 val url = owner.server.newBuilder()
@@ -250,7 +261,10 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { }
             transportLost()
-            delay(1_500)
+            if (SystemClock.elapsedRealtime() - started >= 30_000) attempt = 0
+            val ceiling = (1_500L shl attempt.coerceAtMost(7)).coerceAtMost(120_000L)
+            attempt++
+            withTimeoutOrNull(kotlin.random.Random.nextLong(ceiling / 2, ceiling + 1)) { reconnect.receive() }
         }
     }
 
@@ -363,6 +377,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
 
     fun route(command: ConnectCommand): Boolean {
         val target = current.value.selectedId ?: return false
+        reconnectNow()
         val revision = when (command) {
             is ConnectCommand.Remove, is ConnectCommand.Move, is ConnectCommand.Jump -> current.value.playback?.queueRevision
             else -> null

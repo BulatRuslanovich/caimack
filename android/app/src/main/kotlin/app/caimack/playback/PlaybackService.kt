@@ -401,6 +401,10 @@ class PlaybackService : MediaLibraryService() {
             override fun onAvailable(network: Network) {
                 ticks.post {
                     container.scope.launch { container.flushSignals() }
+                    if (playbackLease && !container.connect.isRemote) {
+                        exclusive.release()
+                        exclusive.hold()
+                    }
                     if (player.playWhenReady && player.playerError != null) {
                         networkRecovery?.cancel()
                         networkAttempts = 0
