@@ -90,13 +90,13 @@ pub async fn hls_master(
     for quality in &ready {
         let bandwidth = quality.hls_kbps().unwrap_or_default() * 1000;
         playlist.push_str(&format!(
-            "#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},AVERAGE-BANDWIDTH={bandwidth},CODECS=\"mp4a.40.2\"\n{}/{}\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},AVERAGE-BANDWIDTH={bandwidth},CODECS=\"mp4a.40.2\"\n{cache_hash}/{}/{}\n",
             quality.slug(),
             media::ffmpeg::HLS_INDEX
         ));
     }
     let version = ready.iter().map(|q| q.slug()).collect::<Vec<_>>().join("-");
-    Ok(HlsMaster { playlist: Some(playlist), etag: format!("\"{cache_hash}-hls-{version}\"") })
+    Ok(HlsMaster { playlist: Some(playlist), etag: format!("\"{cache_hash}-hls-v2-{version}\"") })
 }
 
 #[derive(Clone)]
@@ -127,13 +127,17 @@ pub async fn hls_asset(
     id: Uuid,
     quality: AudioQuality,
     file_name: &str,
+    version: Option<&str>,
 ) -> AppResult<HlsAsset> {
     let not_found = || AppError::not_found("HLS asset not found.");
     if quality == AudioQuality::Original || ![media::ffmpeg::HLS_INDEX, media::ffmpeg::HLS_MEDIA].contains(&file_name) {
         return Err(not_found());
     }
 
-    let content_hash = match hashes.0.get(&id) {
+    // Only an exact version can reuse the cached mapping. Legacy URLs must
+    // revalidate, and a new master can arrive before local invalidation.
+    let cached = version.and_then(|v| hashes.0.get(&id).filter(|hash| hash == v));
+    let content_hash = match cached {
         Some(hash) => hash,
         None => {
             let hash: String =
@@ -142,6 +146,9 @@ pub async fn hls_asset(
                     .fetch_optional(db)
                     .await?
                     .ok_or_else(|| AppError::not_found("Track not found."))?;
+            if version.is_some_and(|v| v != hash) {
+                return Err(not_found());
+            }
             hashes.0.insert(id, hash.clone());
             hash
         }

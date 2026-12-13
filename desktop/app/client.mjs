@@ -520,9 +520,12 @@ export class Client {
       return result === undefined ? null : responseJson(result);
     };
     if (safe) {
+      // Offline playback can use the last downloaded snapshot.
+      const version = this.online ? url.searchParams.get("v") : null;
+      const expected = version === "current" ? null : version;
       const local =
-        (await sync.serve(request, path)) ??
-        (await downloads.serve(request, path));
+        (await sync.serve(request, path, expected)) ??
+        (await downloads.serve(request, path, expected));
       if (local) return local;
     }
     const journaling = sync.config.enabled && !!catalog.snapshot;

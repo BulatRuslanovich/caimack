@@ -28,9 +28,17 @@ of 200. Follow the envelope's `items`, `total`, `page`, `pageSize` and
 ## Audio and uploads
 
 `GET /api/tracks/{id}/stream` serves original audio with byte ranges and ETags.
-For adaptive playback, use `/api/tracks/{id}/hls/master.m3u8` and follow the
-authenticated playlist and segment URLs. Preserve range and cache headers
-when proxying. Initial HLS requests can wait for FFmpeg to prepare a rendition.
+For adaptive playback, use `/api/tracks/{id}/hls/master.m3u8`. Include the
+track's `mediaVersion` as the `v` query parameter on both entry points and in
+client cache keys. These URLs always resolve to the current track and require
+revalidation. A replacement can keep the same track ID.
+
+Resolve HLS links relative to the containing playlist. A master can link to
+`{version}/low/index.m3u8`, whose `media.m4s` and initialization ranges share
+that versioned directory. The server can retain this rendition across tag edits.
+Keep the path intact and reload the master if the rendition disappears.
+Legacy unversioned assets require revalidation. Preserve range and cache
+headers when proxying. Initial HLS requests can wait for FFmpeg to prepare a rendition.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
 body and a percent-encoded filename in `X-File-Name`. The separate

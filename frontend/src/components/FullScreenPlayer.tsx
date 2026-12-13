@@ -224,12 +224,12 @@ function FullScreenPlayerContent({
     if (!trackId || deckTrack !== trackId || trackDuration === undefined || connect.selectedId)
       return;
     const controller = new AbortController();
-    void prepareVinylDeck(trackId, trackDuration, controller.signal);
+    void prepareVinylDeck(trackId, trackDuration, controller.signal, track?.mediaVersion);
     return () => {
       controller.abort();
       releaseVinylDeck();
     };
-  }, [trackId, trackDuration, connect.selectedId, deckTrack]);
+  }, [trackId, trackDuration, track?.mediaVersion, connect.selectedId, deckTrack]);
 
   const chrome = cn(
     "transition-opacity duration-300 ease-brand focus-within:opacity-100",

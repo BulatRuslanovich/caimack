@@ -47,6 +47,7 @@ data class Track(
     val bitrateKbps: Int? = null,
     val sampleRateHz: Int? = null,
     val bitsPerSample: Int? = null,
+    val mediaVersion: String? = null,
 )
 
 @Serializable

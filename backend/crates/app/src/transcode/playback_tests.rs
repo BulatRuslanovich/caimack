@@ -124,3 +124,61 @@ async fn reserve_blocks_warmup_and_requested_encodes_but_keeps_original_readable
     assert_eq!(received, bytes);
     Ok(())
 }
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn replacement_changes_the_catalog_and_every_hls_resource_under_the_same_id(db: PgPool) -> anyhow::Result<()> {
+    use crate::catalog::tracks;
+    use media::ffmpeg::{HLS_INDEX, HLS_MEDIA};
+
+    let root = tempfile::tempdir()?;
+    let storage = Storage::open(root.path())?;
+    let (queue, _rx) = TranscodeQueue::new();
+    let (id, _) = upload(&db, &storage, &queue, root.path()).await?;
+    let hashes = HashCache::default();
+    let old = tracks::get(&db, Uuid::nil(), id).await?.media_version;
+    let new = "b".repeat(64);
+    let low = AudioQuality::Low;
+    for (hash, bytes) in [(&old, "first"), (&new, "second")] {
+        let path = storage.hls_variant_dir(hash, low)?;
+        std::fs::create_dir_all(&path)?;
+        std::fs::write(path.join(HLS_INDEX), format!("#EXTM3U\n{HLS_MEDIA}\n"))?;
+        std::fs::write(path.join(HLS_MEDIA), bytes)?;
+    }
+
+    let before = streaming::hls_master(&db, &storage, &queue, id, low, true).await?;
+    assert!(before.playlist.unwrap().contains(&format!("{old}/low/{HLS_INDEX}")));
+    let original = streaming::open_track(&db, &storage, id).await?;
+    let first = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, Some(&old)).await?;
+    std::fs::write(storage.resolve("music/new.flac")?, b"replacement")?;
+    sqlx::query("UPDATE tracks SET content_hash=$2, file_path='music/new.flac', media_cache_hash=NULL WHERE id=$1")
+        .bind(id)
+        .bind(&new)
+        .execute(&db)
+        .await?;
+
+    assert_eq!(tracks::get(&db, Uuid::nil(), id).await?.media_version, new);
+    let mut changed = streaming::open_track(&db, &storage, id).await?;
+    assert_ne!(original.etag, changed.etag);
+    let mut body = String::new();
+    changed.source.file.read_to_string(&mut body).await?;
+    assert_eq!(body, "replacement");
+    let after = streaming::hls_master(&db, &storage, &queue, id, low, true).await?;
+    assert_ne!(before.etag, after.etag);
+    assert!(after.playlist.unwrap().contains(&format!("{new}/low/{HLS_INDEX}")));
+
+    // Deliberately keep the old hash cached to simulate delayed invalidation.
+    for version in [Some(new.as_str()), None] {
+        let mut asset = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, version).await?;
+        assert_ne!(first.etag, asset.etag);
+        body.clear();
+        asset.source.file.read_to_string(&mut body).await?;
+        assert_eq!(body, "second");
+    }
+    for file in [HLS_INDEX, HLS_MEDIA] {
+        assert!(matches!(
+            streaming::hls_asset(&db, &storage, &hashes, id, low, file, Some(&old)).await,
+            Err(crate::AppError::NotFound(_))
+        ));
+    }
+    Ok(())
+}

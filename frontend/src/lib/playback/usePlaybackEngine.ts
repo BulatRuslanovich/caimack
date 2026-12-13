@@ -341,7 +341,7 @@ export function usePlaybackEngine({
       if (crossfader.active) return;
 
       const forceAdaptive = autoQuality && recovery.forceAdaptive(quality, track.id);
-      const sourceKey = sourceKeyOf(track.id, quality, forceAdaptive, sourceRevision, autoQuality);
+      const sourceKey = sourceKeyOf(track, quality, forceAdaptive, sourceRevision, autoQuality);
       if (standbyRef.current?.sourceKey === sourceKey) {
         standbyRef.current.playback.resumePreload();
         return;
@@ -369,6 +369,7 @@ export function usePlaybackEngine({
       void playback
         .load({
           trackId: track.id,
+          mediaVersion: track.mediaVersion,
           quality,
           forceAdaptive,
           autoQuality,
@@ -421,9 +422,9 @@ export function usePlaybackEngine({
       autoQuality &&
       (recovery.forceAdaptive(quality, currentTrack.id) ||
         audio.dataset.sourceKey ===
-          sourceKeyOf(currentTrack.id, quality, true, sourceRevision, autoQuality));
+          sourceKeyOf(currentTrack, quality, true, sourceRevision, autoQuality));
     const sourceKey = sourceKeyOf(
-      currentTrack.id,
+      currentTrack,
       quality,
       forceAdaptive,
       sourceRevision,
@@ -516,6 +517,7 @@ export function usePlaybackEngine({
     void playback
       .load({
         trackId: currentTrack.id,
+        mediaVersion: currentTrack.mediaVersion,
         quality,
         forceAdaptive,
         autoQuality,

@@ -13,6 +13,7 @@ type AdaptiveQuality = Exclude<AudioQuality, "Original">;
 
 interface PlaybackRequest {
   trackId: string;
+  mediaVersion?: string;
   quality: AudioQuality;
   forceAdaptive: boolean;
   autoQuality?: boolean;
@@ -97,7 +98,7 @@ export class AdaptivePlayback {
 
     this.audio.pause();
 
-    const local = localSource(request.trackId);
+    const local = localSource(request.trackId, request.mediaVersion);
     const adaptive = local ? local === "hls" : adaptiveWanted(request);
     if (adaptive) this.hlsApi = await loadHls();
     if (generation !== this.generation) return;
@@ -107,6 +108,7 @@ export class AdaptivePlayback {
         request.trackId,
         adaptiveCap(request.quality),
         request.autoQuality === false,
+        request.mediaVersion,
       );
       if (this.hlsApi?.default.isSupported()) {
         this.attachAdaptive(url, request.startAt);
@@ -252,7 +254,7 @@ export class AdaptivePlayback {
     this.destroyDriver();
     this.audio.dataset.playbackMode = "progressive";
     this.audio.dataset.sourceLoading = "true";
-    this.audio.src = mediaUrl.stream(this.request!.trackId);
+    this.audio.src = mediaUrl.stream(this.request!.trackId, this.request!.mediaVersion);
     this.audio.load();
     this.resumeAt(startAt);
     this.reportStream(null);

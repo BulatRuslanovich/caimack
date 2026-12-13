@@ -145,9 +145,16 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         let (queue, _) = TranscodeQueue::new();
         let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low, false).await?;
         assert!(master.playlist.is_some());
-        let mut segment =
-            streaming::hls_asset(&db, &storage, &HashCache::default(), id, AudioQuality::Low, media::ffmpeg::HLS_MEDIA)
-                .await?;
+        let mut segment = streaming::hls_asset(
+            &db,
+            &storage,
+            &HashCache::default(),
+            id,
+            AudioQuality::Low,
+            media::ffmpeg::HLS_MEDIA,
+            None,
+        )
+        .await?;
         let mut received = Vec::new();
         tokio::io::AsyncReadExt::read_to_end(&mut segment.source.file, &mut received).await?;
         assert_eq!(received, b"cached audio");
@@ -174,7 +181,7 @@ async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Re
         let bytes = tokio::fs::read(&path).await?;
         tokio::fs::remove_file(&path).await?;
         assert!(matches!(
-            streaming::hls_asset(&db, &storage, &hashes, id, quality, name).await,
+            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, None).await,
             Err(crate::AppError::NotFound(_))
         ));
         let (queue, _receiver) = TranscodeQueue::new();

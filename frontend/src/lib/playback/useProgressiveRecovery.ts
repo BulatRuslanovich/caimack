@@ -136,6 +136,7 @@ export function useProgressiveRecovery({
         void adaptiveRef.current
           ?.load({
             trackId: currentTrack.id,
+            mediaVersion: currentTrack.mediaVersion,
             quality,
             autoQuality,
             forceAdaptive: autoQuality && recovery.forceAdaptive(quality, currentTrack.id),

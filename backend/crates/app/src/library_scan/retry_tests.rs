@@ -135,6 +135,7 @@ async fn conflicting_change_blocks_audio_until_the_original_is_restored(db: PgPo
             id,
             AudioQuality::Low,
             media::ffmpeg::HLS_MEDIA,
+            None,
         )
     };
     asset().await?;

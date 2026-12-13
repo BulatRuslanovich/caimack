@@ -174,6 +174,22 @@ test("individual download resumes by range and plays after a restart without the
     range: "bytes=0-11",
   });
   assert.equal(audio.status, 206);
+  const tag = audio.headers.get("etag");
+  assert.ok(tag);
+  for (const [validator, status] of [
+    [tag, 206],
+    ['"previous"', 200],
+  ]) {
+    const resumed = await request(path + "/stream", undefined, undefined, {
+      range: "bytes=44-",
+      "if-range": validator,
+    });
+    assert.equal(resumed.status, status);
+    assert.deepEqual(
+      Buffer.from(await resumed.arrayBuffer()),
+      state.wave.subarray(status === 206 ? 44 : 0),
+    );
+  }
   assert.deepEqual(
     Buffer.from(await audio.arrayBuffer()),
     state.wave.subarray(0, 12),
@@ -204,28 +220,55 @@ test("popular search serves the last library ranking when the server is offline"
   assert.deepEqual(await (await request(path)).json(), popular);
 });
 
-test("individual downloads preserve a selected HLS rendition", async (t) => {
+test("a downloaded original cannot shadow a replacement with the same ID", async (t) => {
   const { state, request, client } = await context(t);
-  state.quality = "Normal";
-  await request("/desktop/downloads", { tracks: [track] });
+  const old = { ...track, mediaVersion: "a".repeat(64) };
+  await request("/desktop/downloads", { tracks: [old] });
   await waitFor(() => client().status().downloads[0]?.status === "complete");
-  assert.equal(client().status().localTracks[track.id], "hls");
+  const path = "/api/tracks/" + track.id + "/stream?v=";
+  const previous = Buffer.from(state.wave);
+  state.wave[45] = 123;
+  const fresh = await request(path + "b".repeat(64));
+  assert.deepEqual(Buffer.from(await fresh.arrayBuffer()), state.wave);
   state.online = false;
-  const base = "/api/tracks/" + track.id + "/hls/";
-  const master = await request(base + "master.m3u8?maxQuality=Low");
-  assert.match(await master.text(), /normal\/index\.m3u8/);
-  const segment = await request(
-    base + "normal/media.m4s",
-    undefined,
-    undefined,
-    { range: "bytes=44-50" },
-  );
-  assert.equal(segment.status, 206);
-  assert.deepEqual(
-    Buffer.from(await segment.arrayBuffer()),
-    state.wave.subarray(44, 51),
-  );
+  const offline = await request(path + old.mediaVersion);
+  assert.deepEqual(Buffer.from(await offline.arrayBuffer()), previous);
 });
+
+for (const prefix of ["", "c".repeat(64) + "/"]) {
+  test(
+    "individual downloads preserve a " +
+      (prefix ? "versioned" : "legacy") +
+      " HLS rendition",
+    async (t) => {
+      const { state, request, client } = await context(t);
+      state.quality = "Normal";
+      state.hlsPrefix = prefix;
+      await request("/desktop/downloads", { tracks: [track] });
+      await waitFor(
+        () => client().status().downloads[0]?.status === "complete",
+      );
+      assert.equal(client().status().localTracks[track.id], "hls");
+      state.online = false;
+      const base = "/api/tracks/" + track.id + "/hls/";
+      const master = await request(base + "master.m3u8?maxQuality=Low");
+      assert.ok((await master.text()).includes(prefix + "normal/index.m3u8"));
+      const playlist = await request(base + prefix + "normal/index.m3u8");
+      assert.match(await playlist.text(), /URI="media.m4s"/);
+      const segment = await request(
+        base + prefix + "normal/media.m4s",
+        undefined,
+        undefined,
+        { range: "bytes=44-50" },
+      );
+      assert.equal(segment.status, 206);
+      assert.deepEqual(
+        Buffer.from(await segment.arrayBuffer()),
+        state.wave.subarray(44, 51),
+      );
+    },
+  );
+}
 
 test("sync exports a verified mirror, patches tags and replays durable changes once", async (t) => {
   const { state, request, client, folder, restart } = await context(t);

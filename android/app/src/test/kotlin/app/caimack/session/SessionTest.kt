@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferencesSerializer
 import app.caimack.api.CaimackApi
 import app.caimack.api.User
+import app.caimack.api.audioUrl
 import java.io.File
 import java.nio.file.Files
 import java.util.Base64
@@ -70,6 +71,21 @@ class SessionTest {
         if (!webClosed) web.close()
         runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         directory.deleteRecursively()
+    }
+
+    @Test
+    fun replacementChangesOriginalAndHlsCacheKeys() = runBlocking {
+        val server = Server(preferences)
+        server.restore()
+        for (quality in listOf(null, "Normal")) {
+            val old = requireNotNull(server.audioUrl("track", "old", quality))
+            val fresh = requireNotNull(server.audioUrl("track", "new", quality))
+            assertEquals(old.encodedPath, fresh.encodedPath)
+            assertEquals("old", old.queryParameter("v"))
+            assertEquals("new", fresh.queryParameter("v"))
+            assertEquals(quality, fresh.queryParameter("maxQuality"))
+            assertEquals(null, server.audioUrl("track", null, quality)?.queryParameter("v"))
+        }
     }
 
     @Test

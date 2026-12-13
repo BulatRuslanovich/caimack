@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import app.caimack.api.Track
 import app.caimack.api.UserSettings
+import app.caimack.api.audioUrl
 import app.caimack.session.Server
 import java.io.File
 import java.util.concurrent.Executors
@@ -157,12 +158,10 @@ class Downloads(
     }
 
     private suspend fun sourceOf(track: Track, settings: UserSettings): Pair<String, String?> {
-        val original = server.resolve("api/tracks/${track.id}/stream").toString() to null
+        val original = server.audioUrl(track.id, track.mediaVersion).toString() to null
         if (settings.quality == "Original") return original
 
-        val master = server.resolve("api/tracks/${track.id}/hls/master.m3u8")
-            ?.newBuilder()?.addQueryParameter("maxQuality", if (settings.quality == "Original") "Normal" else settings.quality)?.build()
-            ?: return original
+        val master = server.audioUrl(track.id, track.mediaVersion, settings.quality) ?: return original
 
         val variant = withContext(Dispatchers.IO) {
             runCatching {

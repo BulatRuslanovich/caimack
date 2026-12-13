@@ -46,6 +46,7 @@ import app.caimack.widget.NowPlayingWidget
 import app.caimack.api.PlaybackStateReport
 import app.caimack.api.RadioRequest
 import app.caimack.api.Track
+import app.caimack.api.audioUrl
 import app.caimack.api.ConnectCommand
 import app.caimack.api.ConnectState
 import app.caimack.api.ConnectSleep
@@ -528,8 +529,8 @@ class PlaybackService : MediaLibraryService() {
         if (container.settings.value.quality != ORIGINAL ||
             item.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 ||
             container.locallyAvailable(item.mediaId) || item.mediaId in fellBack) return false
-        val master = container.server.resolve("api/tracks/${item.mediaId}/hls/master.m3u8")
-            ?.newBuilder()?.addQueryParameter("maxQuality", NORMAL)?.build() ?: return false
+        val master = container.server.audioUrl(item.mediaId, container.tracks[item.mediaId]?.mediaVersion, NORMAL)
+            ?: return false
         // Keep the original and its buffer until a compatible rendition actually exists.
         val ready = withContext(Dispatchers.IO) {
             runCatching {
@@ -549,7 +550,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun source(container: AppContainer, item: MediaItem): MediaItem {
-        container.downloads.completed(item.mediaId)?.request?.let { request ->
+        val version = container.tracks[item.mediaId]?.mediaVersion
+        val localVersion = version.takeUnless { container.libraryCache.offline.value }
+        container.downloads.entry(item.mediaId)?.takeIf {
+            it.done && (localVersion == null || it.track?.mediaVersion == localVersion)
+        }?.download?.request?.let { request ->
             return item.buildUpon()
                 .setUri(request.uri)
                 .setMimeType(request.mimeType)
@@ -558,7 +563,7 @@ class PlaybackService : MediaLibraryService() {
                 .setTag(null)
                 .build()
         }
-        container.syncStore.audio(item.mediaId)?.let { uri ->
+        container.syncStore.audio(item.mediaId, localVersion)?.let { uri ->
             return item.buildUpon().setUri(uri).setMimeType(null).setCustomCacheKey("sync:${item.mediaId}")
                 .setStreamKeys(emptyList()).setTag(null).build()
         }
@@ -568,8 +573,7 @@ class PlaybackService : MediaLibraryService() {
             return container.streamCache.online(item, original(container, item.mediaId), null)
         }
 
-        val master = container.server.resolve("api/tracks/${item.mediaId}/hls/master.m3u8")
-            ?.newBuilder()?.addQueryParameter("maxQuality", quality)?.build().toString()
+        val master = container.server.audioUrl(item.mediaId, version, quality).toString()
         return container.streamCache.online(item, master.toUri(), MimeTypes.APPLICATION_M3U8)
     }
 
@@ -944,7 +948,7 @@ class PlaybackService : MediaLibraryService() {
     private fun secondsOf(item: MediaItem) = ((item.mediaMetadata.durationMs ?: 0L) / 1000).toInt()
 
     private fun original(container: AppContainer, trackId: String) =
-        container.server.resolve("api/tracks/$trackId/stream").toString().toUri()
+        container.server.audioUrl(trackId, container.tracks[trackId]?.mediaVersion).toString().toUri()
 
     companion object {
         private const val ORIGINAL = "Original"

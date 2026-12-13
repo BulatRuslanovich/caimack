@@ -52,6 +52,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     quality: "Original",
     audioRequests: [],
     streamRequests: [],
+    hlsPrefix: "",
     actions: new Map(),
     interrupted: false,
     streamGate: null,
@@ -376,17 +377,17 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       return response
         .writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end(
-          "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nnormal/index.m3u8\n",
+          `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\n${state.hlsPrefix}normal/index.m3u8\n`,
         );
     }
-    if (path.endsWith("/hls/normal/index.m3u8")) {
+    if (path.endsWith(`/hls/${state.hlsPrefix}normal/index.m3u8`)) {
       return response
         .writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end(
           '#EXTM3U\n#EXT-X-MAP:URI="media.m4s",BYTERANGE="8@0"\n#EXTINF:4,\nmedia.m4s\n#EXT-X-ENDLIST\n',
         );
     }
-    if (path.endsWith("/hls/normal/media.m4s"))
+    if (path.endsWith(`/hls/${state.hlsPrefix}normal/media.m4s`))
       return bytes(state.wave, state.streamRequests, "audio/mp4");
     if (path === "/api/playback/signals") return response.writeHead(204).end();
     return json({ detail: "Fixture route not found " + path }, 404);

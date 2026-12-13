@@ -156,6 +156,16 @@ export class Assets {
   }
 }
 
+function versionedAudio(path, track) {
+  if (!track.mediaVersion) return path;
+  return (
+    path +
+    (path.includes("?") ? "&" : "?") +
+    "v=" +
+    encodeURIComponent(track.mediaVersion)
+  );
+}
+
 export class Downloads {
   constructor(db, scope, directory, server, catalog, assets, canRun) {
     this.db = db;
@@ -293,10 +303,13 @@ export class Downloads {
       const part = target + ".part";
       const result = await download(
         (headers) =>
-          this.server.request("/api/tracks/" + id + "/stream", {
-            headers,
-            signal,
-          }),
+          this.server.request(
+            versionedAudio("/api/tracks/" + id + "/stream", item.track),
+            {
+              headers,
+              signal,
+            },
+          ),
         part,
         {
           etag: item.etag,
@@ -328,7 +341,10 @@ export class Downloads {
     const { item } = work;
     const base = "/api/tracks/" + item.track.id + "/hls/";
     const response = await this.server.request(
-      base + "master.m3u8?maxQuality=" + item.quality,
+      versionedAudio(
+        base + "master.m3u8?maxQuality=" + item.quality,
+        item.track,
+      ),
       { signal },
     );
     if (
@@ -342,14 +358,14 @@ export class Downloads {
     await checkedBody(response);
     const lines = (await response.text()).trim().split(/\r?\n/);
     const candidates = lines.flatMap((line, index) =>
-      /^(?:low|normal)\/[a-z0-9_-]+\.m3u8$/i.test(line) &&
+      /^(?:[a-f0-9]{64}\/)?(?:low|normal)\/[a-z0-9_-]+\.m3u8$/i.test(line) &&
       lines[index - 1]?.startsWith("#EXT-X-STREAM-INF:")
         ? [{ path: line, info: lines[index - 1] }]
         : [],
     );
     const variant =
-      candidates.find(({ path }) =>
-        path.startsWith(item.quality.toLowerCase() + "/"),
+      candidates.find(
+        ({ path }) => path.split("/").at(-2) === item.quality.toLowerCase(),
       ) ?? candidates.at(-1);
     if (!variant) return false;
     const playlist = await this.server.request(base + variant.path, { signal });
@@ -370,18 +386,21 @@ export class Downloads {
     ) {
       throw new Error("Invalid HLS asset name.");
     }
-    const version = digest((playlist.headers.get("etag") ?? "") + playlistText);
+    const version = digest(
+      variant.path + (playlist.headers.get("etag") ?? "") + playlistText,
+    );
     const hlsDirectory = join(directory, "hls");
     if (item.variantVersion !== version) {
       await rm(hlsDirectory, { recursive: true, force: true });
       item.variantVersion = version;
       item.hlsAssets = {};
+      delete item.partialAsset;
       item.bytes = 0;
       item.total = null;
       this.db.set(this.prefix + item.track.id, item);
     }
     await mkdir(hlsDirectory, { recursive: true, mode: 0o700 });
-    const stem = variant.path.split("/")[0] + "/";
+    const stem = variant.path.slice(0, variant.path.lastIndexOf("/") + 1);
     let complete = 0;
     for (const name of new Set(names)) {
       const filename = join(hlsDirectory, name);
@@ -476,15 +495,21 @@ export class Downloads {
     }
   }
 
-  async serve(request, path) {
+  async serve(request, path, version) {
     const match = audioRoute.exec(path);
     if (!match || !uuid.test(match[1])) return null;
     const [, id, resource] = match;
     const item = this.item(id);
     if (item?.status !== "complete") return null;
+    if (version && item.track.mediaVersion !== version) return null;
     const directory = this.path(id);
     if (resource === "stream" && item.source === "original") {
-      return serveFile(request, join(directory, "original"), item.contentType);
+      return serveFile(
+        request,
+        join(directory, "original"),
+        item.contentType,
+        item.etag,
+      );
     }
     if (item.source !== "hls") return null;
     const hlsDirectory = join(directory, "hls");
@@ -507,7 +532,7 @@ export class Downloads {
       );
     }
     const file = resource.split("/").at(-1);
-    const variantPath = item.variant.split("/")[0];
+    const variantPath = item.variant.slice(0, item.variant.lastIndexOf("/"));
     if (
       resource === "hls/" + variantPath + "/" + file &&
       Object.hasOwn(item.hlsAssets, file)

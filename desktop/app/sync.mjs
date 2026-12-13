@@ -506,12 +506,16 @@ export class LibrarySync {
       .map(([key]) => key.slice(6));
   }
 
-  async serve(request, path) {
+  async serve(request, path, version) {
     const id = /^\/api\/tracks\/([a-f0-9-]+)\/stream$/i.exec(path)?.[1];
     if (!id || !this.mirror) return null;
     const record = this.mirror.item("audio:" + id);
+    if (version && record?.hash !== version) return null;
     const file = await this.mirror.existing(record).catch(() => null);
-    return file && serveFile(request, file.path, record.contentType);
+    return (
+      file &&
+      serveFile(request, file.path, record.contentType, `"${record.hash}"`)
+    );
   }
 
   schedule(delay = 1500) {

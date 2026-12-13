@@ -356,7 +356,11 @@ class SyncStore(private val context: Context, val json: Json, private val server
         if (active) status.update { if (it.running) it else it.copy(completed = count) }
     }
 
-    fun audio(id: String): Uri? = if (active) index.files[id]?.uri?.let(Uri::parse) else null
+    fun audio(id: String, version: String? = null): Uri? {
+        if (!active) return null
+        val file = index.files[id] ?: return null
+        return if (version == null || file.fileHash == version) Uri.parse(file.uri) else null
+    }
 
     @Synchronized
     internal fun catalogView(): JsonObject? {

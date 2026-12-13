@@ -27,6 +27,7 @@ pub const POPULARITY: &str = "COALESCE(s.popularity_score, 0)";
 #[derive(FromRow)]
 pub(crate) struct TrackRow {
     id: Uuid,
+    content_hash: String,
     title: String,
     artist_id: Uuid,
     artist_name: String,
@@ -73,6 +74,7 @@ impl From<TrackRow> for TrackDto {
 
         Self {
             id: row.id,
+            media_version: row.content_hash,
             title: row.title,
             artist_id: row.artist_id,
             artist_name: row.artist_name,
@@ -102,7 +104,7 @@ impl From<TrackRow> for TrackDto {
 
 pub fn select(user: Uuid) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
-        "SELECT t.id, t.title, t.artist_id, ar.name AS artist_name,
+        "SELECT t.id, t.content_hash, t.title, t.artist_id, ar.name AS artist_name,
             COALESCE((SELECT json_agg(json_build_object('id', ta.artist_id, 'name', ca.name) ORDER BY ta.position)
                       FROM track_artists ta JOIN artists ca ON ca.id = ta.artist_id
                       WHERE ta.track_id = t.id), '[]'::json) AS artists,

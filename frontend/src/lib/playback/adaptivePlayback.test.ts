@@ -110,7 +110,7 @@ describe("AdaptivePlayback source lifecycle", () => {
     await playback.load(request);
 
     expect(audio.pause).toHaveBeenCalled();
-    expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream`);
+    expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream?v=current`);
   });
 
   it("does not resume after the listener pauses while metadata is loading", async () => {
@@ -207,7 +207,7 @@ describe("AdaptivePlayback source lifecycle", () => {
         onFatalError: () => {},
       });
       await playback.load({ ...request, forceAdaptive: true });
-      expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream`);
+      expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream?v=current`);
       expect(audio.dataset.streamReduced).toBe("false");
       playback.destroy();
     } finally {

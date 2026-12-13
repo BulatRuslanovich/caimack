@@ -3,6 +3,16 @@
 package app.caimack.api
 
 import app.caimack.session.Server
+import okhttp3.HttpUrl
+
+// Media3 keys both online ranges and individual downloads by URI.
+internal fun Server.audioUrl(id: String, version: String?, quality: String? = null): HttpUrl? {
+    val resource = if (quality == null) "stream" else "hls/master.m3u8"
+    return resolve("api/tracks/$id/$resource")?.newBuilder()?.apply {
+        quality?.let { addQueryParameter("maxQuality", it) }
+        version?.let { addQueryParameter("v", it) }
+    }?.build()
+}
 
 class Media(private val server: Server, private val changed: (String) -> Unit = {},
     private val local: (String) -> String? = { null }) {

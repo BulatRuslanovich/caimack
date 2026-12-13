@@ -26,6 +26,7 @@ export interface TrackLoudness {
 
 export interface Track {
   id: string;
+  mediaVersion?: string;
   title: string;
   artistId: string;
   artistName: string;

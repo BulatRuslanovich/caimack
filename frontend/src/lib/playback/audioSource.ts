@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { AdaptivePlayback } from "@/lib/playback/adaptivePlayback";
-import type { AudioQuality } from "@/lib/types";
+import type { AudioQuality, Track } from "@/lib/types";
 
 export function bufferedAhead(audio: Pick<HTMLMediaElement, "buffered" | "currentTime">): number {
   for (let index = 0; index < audio.buffered.length; index++) {
@@ -16,13 +16,13 @@ export function bufferedAhead(audio: Pick<HTMLMediaElement, "buffered" | "curren
 }
 
 export function sourceKeyOf(
-  trackId: string,
+  track: Pick<Track, "id" | "mediaVersion">,
   quality: AudioQuality,
   forceAdaptive: boolean,
   revision: number,
   autoQuality = true,
 ): string {
-  return `${trackId}:${quality}:${forceAdaptive ? "adaptive" : "direct"}:${revision}${autoQuality ? "" : ":fixed"}`;
+  return `${track.id}:${track.mediaVersion ?? "current"}:${quality}:${forceAdaptive ? "adaptive" : "direct"}:${revision}${autoQuality ? "" : ":fixed"}`;
 }
 
 export function silence(audio: HTMLAudioElement, playback: AdaptivePlayback | null): void {

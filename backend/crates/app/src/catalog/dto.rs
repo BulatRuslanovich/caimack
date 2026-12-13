@@ -59,6 +59,7 @@ pub struct LoudnessDto {
 #[serde(rename_all = "camelCase")]
 pub struct TrackDto {
     pub id: Uuid,
+    pub media_version: String,
     pub title: String,
     pub artist_id: Uuid,
     pub artist_name: String,

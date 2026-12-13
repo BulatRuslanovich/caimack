@@ -21,6 +21,8 @@ const DEV = self.location.search === "?dev";
 const IMAGE = /^\/api\/(albums|artists|playlists|tracks)\/[0-9a-f-]+\/(cover|image)$/i;
 const HLS = /^\/api\/tracks\/([0-9a-f-]+)\/hls\//i;
 
+const VERSIONED_HLS = /\/hls\/[a-f0-9]{64}\/(low|normal)\//i;
+
 const UNCACHEABLE_API =
   /^\/api\/(auth|me|connect|audiobooks|experiments|music(?:\/|$)|tracks\/[^/]+\/stream|playback\/|library\/(scan|enrichment)|integrations\/[^/]+\/imports(?:\/|$))/i;
 const DOWNLOADED_CHAPTER = /^\/__caimack\/audiobooks\/[^/]+\/[^/]+\/audio\/[^/]+$/;
@@ -137,23 +139,21 @@ async function downloadedChapter(request) {
 
 async function playlist(event, request, trackId) {
   const cache = await caches.open(HLS_CACHE);
-  const cached = await cache.match(request, { ignoreVary: true });
-
-  const revalidate = fetch(request)
-    .then(async (response) => {
-      if (response.ok && response.status !== 202) {
-        await store(cache, request, response.clone(), trackId).catch(() => {});
-      }
-      return response;
-    })
-    .catch(() => null);
-
-  if (cached) {
-    event.waitUntil(Promise.all([revalidate, touch(request.url)]));
-    return cached;
+  // Only indexes inside a versioned directory are immutable.
+  const immutable = VERSIONED_HLS.test(new URL(request.url).pathname);
+  const saved = await cache.match(request, { ignoreVary: true });
+  const response =
+    immutable && saved
+      ? null
+      : await fetch(request, immutable ? {} : { cache: "no-cache" }).catch(() => null);
+  if (!response) {
+    if (saved) event.waitUntil(touch(request.url));
+    return saved ?? Response.error();
   }
-
-  return (await revalidate) ?? Response.error();
+  if (response.status === 200) {
+    event.waitUntil(store(cache, request, response.clone(), trackId).catch(() => {}));
+  }
+  return response;
 }
 
 async function segment(event, request, trackId) {
@@ -162,13 +162,21 @@ async function segment(event, request, trackId) {
   const key = new URL(request.url);
   if (range) key.searchParams.set("range", range);
 
+  const versioned = VERSIONED_HLS.test(key.pathname);
   const cached = await cache.match(key.href, { ignoreVary: true });
-  if (cached) {
+  const ifRange = range && request.headers.get("If-Range");
+  const usable =
+    cached && (!ifRange || (ifRange.startsWith('"') && cached.headers.get("ETag") === ifRange));
+  let response;
+  if (!versioned || !usable) {
+    response = await fetch(request, versioned ? {} : { cache: "no-cache" }).catch(() => null);
+  }
+  if (!response) {
+    if (!usable) return Response.error();
     event.waitUntil(touch(key.href));
     return range ? new Response(cached.body, { status: 206, headers: cached.headers }) : cached;
   }
 
-  const response = await fetch(request);
   if (!response.body || response.status !== (range ? 206 : 200)) return response;
 
   // Keep one reader so aborting a standby request also stops its cache fill.
