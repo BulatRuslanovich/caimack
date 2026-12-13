@@ -16,7 +16,15 @@ export function usePlayerShortcuts(toggleQueue: () => void): void {
   const actions = usePlayerActions();
 
   const handle = (event: KeyboardEvent) => {
-    if (isTypingTarget(event.target)) return;
+    if (event.defaultPrevented || isTypingTarget(event.target)) return;
+    if (
+      event.key === " " &&
+      event.target instanceof Element &&
+      event.target.closest(
+        'button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"]',
+      )
+    )
+      return;
 
     const hit = resolveShortcut(event);
     if (!hit) return;

@@ -902,8 +902,36 @@ try {
     advanced: true,
   });
 
+  const space = async (label) => {
+    await renderer.page.eval(
+      label
+        ? `[...document.querySelectorAll('footer button[aria-label="${label}"]')].find(button => button.getClientRects().length).focus()`
+        : "document.activeElement.blur()",
+    );
+    for (const type of ["keyDown", "keyUp"])
+      await renderer.page.send("Input.dispatchKeyEvent", {
+        type,
+        code: "Space",
+        key: " ",
+        windowsVirtualKeyCode: 32,
+        text: type === "keyDown" ? " " : "",
+      });
+  };
+  await space("Mute");
+  await until(
+    () =>
+      renderer.page.eval(`!!document.querySelector('footer button[aria-label="Unmute"]')
+    && [...document.querySelectorAll("audio")].some(a => !a.paused && a.muted)`),
+    "Space activates Mute",
+    5000,
+  );
+  await space("Unmute");
+  await space();
+  await until(async () => !(await playing(renderer.page)), "background Space pauses");
+  await space();
+  await until(() => playing(renderer.page), "background Space resumes");
   for (const track of tracks.slice(1)) {
-    await click(renderer.page, "Next track");
+    await space("Next track");
     await until(
       () =>
         renderer.page.eval(`[...document.querySelectorAll('audio')].some(audio =>

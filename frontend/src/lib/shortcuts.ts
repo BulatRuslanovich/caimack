@@ -111,6 +111,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
   return (
     element?.tagName === "INPUT" ||
+    element?.tagName === "SELECT" ||
     element?.tagName === "TEXTAREA" ||
     element?.isContentEditable === true
   );
