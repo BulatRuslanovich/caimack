@@ -29,6 +29,7 @@ use crate::{client, csrf, logging, problem};
 
 pub fn router(state: AppState) -> Router {
     let trusted_proxies = Arc::new(state.config.trusted_proxies.clone());
+    let audio_transfers = state.audio_transfers.clone();
 
     let protected = Router::new()
         .merge(auth::protected())
@@ -56,7 +57,7 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(csrf::reject_cross_origin))
         .layer(axum::middleware::from_fn(problem::finish))
         .layer(from_fn_with_state(trusted_proxies, client::resolve))
-        .layer(axum::middleware::from_fn(logging::log_request))
+        .layer(from_fn_with_state(audio_transfers, logging::log_request))
 }
 
 async fn health(axum::extract::State(state): axum::extract::State<AppState>) -> impl IntoResponse {

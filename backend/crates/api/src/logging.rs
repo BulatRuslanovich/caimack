@@ -3,8 +3,8 @@
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
-use axum::extract::{MatchedPath, Request};
-use axum::http::HeaderValue;
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use tracing::Instrument;
@@ -14,6 +14,9 @@ use tracing_subscriber::fmt::time::ChronoLocal;
 use uuid::Uuid;
 
 use crate::problem::Reason;
+
+mod audio;
+pub use audio::{AudioTransfers, Totals as AudioTotals};
 
 #[cfg(test)]
 mod tests;
@@ -54,8 +57,9 @@ pub fn init() {
     }
 }
 
-pub async fn log_request(request: Request, next: Next) -> Response {
+pub async fn log_request(State(audio): State<AudioTransfers>, request: Request, next: Next) -> Response {
     let started = Instant::now();
+    let get = request.method() == Method::GET;
     let request_id = Uuid::now_v7().to_string();
     // Route templates exclude invitation tokens and other user-supplied URL data.
     let route = request.extensions().get::<MatchedPath>().map_or("<unmatched>", MatchedPath::as_str);
@@ -87,7 +91,7 @@ pub async fn log_request(request: Request, next: Next) -> Response {
         if let Ok(value) = HeaderValue::from_str(&request_id) {
             response.headers_mut().insert("x-request-id", value);
         }
-        response
+        if get { audio.observe(response) } else { response }
     }
     .instrument(span)
     .await

@@ -257,9 +257,9 @@ impl Storage {
         }
     }
 
-    pub async fn available_bytes(&self) -> u64 {
+    pub async fn available_bytes(&self) -> Option<u64> {
         let path = self.root.join(MUSIC_DIRECTORY);
-        tokio::task::spawn_blocking(move || fs4::available_space(path).unwrap_or(0)).await.unwrap_or(0)
+        tokio::task::spawn_blocking(move || fs4::available_space(path)).await.ok()?.ok()
     }
 }
 

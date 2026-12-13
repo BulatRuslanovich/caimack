@@ -169,6 +169,7 @@ async fn run() -> anyhow::Result<()> {
     )?;
     workers.push(music.clone().spawn(background.clone()));
     let state = AppState {
+        audio_transfers: Default::default(),
         music,
         shutdown: background.clone(),
         config: Arc::clone(&config),

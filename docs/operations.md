@@ -153,10 +153,36 @@ Use the response's `X-Request-Id` to correlate failures with the route template,
 status and diagnostic reason. `elapsed_ms` measures time to response headers.
 It does not measure download time or the duration of a playback event stream.
 Background scan, analysis and enrichment progress appears between items.
-Logs can contain account names, addresses and local paths.
+When reporting a problem, share the request ID and relevant events only.
+Redact account names, addresses, paths, filenames, keys and external tool
+output before sharing logs.
 
 Set `RUST_LOG=info,http=debug` for request events,
 `RUST_LOG=info,app::analysis=debug,app::transcode=debug` for processing events,
 or `RUST_LOG=info,app::integrations=debug` for provider lookup details.
 Set `LOG_FORMAT=json` for structured output. Recreate the service to apply
 [logging settings](configuration.md).
+
+### Audio transfers and queue delays
+
+For audio GET responses with status 200 or 206, the final HTTP event records
+`outcome`, `bytes`, `expected_bytes` and `transfer_ms` under the same request ID.
+Use `http=debug` to see completed and cancelled transfers. A player seeking
+or disconnecting can cancel a transfer. The server cannot tell which occurred.
+A read error or premature end of file produces an error-level event.
+Bytes count data handed to the HTTP layer. A completed transfer does not
+guarantee delivery to the player.
+
+Administrators can use `GET /api/admin/diagnostics` for a current snapshot.
+
+* `audioTransfers` counts `completed`, `cancelled`, `readErrors` and total
+  `bytes` for ended transfers since this backend process started. Partial
+  bytes from cancelled and failed transfers count toward the total.
+* `oldestPendingSeconds` reports how long the oldest runnable job in each
+  queue (`enrichment`, `musicImports`) has waited. Active leases and future
+  retries are excluded. An empty queue reports `null`.
+* `freeBytes` reports available space on the managed music volume, or
+  `null` if the filesystem could not be queried.
+
+The diagnostics endpoint requires PostgreSQL. Use `GET /health` for readiness.
+It returns 503 when the database check fails or exceeds two seconds.

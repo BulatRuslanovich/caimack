@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub audio_transfers: crate::logging::AudioTransfers,
     pub shutdown: CancellationToken,
     pub config: Arc<Config>,
     pub db: PgPool,
