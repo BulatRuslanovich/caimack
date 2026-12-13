@@ -24,6 +24,7 @@ internal enum class SettingKey(val section: Int, vararg val terms: Int) {
     PlayerEffects(R.string.settings_appearance, R.string.settings_player_effects, R.string.settings_help_player_effects),
     Cover(R.string.settings_appearance, R.string.settings_cover_tone, R.string.settings_help_coverTone),
     Language(R.string.settings_appearance, R.string.settings_language, R.string.settings_help_language, R.string.language_english, R.string.language_russian),
+    NewYear(R.string.settings_experimental, R.string.settings_new_year, R.string.settings_colorway_new_year, R.string.settings_new_year_hint),
     SignOut(R.string.nav_account, R.string.sign_out),
     Updates(R.string.settings_updates, R.string.settings_updates_intro, R.string.update_check, R.string.update_installed),
 }

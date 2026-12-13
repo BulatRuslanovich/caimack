@@ -13,10 +13,49 @@ your home network. Addresses entered without a scheme use HTTPS.
 3. Enter the full server address, including `http://`, the local IP, and the
    listening port.
 
-The default Caddy configuration serves the configured HTTPS hostname and can
-redirect a plain HTTP request. Use an explicitly configured HTTP endpoint
-for a local IP, or use your usual hostname with
-[local DNS](android-library-sync.md#a-public-domain-on-the-home-wi-fi).
+## Enable the LAN endpoint on the server
+
+Use the [Compose overlay](../compose.lan.yml) from a checkout containing
+this guide. Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
+address assigned to the Docker host. Set `LAN_HTTP_CIDR` to the client
+subnet. Add the following values to the deployment `.env` and replace them
+with your network settings.
+
+```dotenv
+LAN_HTTP_HOST=192.168.10.5
+LAN_HTTP_CIDR=192.168.10.0/24
+LAN_HTTP_PORT=8082
+```
+
+Append `compose.lan.yml` to your Compose file list. For a deployment with
+published images, the following command is the basic example. Keep any
+recommendation or other deployment overrides in the list.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.images.yml -f compose.lan.yml up -d
+```
+
+For a source deployment, omit `docker-compose.images.yml` and add `--build`.
+For a manager deployment, append `:compose.lan.yml` to the existing
+`COMPOSE_FILE` in `.env` and run `./caimack.sh start`. Standalone installs
+also need `compose.lan.yml` and `deploy/Caddyfile.lan` from the same
+checkout as their base deployment files.
+
+Use a frontend built after the [local HTTP compatibility fix](https://github.com/BulatRuslanovich/caimack/commit/0eca0fd499141fcba12bcc1063cf6174a99cadae)
+for browser playback and session features. With `v1.3.0` images, use the
+source-build workflow to include that fix.
+
+The example endpoint is `http://192.168.10.5:8082`. Compose publishes the
+port only on the configured host address. Caddy checks the connecting
+IP against the configured subnet. Keep that port on your trusted LAN.
+The backend stays in production mode. Only HTTP requests forwarded by a
+trusted proxy for the configured LAN address receive cookies without
+`Secure`. The regular HTTPS endpoint keeps secure session cookies. Use a
+backend built with LAN host support together with this overlay.
+If you used the old LAN overlay on port 80, update the saved server address
+to include the new LAN port. A different address creates its own offline binding.
+To disable LAN HTTP, remove the overlay from the file list and run the
+same start or `up -d` command with the remaining files.
 
 ## Connection checks
 

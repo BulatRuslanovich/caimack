@@ -9,16 +9,21 @@ import {
   unloadVinylScratchTrack,
 } from "./equalizer";
 
-export const VINYL_TURN_SECONDS = 1.8;
+export const VINYL_TURN_SECONDS = 8;
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
 const MAX_DURATION_SECONDS = 10 * 60;
 const DECODE_SAMPLE_RATE = 24_000;
 let revision = 0;
 
-export async function decodeVinylTrack(trackId: string, duration: number, signal: AbortSignal) {
+export async function decodeVinylTrack(
+  trackId: string,
+  duration: number,
+  signal: AbortSignal,
+  mediaVersion?: string,
+) {
   if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_DURATION_SECONDS)
     throw new Error("Track too long for the deck");
-  const response = await fetchWithSession(mediaUrl.stream(trackId), { signal });
+  const response = await fetchWithSession(mediaUrl.stream(trackId, mediaVersion), { signal });
   if (!response.ok || Number(response.headers.get("Content-Length")) > MAX_FILE_BYTES) {
     await response.body?.cancel();
     throw new Error("Track unavailable or too large for the deck");
@@ -63,6 +68,7 @@ export async function prepareVinylDeck(
   trackId: string,
   duration: number,
   signal: AbortSignal,
+  mediaVersion?: string,
 ): Promise<void> {
   const current = ++revision;
   enableVinylScratch(true);
@@ -70,7 +76,7 @@ export async function prepareVinylDeck(
   try {
     if (!(await prepareVinylScratch())) throw new Error("Deck unavailable");
     signal.throwIfAborted();
-    const audio = await decodeVinylTrack(trackId, duration, signal);
+    const audio = await decodeVinylTrack(trackId, duration, signal, mediaVersion);
     if (current !== revision || signal.aborted) return;
     loadVinylScratchTrack(trackId, audio.channels, audio.sampleRate);
   } catch {

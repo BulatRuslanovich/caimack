@@ -21,19 +21,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { QualityChoice } from "./QualityChoice";
 import { useSettings } from "@/lib/useSettings";
 import { useI18n, useT } from "@/contexts/I18nContext";
 import { usePlayer } from "@/contexts/PlayerContext";
-import type { AudioQuality } from "@/lib/types";
 import { Choice, Panel } from "./Panel";
 import { PlaybackDevices } from "@/components/PlaybackDevices";
 import { useConnect } from "@/lib/playback/useConnectPlayback";
-
-const QUALITIES: { quality: AudioQuality; bitrateKbps: number | null }[] = [
-  { quality: "Low", bitrateKbps: 64 },
-  { quality: "Normal", bitrateKbps: 128 },
-  { quality: "Original", bitrateKbps: null },
-];
 
 export function Playback() {
   const t = useT();
@@ -60,19 +54,9 @@ export function Playback() {
           className="settings-device-trigger min-h-11 min-w-0 justify-self-start px-4 text-sm"
         />
       </div>
-      <Choice
-        legend={
-          <SettingHelp hint={t("settings.help.quality")}>{t("settings.quality")}</SettingHelp>
-        }
-        value={settings.quality}
+      <QualityChoice
+        quality={settings.quality}
         onChange={(quality) => settings.update({ quality })}
-        options={QUALITIES.map(({ quality, bitrateKbps }) => ({
-          value: quality,
-          label: t(`settings.quality.${quality}`),
-          hint: bitrateKbps
-            ? t("settings.qualityBitrate", { bitrate: bitrateKbps })
-            : t("settings.qualityOriginal"),
-        }))}
       />
 
       {supportsCrossfade && (

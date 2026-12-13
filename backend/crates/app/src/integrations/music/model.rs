@@ -342,7 +342,9 @@ pub fn same_recording(expected: &Recording, candidate: &Recording) -> bool {
     let title_credit = normalize_key(&candidate.title).starts_with(&format!("{} - ", normalize_key(&expected.artist)));
     (artist(&expected.artist) == candidate_artist || title_credit)
         && title(&expected.title, &expected.artist) == title(&candidate.title, &expected.artist)
-        && (expected.duration <= 0 || candidate.duration <= 0 || expected.duration.abs_diff(candidate.duration) <= 3)
+        && (expected.duration <= 0
+            || candidate.duration <= 0
+            || crate::upload::durations_match(expected.duration, candidate.duration))
 }
 
 pub fn rank(format: Option<&str>, bitrate: Option<i32>) -> (bool, i32) {

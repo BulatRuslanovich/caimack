@@ -112,6 +112,7 @@ export function useAudioEvents({
     },
     onPlaying: (event) => {
       if (!fromActive(event)) return;
+      tracker.activate();
       setWaiting(false);
       clearWaitingTimer();
       recovery.playing();

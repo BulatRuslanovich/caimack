@@ -16,7 +16,10 @@ import retrofit2.http.Part
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+enum class CatalogRead { NetworkOnly }
 
 interface CaimackApi {
     @GET("api/me/listening-stats")
@@ -56,10 +59,10 @@ interface CaimackApi {
     suspend fun connectAck(@Path("id") id: String, @Body ack: ConnectAck)
 
     @GET("api/config")
-    suspend fun capabilities(): ServerCapabilities
+    suspend fun capabilities(): Response<ServerCapabilities>
 
     @GET("api/experiments/audiobooks")
-    suspend fun audiobookExperiment(): AudiobookExperiment
+    suspend fun audiobookExperiment(): Response<AudiobookExperiment>
 
     @POST("api/auth/login")
     suspend fun login(@Body request: LoginRequest): User
@@ -83,7 +86,7 @@ interface CaimackApi {
 
     @Headers("Cache-Control: no-cache")
     @GET("api/tracks/{id}/waveform?v=" + Waveform.VERSION)
-    suspend fun waveform(@Path("id") id: String): Response<Waveform>
+    suspend fun waveform(@Path("id") id: String, @Query("mediaVersion") mediaVersion: String? = null): Response<Waveform>
 
     @POST("api/playback/signals")
     suspend fun signals(@Body batch: SignalBatch)
@@ -114,7 +117,7 @@ interface CaimackApi {
     suspend fun homeFeed(@Query("sectionSize") sectionSize: Int = 12): HomeFeed
 
     @GET("api/home/mixes/{kind}")
-    suspend fun homeMix(@Path("kind") kind: String): HomeMix
+    suspend fun homeMix(@Path("kind") kind: String, @Tag read: CatalogRead? = null): HomeMix
 
     @GET("api/tracks")
     suspend fun tracks(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Query("sort") sort: String = "Title", @Query("q") query: String? = null): Paged<Track>
@@ -205,7 +208,7 @@ interface CaimackApi {
     suspend fun unlike(@Path("id") id: String)
 
     @GET("api/favorites")
-    suspend fun favorites(@Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Track>
+    suspend fun favorites(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Tag read: CatalogRead? = null): Paged<Track>
 
     @GET("api/history/recent")
     suspend fun recentlyPlayed(@Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Track>

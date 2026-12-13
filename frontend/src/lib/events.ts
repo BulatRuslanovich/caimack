@@ -3,6 +3,7 @@
 import { API_BASE, fetchWithSession } from "@/lib/http";
 import { BrowserEventOutboxStorage } from "@/lib/browserEventOutbox";
 import { createEventOutbox, type EventOutbox } from "@/lib/eventOutbox";
+import { randomUuid } from "@/lib/randomUuid";
 import { readStored, writeStored } from "@/lib/storage";
 
 export type PlaybackEventType =
@@ -18,6 +19,7 @@ export type PlaybackEventType =
   | "trackAddedToQueue"
   | "artistOpened"
   | "albumOpened"
+  | "radioQueueAccepted"
   | "shelfShown";
 
 export interface PlaybackEventInput {
@@ -29,6 +31,12 @@ export interface PlaybackEventInput {
   durationSeconds?: number;
   source?: string;
   sessionId?: string;
+  eventId?: string;
+  impressionId?: string;
+  attemptId?: string;
+  segmentId?: string;
+  segmentListenedMs?: number;
+  endReason?: "completed" | "skip" | "interrupted";
 }
 
 interface QueuedEvent extends PlaybackEventInput {
@@ -57,7 +65,7 @@ export function deviceId(): string {
 
   currentDeviceId ??= readStored(SESSION_STORAGE_KEY, "session");
   if (!currentDeviceId) {
-    currentDeviceId = crypto.randomUUID();
+    currentDeviceId = randomUuid();
     writeStored(SESSION_STORAGE_KEY, currentDeviceId, "session");
   }
 
@@ -84,6 +92,7 @@ export function recordEvent(event: PlaybackEventInput): void {
 
   const eventWithContext: QueuedEvent = {
     ...event,
+    eventId: event.eventId ?? randomUuid(),
     occurredAt: new Date().toISOString(),
     sessionId: event.sessionId ?? deviceId(),
   };

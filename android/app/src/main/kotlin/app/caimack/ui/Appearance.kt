@@ -20,6 +20,14 @@ class Appearance(private val context: Context) {
 
     val colorway: StateFlow<Colorway> = chosenColorway
 
+    private val chosenNewYearMode = MutableStateFlow(NewYearMode.of(preferences.getString(NEW_YEAR_MODE, null)))
+    internal val newYearMode: StateFlow<NewYearMode> = chosenNewYearMode
+
+    internal fun setNewYearMode(value: NewYearMode) {
+        preferences.edit { putString(NEW_YEAR_MODE, value.key) }
+        chosenNewYearMode.value = value
+    }
+
     private val chosenCoverTone = MutableStateFlow(preferences.getBoolean(COVER_TONE, true))
 
     val coverTone: StateFlow<Boolean> = chosenCoverTone
@@ -48,11 +56,10 @@ class Appearance(private val context: Context) {
 
     val language: String get() = preferences.getString(LANGUAGE, "").orEmpty()
 
-    fun palette(): Palette = paletteOf(colorway.value, when (theme.value) {
-        DARK -> true
-        LIGHT -> false
-        else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    })
+    fun palette(): Palette {
+        val systemDark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        return paletteOf(colorway.value, isDark(theme.value, systemDark))
+    }
 
     fun setTheme(value: String) {
         preferences.edit { putString(THEME, value) }
@@ -79,9 +86,16 @@ class Appearance(private val context: Context) {
         const val DARK = "dark"
         const val LIGHT = "light"
 
+        internal fun isDark(theme: String, systemDark: Boolean): Boolean = when (theme) {
+            DARK -> true
+            LIGHT -> false
+            else -> systemDark
+        }
+
         private const val FILE = "appearance"
         private const val THEME = "theme"
         private const val COLORWAY = "colorway"
+        private const val NEW_YEAR_MODE = "new_year_mode"
         private const val LANGUAGE = "language"
         private const val PLAYER_EFFECTS = "player_effects"
         private const val COVER_TONE = "cover_tone"

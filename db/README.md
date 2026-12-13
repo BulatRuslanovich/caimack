@@ -36,6 +36,7 @@ unknown or edited migration history is rejected.
 | --- | --- |
 | Local fork with saved collections and folders at `0008` and `0009` | Aligns those entries to `0009` and `0010`, preserving saved items, folders, and timestamps. |
 | Upstream library map cache at `0013` | Moves the matching map entry to `0017` and applies the audiobook migrations. Saved coordinates and vector fingerprints are retained. |
+| Pre-merge recommendations branch with radio migrations starting at `0020` | Shifts the matching radio entries to `0021`–`0024` and applies the compilation album migration at `0020`. Existing recommendation data is retained. |
 | Fresh database or matching migration history | Applies missing migrations in order. |
 
 For a legacy upgrade, use the application's migrator instead of running

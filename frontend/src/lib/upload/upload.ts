@@ -33,7 +33,7 @@ export async function uploadFiles(
   files: File[],
   onProgress: (progress: UploadProgress) => void,
   onFileDone: (result: UploadResult) => void,
-  findUploaded: (file: File) => Promise<Track | null> = () => Promise.resolve(null),
+  findUploaded: (file: File) => Promise<Track | null>,
 ): Promise<UploadResult> {
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
   const loaded = new Array<number>(files.length).fill(0);
@@ -99,7 +99,9 @@ export async function uploadFiles(
 
   if (fatal !== null) throw fatal;
 
+  const acceptedTrackIds = results.flatMap((result) => result?.acceptedTrackIds ?? []);
   return {
+    ...(acceptedTrackIds.length > 0 && { acceptedTrackIds }),
     uploaded: results.flatMap((result) => result?.uploaded ?? []),
     failed: results.flatMap((result) => result?.failed ?? []),
   };
@@ -110,19 +112,38 @@ async function uploadWithRetries(
   onLoaded: (bytes: number) => void,
   findUploaded: (file: File) => Promise<Track | null>,
 ): Promise<UploadResult> {
+  let uncertain: UploadResult | undefined;
   for (let attempt = 0; ; attempt++) {
-    try {
-      return await uploadOneFileSigned(file, onLoaded);
-    } catch (reason) {
-      if (!(reason instanceof TransientUploadError) || attempt >= RETRY_DELAYS_MS.length)
-        throw reason;
+    if (uncertain) {
+      // A late commit can turn a retry into a conflict. Check once more without resending.
+      const conflict = uncertain.failed[0]?.code === "conflict";
+      const delay = conflict ? undefined : RETRY_DELAYS_MS[attempt - 1];
+      if (delay !== undefined) await new Promise((resolve) => setTimeout(resolve, delay));
+      try {
+        const stored = await findUploaded(file);
+        if (stored) return { uploaded: [stored], failed: [] };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) throw error;
+        // Retry the check, never the upload, until we have a definite miss.
+        if (delay === undefined) return uncertain;
+        continue;
+      }
+      if (delay === undefined) return uncertain;
+      onLoaded(0);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
-    onLoaded(0);
-
-    const stored = await findUploaded(file).catch(() => null);
-    if (stored) return { uploaded: [stored], failed: [] };
+    try {
+      const result = await uploadOneFileSigned(file, onLoaded);
+      const code = result.failed[0]?.code;
+      if (code !== "outcomeUnknown" && !(uncertain && code === "conflict")) return result;
+      uncertain = result;
+    } catch (reason) {
+      if (!(reason instanceof TransientUploadError)) throw reason;
+      uncertain = {
+        uploaded: [],
+        failed: [{ fileName: file.name, reason: reason.message, code: "outcomeUnknown" }],
+      };
+    }
   }
 }
 
@@ -138,6 +159,21 @@ async function uploadOneFileSigned(
 
     return uploadOneFile(file, onLoaded);
   }
+}
+
+function isUploadResult(value: unknown): value is UploadResult {
+  if (!value || typeof value !== "object") return false;
+  const { uploaded, failed, acceptedTrackIds } = value as Partial<UploadResult>;
+  return (
+    Array.isArray(uploaded) &&
+    uploaded.every((track) => typeof track?.id === "string") &&
+    Array.isArray(failed) &&
+    failed.every((item) => typeof item?.reason === "string" && typeof item.fileName === "string") &&
+    (acceptedTrackIds === undefined ||
+      (Array.isArray(acceptedTrackIds) &&
+        acceptedTrackIds.every((id) => typeof id === "string" && id.length > 0))) &&
+    uploaded.length + failed.length + (acceptedTrackIds?.length ?? 0) === 1
+  );
 }
 
 function uploadOneFile(file: File, onLoaded: (bytes: number) => void): Promise<UploadResult> {
@@ -159,17 +195,13 @@ function uploadOneFile(file: File, onLoaded: (bytes: number) => void): Promise<U
         parsed = JSON.parse(xhr.responseText);
       } catch {}
 
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(parsed as UploadResult);
+      if (xhr.status !== 401 && isUploadResult(parsed)) {
+        resolve(parsed);
         return;
       }
 
-      if (xhr.status === 400 && parsed && typeof parsed === "object" && "failed" in parsed) {
-        resolve(parsed as UploadResult);
-        return;
-      }
-
-      if (GATEWAY_STATUSES.has(xhr.status)) {
+      // A truncated success response can also mean the file was committed.
+      if ((xhr.status >= 200 && xhr.status < 300) || GATEWAY_STATUSES.has(xhr.status)) {
         reject(new TransientUploadError(xhr.status, tr("error.unreachable")));
         return;
       }
@@ -183,9 +215,9 @@ function uploadOneFile(file: File, onLoaded: (bytes: number) => void): Promise<U
       );
     });
 
-    xhr.addEventListener("error", () =>
-      reject(new TransientUploadError(0, tr("upload.noConnection"))),
-    );
+    const interrupted = () => reject(new TransientUploadError(0, tr("upload.noConnection")));
+    xhr.addEventListener("error", interrupted);
+    xhr.addEventListener("timeout", interrupted);
     xhr.addEventListener("abort", () => reject(new ApiError(0, tr("upload.cancelled"))));
     xhr.send(file);
   });

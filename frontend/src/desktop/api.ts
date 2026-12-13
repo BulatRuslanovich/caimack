@@ -150,6 +150,11 @@ export function canPlayLocally(id: string) {
   return !isDesktop || !status || status.online || !!status.localTracks[id];
 }
 
-export function localSource(id: string) {
-  return isDesktop ? status?.localTracks[id] : undefined;
+export function localSource(id: string, mediaVersion?: string) {
+  if (!isDesktop || !status?.localTracks[id]) return undefined;
+  if (status.online && mediaVersion && !status.sync.enabled) {
+    const saved = status.downloads.find((entry) => entry.track.id === id);
+    if (saved?.track.mediaVersion !== mediaVersion) return undefined;
+  }
+  return status.localTracks[id];
 }

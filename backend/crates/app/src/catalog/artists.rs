@@ -12,7 +12,7 @@ use crate::{AppError, AppResult};
 
 pub const MAX_TOP_TRACKS: i64 = 50;
 
-const ARTIST_SELECT: &str = "
+pub(crate) const ARTIST_SELECT: &str = "
     SELECT a.id, a.name,
            (SELECT count(*)::int FROM albums aa WHERE aa.artist_id = a.id) AS album_count,
            (SELECT count(*)::int FROM track_artists ta WHERE ta.artist_id = a.id) AS track_count,
@@ -90,6 +90,7 @@ pub struct ArtistDetailDto {
     pub name: String,
     pub has_image: bool,
     pub albums: Vec<AlbumDto>,
+    pub genres: Vec<String>,
     pub tracks: Paged<TrackDto>,
 }
 
@@ -113,13 +114,22 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid, track_page: PageRequest) 
         user,
         |query| credited(query, id),
         |query| {
-            query.push("t.title");
+            query.push("t.title, t.id");
         },
         track_page,
     )
     .await?;
 
-    Ok(ArtistDetailDto { id: artist.id, name: artist.name, has_image: artist.has_image, albums, tracks })
+    let genres = sqlx::query_scalar::<_, String>(
+        "SELECT g.name FROM tracks t JOIN genres g ON g.id = t.genre_id
+         WHERE t.artist_id = $1 AND btrim(g.name) <> ''
+         GROUP BY g.name ORDER BY count(*) DESC, g.name",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(ArtistDetailDto { id: artist.id, name: artist.name, has_image: artist.has_image, albums, genres, tracks })
 }
 
 pub async fn top_tracks(db: &PgPool, user: Uuid, id: Uuid, limit: i64) -> AppResult<Vec<TrackDto>> {

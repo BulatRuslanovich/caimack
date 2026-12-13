@@ -14,14 +14,20 @@ use sqlx::PgPool;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::index::Library;
+use super::index::EmbeddingIndex;
 use super::{Recommendations, compute::ComputePool};
 use crate::{AppResult, json};
+
+#[derive(Clone, Default)]
+struct Layout {
+    points: Arc<MapLayout>,
+    deferred: bool,
+}
 
 #[derive(Default)]
 struct MapState {
     generation: u64,
-    layout: Option<Arc<MapLayout>>,
+    layout: Layout,
     building: bool,
 }
 
@@ -62,6 +68,8 @@ pub struct LibraryMapDto {
     pub points: Vec<MapPointDto>,
     pub total_tracks: i64,
     pub updating: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred_reason: Option<&'static str>,
 }
 
 struct PointTrack {
@@ -82,62 +90,55 @@ impl MapCache {
         Self(Arc::default(), projection)
     }
 
-    async fn layout(
-        &self,
-        db: &PgPool,
-        pool: &ComputePool,
-        library: &Arc<Library>,
-    ) -> AppResult<(Arc<MapLayout>, bool)> {
-        // The index has not loaded yet; never replace a saved map with this startup placeholder.
-        if library.generation == 0 {
-            return Ok((Arc::default(), true));
-        }
+    async fn layout(&self, db: &PgPool, pool: &ComputePool, index: &EmbeddingIndex) -> (Layout, bool) {
         let mut state = self.0.lock().await;
-        if let Some(layout) = &state.layout {
-            if state.generation >= library.generation {
-                return Ok((Arc::clone(layout), state.building));
-            }
-
-            if !layout.is_empty() {
-                let stale = Arc::clone(layout);
-                if !state.building {
-                    state.building = true;
-                    let (cache, library, db) = (self.clone(), Arc::clone(library), db.clone());
-                    let pool = pool.clone();
-                    tokio::spawn(async move {
-                        let built = persistence::build(&db, &pool, Arc::clone(&library), cache.1).await;
-                        let mut state = cache.0.lock().await;
-                        state.building = false;
-                        match built {
-                            Ok(layout) => {
-                                state.generation = library.generation;
-                                state.layout = Some(layout);
-                            }
-                            Err(error) => {
-                                tracing::error!(error = ?error, "Cannot rebuild music map; keeping the previous layout")
-                            }
-                        }
-                    });
-                }
-                return Ok((stale, true));
-            }
+        let library = index.library();
+        let generation = library.generation;
+        // Never replace a saved map with the startup placeholder.
+        if generation == 0 || state.building {
+            return (state.layout.clone(), true);
+        }
+        if state.generation >= generation {
+            return (state.layout.clone(), false);
         }
 
-        let layout = persistence::build(db, pool, Arc::clone(library), self.1).await?;
-        state.generation = library.generation;
-        state.layout = Some(Arc::clone(&layout));
-        Ok((layout, false))
+        // Cold requests also return immediately. Only the background task
+        // waits for a compute slot, and no cache guard spans that wait.
+        state.building = true;
+        let (cache, db, pool, index) = (self.clone(), db.clone(), pool.clone(), index.clone());
+        tokio::spawn(async move {
+            let current = || index.library().generation == generation;
+            let built = persistence::build(&db, &pool, library, cache.1, current).await;
+            let mut state = cache.0.lock().await;
+            state.building = false;
+            match built {
+                Ok(Some(layout)) if current() => {
+                    state.generation = generation;
+                    state.layout = layout;
+                }
+                Ok(_) => {} // A newer index or another builder won the race.
+                Err(error) => {
+                    tracing::error!(?error, "Cannot rebuild music map; keeping the previous layout");
+                }
+            }
+        });
+        (state.layout.clone(), true)
     }
 }
 
 impl Recommendations {
     pub async fn map(&self, user: Uuid, projection: MapProjection) -> AppResult<LibraryMapDto> {
-        let library = self.index.library();
         let cache = match projection {
             MapProjection::TwoD => &self.map,
             MapProjection::ThreeD => &self.map_3d,
         };
-        let (layout, updating) = cache.layout(&self.db, &self.compute, &library).await?;
+        let (result, updating) = cache.layout(&self.db, &self.map_compute, &self.index).await;
+        let deferred_reason = (result.deferred && !updating).then_some("tooLarge");
+        let layout = result.points;
+        if layout.is_empty() {
+            let total_tracks = sqlx::query_scalar("SELECT count(*) FROM tracks").fetch_one(&self.db).await?;
+            return Ok(LibraryMapDto { points: Vec::new(), total_tracks, updating, deferred_reason });
+        }
 
         let tracks: HashMap<Uuid, PointTrack> = sqlx::query_as!(
             PointTrack,
@@ -180,7 +181,12 @@ impl Recommendations {
                     });
                 }
 
-                LibraryMapDto { points, total_tracks: i64::try_from(tracks.len()).unwrap_or(i64::MAX), updating }
+                LibraryMapDto {
+                    points,
+                    total_tracks: i64::try_from(tracks.len()).unwrap_or(i64::MAX),
+                    updating,
+                    deferred_reason,
+                }
             })
             .await
     }

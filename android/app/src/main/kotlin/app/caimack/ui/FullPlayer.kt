@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -94,6 +96,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -120,14 +123,13 @@ private val PlayerHeaderHeight = 48.dp
 
 @Composable
 fun FullPlayer(state: PlayerState, onClose: () -> Unit) {
-    val savedColor = LocalPalette.current.primary
     CaimackTheme(dark = true, palette = PlayerPalette) {
-        FullPlayerContent(state, savedColor, onClose)
+        FullPlayerContent(state, onClose)
     }
 }
 
 @Composable
-private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: () -> Unit) {
+private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     val haptic = rememberPlayerHaptics()
     val palette = LocalPalette.current
     val container = LocalContainer.current
@@ -144,11 +146,11 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
     val liked = container.favorites.isFavorite(track)
     val radio = displayedRadio()
     val note = radio.notes[track.id]
-    val peaks by produceState<List<Int>?>(null, track.id) {
+    val peaks by produceState<List<Int>?>(null, track.id, track.mediaVersion) {
         value = null
         while (true) {
             val response = try {
-                container.api.waveform(track.id)
+                container.api.waveform(track.id, track.mediaVersion)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -221,7 +223,7 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
                 IconAction(
                     if (liked) Lucide.HeartFilled else Lucide.Heart,
                     stringResource(if (liked) R.string.menu_unlike else R.string.menu_like),
-                    tint = if (liked) savedColor else palette.muted,
+                    tint = if (liked) palette.primary else palette.muted,
                 ) { haptic(PlayerHaptic.Favorite); container.favorites.toggle(track) }
                 IconAction(Lucide.Plus, stringResource(R.string.playlist_memberships)) { playlistsFor = track }
             }
@@ -319,14 +321,15 @@ private fun MusicPlayerHeader(
     options: @Composable () -> Unit,
 ) {
     val api = catalogApi()
+    val remote = LocalRemote.current
     val navigate = LocalNavigate.current
     val offline = LocalOfflineLibrary.current
     val fallback = track.albumTitle?.takeIf { collection?.kind == "album" && collection.id == track.albumId }
     val name by key(collection, offline) {
         val cached = when {
             offline -> null
-            collection?.kind == "album" -> (Remote.cache["album:${collection.id}"] as? AlbumDetail)?.title
-            collection?.kind == "playlist" -> (Remote.cache["playlist:${collection.id}"] as? PlaylistDetail)?.name
+            collection?.kind == "album" -> (remote.cache["album:${collection.id}"] as? AlbumDetail)?.title
+            collection?.kind == "playlist" -> (remote.cache["playlist:${collection.id}"] as? PlaylistDetail)?.name
             else -> null
         }
         produceState(cached, api) {
@@ -442,6 +445,7 @@ internal fun FullPlayerLayout(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val portrait = maxWidth <= maxHeight
             background(Modifier.matchParentSize())
+            NewYearPlayerFrost(Modifier.matchParentSize())
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)) {
                 if (!portrait) {
                     Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -568,7 +572,7 @@ internal fun Seekbar(
     ) {
         val fill = if (dragging != null) palette.primary else palette.foreground
         if (peaks != null) {
-            val rest = palette.borderStrong
+            val rest = palette.controlBorder
             Canvas(Modifier.fillMaxSize()) {
                 val bar = size.width / peaks.size
                 peaks.forEachIndexed { index, peak ->
@@ -581,7 +585,7 @@ internal fun Seekbar(
                 }
             }
         } else {
-            PlayerProgressTrack(progress, fill, palette.borderStrong)
+            PlayerProgressTrack(progress, fill, palette.controlBorder)
         }
         if (dragging != null) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
@@ -628,12 +632,15 @@ internal fun RecordArtwork(
     largeCover: String? = artwork.url,
 ) {
     val motion = playerMotionEnabled()
-    val slid by animateFloatAsState(if (out) RECORD_OUT else 0f, tween(if (motion) 650 else 0), label = "record-out")
+    val festive = LocalNewYearActive.current
+    val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
+    val slid by animateFloatAsState(if (out) RECORD_OUT else if (festive) 0.12f else 0f,
+        tween(if (motion) 650 else 0), label = "record-out")
     val angle = remember(artwork.id) { Animatable(0f) }
 
-    LaunchedEffect(spinning, artwork.id, motion) {
+    LaunchedEffect(spinning, artwork.id, motion, festive) {
         while (spinning && motion) {
-            angle.animateTo(angle.value + 360f, tween(1800, easing = LinearEasing))
+            angle.animateTo(angle.value + 360f, tween(if (festive) CHERRY_ROTATION_MS else 1800, easing = LinearEasing))
             angle.snapTo(angle.value % 360f)
         }
     }
@@ -647,6 +654,10 @@ internal fun RecordArtwork(
             Box(Modifier.fillMaxSize().shadow(16.dp, CircleShape).graphicsLayer { rotationZ = angle.value + twist }.clip(CircleShape)) {
                 Canvas(Modifier.fillMaxSize()) {
                     val radius = size.minDimension / 2
+                    if (pressing != null) {
+                        drawCherryPressing(pressing, radius)
+                        return@Canvas
+                    }
                     drawCircle(Color(0xFF121010), radius)
                     var groove = radius * 0.34f
                     while (groove < radius) {
@@ -655,11 +666,19 @@ internal fun RecordArtwork(
                     }
                     drawCircle(Color(0xFF121010), radius * 0.66f * 0.5f, style = Stroke(width = radius * 0.015f))
                 }
-                Cover(artwork.url, artwork.title, Modifier.align(Alignment.Center).fillMaxSize(0.32f), round = true, fadeIn = false)
-                Box(Modifier.align(Alignment.Center).fillMaxSize(0.032f).clip(CircleShape).background(LocalPalette.current.background))
+                val label = Modifier.align(Alignment.Center).fillMaxSize(0.32f)
+                if (festive) CherryRecordLabel(artwork.url, artwork.title, label)
+                else {
+                    Cover(artwork.url, artwork.title, label, round = true, fadeIn = false)
+                    Box(Modifier.align(Alignment.Center).fillMaxSize(0.032f).clip(CircleShape).background(LocalPalette.current.background))
+                }
             }
             Canvas(Modifier.fillMaxSize()) {
                 val radius = size.minDimension / 2
+                if (festive) {
+                    drawCherryReflection(radius, radius * 0.35f)
+                    return@Canvas
+                }
                 val sheen = Brush.sweepGradient(
                     0f to Color.Transparent,
                     0.08f to Color.Transparent,
@@ -678,13 +697,15 @@ internal fun RecordArtwork(
         }
         val sleeveModifier = jacket.fillMaxSize().shadow(18.dp, Radius.cover)
         if (sleeve != null) sleeve(sleeveModifier.clip(Radius.cover))
-        else Cover(largeCover, artwork.title, sleeveModifier, fadeIn = false)
+        else Cover(largeCover, artwork.title, sleeveModifier, fadeIn = false,
+            placeholder = if (festive) ({ NewYearRecordSleeve(vertical) }) else null)
     }
 }
 @Composable
 internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durationMs: Long = track.durationSeconds * 1000L) {
     val palette = LocalPalette.current
     val container = LocalContainer.current
+    val remote = LocalRemote.current
     val offline = LocalOfflineLibrary.current
     val revision = if (offline) container.syncStore.catalogRevision.collectAsStateWithLifecycle().value else 0L
     val lyricsKey = "lyrics:${track.id}"
@@ -692,14 +713,14 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
         if (playing) while (true) withFrameNanos { value = container.player.position }
         else value = positionMs
     }
-    LaunchedEffect(lyricsKey, offline) {
+    LaunchedEffect(remote, lyricsKey, offline) {
         if (offline) return@LaunchedEffect
         if (!container.syncStore.active) delay(15_000)
         while (true) {
-            val current = Remote.cache[lyricsKey] as? Lyrics
+            val current = remote.cache[lyricsKey] as? Lyrics
             if (current?.source == "Manual" || (current?.lines?.isNotEmpty() == true && current.lines.all { it.text.isBlank() || it.words.isNotEmpty() })) break
             try {
-                Remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
+                remote.update(lyricsKey, container.lyrics(track.id, refresh = true))
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Keep the last text while this source is unavailable. */ }
             delay(15_000)
@@ -779,15 +800,14 @@ internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSe
                         }
                     },
                     style = Type.section.copy(fontSize = Type.section.fontSize * 1.15f),
-                    foreground = Color.White,
+                    foreground = palette.foreground,
                     upcoming = when {
-                        current && line.words.isEmpty() && lineEnd == null -> Color.White
-                        current -> Color.White.copy(alpha = 0.72f)
-                        index < active -> Color.White.copy(alpha = 0.55f)
-                        else -> Color.White.copy(alpha = 0.65f)
+                        current && line.words.isEmpty() && lineEnd == null -> palette.foreground
+                        current -> lerp(palette.muted, palette.foreground, 0.6f)
+                        else -> palette.muted
                     },
                     modifier = Modifier.fillMaxWidth().clip(Radius.panel)
-                        .background(if (current) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                        .background(if (current) palette.primarySoft.copy(alpha = 0.08f) else Color.Transparent)
                         .testTag("lyrics-line-$index").semantics { selected = current }
                         .clickable { onSeek(line.at) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO track_embeddings (track_id, vector, dimension, model_id, strategy, source_hash, succeeded, error, analyzed_at, radio_sections)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n         ON CONFLICT (track_id) DO UPDATE SET\n             vector = EXCLUDED.vector, dimension = EXCLUDED.dimension, model_id = EXCLUDED.model_id,\n             strategy = EXCLUDED.strategy, source_hash = EXCLUDED.source_hash, succeeded = EXCLUDED.succeeded,\n             error = EXCLUDED.error, analyzed_at = EXCLUDED.analyzed_at, radio_sections = EXCLUDED.radio_sections\n         WHERE EXCLUDED.succeeded OR NOT (track_embeddings.succeeded AND track_embeddings.model_id = EXCLUDED.model_id\n             AND track_embeddings.strategy = EXCLUDED.strategy AND track_embeddings.source_hash = EXCLUDED.source_hash\n             AND track_embeddings.dimension = $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float4Array",
+        "Int4",
+        "Varchar",
+        "Varchar",
+        "Varchar",
+        "Bool",
+        "Varchar",
+        "Timestamptz",
+        "Float4Array",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae61f9dbaac6abbbadc8cf79cbb8bfcf77844846cf88fdce664b315b013951af"
+}

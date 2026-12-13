@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use crate::config::YandexMusicConfig;
 use crate::integrations::{http_client, read_limited};
 use crate::{AppError, AppResult};
 
+pub(crate) const TOKEN_REJECTED: &str = "Yandex Music rejected the token.";
 const API_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const TRACKS_PER_REQUEST: usize = 100;
@@ -95,7 +95,7 @@ impl YandexClient {
     pub async fn liked_track_ids(&self, token: &str) -> AppResult<Vec<String>> {
         let status = self.get(token, "/account/status", &[]).await?;
         let uid = text(status.get("account").unwrap_or(&Value::Null), "uid")
-            .ok_or_else(|| AppError::validation("Yandex Music rejected the token."))?;
+            .ok_or_else(|| AppError::validation(TOKEN_REJECTED))?;
         let likes = self.get(token, &format!("/users/{uid}/likes/tracks"), &[]).await?;
         let tracks = likes.get("library").and_then(|l| l.get("tracks")).and_then(Value::as_array);
         Ok(tracks.map(|tracks| tracks.iter().filter_map(|t| text(t, "id")).collect()).unwrap_or_default())
@@ -289,24 +289,6 @@ impl YandexClient {
         Ok((!crate::catalog::lyrics::parse(Some(body)).is_empty()).then(|| body.to_owned()))
     }
 
-    pub async fn genre_titles(&self, token: &str) -> AppResult<HashMap<String, String>> {
-        fn collect(genres: &[Value], titles: &mut HashMap<String, String>) {
-            for genre in genres {
-                if let (Some(id), Some(title)) = (text(genre, "id"), text(genre, "title")) {
-                    titles.entry(id).or_insert(title);
-                }
-                if let Some(sub) = genre.get("subGenres").and_then(Value::as_array) {
-                    collect(sub, titles);
-                }
-            }
-        }
-        let mut titles = HashMap::new();
-        if let Some(genres) = self.get(token, "/genres", &[]).await?.as_array() {
-            collect(genres, &mut titles);
-        }
-        Ok(titles)
-    }
-
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.config.base_url.trim_end_matches('/'))
     }
@@ -321,7 +303,7 @@ impl YandexClient {
 
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(AppError::validation("Yandex Music rejected the token."));
+            return Err(AppError::validation(TOKEN_REJECTED));
         }
         if !status.is_success() {
             return Err(AppError::validation("Yandex Music did not answer ({0}).").arg(status.as_u16()));
@@ -476,7 +458,7 @@ pub(super) mod tests {
                             .contains("x-yandex-music-client: yandexmusicdesktopappwindows/5.95.0\r\n")
                     );
                     let url = reqwest::Url::parse(&format!("{base_url}{path}")).unwrap();
-                    let parameters: HashMap<_, _> = url.query_pairs().collect();
+                    let parameters: std::collections::HashMap<_, _> = url.query_pairs().collect();
                     let timestamp = parameters.get("timeStamp").unwrap();
                     let signature = format!("{}=", sign("kzqU4XhfCaY6B6JTHODeq5", &format!("42{timestamp}")));
                     assert_eq!(parameters.get("sign").unwrap().as_ref(), signature);

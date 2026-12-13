@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 "use client";
+import { pressingFilter } from "@/lib/winter";
+import type { CSSProperties } from "react";
 
 import { usePlayerActions, usePlayerClock, usePlayerState } from "@/contexts/PlayerContext";
 import { cn } from "@/lib/cn";
@@ -27,6 +29,7 @@ export function Record({
   out,
   spinning,
   scratchable = false,
+  sleeveTouchFeedback = false,
   aura = false,
   auraFrozen = false,
   axis = "x",
@@ -38,6 +41,7 @@ export function Record({
   out: boolean;
   spinning: boolean;
   scratchable?: boolean;
+  sleeveTouchFeedback?: boolean;
   aura?: boolean;
   auraFrozen?: boolean;
   axis?: "x" | "y" | "responsive";
@@ -52,6 +56,7 @@ export function Record({
   const visualizer = useVisualizer();
   const spinElement = useRef<HTMLDivElement>(null);
   const spin = useRef<Animation | null>(null);
+  const spinRate = useRef(0);
   const scratchAngle = useRef<number | null>(null);
   const scratchPointer = useRef<number | null>(null);
   const scratchTime = useRef(0);
@@ -89,6 +94,7 @@ export function Record({
     if (!animation) return;
 
     animation.playbackRate = 0;
+    spinRate.current = 0;
     spin.current = animation;
     return () => animation.cancel();
   }, [track.id]);
@@ -98,15 +104,23 @@ export function Record({
     if (!animation) return;
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const from = animation.playbackRate;
+    const from = spinRate.current;
     const to = spinning && !reduceMotion ? 1 : 0;
+    if (from === to) return;
+
     const duration = to > from ? SPIN_UP_MS : SPIN_DOWN_MS;
-    const start = performance.now();
+    let start: number | undefined;
     let frame = 0;
 
     const step = (now: number) => {
+      start ??= now;
       const progress = Math.min(1, (now - start) / duration);
-      animation.playbackRate = from + (to - from) * progress;
+      const rate = from + (to - from) * progress;
+      if (rate !== spinRate.current) {
+        spinRate.current = rate;
+        // Keep the platter at the compositor's current angle while changing its speed.
+        animation.updatePlaybackRate(rate);
+      }
       if (progress < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
@@ -122,10 +136,23 @@ export function Record({
     );
   }
 
+  function releaseSleeve(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.isPrimary && event.pointerType !== "mouse") {
+      event.currentTarget.removeAttribute("data-pressed");
+    }
+  }
+
   return (
     <div
       className={cn("record", className)}
+      style={
+        {
+          "--pressing-filter": pressingFilter(track),
+          viewTransitionName: transitionCover ? "player-record" : undefined,
+        } as CSSProperties
+      }
       data-out={out}
+      data-spinning={spinning}
       data-scratchable={scratchable}
       data-axis={axis}
     >
@@ -202,7 +229,7 @@ export function Record({
 
         <div ref={spinElement} className="record-spin">
           <div className="record-label">
-            <TrackCover track={track} />
+            <TrackCover track={track} className="grid-cols-1 grid-rows-1" />
           </div>
         </div>
         <div className="record-sheen" />
@@ -210,9 +237,21 @@ export function Record({
 
       <div
         className="record-sleeve"
-        style={{ viewTransitionName: transitionCover ? "player-artwork" : undefined }}
+        onPointerDown={
+          sleeveTouchFeedback
+            ? (event) => {
+                if (event.isPrimary && event.pointerType !== "mouse" && event.button === 0) {
+                  event.currentTarget.setAttribute("data-pressed", "");
+                }
+              }
+            : undefined
+        }
+        onPointerUp={sleeveTouchFeedback ? releaseSleeve : undefined}
+        onPointerCancel={sleeveTouchFeedback ? releaseSleeve : undefined}
+        onLostPointerCapture={sleeveTouchFeedback ? releaseSleeve : undefined}
       >
         <TrackCover
+          className="grid-cols-1 grid-rows-1"
           track={track}
           variant={sizes ? "full" : "thumb"}
           sizes={sizes}

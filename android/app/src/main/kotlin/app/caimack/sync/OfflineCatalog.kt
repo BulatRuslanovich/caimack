@@ -2,6 +2,7 @@
 
 package app.caimack.sync
 
+import app.caimack.api.CatalogRead
 import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.json.*
@@ -30,6 +31,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                 bound == null ||
                 !request.url.toString().startsWith(bound) ||
                 request.header("X-Caimack-Sync") != null ||
+                request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly ||
                 path == "audiobooks" || path.startsWith("audiobooks/") || lyrics
         )
             return@Interceptor chain.proceed(request)
@@ -561,8 +563,12 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
                 }
                 parts.size == 3 && parts[0] == "tracks" && parts[2] == "lyrics" ->
                     data["lyrics"]?.jsonObject?.get(id)?.let { Result(it) } ?: Result(code = 204)
-                parts.size == 3 && parts[0] == "tracks" && parts[2] == "waveform" ->
-                    result(data["waveforms"]?.jsonObject?.get(id))
+                parts.size == 3 && parts[0] == "tracks" && parts[2] == "waveform" -> {
+                    val version = url.queryParameter("mediaVersion")
+                    if (version != null && find(tracks, id)?.string("mediaVersion") != version)
+                        Result(code = 404)
+                    else result(data["waveforms"]?.jsonObject?.get(id))
+                }
                 path == "albums" || path == "search/albums" -> page(albums)
                 parts.size == 2 && parts[0] == "albums" ->
                     result(

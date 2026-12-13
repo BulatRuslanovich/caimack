@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -33,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
@@ -67,36 +70,39 @@ class Pager<T : Any>(
 ) {
     val items = mutableStateListOf<T>()
     var total by mutableStateOf<Int?>(null)
+        private set
     var failed by mutableStateOf(false)
+        private set
     private var page = 0
     internal val savedPage: Int get() = if (restoring) restorePage else page
     internal var restoring by mutableStateOf(restorePage > 0)
         private set
-    private var busy = false
+    private var hasMore = true
     private var request: Job? = null
     fun cancel() { request?.cancel() }
 
-    fun more() {
-        val known = total
-        if (busy || (known != null && items.size >= known)) return
-        busy = true
-        failed = false
+    fun more(retry: Boolean = false) {
+        if (request?.isActive == true || !hasMore || (failed && !retry)) return
         request = scope.launch {
+            failed = false
             try {
                 do {
-                    val batch = withNetworkRetries { load(page + 1) }
-                    check(batch.page == page + 1)
-                    page = batch.page
-                    items += batch.items
-                    total = batch.total
-                } while (page < restorePage && items.size < batch.total && batch.items.isNotEmpty())
+                    val next = page + 1
+                    val result = withNetworkRetries { load(next) }
+                    check(result.page == next && result.pageSize > 0) { "Invalid catalog page" }
+                    val moreAvailable = next.toLong() * result.pageSize < result.total
+                    check(!moreAvailable || result.items.isNotEmpty()) { "Incomplete catalog page" }
+                    page = next
+                    hasMore = moreAvailable
+                    items += result.items
+                    total = result.total
+                } while (page < restorePage && hasMore)
                 restoring = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                android.util.Log.w("Caimack", "Could not load catalog page", error)
                 failed = true
-            } finally {
-                busy = false
             }
         }
     }
@@ -146,15 +152,17 @@ fun <T : Any> PagedColumn(
     row: @Composable (Int, T) -> Unit,
 ) {
     if (pager.restoring) {
-        if (pager.failed) Failure { pager.more() } else Loading()
+        if (pager.failed) Failure { pager.more(retry = true) } else Loading()
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 16.dp)) {
+    val state = rememberLazyListState()
+    PrefetchPages(pager) {
+        val layout = state.layoutInfo
+        layout.visibleItemsInfo.lastOrNull()?.index?.let { it >= layout.totalItemsCount - 11 } == true
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = playerContentPadding(bottom = 16.dp)) {
         header()
-        itemsIndexed(pager.items) { index, item ->
-            if (index >= pager.items.size - 10) pager.more()
-            row(index, item)
-        }
+        itemsIndexed(pager.items) { index, item -> row(index, item) }
         pagerFooter(pager, emptyTitle, emptyDescription)
     }
 }
@@ -162,7 +170,7 @@ fun <T : Any> PagedColumn(
 private fun <T : Any> LazyListScope.pagerFooter(pager: Pager<T>, emptyTitle: String, emptyDescription: String?) {
     item {
         when {
-            pager.failed -> Failure { pager.more() }
+            pager.failed -> Failure { pager.more(retry = true) }
             pager.total == null -> Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
             pager.total == 0 -> Empty(emptyTitle, emptyDescription)
         }
@@ -177,29 +185,40 @@ fun <T : Any> PagedGrid(
     cell: @Composable (T) -> Unit,
 ) {
     if (pager.restoring) {
-        if (pager.failed) Failure { pager.more() } else Loading()
+        if (pager.failed) Failure { pager.more(retry = true) } else Loading()
         return
     }
     val density = LocalLibraryDensity.current
+    val state = rememberLazyGridState()
+    PrefetchPages(pager) {
+        val layout = state.layoutInfo
+        layout.visibleItemsInfo.lastOrNull()?.index?.let { it >= layout.totalItemsCount - 13 } == true
+    }
     LazyVerticalGrid(
         GridCells.Adaptive(density.cardWidth),
         Modifier.fillMaxSize(),
+        state = state,
         contentPadding = playerContentPadding(start = 16.dp, end = 16.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(density.gap),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         header()
-        itemsIndexed(pager.items) { index, item ->
-            if (index >= pager.items.size - 12) pager.more()
-            cell(item)
-        }
+        itemsIndexed(pager.items) { _, item -> cell(item) }
         item(span = { GridItemSpan(maxLineSpan) }) {
             when {
-                pager.failed -> Failure { pager.more() }
+                pager.failed -> Failure { pager.more(retry = true) }
                 pager.total == null -> Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
                 pager.total == 0 -> Empty(emptyTitle)
             }
         }
+    }
+}
+
+@Composable
+private fun PrefetchPages(pager: Pager<*>, nearEnd: () -> Boolean) {
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.items.size.takeIf { it > 0 && nearEnd() } }
+            .collect { if (it != null) pager.more() }
     }
 }
 

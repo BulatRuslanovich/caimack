@@ -173,3 +173,14 @@ describe("adaptive delivery of the original", () => {
     expect(failing(recovery, MEDIA_ERR_DECODE, "t3")).toEqual({ kind: "fallback" });
   });
 });
+
+it("does not fall back to AAC when quality is fixed", () => {
+  const recovery = new PlaybackRecovery();
+  for (let i = 0; i < 7; i++) {
+    expect(
+      recovery.decide({ trackId: "fixed", errorCode: 3, offline: false, allowFallback: false })
+        .kind,
+    ).not.toBe("fallback");
+  }
+  expect(recovery.forceAdaptive("Original", "fixed")).toBe(false);
+});

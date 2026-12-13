@@ -2,8 +2,8 @@
 
 "use client";
 
-import { PauseIcon, PlayIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { AudioLinesIcon, HeartIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
 import { formatArtists, genreName } from "@/lib/format";
 import {
@@ -17,67 +17,53 @@ import {
 import type { Artist, Recap, Track } from "@/lib/types";
 import { useFormat } from "@/lib/useFormat";
 import { usePlayback } from "@/lib/playback/usePlayback";
+import { useToggleFavorite } from "@/lib/useToggleFavorite";
 import { useI18n, useT } from "@/contexts/I18nContext";
 import { ArtistCover, TrackCover } from "@/components/Cover";
-import { Button } from "@/components/ui/button";
-
-function Eyebrow({ children }: { children: ReactNode }) {
-  return <p className="text-sm font-semibold tracking-wide text-primary uppercase">{children}</p>;
-}
-
-const huge =
-  "font-display text-[clamp(3rem,13vw,5.5rem)] leading-[0.95] font-semibold tracking-tight text-balance pb-[0.1em]";
-const big =
-  "font-display text-[clamp(2rem,8vw,3.25rem)] leading-tight font-semibold tracking-tight text-balance";
+import { ShareRecap } from "./ShareRecap";
 
 export function Intro({ recap, month }: { recap: Recap; month: string }) {
   const t = useT();
-  const covers = recap.topTracks
-    .map((item) => item.track)
-    .filter((item) => item.hasCover)
-    .slice(0, 4);
+  const track = recap.topTracks.find(({ track }) => track.hasCover)?.track;
 
   return (
     <>
-      {covers.length > 0 && (
-        <div className="flex -space-x-10">
-          {covers.map((item, position) => (
-            <span
-              key={item.id}
-              className="size-28 overflow-hidden rounded-xs shadow-art max-sm:size-24"
-              style={{ transform: `rotate(${(position - (covers.length - 1) / 2) * 6}deg)` }}
-            >
-              <TrackCover track={item} />
-            </span>
-          ))}
+      <p className="recap-label">{t("recap.chapter.intro")}</p>
+      <h2 className="recap-hero">{month}</h2>
+      <p className="recap-intro-year">{recap.year}</p>
+      <div className="recap-record" aria-hidden="true">
+        <div className="recap-record-label">
+          {track ? <TrackCover track={track} variant="full" /> : <AudioLinesIcon size={34} />}
         </div>
-      )}
-      <h1 className={huge}>{t("recap.intro.title", { month })}</h1>
-      <p className="text-xl text-muted-foreground">{t("recap.intro.note")}</p>
+      </div>
     </>
   );
 }
 
 export function Time({ recap }: { recap: Recap }) {
-  const t = useT();
+  const { locale, t } = useI18n();
   const format = useFormat();
   const delta =
     recap.previousListenedSeconds == null
       ? null
       : recap.listenedSeconds - recap.previousListenedSeconds;
+  const unit = recap.listenedSeconds >= 60 ? "minutes" : "seconds";
+  const value = Math.round(recap.listenedSeconds / (unit === "minutes" ? 60 : 1));
 
   return (
     <>
-      <Eyebrow>{t("recap.time.eyebrow")}</Eyebrow>
-      <p className={cn(huge, "tabular-nums")}>{format.totalDuration(recap.listenedSeconds)}</p>
-      <p className="text-2xl text-muted-foreground">{t("recap.time.ofMusic")}</p>
-      <ul className="flex flex-col gap-1 text-lg">
+      <p className="recap-label">{t("recap.time.eyebrow")}</p>
+      <h2 className={cn("recap-hero recap-number", value >= 10_000 && "recap-number-compact")}>
+        {value.toLocaleString(locale)}
+      </h2>
+      <p className="recap-lede">{t(`recap.time.${unit}`, { count: value })}</p>
+      <ul className="recap-time-stats">
         <li>{t("recap.plays", { count: recap.plays })}</li>
         <li>{t("count.tracks", { count: recap.distinctTracks })}</li>
         <li>{t("count.artists", { count: recap.distinctArtists })}</li>
       </ul>
       {delta !== null && Math.abs(delta) >= 60 && (
-        <p className="text-muted-foreground">
+        <p>
           {t(delta > 0 ? "recap.time.more" : "recap.time.less", {
             duration: format.totalDuration(Math.abs(delta)),
           })}
@@ -94,16 +80,23 @@ export function TopArtist({ recap }: { recap: Recap }) {
 
   return (
     <>
-      <Eyebrow>{t("recap.artist.eyebrow")}</Eyebrow>
-      <span className="size-[min(16rem,55vw)] overflow-hidden rounded-full shadow-art">
+      <p className="recap-label">{t("recap.artist.eyebrow")}</p>
+      <div className="recap-art recap-portrait">
         <ArtistCover artist={lead.artist} variant="full" />
-      </span>
-      <h2 className={big}>{lead.artist.name}</h2>
-      <p className="text-lg text-muted-foreground">
-        {t("recap.artist.together", { duration: format.totalDuration(lead.listenedSeconds) })},{" "}
-        {t("recap.plays", { count: lead.plays })}
-      </p>
-      <Runners title={t("recap.alsoTop")} names={rest.map((item) => item.artist.name)} />
+      </div>
+      <div>
+        <h2>{lead.artist.name}</h2>
+        <p>
+          {t("recap.artist.together", { duration: format.totalDuration(lead.listenedSeconds) })}
+        </p>
+      </div>
+      <Runners
+        entries={rest.map(({ artist, listenedSeconds }) => ({
+          id: artist.id,
+          name: artist.name,
+          detail: format.totalDuration(listenedSeconds),
+        }))}
+      />
     </>
   );
 }
@@ -111,38 +104,44 @@ export function TopArtist({ recap }: { recap: Recap }) {
 export function TopTrack({ recap }: { recap: Recap }) {
   const t = useT();
   const [lead, ...rest] = recap.topTracks;
-  const tracks = recap.topTracks.map((item) => item.track);
 
   return (
     <>
-      <Eyebrow>{t("recap.track.eyebrow")}</Eyebrow>
-      <PlayableCover track={lead.track} context={tracks} />
+      <p className="recap-label">{t("recap.track.eyebrow")}</p>
+      <PlayableCover track={lead.track} context={recap.topTracks.map(({ track }) => track)} />
       <div>
-        <h2 className={big}>{lead.track.title}</h2>
-        <p className="text-lg text-muted-foreground">
-          {formatArtists(lead.track)} · {t("recap.times", { count: lead.plays })}
+        <h2>{lead.track.title}</h2>
+        <p>
+          {formatArtists(lead.track)}{" "}
+          <span className="recap-inline-count">{t("recap.times", { count: lead.plays })}</span>
         </p>
       </div>
-      <Runners title={t("recap.alsoTop")} names={rest.map((item) => item.track.title)} />
+      <Runners
+        entries={rest.map(({ track, plays }) => ({
+          id: track.id,
+          name: track.title,
+          detail: t("recap.times", { count: plays }),
+        }))}
+      />
     </>
   );
 }
 
-function Runners({ title, names }: { title: string; names: string[] }) {
-  if (names.length === 0) return null;
+function Runners({ entries }: { entries: { id: string; name: string; detail: string }[] }) {
+  if (!entries.length) return null;
 
   return (
-    <div className="flex flex-col gap-1">
-      <p className="text-sm text-muted-foreground">{title}</p>
-      <ol className="flex flex-col gap-0.5 text-lg">
-        {names.map((name, position) => (
-          <li key={`${position}-${name}`} className="truncate">
-            <span className="mr-3 text-faint tabular-nums">{position + 2}</span>
+    <ol className="recap-rank" start={2}>
+      {entries.map(({ id, name, detail }, index) => (
+        <li key={id}>
+          <span aria-hidden="true">{index + 2}</span>
+          <span className="truncate" title={name}>
             {name}
-          </li>
-        ))}
-      </ol>
-    </div>
+          </span>
+          <span>{detail}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -154,19 +153,48 @@ function PlayableCover({ track, context }: { track: Track; context: Track[] }) {
   return (
     <button
       type="button"
+      className="recap-art recap-playable"
       onClick={() => playTrack(track, context)}
-      aria-label={`${playing ? t("action.pause") : t("action.play")}: ${track.title}`}
-      className="group relative size-[min(16rem,55vw)] overflow-hidden rounded-xs shadow-art"
+      aria-label={`${playing ? t("action.pause") : t("action.play")} ${track.title}`}
     >
       <TrackCover track={track} variant="full" />
-      <span className="absolute right-3 bottom-3 grid size-14 place-items-center rounded-full bg-action text-action-foreground shadow-pop transition-transform duration-150 ease-brand group-hover:scale-105">
-        {playing ? (
-          <PauseIcon size={24} />
-        ) : (
-          <PlayIcon size={24} className="translate-x-px fill-current" />
-        )}
+      <span className="recap-play-glyph">
+        {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} fill="currentColor" />}
       </span>
     </button>
+  );
+}
+
+export function OnRepeat({ track, plays }: { track: Track; plays: number }) {
+  const t = useT();
+  const toggleFavorite = useToggleFavorite();
+  const [optimistic, setOptimistic] = useState<boolean | null>(null);
+  const saved = track.isFavorite || optimistic === true;
+
+  return (
+    <>
+      <p className="recap-label">{t("recap.repeat.title")}</p>
+      <h2>{t("recap.repeat.count", { count: plays })}</h2>
+      <PlayableCover track={track} context={[track]} />
+      <div>
+        <p className="recap-lede">{track.title}</p>
+        <p>{formatArtists(track)}</p>
+      </div>
+      <button
+        type="button"
+        className="recap-action"
+        aria-disabled={saved}
+        onClick={() => {
+          if (!saved) toggleFavorite(track, setOptimistic);
+        }}
+      >
+        <HeartIcon size={17} fill={saved ? "currentColor" : "none"} />
+        {t(saved ? "recap.repeat.saved" : "tracks.addToFavorites")}
+      </button>
+      {optimistic === false && !track.isFavorite && (
+        <p role="status">{t("recap.repeat.saveFailed")}</p>
+      )}
+    </>
   );
 }
 
@@ -177,47 +205,40 @@ export function BusiestDay({
   recap: Recap;
   peak: { day: number; seconds: number };
 }) {
-  const t = useT();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const format = useFormat();
-  const max = peak.seconds;
-  const blanks = leadingBlanks(recap.year, recap.month);
-
   const date = new Date(recap.year, recap.month - 1, peak.day);
-  const weekday = date.toLocaleDateString(locale, { weekday: "long" });
+  // 4 January 2021 was a Monday, matching the first column of the calendar.
+  const weekdays = Array.from({ length: 7 }, (_, index) =>
+    new Date(2021, 0, index + 4).toLocaleDateString(locale, { weekday: "short" }),
+  );
 
   return (
     <>
-      <Eyebrow>{t("recap.day.eyebrow")}</Eyebrow>
-      <h2 className={big}>{date.toLocaleDateString(locale, { day: "numeric", month: "long" })}</h2>
-      <p className="text-lg text-muted-foreground">
-        {capitalize(weekday)} ·{" "}
-        {t("recap.day.note", { duration: format.totalDuration(peak.seconds) })}
-      </p>
-      <div className="grid max-w-sm grid-cols-7 gap-1.5" aria-hidden="true">
-        {Array.from({ length: blanks }, (_, position) => (
-          <span key={`blank-${position}`} />
+      <p className="recap-label">{t("recap.day.eyebrow")}</p>
+      <h2>{date.toLocaleDateString(locale, { day: "numeric", month: "long" })}</h2>
+      <p>{t("recap.day.note", { duration: format.totalDuration(peak.seconds) })}</p>
+      <div className="recap-calendar" aria-hidden="true">
+        {weekdays.map((day) => (
+          <span key={day} className="recap-weekday">
+            {day}
+          </span>
         ))}
-        {recap.daySeconds.map((seconds, position) => {
-          const level = intensity(seconds, max);
-
+        {Array.from({ length: leadingBlanks(recap.year, recap.month) }, (_, index) => (
+          <span key={`blank-${index}`} />
+        ))}
+        {recap.daySeconds.map((seconds, index) => {
+          const level = intensity(seconds, peak.seconds);
           return (
             <span
-              key={position}
-              className={cn(
-                "grid aspect-square place-items-center rounded-sm bg-foreground/8 text-2xs tabular-nums",
-                level > 0.6 ? "text-primary-foreground" : "text-muted-foreground",
-                position + 1 === peak.day && "ring-2 ring-foreground",
-              )}
-              style={
-                level > 0
-                  ? {
-                      backgroundColor: `color-mix(in oklab, var(--color-primary) ${Math.round(20 + level * 80)}%, transparent)`,
-                    }
-                  : undefined
-              }
+              key={index}
+              data-peak={index + 1 === peak.day}
+              className="recap-day"
+              style={{
+                backgroundColor: `color-mix(in srgb, currentColor ${Math.round(7 + level * 37)}%, transparent)`,
+              }}
             >
-              {position + 1}
+              {index + 1}
             </span>
           );
         })}
@@ -241,33 +262,31 @@ export function Hours({
 
   return (
     <>
-      <Eyebrow>{t("recap.hours.eyebrow")}</Eyebrow>
-      <h2 className={big}>{t(`recap.hours.${daypart}`)}</h2>
-      <p className="text-lg text-muted-foreground">
+      <p className="recap-label">{t("recap.hours.eyebrow")}</p>
+      <h2>{t(`recap.hours.${daypart}`)}</h2>
+      <p>
         {t("recap.hours.note", {
           share: Math.round(share * 100),
-          from: String(from).padStart(2, "0"),
-          to: String(to).padStart(2, "0"),
+          from: `${String(from).padStart(2, "0")}:00`,
+          to: `${String(to).padStart(2, "0")}:00`,
         })}
       </p>
-      <div className="flex flex-col gap-2" aria-hidden="true">
-        <div className="flex h-40 items-end gap-1">
+      <div className="recap-hours" aria-hidden="true">
+        <div>
           {hourSeconds.map((seconds, hour) => (
             <span
               key={hour}
-              className={cn(
-                "flex-1 rounded-t-xs",
-                daypartOf(hour) === daypart ? "bg-primary" : "bg-foreground/25",
-              )}
-              style={{ height: `${Math.max(3, max > 0 ? (seconds / max) * 100 : 0)}%` }}
+              data-peak={daypartOf(hour) === daypart}
+              style={{ height: `${Math.max(3, (seconds / max) * 100)}%` }}
             />
           ))}
         </div>
-        <div className="grid grid-cols-4 text-xs text-faint tabular-nums">
-          {["00", "06", "12", "18"].map((hour) => (
-            <span key={hour}>{hour}</span>
-          ))}
-        </div>
+        <p>
+          <span>00:00</span>
+          <span>06:00</span>
+          <span>12:00</span>
+          <span>18:00</span>
+        </p>
       </div>
     </>
   );
@@ -278,42 +297,42 @@ export function Sound({ track }: { track: Track }) {
 
   return (
     <>
-      <Eyebrow>{t("recap.sound.eyebrow")}</Eyebrow>
+      <p className="recap-label">{t("recap.sound.eyebrow")}</p>
       <PlayableCover track={track} context={[track]} />
       <div>
-        <h2 className={big}>{track.title}</h2>
-        <p className="text-lg text-muted-foreground">{formatArtists(track)}</p>
+        <h2>{track.title}</h2>
+        <p>{formatArtists(track)}</p>
       </div>
-      <p className="text-muted-foreground">{t("recap.sound.note")}</p>
+      <p>{t("recap.sound.note")}</p>
     </>
   );
 }
 
 export function Discoveries({ count, picks }: { count: number; picks: Artist[] }) {
-  const t = useT();
+  const { locale, t } = useI18n();
 
   return (
     <>
-      <Eyebrow>{t("recap.discoveries.eyebrow")}</Eyebrow>
+      <p className="recap-label">{t("recap.discoveries.eyebrow")}</p>
       {count === 0 ? (
         <>
-          <h2 className={big}>{t("recap.discoveries.none")}</h2>
-          <p className="text-lg text-muted-foreground">{t("recap.discoveries.noneNote")}</p>
+          <h2>{t("recap.discoveries.none")}</h2>
+          <p>{t("recap.discoveries.noneNote")}</p>
         </>
       ) : (
         <>
-          <p className={cn(huge, "tabular-nums")}>{count}</p>
-          <p className="text-2xl text-muted-foreground">{t("recap.newArtists", { count })}</p>
+          <h2 className="recap-hero recap-number">{count.toLocaleString(locale)}</h2>
+          <p className="recap-lede">{t("recap.discoveries.artists", { count })}</p>
         </>
       )}
       {picks.length > 0 && (
-        <ul className="flex flex-wrap gap-5">
+        <ul className="recap-discoveries">
           {picks.map((artist) => (
-            <li key={artist.id} className="flex w-24 flex-col items-center gap-2 text-center">
-              <span className="size-24 overflow-hidden rounded-full">
+            <li key={artist.id}>
+              <span>
                 <ArtistCover artist={artist} />
               </span>
-              <span className="line-clamp-2 text-sm">{artist.name}</span>
+              <span>{artist.name}</span>
             </li>
           ))}
         </ul>
@@ -322,50 +341,55 @@ export function Discoveries({ count, picks }: { count: number; picks: Artist[] }
   );
 }
 
-export function Summary({
-  recap,
-  month,
-  onClose,
-  onRestart,
-}: {
-  recap: Recap;
-  month: string;
-  onClose: () => void;
-  onRestart: () => void;
-}) {
+export function Summary({ recap, month }: { recap: Recap; month: string }) {
   const t = useT();
   const format = useFormat();
-
-  const facts = [
-    [t("recap.summary.artist"), recap.topArtists[0]?.artist.name],
-    [t("recap.summary.track"), recap.topTracks[0]?.track.title],
-    [t("recap.summary.genre"), recap.topGenre && genreName(recap.topGenre)],
-  ].filter((fact): fact is [string, string] => Boolean(fact[1]));
+  const { playSet, setIsOnAir, isPlaying } = usePlayback();
+  const tracks = recap.topTracks.map(({ track }) => track);
+  const playing = isPlaying && setIsOnAir(tracks);
+  const heading = t("recap.summary.eyebrow", { month: capitalize(month) });
+  const duration = format.totalDuration(recap.listenedSeconds);
+  const facts = useMemo(
+    () =>
+      [
+        [t("recap.artist.eyebrow"), recap.topArtists[0]?.artist.name],
+        [t("recap.track.eyebrow"), recap.topTracks[0]?.track.title],
+        [t("recap.summary.genre"), recap.topGenre && genreName(recap.topGenre)],
+      ].filter((fact): fact is [string, string] => Boolean(fact[1])),
+    [recap, t],
+  );
 
   return (
     <>
-      <Eyebrow>{t("recap.summary.eyebrow", { month: capitalize(month) })}</Eyebrow>
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-5">
-        <div className="col-span-2">
-          <dt className="text-sm text-muted-foreground">{t("recap.summary.time")}</dt>
-          <dd className="font-display text-5xl font-semibold tracking-tight tabular-nums">
-            {format.totalDuration(recap.listenedSeconds)}
-          </dd>
+      <p className="recap-label">{recap.year}</p>
+      <h2>{heading}</h2>
+      <dl className="recap-summary">
+        <div>
+          <dt>{t("recap.summary.time")}</dt>
+          <dd>{duration}</dd>
         </div>
         {facts.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="line-clamp-2 font-display text-2xl font-semibold tracking-tight">
-              {value}
-            </dd>
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
           </div>
         ))}
       </dl>
-      <div className="flex flex-wrap gap-2.5">
-        <Button variant="primary" onClick={onClose}>
-          {t("recap.close")}
-        </Button>
-        <Button onClick={onRestart}>{t("recap.again")}</Button>
+      <div className="recap-summary-actions">
+        {tracks.length > 0 && (
+          <button type="button" className="recap-action" onClick={() => playSet(tracks)}>
+            {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} fill="currentColor" />}
+            {t(playing ? "action.pause" : "recap.summary.play")}
+          </button>
+        )}
+        <ShareRecap
+          heading={heading}
+          year={recap.year}
+          month={recap.month}
+          duration={duration}
+          durationLabel={t("recap.summary.time")}
+          facts={facts}
+        />
       </div>
     </>
   );

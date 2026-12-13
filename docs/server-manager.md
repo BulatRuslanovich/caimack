@@ -3,13 +3,28 @@
 # Server manager
 
 `caimack.sh` manages a Caimack Docker Compose deployment. Its interface, prompts and
-errors are in English. It requires Bash, Docker with Compose v2, and standard Unix
-tools. Standalone downloads also require curl. Install Docker separately.
+errors are in English.
+
+## Requirements
+
+The release workflow targets the default Linux x86-64 runner and publishes
+images without a multi-platform matrix. The backend Dockerfile has an ARM64
+build path, but there is no end-to-end ARM64 release build in CI. Use Docker
+Compose with support for `!reset` and BuildKit additional contexts for source
+builds. Bash, standard Unix tools and Docker daemon access are required. The
+standalone manager also needs curl and access to GitHub and GHCR.
+
+The baseline container memory limits total 2.5 GiB for PostgreSQL, API and web.
+Budget additional memory for Docker, Caddy and the host. There is no measured
+minimum RAM or CPU specification. Allow disk space for the source audio,
+uploads, database, Docker images and generated stream cache. The default stack
+runs without MERT or GPU drivers.
 
 ## Getting started
 
-Have a domain pointing at the server for Caddy's default HTTPS setup and the
-absolute path to your music folder ready. In a repository checkout, run:
+Point a DNS hostname at the server and allow inbound TCP 80 and 443, including
+router forwarding if applicable. UDP 443 is used for HTTP/3. Have the absolute
+path to your music folder ready. In a repository checkout, run:
 
 ```bash
 ./caimack.sh
@@ -35,30 +50,29 @@ The interactive installer displays the initial owner credentials. In automation,
 
 ```bash
 ./caimack.sh install --domain music.example.com --library /srv/music --owner admin --yes
-./caimack.sh install --version v1.2.3 --domain music.example.com --yes
 ```
 
-The library is mounted read-only by default. [Automatic file naming](file-names.md)
-and [artwork/lyric export](metadata-export.md) can be enabled explicitly with
-write access. An existing `.env` is never replaced by a second
+Open the configured HTTPS address and sign in as the owner. Use **Upload**
+to add audio or start a scan and **Users** to create invitations. The music
+mount is read-only by default. [File naming and metadata export](library-files.md)
+require explicit write access. An existing `.env` is never replaced by a second
 installation. Relative paths are resolved from the manager's directory.
 
 ### Configure Compose by hand
 
-From the repository root, copy [`.env.example`](../.env.example) to `.env`.
-Replace the example domain and fill in the deployment settings.
+From a checkout of the intended release, create `.env` from
+[`.env.example`](../.env.example). If setting up a new deployment, use
+`umask 077` before copying the example.
 
-| Setting | Value |
-| --- | --- |
-| `PUBLIC_DOMAIN` | Hostname Caddy serves, such as `music.example.com`. |
-| `POSTGRES_PASSWORD` | A URL-safe secret. Generate one with `openssl rand -hex 32`. |
-| `JWT_SIGNING_KEY` | An independent signing secret. Generate one with `openssl rand -base64 48`. |
-| `OWNER_USERNAME` and `OWNER_PASSWORD` | Credentials for the initial owner account. |
-| `MUSIC_LIBRARY_PATH` | Existing music folder, or `./library` by default. |
-| `AUDIOBOOKS_PATH` | Optional [audiobook directory](audiobooks.md), or `./audiobooks` by default. |
-| `CAIMACK_VERSION` | Image tag. Use an exact version to pin the deployment. |
+Set `PUBLIC_DOMAIN`, `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY` and
+`OWNER_PASSWORD`. Generate independent secrets with `openssl rand -hex 32`
+for PostgreSQL and `openssl rand -base64 48` for JWT. Set `MUSIC_LIBRARY_PATH`
+to your music directory. See the [configuration reference](configuration.md)
+for defaults and constraints.
 
-Start the published images with:
+The override uses `ghcr.io/bulatruslanovich/caimack-backend` for `backend`
+and `migrate`, and `ghcr.io/bulatruslanovich/caimack-frontend` for `frontend`.
+Start the deployment.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
@@ -77,35 +91,17 @@ Caimack scans the music folder every hour by default. Set
 catalog for 30 days. Moving the same file preserves its track, likes, and
 listening history.
 
-## Console
+## Server console
 
-Running the manager again opens a deployment dashboard with container state,
-health, configured image version, owner, recommendation mode and reset status.
-Arrow keys select actions; Enter runs the selection. `j/k` move vertically,
-left/right arrows switch columns, `g` refreshes and `q` exits. The highlighted
-selection also has a direct shortcut:
-
-| Key | Action                                          |
-| --- | ----------------------------------------------- |
-| `s` | Start services / apply configuration            |
-| `x` | Stop services                                   |
-| `r` | Restart services                                |
-| `u` | Pull image updates                              |
-| `l` | Follow logs                                     |
-| `d` | Diagnostics                                     |
-| `m` | Enable or disable recommendations               |
-| `n` | Enable or disable the monitoring exporter      |
-| `a` | Change owner                                    |
-| `p` | Reset owner password once                       |
-| `t` | Arm or disarm reset on every startup            |
-| `i` | Update the manager and deployment files         |
-| `c` | Explicitly display credentials stored in `.env` |
-
-Short terminals use a compact dashboard. `NO_COLOR=1` disables colors, and
-non-interactive runs without a command display read-only status. Use
-`./caimack.sh --help` for command-line options.
+Run `./caimack.sh` again to see container health and manage the installation.
+Use the arrow keys and Enter to select an action, `g` to refresh and `q` to quit.
+A non-interactive run without arguments prints status. Use
+`./caimack.sh --help` for scriptable commands.
 
 ## Updates and lifecycle
+
+Take a [database and filesystem backup](operations.md#back-up-before-updating)
+and read the target [release notes](releases.md#release-notes) first.
 
 ```bash
 ./caimack.sh update
@@ -121,7 +117,7 @@ non-interactive runs without a command display read-only status. Use
 
 `./caimack.sh monitoring on`, `off`, or `status` manages the Linux exporter.
 See [LAN monitoring](../deploy/monitoring/README.md) to control both computers
-from Windows and [backend logging](backend-logging.md) for log filters.
+from Windows and [diagnostics](operations.md#logs-and-request-ids) for log filters.
 
 `update` pulls new images and recreates changed containers. A pinned version stays
 pinned unless another version is supplied. In a standalone, utility-managed
@@ -138,46 +134,10 @@ deployment files before applying the update. Custom deployment file changes shou
 maintained in a separate Compose override listed in `COMPOSE_FILE`; the manager
 preserves that list when toggling recommendations.
 
-The manager reads deployment files directly from Git version tags; no GitHub
-Release or uploaded archive is required. `latest` selects the highest stable
-`vX.Y.Z` tag among the 100 most recent repository tags, excluding prereleases and
-model asset tags. Wait for the image workflow to finish before deploying a new tag.
-
-## Recommendations
-
-```bash
-./caimack.sh recommendations on
-./caimack.sh recommendations off
-```
-
-Enabling detects the host GPU, attaches `docker-compose.recommendations.yml`,
-acquires the GPU image and runs a small computation inside the container before
-starting the module. NVIDIA uses CUDA; AMD adds `docker-compose.mert-amd.yml`
-and uses ROCm. Device group IDs for AMD are read from `/dev/kfd` and a
-`/dev/dri/renderD*` node so the container can run as the configured non-root user.
-Image acquisition, device setup or probe failures restore the previous `.env`.
-
-`MERT_GPU_BACKEND=auto` is the default, including for older installations without
-that setting. Detection uses `nvidia-smi`, PCI devices, or Linux sysfs without
-requiring pciutils. NVIDIA takes priority when both vendors are detected.
-Set `MERT_GPU_BACKEND=nvidia` or `MERT_GPU_BACKEND=amd` in `.env` to override,
-then run `recommendations on` again. The selected Compose file list is saved;
-start, stop and update reuse it without detecting hardware again. Detection runs
-on the manager's host; with remote Docker, set the backend and, for AMD,
-`MERT_KFD_GID` and `MERT_RENDER_GID` from the Docker host explicitly.
-
-NVIDIA requires its driver and NVIDIA Container Toolkit. AMD requires Linux,
-a compatible amdgpu driver and a GPU supported by the image's ROCm 6.4 / PyTorch
-2.8 combination. Detection alone does not establish compatibility; unsupported
-cards fail the container probe. `doctor` shows Docker runtimes, available GPU
-utilities and AMD device permissions. See [GPU setup](mert.md).
-
-The manager waits for the application services, not the model download. MERT loads
-in the background; use `./caimack.sh logs mert -f` to watch its progress.
-
-Disabling stops the MERT containers before detaching the module. Weights,
-embeddings and library data remain on disk for later reuse. Reload web/Android
-clients after toggling the module.
+For deployment files, `latest` resolves to the highest stable `vX.Y.Z` in
+the first page of the repository's tag listing. For images it uses the GHCR
+`latest` tag. Wait for image publishing before deploying a new version.
+Use an exact tag when deployment files and images need to move together.
 
 ## Owner and password recovery
 
@@ -208,8 +168,21 @@ If Docker remains unavailable, run `reset off` when it recovers.
 startup restores the configured password and revokes the owner's sessions**.
 The dashboard marks this state as `ARMED`. Use `reset off` to disarm it.
 
-## Backups
+## HTTPS and reverse proxies
 
-Configuration backups in `.caimack/backups/` contain secrets. Keep them private
-and back up PostgreSQL separately before upgrading. The manager preserves
-database volumes.
+The bundled [Caddyfile](../deploy/Caddyfile) sends `/api/*` and `/health`
+to the API and other paths to Next.js. The backend's host port binds to
+loopback and PostgreSQL has no published host port. Use the same HTTPS origin
+for the UI and API. For a custom proxy, preserve the public Host and scheme,
+forward byte ranges and avoid buffering the playback event streams. Set its
+upload limit to accommodate the intended uploads and configure trusted proxy
+addresses if overriding the bundled topology. See [API conventions](api.md)
+and [configuration](configuration.md).
+
+Changing published ports does not change the default public ACME challenge
+ports. If another proxy owns them, terminate HTTPS there or forward traffic
+appropriately using your own deployment override. For an optional extra LAN
+listener, follow the [local HTTP setup](android-local-http.md#enable-the-lan-endpoint-on-the-server).
+
+See [backup, recovery and diagnostics](operations.md) before upgrading or
+removing a deployment.

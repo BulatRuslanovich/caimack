@@ -18,7 +18,7 @@ import { AccountRow, NavLink } from "./Sidebar";
 import { Sheet, SheetContent, SheetTitle } from "./ui/sheet";
 
 const tabClass =
-  "flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-2xs hover:no-underline";
+  "flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-2xs hover:no-underline";
 
 const chipClass =
   "shrink-0 border-b-2 border-transparent pt-1 pb-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground hover:no-underline";
@@ -35,10 +35,10 @@ export function MobileHeader() {
 
   return (
     <header
-      className="hidden items-center justify-between border-b border-border px-4 [grid-area:mobile-header] max-md:flex"
+      className="hidden items-center justify-between border-b border-border px-4 [grid-area:mobile-header] max-md:flex [.app-shell:has([data-playlist-mobile-header])_&]:hidden"
       style={{
-        minHeight: "calc(3.5rem + env(safe-area-inset-top))",
-        paddingTop: "env(safe-area-inset-top)",
+        minHeight: "calc(3.5rem + env(safe-area-inset-top) + var(--garland-inset, 0px))",
+        paddingTop: "calc(env(safe-area-inset-top) + var(--garland-inset, 0px))",
       }}
     >
       <Link
@@ -154,12 +154,9 @@ export function MobileNav() {
             key={labelKey}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={cn(
-              tabClass,
-              active ? "font-semibold text-foreground [&>svg]:text-primary" : "text-faint",
-            )}
+            className={cn(tabClass, active ? "font-semibold text-primary" : "text-faint")}
           >
-            <Icon />
+            <Icon strokeWidth={active ? 2.5 : 1.75} />
             <span className="max-w-full truncate">{t(labelKey)}</span>
           </Link>
         );

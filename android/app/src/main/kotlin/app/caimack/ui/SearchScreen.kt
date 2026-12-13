@@ -87,7 +87,13 @@ internal fun SearchCategoryFilters(category: SearchCategory?, audiobooksEnabled:
 }
 
 @Composable
-fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCategory: SearchCategory? = null, reselection: Int = 0) {
+fun SearchScreen(
+    nav: NavController,
+    play: (List<Track>, Int) -> Unit,
+    initialCategory: SearchCategory? = null,
+    reselection: Int = 0,
+    account: @Composable () -> Unit = {},
+) {
     val container = LocalContainer.current
     val offline = LocalOfflineLibrary.current
     val search = remember(container.accountKey, offline) { CatalogSearch(container.api) }
@@ -124,7 +130,10 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
             enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
-            PageTitle(stringResource(R.string.nav_search))
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.nav_search)) }
+                account()
+            }
         }
         SearchInput(
             value = input,

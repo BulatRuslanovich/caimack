@@ -51,7 +51,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     malformed: false,
     quality: "Original",
     audioRequests: [],
+    vectorRequests: [],
+    vectorVersion: sha("empty vectors"),
     streamRequests: [],
+    hlsPrefix: "",
+    hlsStatuses: [],
+    masterRequests: 0,
     actions: new Map(),
     interrupted: false,
     streamGate: null,
@@ -145,7 +150,14 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         "Content-Type": "application/json",
         ...extra,
       });
-      response.end(JSON.stringify(value));
+      const body = JSON.stringify(value);
+      if (path === "/api/sync/snapshot" && state.truncated) {
+        const partial = body.slice(0, -1);
+        if (state.truncated === "disconnect")
+          return response.write(partial, () => response.destroy());
+        return response.end(partial);
+      }
+      response.end(body);
     };
     const bytes = (buffer, list, type) => {
       const etag = '"' + sha(buffer) + '"';
@@ -278,30 +290,40 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (path === "/api/playlists") return json([playlist]);
     if (path === "/api/playlists/public")
       return json([{ ...playlist, name: "Public Playlist", isPublic: true }]);
-    if (path === "/api/integrations/yandex-music/imports") return json([]);
-    if (path === "/api/integrations/yandex-music/search")
-      return json({
-        tracks: [
-          {
-            id: "1",
-            title: "Yandex Track",
-            artist: artist.name,
-            album: album.title,
-            durationSeconds: 65,
-            available: true,
-            inLibrary: false,
-          },
-          {
-            id: "2",
-            title: "Another Yandex Track",
-            artist: artist.name,
-            durationSeconds: 185,
-            available: true,
-            inLibrary: true,
-          },
-        ],
-        albums: [{ id: "3", title: "Yandex Album", artist: artist.name }],
-      });
+    if (path === "/api/tracks/upload") {
+      request.resume();
+      const fileName = decodeURIComponent(request.headers["x-file-name"] ?? "");
+      return json(
+        {
+          uploaded: [],
+          failed: [{ fileName, code: "conflict", reason: "Already in library" }],
+        },
+        409,
+      );
+    }
+    if (path === "/api/music/imports") return json([]);
+    if (path === "/api/music/sources")
+      return json([
+        {
+          id: "yandex",
+          name: "Yandex Music",
+          capabilities: { tracks: true, albums: true, playlist: true, audio: true },
+          status: "ready",
+          audioStatus: "ready",
+        },
+      ]);
+    if (path === "/api/music/search")
+      return json(
+        {
+          source: "yandex",
+          groups: [
+            [{ source: "yandex", id: "1", title: "Yandex Track", artist: artist.name, duration: 65 }],
+            [{ source: "yandex", id: "2", title: "Another Yandex Track", artist: artist.name, duration: 185 }],
+          ],
+        },
+        200,
+        { "Content-Type": "application/x-ndjson" },
+      );
     if (path === "/api/favorites")
       return json(pagina(state.favorite ? [currentTrack()] : []));
     if (path === "/api/sync/snapshot")
@@ -321,13 +343,22 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         playlistTracks: {},
         generatedAt: "2026-01-01T00:00:00Z",
         assets: [],
-        vectorVersion: sha("empty vectors"),
+        vectorVersion: state.vectorVersion,
         lyrics: state.present ? { [track.id]: text } : {},
         waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
         radio: { tracks: [] },
         mixes: {},
       });
-    if (path === "/api/sync/vectors") return json({ protocol: 1, items: [] });
+    if (path === "/api/sync/vectors") {
+      state.vectorRequests.push(url.searchParams.get("version"));
+      const etag =
+        state.vectorEtag === undefined ? state.vectorVersion : state.vectorEtag;
+      return json(
+        { protocol: 1, items: state.vectorItems ?? [] },
+        state.vectorStatus ?? 200,
+        etag ? { ETag: `"${etag}"` } : {},
+      );
+    }
     if (path === "/api/sync/actions") {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -366,20 +397,26 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (path === "/api/tracks/" + track.id + "/waveform")
       return json({ peaks: [1, 2] });
     if (path.endsWith("/hls/master.m3u8")) {
+      state.masterRequests++;
+      const status = state.hlsStatuses.shift();
+      if (status)
+        return response
+          .writeHead(202, { "X-Caimack-HLS-Status": status })
+          .end();
       return response
         .writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end(
-          "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nnormal/index.m3u8\n",
+          `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\n${state.hlsPrefix}normal/index.m3u8\n`,
         );
     }
-    if (path.endsWith("/hls/normal/index.m3u8")) {
+    if (path.endsWith(`/hls/${state.hlsPrefix}normal/index.m3u8`)) {
       return response
         .writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end(
           '#EXTM3U\n#EXT-X-MAP:URI="media.m4s",BYTERANGE="8@0"\n#EXTINF:4,\nmedia.m4s\n#EXT-X-ENDLIST\n',
         );
     }
-    if (path.endsWith("/hls/normal/media.m4s"))
+    if (path.endsWith(`/hls/${state.hlsPrefix}normal/media.m4s`))
       return bytes(state.wave, state.streamRequests, "audio/mp4");
     if (path === "/api/playback/signals") return response.writeHead(204).end();
     return json({ detail: "Fixture route not found " + path }, 404);

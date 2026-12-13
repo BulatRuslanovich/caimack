@@ -6,7 +6,6 @@ use app::audiobooks::Audiobooks;
 use app::auth::AuthService;
 use app::catalog::overview::StatsCache;
 use app::config::Config;
-use app::integrations::yandex::YandexMusic;
 use app::library_scan::LibraryScanner;
 use app::playback::registry::PlaybackRegistry;
 use app::recommendations::Recommendations;
@@ -19,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub audio_transfers: crate::logging::AudioTransfers,
     pub shutdown: CancellationToken,
     pub config: Arc<Config>,
     pub db: PgPool,
@@ -31,7 +31,6 @@ pub struct AppState {
     pub library: LibraryScanner,
     pub audiobooks: Audiobooks,
     pub playback: PlaybackRegistry,
-    pub yandex: YandexMusic,
     pub recommendations: Recommendations,
     pub music: app::integrations::music::Music,
 }

@@ -56,6 +56,7 @@ impl Audiobooks {
             drop(snapshot);
             let mut snapshot = audiobooks.catalog.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             Arc::make_mut(&mut snapshot).books.remove(&id);
+            drop(snapshot);
             drop(guard);
             if let Some(path) = retired {
                 let result = if directory { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };

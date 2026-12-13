@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdaptivePlayback, adaptiveWanted } from "@/lib/playback/adaptivePlayback";
 import { fetchWithSession } from "@/lib/http";
 
-vi.mock("@/lib/http", () => ({
+vi.mock("@/lib/http", async (importOriginal) => ({
+  delay: (await importOriginal<typeof import("@/lib/http")>()).delay,
   API_BASE: "/api",
   fetchWithSession: vi.fn(),
   refreshSession: vi.fn(),
 }));
+const hls = vi.hoisted(() => ({
+  supported: false,
+  loadSource: vi.fn(),
+  error: vi.fn(),
+}));
 vi.mock("hls.js", () => ({
+  Events: { ERROR: "error", MANIFEST_PARSED: "parsed", LEVEL_SWITCHED: "level" },
   default: class {
     static isSupported() {
-      return false;
+      return hls.supported;
     }
+    loadSource = hls.loadSource;
+    on(event: string, handler: typeof hls.error) {
+      if (event === "error") hls.error = handler;
+    }
+    attachMedia() {}
+    destroy() {}
     static DefaultConfig = { loader: class {} };
   },
 }));
 
 describe("adaptive playback selection", () => {
+  it("never downgrades a fixed Original even after a prior fallback", () => {
+    expect(adaptiveWanted({ quality: "Original", forceAdaptive: true, autoQuality: false })).toBe(
+      false,
+    );
+    expect(adaptiveWanted({ quality: "Normal", forceAdaptive: false, autoQuality: false })).toBe(
+      true,
+    );
+  });
+
   const original = {
     quality: "Original",
     forceAdaptive: false,
@@ -101,7 +123,7 @@ describe("AdaptivePlayback source lifecycle", () => {
     await playback.load(request);
 
     expect(audio.pause).toHaveBeenCalled();
-    expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream`);
+    expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream?v=current`);
   });
 
   it("does not resume after the listener pauses while metadata is loading", async () => {
@@ -188,6 +210,88 @@ describe("AdaptivePlayback source lifecycle", () => {
     }
   });
 
+  describe("HLS preparation", () => {
+    beforeEach(() => {
+      vi.stubGlobal("window", globalThis);
+      vi.useFakeTimers();
+      vi.mocked(fetchWithSession).mockReset();
+      hls.loadSource.mockClear();
+    });
+    afterEach(() => {
+      hls.supported = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    const pending = (status: string) =>
+      new Response(null, {
+        status: 202,
+        headers: { "X-Caimack-HLS-Status": status },
+      });
+
+    it("uses the original without waiting when the bitrate is already low", async () => {
+      vi.mocked(fetchWithSession).mockResolvedValue(pending("original"));
+      const audio = stubAudio();
+      audio.canPlayType.mockReturnValue("probably");
+      const playback = new AdaptivePlayback(audio as unknown as HTMLAudioElement, {
+        onFatalError: vi.fn(),
+      });
+      await playback.load({ ...request, forceAdaptive: true });
+      expect(fetchWithSession).toHaveBeenCalledOnce();
+      expect(audio.src).toContain("/stream?");
+    });
+
+    it("waits for native HLS and stops polling a superseded track", async () => {
+      vi.mocked(fetchWithSession)
+        .mockResolvedValueOnce(pending("busy"))
+        .mockResolvedValueOnce(pending("preparing"))
+        .mockResolvedValueOnce(new Response("#EXTM3U"))
+        .mockResolvedValueOnce(pending("preparing"));
+      const audio = stubAudio();
+      audio.canPlayType.mockReturnValue("probably");
+      const playback = new AdaptivePlayback(audio as unknown as HTMLAudioElement, {
+        onFatalError: vi.fn(),
+      });
+      const load = playback.load({ ...request, forceAdaptive: true });
+      await vi.advanceTimersByTimeAsync(4000);
+      await load;
+      expect(audio.src).toContain("/hls/master.m3u8");
+      const waiting = playback.load({ ...request, forceAdaptive: true });
+      await vi.advanceTimersByTimeAsync(10);
+      await playback.load({ ...request, trackId: "next" });
+      await waiting;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchWithSession).toHaveBeenCalledTimes(4);
+      expect(audio.src).toContain("/next/stream?");
+    });
+
+    it.each([true, false])("bounds hls.js retries with autoQuality=%s", async (autoQuality) => {
+      hls.supported = true;
+      const audio = stubAudio();
+      const onFatalError = vi.fn();
+      const playback = new AdaptivePlayback(audio as unknown as HTMLAudioElement, { onFatalError });
+      await playback.load({ ...request, quality: "Low", autoQuality });
+      for (const status of ["preparing", "busy", "preparing"]) {
+        hls.error("error", {
+          fatal: true,
+          response: { code: 202 },
+          networkDetails: {
+            getResponseHeader: (name: string) => (name === "X-Caimack-HLS-Status" ? status : null),
+          },
+        });
+        await vi.advanceTimersByTimeAsync(2000);
+      }
+      expect(hls.loadSource).toHaveBeenCalledTimes(3);
+      if (autoQuality) {
+        expect(audio.src).toContain("/stream?");
+        expect(onFatalError).not.toHaveBeenCalled();
+      } else {
+        expect(audio.src).toBe("");
+        expect(onFatalError).toHaveBeenCalledOnce();
+      }
+    });
+  });
+
   it("keeps using the original if the server has not prepared AAC yet", async () => {
     vi.stubGlobal("window", globalThis);
     try {
@@ -198,7 +302,7 @@ describe("AdaptivePlayback source lifecycle", () => {
         onFatalError: () => {},
       });
       await playback.load({ ...request, forceAdaptive: true });
-      expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream`);
+      expect(audio.src).toBe(`/api/tracks/${request.trackId}/stream?v=current`);
       expect(audio.dataset.streamReduced).toBe("false");
       playback.destroy();
     } finally {

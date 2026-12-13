@@ -1,0 +1,56 @@
+# Architecture
+
+Caddy serves the Next.js and TypeScript web app and routes API calls to the Rust server on the
+same origin. Android talks to the same API. Electron packages the web client
+and adds local storage, synchronization and tray integration. PostgreSQL owns
+catalog and account state. The API reads and writes media on mounted volumes
+and sends PCM windows to the optional MERT service for embeddings.
+
+```mermaid
+flowchart LR
+    Client["Web, Android, desktop"] --> Proxy["Caddy"]
+    Proxy --> Web["Next.js"]
+    Proxy --> API["Rust API"]
+    API --> DB[("PostgreSQL")]
+    API --> Disk[("Mounted media")]
+    API --> Workers["Rust background workers"]
+    Workers --> DB
+    Workers --> Disk
+    Workers -. "PCM windows" .-> MERT["Optional Python MERT service"]
+```
+
+## Backend boundaries
+
+The [Rust workspace](../backend/Cargo.toml) has four crates. `api` assembles
+Axum routes, authentication middleware and worker lifecycles. `app` owns the
+catalog, SQLx queries, filesystem coordination, account services and jobs.
+`media` holds audio and image processing primitives. `reco` implements
+recommendation algorithms over in-memory data. The separate `migrate`
+command manages PostgreSQL changes. Serving requests verifies the installed
+schema before bootstrapping the owner.
+
+JWT access tokens are paired with persisted sessions and rotating refresh
+tokens. Admin routes handle uploads, library changes and user administration.
+Client Connect maintains live device state for an account in the backend
+process. Listening progress, saved items and offline action receipts live in
+PostgreSQL. See [API conventions](api.md) for the corresponding client contracts.
+
+## Content lifecycle
+
+1. A startup, periodic or manual scan discovers supported files under
+   `STORAGE_ROOT/library`. Admin uploads instead write under
+   `STORAGE_ROOT/music`. Both populate the same catalog from tags and file
+   identity. Existing source audio remains in place. Audiobooks have a
+   separate scan and progress model.
+2. Background work extracts waveform and cue, tempo, loudness and
+   fingerprint data, and enriches catalog metadata and lyrics. Original
+   streams support byte ranges. FFmpeg prepares HLS assets under writable
+   storage, with analysis and transcoding sharing a concurrency budget.
+3. Scanning links recognized moves back to existing track IDs and gives
+   missing files a 30-day grace period. Audio replacement invalidates
+   derived data. App-managed renames and tag exports use filesystem journals
+   and preserve identity when the encoded audio is unchanged.
+4. If enabled, the [embedding pipeline](mert.md#recommendation-pipeline)
+   builds a separate view of compatible analysed tracks. Offline clients
+   synchronize against a versioned catalog and file manifest, with action
+   receipts keeping retried mutations idempotent.

@@ -18,7 +18,8 @@ use crate::storage::{self, CoverSize, Storage};
 #[derive(Default)]
 pub(super) struct Report {
     pub exported: u64,
-    pub problems: Vec<String>,
+    pub checked: u64,
+    pub problems: Vec<(Uuid, String)>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -68,10 +69,14 @@ struct Prepared {
 impl Drop for Prepared {
     fn drop(&mut self) {
         if !self.journaled {
-            for path in &self.stages {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_dir_all(&self.backup_dir);
+            let stages = std::mem::take(&mut self.stages);
+            let backups = std::mem::take(&mut self.backup_dir);
+            media::cleanup::defer(move || {
+                for path in stages {
+                    storage::remove_file(&path);
+                }
+                media::cleanup::remove_dir(&backups);
+            });
         }
     }
 }
@@ -118,11 +123,15 @@ fn cover(storage: &Storage, base: Option<&str>) -> anyhow::Result<Option<(PathBu
     };
     for size in [CoverSize::Large, CoverSize::Full, CoverSize::Thumb] {
         let relative = Storage::cover_variant(base, size);
-        if let Some(path) = storage.existing(&relative) {
-            let meta = fs::metadata(&path)?;
-            let stamp = meta.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
-            return Ok(Some((path, format!("{relative}:{stamp}:{}", meta.len()))));
-        }
+        let path = storage.resolve(&relative)?;
+        let meta = match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let stamp = meta.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
+        return Ok(Some((path, format!("{relative}:{stamp}:{}", meta.len()))));
     }
     bail!("The catalog artwork file is missing");
 }
@@ -313,10 +322,17 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
     );
     let fs_storage = storage.clone();
     let files = job.files.0.clone();
-    tokio::task::spawn_blocking(move || install(&fs_storage, &files)).await??;
-    let audio = crate::file_names::checked(storage, &job.source_path)?;
-    let meta = fs::metadata(&audio)?;
-    anyhow::ensure!(storage::hash_file(&audio)?.1 == job.new_hash, "Exported file hash differs from its journal");
+    let source = job.source_path.clone();
+    let (size, hash, modified) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        install(&fs_storage, &files)?;
+        let audio = crate::file_names::checked(&fs_storage, &source)?;
+        let (size, hash) = storage::hash_file(&audio)?;
+        let metadata = fs::metadata(&audio)?;
+        anyhow::ensure!(i64::try_from(metadata.len())? == size, "Exported file changed during verification");
+        Ok((size, hash, chrono::DateTime::<chrono::Utc>::from(metadata.modified()?)))
+    })
+    .await??;
+    anyhow::ensure!(hash == job.new_hash, "Exported file hash differs from its journal");
     if job.old_hash != job.new_hash {
         sqlx::query(
             "UPDATE tracks SET media_cache_hash=COALESCE(media_cache_hash,$2),content_hash=$3,file_size=$4 WHERE id=$1",
@@ -324,7 +340,7 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
         .bind(job.track_id)
         .bind(&job.old_hash)
         .bind(&job.new_hash)
-        .bind(i64::try_from(meta.len())?)
+        .bind(size)
         .execute(&mut *tx)
         .await?;
         for query in [
@@ -335,10 +351,9 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
             sqlx::query(query).bind(job.track_id).bind(&job.old_hash).bind(&job.new_hash).execute(&mut *tx).await?;
         }
     }
-    let modified = chrono::DateTime::<chrono::Utc>::from(meta.modified()?);
     sqlx::query("UPDATE library_files SET size_bytes=$2,modified_at=$3,content_hash=$4 WHERE track_id=$1 AND status=1")
         .bind(job.track_id)
-        .bind(i64::try_from(meta.len())?)
+        .bind(size)
         .bind(modified)
         .bind(&job.new_hash)
         .execute(&mut *tx)
@@ -355,15 +370,26 @@ async fn finish(db: &PgPool, storage: &Storage, job: &Job) -> anyhow::Result<()>
 
 // Caller holds the scan/rename lock. Complete before hashing or renaming any source.
 pub(super) async fn recover(db: &PgPool, storage: &Storage) -> anyhow::Result<Report> {
-    let jobs: Vec<Job> = sqlx::query_as("SELECT id,track_id,source_path,old_hash,new_hash,files,cover_stamp,lyrics_hash,lyrics_extension FROM file_metadata_exports WHERE completed_at IS NULL ORDER BY created_at")
-        .fetch_all(db).await?;
     let mut report = Report::default();
-    for job in jobs {
-        match finish(db, storage, &job).await {
-            Ok(()) => report.exported += 1,
-            Err(error) => {
-                tracing::warn!("Recovering metadata export for {} failed: {error:#}", job.source_path);
-                report.problems.push(job.source_path);
+    let mut after = None::<Uuid>;
+    loop {
+        let jobs: Vec<Job> = sqlx::query_as(
+            "SELECT id,track_id,source_path,old_hash,new_hash,files,cover_stamp,lyrics_hash,lyrics_extension
+             FROM file_metadata_exports WHERE completed_at IS NULL
+             AND ($1::uuid IS NULL OR track_id > $1) ORDER BY track_id LIMIT 256",
+        )
+        .bind(after)
+        .fetch_all(db)
+        .await?;
+        let Some(last) = jobs.last() else { break };
+        after = Some(last.track_id);
+        for job in jobs {
+            match finish(db, storage, &job).await {
+                Ok(()) => report.exported += 1,
+                Err(error) => {
+                    tracing::warn!("Recovering metadata export for {} failed: {error:#}", job.source_path);
+                    report.problems.push((job.track_id, job.source_path));
+                }
             }
         }
     }
@@ -383,35 +409,71 @@ async fn journal(db: &PgPool, job: &Job) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationToken) -> anyhow::Result<Report> {
-    let Some(_lock) = crate::file_names::lock(storage)? else {
-        return Ok(Report::default());
-    };
-    let mut report = recover(db, storage).await?;
-    anyhow::ensure!(
-        crate::file_names::recover(db, storage).await?.problems.is_empty(),
-        "Pending file names must be recovered first"
-    );
-    let tracks: Vec<Track> = sqlx::query_as("SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,al.cover_path,COALESCE(l.plain,'') AS plain,COALESCE(l.synced,'[]'::jsonb) AS synced,s.source_hash AS exported_hash,s.cover_stamp,s.lyrics_hash,s.lyrics_extension FROM tracks t JOIN artists a ON a.id=t.artist_id LEFT JOIN albums al ON al.id=t.album_id LEFT JOIN track_lyrics l ON l.track_id=t.id LEFT JOIN file_metadata_state s ON s.track_id=t.id WHERE NOT EXISTS(SELECT 1 FROM file_metadata_exports j WHERE j.track_id=t.id AND j.completed_at IS NULL) ORDER BY t.created_at,t.id")
-        .fetch_all(db).await?;
+fn check(storage: &Storage, cancel: &CancellationToken, tracks: Vec<Track>) -> (Report, Vec<Track>) {
+    let mut report = Report::default();
+    let mut pending = Vec::new();
     for track in tracks {
         if cancel.is_cancelled() {
             break;
         }
-        let path = track.file_path.clone();
-        let fs_storage = storage.clone();
-        let prepared = tokio::task::spawn_blocking(move || {
-            if current(&fs_storage, &track)? {
-                Ok(None)
-            } else {
-                prepare(&fs_storage, &track, Uuid::now_v7()).map(Some)
+        report.checked += 1;
+        match current(storage, &track) {
+            Ok(true) => {}
+            Ok(false) => pending.push(track),
+            Err(error) => {
+                tracing::warn!("Checking metadata for {} failed: {error:#}", track.file_path);
+                report.problems.push((track.id, track.file_path));
             }
-        })
-        .await?;
+        }
+    }
+    (report, pending)
+}
+
+// Caller holds the scan lock and has recovered both journals.
+pub(super) async fn process(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+    ids: &[Uuid],
+) -> anyhow::Result<Report> {
+    let mut tracks: Vec<Track> = sqlx::query_as(
+        "SELECT t.id,t.file_path,t.content_hash,t.title,a.name AS artist,al.cover_path,
+                COALESCE(l.plain,'') AS plain,COALESCE(l.synced,'[]'::jsonb) AS synced,
+                s.source_hash AS exported_hash,s.cover_stamp,s.lyrics_hash,s.lyrics_extension
+         FROM readable_tracks t JOIN artists a ON a.id=t.artist_id LEFT JOIN albums al ON al.id=t.album_id
+         LEFT JOIN track_lyrics l ON l.track_id=t.id LEFT JOIN file_metadata_state s ON s.track_id=t.id
+         WHERE t.id=ANY($1) AND NOT EXISTS(
+             SELECT 1 FROM file_metadata_exports j WHERE j.track_id=t.id AND j.completed_at IS NULL)
+         ORDER BY t.created_at,t.id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    // Check at most two halves of one page concurrently. Only changed
+    // tracks need preparation, and all journal writes stay in catalog order.
+    let second = tracks.split_off(tracks.len().div_ceil(2));
+    let checks = [tracks, second].into_iter().filter(|part| !part.is_empty()).map(|part| {
+        let storage = storage.clone();
+        let cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || check(&storage, &cancel, part))
+    });
+    let mut report = Report::default();
+    let mut pending = Vec::new();
+    for (checked, changes) in futures_util::future::try_join_all(checks).await? {
+        report.checked += checked.checked;
+        report.problems.extend(checked.problems);
+        pending.extend(changes);
+    }
+    for track in pending {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let path = track.file_path.clone();
+        let id = track.id;
+        let fs_storage = storage.clone();
         let result = async {
-            let Some((job, mut guard)) = prepared? else {
-                return Ok::<_, anyhow::Error>(false);
-            };
+            let (job, mut guard) =
+                tokio::task::spawn_blocking(move || prepare(&fs_storage, &track, Uuid::now_v7())).await??;
             if job.files.is_empty() {
                 let mut tx = db.begin().await?;
                 save_state(&mut tx, &job).await?;
@@ -429,7 +491,7 @@ pub(super) async fn run(db: &PgPool, storage: &Storage, cancel: &CancellationTok
             Ok(false) => {}
             Err(error) => {
                 tracing::warn!("Metadata export for {path} failed: {error:#}");
-                report.problems.push(path);
+                report.problems.push((id, path));
             }
         }
     }

@@ -13,7 +13,7 @@ Usage: make <target>
 Local development
   backend          Start PostgreSQL, apply migrations, and run the Rust API
   frontend         Start the Next.js development server
-  db               Start the local PostgreSQL container
+  db               Start the local PostgreSQL container and wait for readiness
   migrate          Apply database migrations
   mert             Start the MERT development service
   model            Download the MERT model weights
@@ -53,6 +53,16 @@ db:
 		-e POSTGRES_USER=music -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=music \
 		-v caimack-rust-dev-db:/var/lib/postgresql/data \
 		postgres:17-alpine
+	@# The temporary PostgreSQL server used for initialization only listens on a Unix socket.
+	@attempts=60; \
+	until docker exec caimack-rust-dev-db pg_isready -q -h 127.0.0.1 -U music -d music -t 1; do \
+		attempts=$$((attempts - 1)); \
+		if [ "$$attempts" -eq 0 ]; then \
+			echo "PostgreSQL did not become ready. Check: docker logs caimack-rust-dev-db" >&2; \
+			exit 1; \
+		fi; \
+		sleep 1; \
+	done
 
 migrate: db
 	cd backend && cargo sqlx migrate run --source ../db/migrations

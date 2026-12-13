@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_value AS \"revision!\", recording_revision AS \"recording_revision!\",\n                  v.vectors AS \"vectors!\", v.fingerprint\n           FROM catalog_revision CROSS JOIN (\n               SELECT count(*) AS vectors,\n                      bit_xor(hash_record_extended(ROW(e.track_id, e.xmin, c.tempo_bpm, c.musical_key, c.loudness_lufs), 0)) AS fingerprint\n               FROM track_embeddings e JOIN tracks t ON t.id = e.track_id\n               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n                          AND e.source_hash = t.content_hash ) v",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "catalog_revision",
+            "name": "last_value"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "recording_revision!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "catalog_revision",
+            "name": "recording_revision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "vectors!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "fingerprint",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Varchar",
+        "Int4",
+        "Varchar",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "78a67ebe18b804055a2d91df932516ae0226eb9a223aaa60e076850f7120d4fe"
+}

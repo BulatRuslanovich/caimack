@@ -2,7 +2,9 @@
 
 package app.caimack.session
 
+import androidx.datastore.core.okio.OkioStorage
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.PreferencesSerializer
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.Executors
@@ -21,6 +23,8 @@ import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,7 +60,12 @@ class SessionAuthenticatorTest {
         web.start()
 
         directory = Files.createTempDirectory("session").toFile()
-        val preferences = PreferenceDataStoreFactory.create(scope = scope) { File(directory, "test.preferences_pb") }
+        val preferences = PreferenceDataStoreFactory.create(
+            storage = OkioStorage(FileSystem.SYSTEM, PreferencesSerializer) {
+                File(directory, "test.preferences_pb").absolutePath.toPath()
+            },
+            scope = scope,
+        )
         val server = Server(preferences)
         runBlocking { server.remember(web.url("/").toString()) }
 

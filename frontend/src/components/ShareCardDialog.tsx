@@ -3,13 +3,21 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatArtists } from "@/lib/format";
 import { activeLineAt } from "@/lib/lyrics";
 import { trackCoverUrl } from "@/lib/media";
 import { queries } from "@/lib/queries";
-import { SHARE_CARD_SIZES, renderShareCard, type ShareCardFormat } from "@/lib/shareCard";
+import {
+  SHARE_CARD_SIZES,
+  renderShareCard,
+  type ShareCardFormat,
+  type ShareCardInput,
+} from "@/lib/shareCard";
+import { useCoverTone } from "@/lib/useCoverTone";
 import { useToast } from "@/lib/useToast";
+import { pressingFilter } from "@/lib/winter";
+import { useWinter, useNewYearActive } from "@/lib/theme";
 import type { Track } from "@/lib/types";
 import { saveFile } from "@/lib/download";
 import { useT } from "@/contexts/I18nContext";
@@ -33,12 +41,20 @@ export function ShareCardDialog({
 }) {
   const t = useT();
   const { notify, notifyError } = useToast();
+  const winter = useWinter();
+  const festiveVinyl = useNewYearActive() && winter.vinyl;
+  const backdropTone = useCoverTone(trackCoverUrl(track, "thumb"), "player");
   const [format, setFormat] = useState<ShareCardFormat>("story");
   const [withLyric, setWithLyric] = useState(true);
-  const [card, setCard] = useState<{ blob: Blob; url: string } | null>(null);
+  const [rendered, setRendered] = useState<{
+    input: ShareCardInput;
+    format: ShareCardFormat;
+    blob: Blob;
+    url: string;
+  } | null>(null);
 
   const lyrics = useQuery({ ...queries.lyrics(track.id), enabled: track.hasLyrics });
-  const waveform = useQuery(queries.waveform(track.id));
+  const waveform = useQuery(queries.waveform(track.id, track.mediaVersion));
 
   const lines = lyrics.data?.lines ?? [];
   const lineIndex = activeLineAt(lines, positionSeconds * 1000);
@@ -51,29 +67,44 @@ export function ShareCardDialog({
   const ready = !lyrics.isFetching && !waveform.isFetching;
   const fileName = `${track.title} — ${formatArtists(track)}.png`.replace(/[\\/:*?"<>|]/g, "_");
 
+  const input = useMemo<ShareCardInput | null>(() => {
+    if (!ready || backdropTone === undefined) return null;
+    return {
+      title: track.title,
+      artist: formatArtists(track),
+      album: track.albumTitle,
+      coverUrl: trackCoverUrl(track, "full"),
+      festiveVinyl: festiveVinyl ? pressingFilter(track) : undefined,
+      backdropTone,
+      lyric: withLyric ? lyric : null,
+      peaks: waveform.data,
+      progress: track.durationSeconds > 0 ? positionSeconds / track.durationSeconds : 0,
+      caption: t("share.caption"),
+    };
+  }, [
+    ready,
+    backdropTone,
+    track,
+    festiveVinyl,
+    withLyric,
+    lyric,
+    waveform.data,
+    positionSeconds,
+    t,
+  ]);
+  const card = rendered?.input === input && rendered.format === format ? rendered : null;
+
   useEffect(() => {
-    if (!ready) return;
+    if (!input) return;
 
     let cancelled = false;
     let url: string | null = null;
 
-    void renderShareCard(
-      {
-        title: track.title,
-        artist: formatArtists(track),
-        album: track.albumTitle,
-        coverUrl: trackCoverUrl(track, "full"),
-        lyric: withLyric ? lyric : null,
-        peaks: waveform.data,
-        progress: track.durationSeconds > 0 ? positionSeconds / track.durationSeconds : 0,
-        caption: t("share.caption"),
-      },
-      format,
-    )
+    void renderShareCard(input, format)
       .then((blob) => {
         if (cancelled) return;
         url = URL.createObjectURL(blob);
-        setCard({ blob, url });
+        setRendered({ input, format, blob, url });
       })
       .catch((error: unknown) => {
         if (!cancelled) notifyError(error);
@@ -83,7 +114,7 @@ export function ShareCardDialog({
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [ready, format, withLyric, lyric, waveform.data, track, positionSeconds, t, notifyError]);
+  }, [input, format, notifyError]);
 
   const file = card ? new File([card.blob], fileName, { type: "image/png" }) : null;
   const canShareFile =

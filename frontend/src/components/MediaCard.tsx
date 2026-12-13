@@ -19,13 +19,14 @@ import { useT } from "@/contexts/I18nContext";
 import { PlaylistCover } from "./collection/PlaylistCover";
 import { AlbumCover, ArtistCover, Cover } from "./Cover";
 import { ListMusicIcon } from "lucide-react";
-import { BufferingRing } from "./PlaybackIndicators";
+import { BufferingRing, PlayingGlyph } from "./PlaybackIndicators";
 import { LibraryItemMenu } from "./LibrarySaveButton";
 import { PlayBadge } from "./PlayBadge";
 
 export function Card<T extends string>({
   href,
   onClick,
+  actionLabel,
   active = false,
   prefetch,
   cover,
@@ -42,6 +43,7 @@ export function Card<T extends string>({
 }: {
   href?: Route<T>;
   onClick?: () => void;
+  actionLabel?: string;
   active?: boolean;
   prefetch?: () => void;
   cover: ReactNode;
@@ -68,6 +70,7 @@ export function Card<T extends string>({
           current && "text-primary",
         )}
       >
+        {action && <PlayingGlyph />}
         {title}
       </span>
       <span className="library-secondary line-clamp-2 text-sm leading-snug">{subtitle}</span>
@@ -80,8 +83,8 @@ export function Card<T extends string>({
     <>
       <div
         className={cn(
-          "card-art relative overflow-hidden rounded-xs bg-accent",
-          list ? "size-14 shrink-0" : "mb-3.5 aspect-square w-full",
+          "card-art relative overflow-hidden rounded-sm bg-accent",
+          list ? "size-14 shrink-0" : "mb-1.5 aspect-square w-full",
           round && "rounded-full",
         )}
       >
@@ -105,6 +108,7 @@ export function Card<T extends string>({
         type="button"
         data-round={round}
         onClick={onClick}
+        aria-label={actionLabel}
         aria-pressed={active || undefined}
         className={cn("media-card group relative", shell)}
       >
@@ -137,6 +141,7 @@ export function Card<T extends string>({
         <button
           type="button"
           onClick={onClick}
+          aria-label={actionLabel}
           aria-pressed={active || undefined}
           className={cn(shell, "flex-1")}
         >

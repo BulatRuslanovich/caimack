@@ -5,6 +5,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { advanceIn } from "./playerQueue";
 import type { PlaybackCollection, RepeatMode } from "./playerTypes";
 import { queueEntries } from "./queueEntries";
+import { acceptRadioEntries } from "./radioEntries";
 import type { PersistedPlayer } from "./usePlayerStorage";
 
 export function useQueueState() {
@@ -17,9 +18,11 @@ export function useQueueState() {
   const queueRef = useRef<Track[]>([]);
   const orderRef = useRef<number[]>([]);
   const originalQueueRef = useRef<Track[]>([]);
+  const [editRevision, setEditRevision] = useState(0);
 
-  const applyQueue = useCallback((tracks: Track[], nextOrder: number[]) => {
+  const updateQueue = useCallback((tracks: Track[], nextOrder: number[]) => {
     const entries = queueEntries(tracks, queueRef.current);
+    acceptRadioEntries(entries);
     queueRef.current = entries;
     orderRef.current = nextOrder;
     setQueue(entries);
@@ -27,10 +30,19 @@ export function useQueueState() {
     if (!entries.length) setCollection(null);
   }, []);
 
+  // Hydration, radio refills and metadata patches must not take over another tab's session.
+  const applyQueue = useCallback(
+    (tracks: Track[], nextOrder: number[]) => {
+      setEditRevision((revision) => revision + 1);
+      updateQueue(tracks, nextOrder);
+    },
+    [updateQueue],
+  );
+
   const currentTrack = currentIndex >= 0 ? (queue[currentIndex] ?? null) : null;
   const restoreSession = useCallback(
     (saved: PersistedPlayer) => {
-      applyQueue(
+      updateQueue(
         saved.queue,
         saved.queue.map((_, index) => index),
       );
@@ -40,7 +52,7 @@ export function useQueueState() {
       setRepeat(saved.repeat);
       setCollection(saved.collection ?? null);
     },
-    [applyQueue],
+    [updateQueue],
   );
   const nextTrack = useMemo(() => {
     const step = advanceIn(order, currentIndex, 1, repeat === "all");
@@ -61,7 +73,9 @@ export function useQueueState() {
     queueRef,
     orderRef,
     originalQueueRef,
+    updateQueue,
     applyQueue,
+    editRevision,
     currentTrack,
     nextTrack,
     restoreSession,

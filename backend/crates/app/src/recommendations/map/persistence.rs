@@ -7,10 +7,10 @@ use reco::map::{self, MapLayout};
 use reco::snapshot::Snapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, types::Json};
+use sqlx::PgPool;
 
 use super::super::{compute::ComputePool, index::Library};
-use super::MapProjection;
+use super::{Layout, MapProjection};
 use crate::{AppResult, text::hex_lower};
 
 // Bump the corresponding version when projection semantics or the saved representation change.
@@ -70,76 +70,110 @@ fn fingerprints(snapshot: &Snapshot) -> Vec<String> {
         .collect()
 }
 
-pub(super) async fn build(
-    db: &PgPool,
-    pool: &ComputePool,
-    library: Arc<Library>,
+// Bound the dominant exact search, not the library size. Even a very
+// large saved layout can accept a few new points or serve a cache hit.
+const MAX_COMPARISONS: usize = 4096 * 4096;
+
+fn prepare(
+    snapshot: &Snapshot,
     projection: MapProjection,
-) -> AppResult<Arc<MapLayout>> {
-    let started = std::time::Instant::now();
-    let (library, vectors) = pool
-        .run(move || {
-            let vectors = fingerprints(&library.snapshot);
-            (library, vectors)
-        })
-        .await?;
-    let version = match projection {
-        MapProjection::TwoD => LAYOUT_VERSION_2D.to_string(),
-        MapProjection::ThreeD => format!("3d:{LAYOUT_VERSION_3D}"),
-    };
-    let key = format!("{version}:{}:{}", media::mert::MODEL_ID, media::mert::windows::STRATEGY);
-    let mut tx = db.begin().await?;
-    // Coordinate concurrent builders, including when the cache row does not exist yet.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 13))").bind(&key).execute(&mut *tx).await?;
-    let saved: Option<Json<serde_json::Value>> =
-        sqlx::query_scalar("SELECT payload FROM library_map_cache WHERE cache_key = $1")
-            .bind(&key)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let saved = saved.and_then(|Json(value)| match serde_json::from_value::<SavedMap>(value) {
+    payload: Option<String>,
+) -> AppResult<(Layout, Option<String>)> {
+    let saved = payload.and_then(|payload| match serde_json::from_str::<SavedMap>(&payload) {
         Ok(saved) if saved.valid(projection) => Some(saved),
         _ => {
             tracing::warn!("Ignoring invalid persisted music map; rebuilding layout");
             None
         }
     });
-    let (saved, changed) = pool
-        .run(move || {
-            let project = match projection {
-                MapProjection::TwoD => map::layout,
-                MapProjection::ThreeD => map::layout_3d,
-            };
-            if let Some(saved) = saved {
-                if saved.vectors == vectors
-                    && saved.layout.tracks.iter().copied().eq(library.snapshot.metas().iter().map(|m| m.track_id))
-                {
-                    return (saved, false);
-                }
-                let anchors = saved.anchors(&library.snapshot, &vectors);
-                let layout = project(&library.snapshot, Some(&anchors));
-                (SavedMap { layout, vectors }, true)
-            } else {
-                let layout = project(&library.snapshot, None);
-                (SavedMap { layout, vectors }, true)
-            }
-        })
-        .await?;
-    if changed {
-        sqlx::query(
-            "INSERT INTO library_map_cache (cache_key, payload) VALUES ($1, $2)
-             ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
-        )
-        .bind(&key)
-        .bind(Json(&saved))
-        .execute(&mut *tx)
-        .await?;
+    // A cold map with no saved anchors can be deferred before hashing the matrix.
+    if saved.is_none() && map::neighbour_comparisons(snapshot.len(), 0) > MAX_COMPARISONS {
+        return Ok((Layout { points: Arc::default(), deferred: true }, None));
+    }
+    let vectors = fingerprints(snapshot);
+    let anchors = if let Some(saved) = saved {
+        if saved.vectors == vectors
+            && saved.layout.tracks.iter().copied().eq(snapshot.metas().iter().map(|m| m.track_id))
+        {
+            return Ok((Layout { points: Arc::new(saved.layout), deferred: false }, None));
+        }
+        saved.anchors(snapshot, &vectors)
+    } else {
+        MapLayout::default()
+    };
+    let comparisons = map::neighbour_comparisons(snapshot.len(), anchors.len());
+    if comparisons > MAX_COMPARISONS {
+        tracing::warn!(?projection, tracks = snapshot.len(), comparisons, "Music map build deferred");
+        return Ok((Layout { points: Arc::new(anchors), deferred: true }, None));
+    }
+    let project = match projection {
+        MapProjection::TwoD => map::layout,
+        MapProjection::ThreeD => map::layout_3d,
+    };
+    let saved = SavedMap { layout: project(snapshot, Some(&anchors)), vectors };
+    let payload = serde_json::to_string(&saved).map_err(crate::AppError::internal)?;
+    Ok((Layout { points: Arc::new(saved.layout), deferred: false }, Some(payload)))
+}
+
+pub(super) async fn build(
+    db: &PgPool,
+    pool: &ComputePool,
+    library: Arc<Library>,
+    projection: MapProjection,
+    current: impl Fn() -> bool,
+) -> AppResult<Option<Layout>> {
+    let started = std::time::Instant::now();
+    let version = match projection {
+        MapProjection::TwoD => LAYOUT_VERSION_2D.to_string(),
+        MapProjection::ThreeD => format!("3d:{LAYOUT_VERSION_3D}"),
+    };
+    let key = format!("{version}:{}:{}", media::mert::MODEL_ID, media::mert::windows::STRATEGY);
+    // Release the connection before waiting for a worker or decoding JSON.
+    let saved: Option<(String, String)> =
+        sqlx::query_as("SELECT xmin::text, payload::text FROM library_map_cache WHERE cache_key = $1")
+            .bind(&key)
+            .fetch_optional(db)
+            .await?;
+    let (revision, payload) = saved.unzip();
+    let (layout, payload) = pool.run(move || prepare(&library.snapshot, projection, payload)).await??;
+    if !current() {
+        return Ok(None);
+    }
+    if let Some(payload) = payload {
+        // Compare and swap the observed row, including the initially absent case.
+        // An older builder must never overwrite a concurrent publication.
+        let mut tx = db.begin().await?;
+        let written = if let Some(revision) = revision {
+            sqlx::query(
+                "UPDATE library_map_cache SET payload=$2::jsonb, updated_at=now()
+                         WHERE cache_key=$1 AND xmin::text=$3",
+            )
+            .bind(&key)
+            .bind(payload)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?
+        } else {
+            sqlx::query(
+                "INSERT INTO library_map_cache(cache_key,payload) VALUES ($1,$2::jsonb)
+                         ON CONFLICT (cache_key) DO NOTHING",
+            )
+            .bind(&key)
+            .bind(payload)
+            .execute(&mut *tx)
+            .await?
+        };
+        if written.rows_affected() == 0 || !current() {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        tx.commit().await?;
         tracing::info!(
             ?projection,
-            tracks = saved.layout.len(),
+            tracks = layout.points.len(),
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Music map layout built and saved"
         );
     }
-    tx.commit().await?;
-    Ok(Arc::new(saved.layout))
+    Ok(Some(layout))
 }

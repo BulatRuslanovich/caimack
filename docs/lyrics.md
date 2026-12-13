@@ -75,10 +75,8 @@ animation. The editor keeps the original rich source text when available.
 
 ## Provider configuration and attribution
 
-`LRCLIB_BASE_URL` continues to configure LRCLIB. Optional
-`BETTER_LYRICS_API_KEY` supplies the Better Lyrics `X-API-Key` header.
-Docker Compose forwards the same setting from the root `.env` file. The public
-TTML endpoint may only serve cached requests without a key. Better Lyrics TTML
+See [configuration](configuration.md) for the LRCLIB URL and Better Lyrics
+key. The public TTML endpoint may serve only cached requests without a key. Better Lyrics TTML
 must contain explicit song/artist identity metadata; an ambiguous response is
 discarded even if the API returns HTTP 200.
 

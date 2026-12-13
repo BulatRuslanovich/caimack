@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod actions;
+mod manifest;
 pub mod tags;
 
-use std::collections::BTreeMap;
-
-use chrono::{DateTime, Utc};
+use chrono::Utc;
+use futures_util::{TryStreamExt, future::ready};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::catalog::{albums, artists, tracks};
-use crate::library::playlists;
+use crate::catalog::dto::{AlbumDto, ArtistDto, TrackDto};
+use crate::catalog::{albums, artists, lyrics, tracks};
+use crate::library::{collection, folders, playlists};
 use crate::storage::Storage;
 use crate::{AppResult, text::hex_lower};
+pub use manifest::{Export, Manifest};
 
 pub fn hash(bytes: &[u8]) -> String {
     hex_lower(&Sha256::digest(bytes))
@@ -23,126 +25,190 @@ pub fn hash(bytes: &[u8]) -> String {
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
-pub struct AudioFile {
-    pub id: Uuid,
-    pub audio_version: String,
-    pub file_hash: String,
-    pub size: i64,
-    pub extension: String,
+struct AudioFile {
+    id: Uuid,
+    audio_version: String,
+    file_hash: String,
+    size: i64,
+    extension: String,
 }
 
 #[derive(Serialize)]
-pub struct Asset {
-    pub path: String,
-    pub version: String,
+struct Asset {
+    path: String,
+    version: String,
 }
 
-/// Catalog reads share one MVCC snapshot. In particular, an incomplete or
-/// independently paginated track listing must never be used as a deletion list.
-pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<Value> {
+#[derive(Serialize, sqlx::FromRow)]
+struct Waveform {
+    #[serde(skip)]
+    track_id: Uuid,
+    peaks: Vec<u8>,
+    version: i32,
+}
+
+/// Read every catalog section from one MVCC snapshot. Only the completed
+/// manifest is sent to the client, after the transaction has ended.
+pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<Manifest> {
+    let mut out = Manifest::start().await?;
     tags::prepare_identities(db, storage).await?;
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let server: Uuid = sqlx::query_scalar("SELECT id FROM sync_identity").fetch_one(&mut *tx).await?;
     let username: String =
         sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user).fetch_one(&mut *tx).await?;
-    let tracks = tracks::fetch(&mut *tx, tracks::select(user)).await?;
-    let albums = albums::fetch(&mut *tx, albums::select()).await?;
-    let artists = artists::fetch_where(&mut *tx, |_| {}, "a.name, a.id", i64::MAX).await?;
-    let files: Vec<AudioFile> = sqlx::query_as(
+    out.field("serverId", &server).await?;
+    out.field("user", &json!({"id":user, "username":username})).await?;
+
+    let mut tracks = tracks::select(user);
+    out.array("tracks", tracks.build_query_as::<tracks::TrackRow>().fetch(&mut *tx).map_ok(TrackDto::from)).await?;
+    let mut albums = albums::select();
+    out.array("albums", albums.build_query_as::<AlbumDto>().fetch(&mut *tx)).await?;
+    let mut artists = sqlx::QueryBuilder::new(artists::ARTIST_SELECT);
+    artists.push(" ORDER BY a.name, a.id");
+    out.array("artists", artists.build_query_as::<ArtistDto>().fetch(&mut *tx)).await?;
+
+    let files = sqlx::query_as::<_, AudioFile>(
         "SELECT t.id, COALESCE(s.audio_hash,t.media_cache_hash,t.content_hash) AS audio_version, content_hash AS file_hash,
          file_size AS size, CASE WHEN lower(file_path) LIKE '%.flac' THEN 'flac' ELSE 'mp3' END AS extension
          FROM tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id AND s.source_hash=t.content_hash ORDER BY t.id",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let saved_library = crate::library::collection::list(&mut *tx, user).await?;
-    let library_order = crate::library::folders::order(&mut *tx, user).await?;
-    let library_folders = crate::library::folders::list(&mut *tx, user).await?;
-    let mut pq = playlists::select();
-    pq.push(" WHERE p.user_id=").push_bind(user).push(" OR p.is_public ORDER BY p.name,p.id");
-    let playlist_summaries = playlists::fetch(&mut *tx, pq).await?;
-    let ids: Vec<Uuid> = playlist_summaries.iter().map(|p| p.id).collect();
-    let members: Vec<(Uuid, Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT playlist_id,track_id,added_at FROM playlist_tracks WHERE playlist_id=ANY($1) ORDER BY position,id",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut playlist_tracks: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
-    let mut playlist_track_added_at = BTreeMap::new();
-    for (playlist, track, added_at) in members {
-        playlist_tracks.entry(playlist).or_default().push(track);
-        if let Some(at) = added_at {
-            playlist_track_added_at.entry(playlist).or_insert_with(BTreeMap::new).insert(track, at);
-        }
-    }
-    let genres: Vec<sqlx::types::Json<Value>> = sqlx::query_scalar(
+    );
+    out.array("files", files.fetch(&mut *tx)).await?;
+    out.array("savedLibrary", collection::stream(&mut *tx, user)).await?;
+    let order = sqlx::query_as::<_, (String, Json<Vec<String>>)>(folders::ORDER).bind(user);
+    out.object("libraryOrder", order.fetch(&mut *tx)).await?;
+    let folders = sqlx::query_as::<_, folders::Folder>(folders::LIST).bind(user);
+    out.array("libraryFolders", folders.fetch(&mut *tx)).await?;
+
+    let mut playlists = playlists::select();
+    playlists.push(" WHERE p.user_id=").push_bind(user).push(" OR p.is_public ORDER BY p.name,p.id");
+    out.array("playlists", playlists.build_query_as::<playlists::PlaylistDto>().fetch(&mut *tx)).await?;
+    out.playlist_members(&mut tx, user).await?;
+
+    let genres = sqlx::query_scalar::<_, Json<Value>>(
         "SELECT jsonb_build_object('id',g.id,'name',g.name,'trackCount',count(t.id),'coverAlbumIds',
           COALESCE(jsonb_agg(DISTINCT t.album_id) FILTER (WHERE t.album_id IS NOT NULL),'[]'))
          FROM genres g LEFT JOIN tracks t ON t.genre_id=g.id GROUP BY g.id ORDER BY g.name",
+    );
+    out.array("genres", genres.fetch(&mut *tx)).await?;
+    out.object("lyrics", lyrics::all(&mut tx).map_ok(|lyric| (lyric.track_id, lyric))).await?;
+    let waveforms = sqlx::query_as::<_, Waveform>(
+        "SELECT c.track_id, c.waveform AS peaks, c.version
+         FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash
+         WHERE c.version = $1 AND c.succeeded AND c.waveform IS NOT NULL",
     )
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut lyrics = BTreeMap::<Uuid, Value>::new();
-    for lyric in crate::catalog::lyrics::all(&mut tx).await? {
-        lyrics.insert(lyric.track_id, serde_json::to_value(lyric).map_err(crate::AppError::internal)?);
-    }
-    let waveform_rows: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
-        "SELECT track_id,waveform FROM track_cues WHERE version=$1 AND succeeded AND waveform IS NOT NULL",
-    )
-    .bind(media::cues::VERSION)
-    .fetch_all(&mut *tx)
-    .await?;
-    let waveforms: BTreeMap<_, _> = waveform_rows
-        .into_iter()
-        .map(|(id, peaks)| (id, json!({"peaks":peaks,"version":media::cues::VERSION})))
-        .collect();
-    let recent: Vec<Uuid> = sqlx::query_scalar(
+    .bind(media::cues::VERSION);
+    out.object("waveforms", waveforms.fetch(&mut *tx).map_ok(|row| (row.track_id, row))).await?;
+    let recent = sqlx::query_scalar::<_, Uuid>(
         "SELECT track_id FROM listening_history WHERE user_id=$1 GROUP BY track_id ORDER BY max(played_at) DESC LIMIT 1000"
-    ).bind(user).fetch_all(&mut *tx).await?;
-    let vector_revision: String = sqlx::query_scalar(
-        "SELECT COALESCE(string_agg(track_id::text || source_hash || analyzed_at::text, ',' ORDER BY track_id),'')
-         FROM track_embeddings WHERE succeeded",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let assets: Vec<(String, String)> = sqlx::query_as(
+    ).bind(user);
+    out.array("recent", recent.fetch(&mut *tx)).await?;
+    out.field("vectorVersion", &vector_version(&mut tx).await?).await?;
+
+    let assets = sqlx::query_as::<_, (String, String)>(
         "SELECT 'api/albums/'||id||'/cover',cover_path FROM albums WHERE cover_path IS NOT NULL
          UNION ALL SELECT 'api/artists/'||id||'/image',image_path FROM artists WHERE image_path IS NOT NULL
          UNION ALL SELECT 'api/playlists/'||id||'/cover',cover_path FROM playlists
           WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)",
     )
-    .bind(user)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    let mut asset_manifest = Vec::new();
-    for (path, file) in assets {
-        // Include mtime for administrative in-place image replacements, too.
-        if let Some(file_path) = storage.existing(&file)
-            && let Ok(meta) = tokio::fs::metadata(file_path).await
-        {
-            asset_manifest.push(Asset {
+    .bind(user);
+    let assets = assets
+        .fetch(&mut *tx)
+        .map_ok(|(path, file)| async move {
+            let Some(file_path) = storage.resolve(&file).ok() else { return Ok(None) };
+            let Ok(meta) = tokio::fs::metadata(file_path).await else { return Ok(None) };
+            // Include mtime for administrative in-place image replacements, too.
+            Ok(meta.is_file().then(|| Asset {
                 path,
                 version: hash(format!("{file}:{:?}:{}", meta.modified().ok(), meta.len()).as_bytes()),
-            });
-        }
-    }
-    Ok(json!({
-        "protocol":1, "serverId":server, "user":{"id":user,"username":username},
-        "generatedAt":chrono::Utc::now(), "tracks":tracks, "files":files, "albums":albums,"artists":artists,
-        "libraryOrder":library_order, "savedLibrary":saved_library, "libraryFolders":library_folders, "genres":genres, "playlists":playlist_summaries, "playlistTracks":playlist_tracks,
-        "playlistTrackAddedAt":playlist_track_added_at,
-        "lyrics":lyrics,"waveforms":waveforms,"recent":recent,"assets":asset_manifest,
-        "vectorVersion":hash(vector_revision.as_bytes())
-    }))
+            }))
+        })
+        .try_buffered(16)
+        .try_filter_map(|asset| ready(Ok(asset)));
+    out.array("assets", assets).await?;
+    tx.commit().await?;
+    out.field("generatedAt", &Utc::now()).await?;
+    Ok(out)
 }
 
-pub async fn vectors(db: &PgPool) -> AppResult<Value> {
-    let rows: Vec<sqlx::types::Json<Value>> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('trackId',track_id,'modelId',model_id,'strategy',strategy,
-         'dimension',dimension,'sourceHash',source_hash,'vector',vector) FROM track_embeddings WHERE succeeded ORDER BY track_id"
-    ).fetch_all(db).await?;
-    Ok(json!({"protocol":1,"items":rows}))
+// Match the one-dimensional, one-based array expected by SQLx and the
+// length checked by Snapshot::push. Inspect the array shape only once.
+macro_rules! export_embeddings {
+    ($select:tt) => {
+        crate::recommendations::index::current_embeddings!(
+            $select,
+            "AND array_dims(e.vector) = ('[1:' || e.dimension || ']') ORDER BY e.track_id"
+        )
+    };
+}
+
+async fn vector_version(db: &mut sqlx::PgConnection) -> AppResult<String> {
+    // As in the online index, xmin catches replacements at the same analyzed_at
+    // without serializing every float on each sync. Keep the timestamp as well
+    // because transaction IDs wrap and are local to the database.
+    let mut rows = export_embeddings!(
+        r#"SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash,
+                  e.analyzed_at, e.xmin::text AS "revision!"
+           FROM track_embeddings e JOIN tracks t ON t.id = e.track_id"#
+    )
+    .fetch(db);
+    let mut digest = Sha256::new();
+    while let Some(row) = rows.try_next().await? {
+        digest.update(row.track_id.as_bytes());
+        for value in [row.model_id, row.strategy, row.source_hash] {
+            digest.update(value.as_bytes());
+            digest.update([0]);
+        }
+        digest.update(row.dimension.to_le_bytes());
+        digest.update(row.analyzed_at.timestamp_micros().to_le_bytes());
+        digest.update(row.revision.as_bytes());
+        digest.update([0]);
+    }
+    Ok(hex_lower(&digest.finalize()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Vector {
+    track_id: Uuid,
+    model_id: String,
+    strategy: String,
+    dimension: i32,
+    source_hash: String,
+    vector: Vec<f32>,
+}
+
+pub struct VectorExport {
+    pub version: String,
+    /// Absent when the requested snapshot is no longer current.
+    pub export: Option<Export>,
+}
+
+pub async fn vectors(db: &PgPool, expected: Option<&str>) -> AppResult<VectorExport> {
+    let mut out = Manifest::start().await?;
+    let mut tx = db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let version = vector_version(&mut tx).await?;
+    if expected.is_some_and(|expected| expected != version) {
+        tx.commit().await?;
+        return Ok(VectorExport { version, export: None });
+    }
+    let rows = export_embeddings!(
+        "SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash, e.vector
+         FROM track_embeddings e JOIN tracks t ON t.id = e.track_id"
+    );
+    out.array(
+        "items",
+        rows.fetch(&mut *tx).map_ok(|row| Vector {
+            track_id: row.track_id,
+            model_id: row.model_id,
+            strategy: row.strategy,
+            dimension: row.dimension,
+            source_hash: row.source_hash,
+            vector: row.vector,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(VectorExport { version, export: Some(out.finish().await?) })
 }

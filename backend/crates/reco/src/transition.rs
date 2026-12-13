@@ -9,8 +9,8 @@ const NEUTRAL: f64 = 0.5;
 
 pub fn smoothness(from: &TrackMeta, to: &TrackMeta) -> f64 {
     let parts = [tempo(from.tempo_bpm, to.tempo_bpm), key(from.musical_key, to.musical_key), loudness(from, to)];
-    let known: Vec<f64> = parts.into_iter().flatten().collect();
-    if known.is_empty() { NEUTRAL } else { known.iter().sum::<f64>() / known.len() as f64 }
+    let (total, count) = parts.into_iter().flatten().fold((0.0, 0), |(total, count), value| (total + value, count + 1));
+    if count == 0 { NEUTRAL } else { total / f64::from(count) }
 }
 
 pub fn tempo(from: Option<f32>, to: Option<f32>) -> Option<f64> {

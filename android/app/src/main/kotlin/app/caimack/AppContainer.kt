@@ -43,6 +43,7 @@ import app.caimack.ui.RecentSearches
 import app.caimack.session.Server
 import app.caimack.session.Session
 import app.caimack.session.SessionAuthenticator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +59,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -75,8 +78,10 @@ import app.caimack.sync.SyncScheduler
 import app.caimack.session.SessionState
 import java.io.IOException
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
@@ -87,14 +92,35 @@ class AppContainer(context: Context) {
     private val audiobookExperimentRefresh = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var audiobookExperimentStreamOwner: AudiobookAccount? = null
     val audiobooksEnabled = audiobookExperiment.asStateFlow()
-    private var capabilitiesFor: String? = null
-    suspend fun refreshCapabilities() {
-        val address = server.url.value?.toString()
-        if (address != capabilitiesFor) recommendationsEnabled.value = false
-        val capabilities = api.capabilities()
-        if (server.url.value?.toString() == address) {
-            recommendationsEnabled.value = capabilities.recommendationsEnabled
-            capabilitiesFor = address
+    internal data class ServerVersion(val address: HttpUrl, val version: String?)
+
+    private val serverVersionState = MutableStateFlow<ServerVersion?>(null)
+    internal val serverVersion = serverVersionState.asStateFlow()
+    private val capabilitiesRefresh = Mutex()
+    private var capabilitiesFor: HttpUrl? = null
+
+    suspend fun refreshCapabilities() = capabilitiesRefresh.withLock {
+        val address = server.url.value ?: return@withLock
+        if (address != capabilitiesFor) {
+            recommendationsEnabled.value = false
+            serverVersionState.value = null
+        }
+        try {
+            val response = api.capabilities()
+            val capabilities = response.body() ?: throw HttpException(response)
+            if (server.url.value == address) {
+                recommendationsEnabled.value = capabilities.recommendationsEnabled
+                capabilitiesFor = address
+                // Offline sync can synthesize a config response to preserve recommendations.
+                serverVersionState.value = if (response.raw().networkResponse != null) {
+                    ServerVersion(address, capabilities.version?.trim())
+                } else null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (server.url.value == address) serverVersionState.value = null
+            throw error
         }
     }
 
@@ -376,14 +402,22 @@ class AppContainer(context: Context) {
                 val key = owner.server.toString()
                 var first = true
                 audiobookExperimentRefresh.trySend(Unit)
-                for (request in audiobookExperimentRefresh) {
+                for (signal in audiobookExperimentRefresh) {
                     if (audiobookExperimentStreamOwner == owner) continue
                     val remote = try {
-                        withTimeoutOrNull(4_000) { api.audiobookExperiment().enabled }
+                        withTimeoutOrNull(4_000) {
+                            val response = api.audiobookExperiment()
+                            when {
+                                response.code() == 404 -> false
+                                response.isSuccessful -> response.body()?.enabled
+                                else -> null
+                            }
+                        }
                     } catch (_: IOException) {
                         null
-                    } catch (error: retrofit2.HttpException) {
-                        if (error.code() == 404) false else null
+                    } catch (error: kotlinx.serialization.SerializationException) {
+                        android.util.Log.w("Caimack", "Invalid audiobook experiment response", error)
+                        null
                     }
                     if (audiobookAccount() != owner || audiobookExperimentStreamOwner == owner) continue
                     if (remote != null) audiobookExperimentPreferences.edit { putBoolean(key, remote) }
@@ -447,6 +481,7 @@ class AppContainer(context: Context) {
     }
 
     val queue = AtomicFile(File(context.filesDir, "queue.json"))
+    internal val queueIo = Dispatchers.IO.limitedParallelism(1)
 
     suspend fun flushSignals() {
         withTimeoutOrNull(SIGNALS_FLUSH_WAIT_MS) {
@@ -457,23 +492,38 @@ class AppContainer(context: Context) {
 
     suspend fun radio(request: RadioRequest): RadioBatch {
         val playlist = request.playlistId != null
+        val downloaded = !playlist && request.seedTrackId == null && syncStore.active &&
+            syncStore.snapshot?.containsKey("radio") == true
         if (!playlist) {
             if (libraryCache.offline.value && request.seedTrackId == null) return localRadio(request)
-            if (syncStore.active && request.seedTrackId == null && syncStore.snapshot?.containsKey("radio") == true) return offlineRadio(request)
             if (syncStore.active && !sync.network.available()) return offlineRadio(request)
         }
         return try {
             kotlinx.coroutines.withTimeout(8_000) {
                 if (!playlist) {
                     refreshCapabilities()
+                    if (!recommendationsEnabled.value && downloaded) return@withTimeout offlineRadio(request)
                     check(recommendationsEnabled.value) { "Recommendations module is disabled" }
                 }
                 flushSignals()
-                api.radio(request.copy(sessionId = request.sessionId ?: listeningSession)).also { syncStore.offlineQueue=false }
+                val mode = request.radioMode
+                val session = request.sessionId ?: if (mode == "autoplay") listeningSession else java.util.UUID.randomUUID().toString()
+                val batch = api.radio(request.copy(
+                    sessionId = session,
+                    radioClient = "android",
+                    transitionFromTrackId = request.transitionFromTrackId ?: request.seedTrackId,
+                )).copy(mode = mode, sessionId = session)
+                if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)
+                syncStore.offlineQueue = false
+                batch
             }
-        } catch(error: IOException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: kotlinx.coroutines.TimeoutCancellationException) { if(!playlist && syncStore.active) offlineRadio(request) else throw error }
-          catch(error: retrofit2.HttpException) { if(!playlist && syncStore.active && (error.code()>=500 || error.code()==401)) offlineRadio(request) else throw error }
+        } catch (error: IOException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            if (downloaded) offlineRadio(request) else throw error
+        } catch (error: retrofit2.HttpException) {
+            if (downloaded && (error.code() >= 500 || error.code() == 401)) offlineRadio(request) else throw error
+        }
     }
 
     private fun localRadio(request: RadioRequest): RadioBatch {

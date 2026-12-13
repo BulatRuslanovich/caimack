@@ -42,6 +42,7 @@ object Lucide {
     val SkipForward by lazy { icon(true, "M21 4v16", "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z") }
     val Repeat by lazy { icon(false, "m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3") }
     val Repeat1 by lazy { icon(false, "m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3", "M11 10h1v4") }
+    val ChevronLeft by lazy { icon(false, "m15 18-6-6 6-6") }
     val ChevronRight by lazy { icon(false, "m9 18 6-6-6-6") }
     val ChevronDown by lazy { icon(false, "m6 9 6 6 6-6") }
     val Layers by lazy { icon(false, "m12 3 10 5-10 5L2 8z", "m2 12 10 5 10-5", "m2 16 10 5 10-5") }

@@ -36,7 +36,7 @@ class PlaylistMembershipUiTest {
         val edits = mutableListOf<Pair<String, Boolean>>()
         val hostingPlaylist = Any()
         val hostingKey = "playlist:a"
-        Remote.cache[hostingKey] = hostingPlaylist
+        Remote.standalone.cache[hostingKey] = hostingPlaylist
         val track = Track("track", "Track", "artist", "Artist", durationSeconds = 180)
         val api = Proxy.newProxyInstance(CaimackApi::class.java.classLoader, arrayOf(CaimackApi::class.java)) { proxy, method, args ->
             when (method.name) {
@@ -72,12 +72,12 @@ class PlaylistMembershipUiTest {
         compose.onNodeWithText(context.getString(R.string.playlist_membership_partial)).assertIsDisplayed()
         compose.onNodeWithText("First list").assertIsOff()
         compose.onNodeWithText("Third list").assertIsOn()
-        compose.runOnIdle { assertSame(hostingPlaylist, Remote.cache[hostingKey]) }
+        compose.runOnIdle { assertSame(hostingPlaylist, Remote.standalone.cache[hostingKey]) }
         compose.onNodeWithText(context.getString(R.string.action_try_again)).performClick()
         compose.runOnIdle {
             assertFalse(open)
             assertEquals(listOf("a" to false, "b" to true, "c" to true, "b" to true), edits)
-            assertNull(Remote.cache[hostingKey])
+            assertNull(Remote.standalone.cache[hostingKey])
         }
     }
 }

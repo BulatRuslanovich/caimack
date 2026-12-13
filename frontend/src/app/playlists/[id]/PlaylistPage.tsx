@@ -68,7 +68,7 @@ const SORT_COLUMNS: TrackSortColumn[] = ["title", "album", "added", "duration"];
 
 export function PlaylistPage() {
   const id = useParams<{ id: string }>().id;
-  const playlist = useQuery(queries.playlist(id));
+  const playlist = useQuery({ ...queries.playlist(id), meta: { handlesError: true } });
   return (
     <Query result={playlist}>{(detail) => <PlaylistContent key={id} detail={detail} />}</Query>
   );
@@ -112,7 +112,7 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
   const tone = useCoverTone(cover, "backdrop");
   const coverStyle = tone
     ? ({
-        "--playlist-tint": `oklch(0.55 ${Math.min(tone.chroma * 1.35, 0.23)} ${tone.hue})`,
+        "--playlist-art": `oklch(0.55 ${Math.min(tone.chroma * 1.35, 0.23)} ${tone.hue})`,
       } as CSSProperties)
     : undefined;
 
@@ -237,7 +237,7 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
       <div
         data-playlist-mobile-header
         data-compact={compactHeader}
-        className="sticky top-0 z-20 hidden grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center border-b border-transparent px-3 pt-[env(safe-area-inset-top)] transition-colors max-md:grid motion-reduce:transition-none"
+        className="sticky top-0 z-20 hidden grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center border-b border-transparent px-3 pt-[calc(env(safe-area-inset-top)+var(--garland-inset,0px))] transition-colors max-md:grid motion-reduce:transition-none"
       >
         <Button
           variant="ghost"

@@ -10,11 +10,56 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { ApiError } from "./http";
 import { WAVEFORM_VERSION } from "./waveform";
-import { invalidates, navigationPrefetch, prefetchRouteData, queries } from "./queries";
+import { invalidateScopes, navigationPrefetch, prefetchRouteData, queries } from "./queries";
 import { CARD_PAGE_SIZE } from "./pageSizes";
 import type { Album, LibraryMap, Paged } from "./types";
 
 describe("library navigation cache", () => {
+  it.each(["asc", "desc"] as const)(
+    "keeps year sorting %s across album pages",
+    async (direction) => {
+      const client = new QueryClient();
+      const request = vi.spyOn(api, "albums").mockImplementation(async (params) => ({
+        items: [],
+        total: 120,
+        page: params.page ?? 1,
+        pageSize: CARD_PAGE_SIZE,
+        totalPages: 2,
+      }));
+      try {
+        const options = queries.albumsFeed({ sort: "release", direction, q: "example" });
+        await client.fetchInfiniteQuery({ ...options, pages: 2 });
+        expect(
+          request.mock.calls.map(([params]) => ({
+            page: params.page,
+            sort: params.sort,
+            direction: params.direction,
+            q: params.q,
+          })),
+        ).toEqual([
+          { page: 1, sort: "release", direction, q: "example" },
+          { page: 2, sort: "release", direction, q: "example" },
+        ]);
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({
+            sort: "release",
+            direction: direction === "asc" ? "desc" : "asc",
+            q: "example",
+          }).queryKey,
+        );
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({ sort: "title", q: "example" }).queryKey,
+        );
+        expect(options.queryKey).not.toEqual(
+          queries.albumsFeed({ sort: "recent", q: "example" }).queryKey,
+        );
+      } finally {
+        request.mockRestore();
+        client.clear();
+      }
+    },
+  );
+
   it("prefetches the filtered feed used by a Search category link", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 300_000 } } });
     const page = { items: [], total: 0, page: 1, pageSize: CARD_PAGE_SIZE, totalPages: 0 };
@@ -90,6 +135,22 @@ describe("library navigation cache", () => {
 });
 
 describe("waveform analysis upgrades", () => {
+  it("discards cached peaks when audio changes under the same track ID", async () => {
+    const client = new QueryClient();
+    const request = vi
+      .spyOn(api, "waveform")
+      .mockResolvedValueOnce({ peaks: [42], version: WAVEFORM_VERSION })
+      .mockRejectedValueOnce(new ApiError(404, "Not ready"));
+    try {
+      expect(await client.fetchQuery(queries.waveform("track", "old"))).toEqual([42]);
+      expect(await client.fetchQuery(queries.waveform("track", "new"))).toBeNull();
+      expect(request).toHaveBeenLastCalledWith("track", "new");
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+
   it.each(["not ready", "obsolete"])(
     "refetches a %s waveform instead of caching it forever",
     async (state) => {
@@ -120,12 +181,15 @@ describe("library map refresh", () => {
 
   it.each([
     { count: 0, total: 40, updating: false, interval: 15_000 },
+    { count: 0, total: 40, updating: true, interval: 2_000 },
+    { count: 0, total: 10000, updating: false, deferred: true, interval: false },
+    { count: 36, total: 10000, updating: false, deferred: true, interval: false },
     { count: 36, total: 40, updating: true, interval: 15_000 },
     { count: 36, total: 40, updating: false, interval: 60_000 },
     { count: 40, total: 40, updating: false, interval: false },
   ])(
     "refreshes $count/$total tracks with updating=$updating",
-    ({ count, total, updating, interval }) => {
+    ({ count, total, updating, deferred, interval }) => {
       const client = new QueryClient();
       const options = queries.libraryMap();
       client.setQueryData(options.queryKey, {
@@ -140,6 +204,7 @@ describe("library map refresh", () => {
         })),
         totalTracks: total,
         updating,
+        deferredReason: deferred ? "tooLarge" : undefined,
       } satisfies LibraryMap);
       const query = new QueryObserver(client, options).getCurrentQuery();
       expect(typeof options.refetchInterval).toBe("function");
@@ -152,6 +217,22 @@ describe("library map refresh", () => {
 });
 
 describe("favorite cache invalidation", () => {
+  it("refetches an active view once when several changed scopes include it", async () => {
+    const client = new QueryClient();
+    const queryKey = queries.savedLibrary().queryKey;
+    client.setQueryData(queryKey, []);
+    const queryFn = vi.fn().mockResolvedValue([]);
+    const observer = new QueryObserver(client, { queryKey, queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await invalidateScopes(client, ["library", "playlists", "favorites", "history"]);
+      expect(queryFn).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
   it("marks every cached track view stale, including inactive pages", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     const keys: QueryKey[] = [
@@ -175,9 +256,7 @@ describe("favorite cache invalidation", () => {
     for (const key of keys) client.setQueryData(key, {});
     client.setQueryData(queries.settings().queryKey, { quality: "Normal", timeZone: "UTC" });
 
-    await Promise.all(
-      invalidates.favorites.map((queryKey) => client.invalidateQueries({ queryKey })),
-    );
+    await invalidateScopes(client, ["favorites"]);
 
     for (const key of keys)
       expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);

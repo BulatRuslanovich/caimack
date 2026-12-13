@@ -1,0 +1,141 @@
+# Client API conventions
+
+The [Axum router](../backend/crates/api/src/routes/mod.rs) and its request
+and response types define the API. The repository has no generated OpenAPI
+specification. Use the handler and existing client code when changing a contract.
+
+## Authentication and errors
+
+`POST /api/auth/login` accepts JSON with `username`, `password`, and optional
+`deviceName` and `longLived`. It returns a user object and sets the session
+cookies. Send those cookies with subsequent requests. Protected routes also
+accept an access token in `Authorization: Bearer …`. Refresh uses the
+`ms_refresh` cookie at `POST /api/auth/refresh` and rotates the session cookies.
+`GET /api/auth/me` checks the current authenticated account. Keep web
+requests same-origin, including cookie-authenticated mutations. The backend
+checks request origin and uses secure cookies in production.
+
+Use HTTP status and `application/problem+json` for API errors. Problems
+include `title` and `status`, with optional `detail` and field-level `errors`.
+Keep the response's `X-Request-Id` when reporting failures. Raw upload results,
+file responses and event streams have their own payloads.
+
+Catalog endpoints that use [`PageRequest`](../backend/crates/app/src/paging.rs)
+take `page` and `pageSize`, with defaults of 1 and 50 and a maximum page size
+of 200. Follow the envelope's `items`, `total`, `page`, `pageSize` and
+`totalPages`. Collection-specific endpoints may use a different contract.
+
+## Audio and uploads
+
+`GET /api/tracks/{id}/stream` serves original audio with byte ranges and ETags.
+For adaptive playback, use `/api/tracks/{id}/hls/master.m3u8`. Include the
+track's `mediaVersion` as the `v` query parameter on both entry points and in
+client cache keys. These URLs always resolve to the current track and require
+revalidation. A replacement can keep the same track ID.
+
+Resolve HLS links relative to the containing playlist. A master can link to
+`{version}/low/index.m3u8`, whose `media.m4s` and initialization ranges share
+that versioned directory. The server can retain this rendition across tag edits.
+Keep the path intact and reload the master if the rendition disappears.
+Legacy unversioned assets require revalidation. Preserve range and cache
+headers when proxying.
+
+A master request can return an empty, non-cacheable `202` response. Check
+the optional `X-Caimack-HLS-Status` header before retrying.
+
+| Value | Meaning | Client action |
+| --- | --- | --- |
+| `original` | Transcoding would not reduce the bitrate. | Play the original immediately. |
+| `preparing` | At least one requested rendition is queued or running. | Retry after two seconds. |
+| `busy` | The queue could not accept a requested rendition and none is pending. | Retry after two seconds. |
+
+Only the two temporary states include `Retry-After: 2`. Clients retry them up
+to twice, then fall back to the original for automatic playback. A fixed
+quality request skips the bitrate check. Older servers can omit the header.
+
+Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
+body and a percent-encoded filename in `X-File-Name`. The upload handler
+returns `uploaded` and `failed` arrays. Each failure has a `fileName`, a
+localized `reason` and a stable `code`. Read the body even on error statuses.
+
+| HTTP | Result | Client action |
+| --- | --- | --- |
+| 200 | One track in `uploaded` | Show the saved track. |
+| 201 | One ID in `acceptedTrackIds`, both other arrays empty | The write committed but the catalog read failed. Refresh the library without resending the file. |
+| 400 | `invalidFile` | Check the file format and contents. |
+| 409 | `conflict` | The file already exists. |
+| 413 | `tooLarge` | Choose a file of at most 200 MiB. |
+| 500 | `internal` | Processing failed before commit. Report the error. |
+| 500 | `outcomeUnknown` | Check the file hash before retrying. |
+
+A proxy or an earlier request check can return a different body. After a
+lost response or an uncertain commit, send only `fileName` and `contentHash`
+to `POST /api/tracks/upload/check`. Resend the file only after a `New`
+verdict with `basis` set to `Hash`. If verification fails, retry the check.
+
+The check route accepts a `files` array. Each entry
+requires `fileName` and can include `contentHash` (SHA-256 in hexadecimal),
+`title`, `artist` and `durationSeconds` (whole seconds).
+
+| Verdict | Meaning |
+| --- | --- |
+| `Duplicate` | The file hash matches a library file. Skip this upload. |
+| `PossibleMatch` | The title and an artist match. If a positive duration is supplied, the difference must be at most three seconds. A different file is saved separately. |
+| `New` | The supplied information produced no match. |
+
+The check never authorizes a replacement. Upload and library scan compute
+the file hash independently. The server accepts MP3 and FLAC for music.
+Audiobook uploads use separate handlers and
+limits. See [upload routes](../backend/crates/api/src/routes/media/upload.rs)
+and [request size settings](configuration.md).
+
+## Merging duplicate tracks
+
+An administrator confirms that the tracks represent the same recording by
+calling `POST /api/library/duplicates/merge` with `keepId` and `removeIds`.
+Check the recordings first. Similar audio or matching tags can also identify
+different versions. Use `POST /api/library/duplicates/dismiss` to keep them separate.
+
+The merge removes the other tracks and moves each listener's favorites,
+playlist entries, history, playback events and recommendation impressions
+to the retained track in one transaction. Each impression keeps its original
+ranking inputs, score, position and outcome. Event IDs, attempt IDs and
+links to impressions stay intact. Retrying the same merge returns `204`
+while the retained track exists.
+
+## Synchronization and compatibility
+
+Playback sessions and device Connect use server-sent events. Keep
+`/api/playback/session` and `/api/playback/connect/events` open through the
+proxy. The Connect router also handles state reporting, heartbeat, commands
+and acknowledgements. Devices must be signed in to the same account.
+
+Offline sync has a private catalog snapshot, optional vector exports and a
+versioned file manifest. Clients fetch original bytes and tags using the
+manifest version. A version mismatch on audio returns `412` and requires
+refreshing the manifest. `/api/sync/identity` supplies identity for
+individual-download activity without a full snapshot. Offline mutations carry
+stable action UUIDs
+and server/account identity. Submit up to 100 per batch and use the
+per-action receipts to decide which changes can be cleared or retried.
+
+Each server process builds one snapshot or vector export at a time. It
+accepts up to two requests including ongoing downloads. Further requests
+receive `429` with `Retry-After: 5`. Each export uses up to 1 GiB in the
+system temporary directory and fails with `413` if it exceeds that limit.
+The server releases the database connection before sending the file and
+discards the file when the download finishes or the client disconnects.
+Clients must validate the entire response before replacing a local catalog
+or deleting files.
+
+See the [sync router](../backend/crates/api/src/routes/sync.rs) and
+[Android sync guide](android-library-sync.md#protocol-and-verification).
+Folder modifications use `libraryOrganize` actions with the shape of
+`POST /api/me/library/organize`. Compare the
+[library router](../backend/crates/api/src/routes/library.rs) when changing it.
+
+`POST /api/history` uses cumulative `listenedSeconds` alongside
+`playbackPosition`. Seeking changes position without adding listening time.
+Keep the API, web, Android and desktop builds aligned. When changing a
+shared contract, inspect and update the affected clients and keep old request
+fields readable where the change can be additive.

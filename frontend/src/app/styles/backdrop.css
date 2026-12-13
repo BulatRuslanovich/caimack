@@ -26,13 +26,13 @@
 
 .detail-header,
 .detail-backdrop-host {
-  --art: clamp(15rem, 20vw, 18rem);
+  --art: clamp(12rem, 19vw, 18rem);
 }
 
 @media (width < 48rem) {
   .detail-header,
   .detail-backdrop-host {
-    --art: 12rem;
+    --art: clamp(10rem, 48vw, 13rem);
   }
 }
 
@@ -66,17 +66,29 @@
 }
 
 .art-backdrop[data-mode="header"] .art-backdrop-palette {
+  --header-tint: 60%;
+  opacity: var(--tone-on);
   background: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--art-color) 88%, var(--background)),
-    color-mix(in oklab, var(--art-color) 38%, var(--background)) 62%,
+    color-mix(in oklab, var(--art-color) var(--header-tint), var(--background)),
+    color-mix(in oklab, var(--art-color) calc(var(--header-tint) / 2), var(--background)) 62%,
     var(--background)
   );
+}
+
+:root[data-theme="light"] .art-backdrop[data-mode="header"] .art-backdrop-palette {
+  --header-tint: 25%;
 }
 
 /* Effects are optional overlays over the solid cover colour. */
 .art-backdrop[data-mode="player"] .art-backdrop-palette {
   background: var(--art-color);
+}
+
+/* Shared with exported cards, including when the library uses a light theme. */
+:root {
+  --player-foreground: #f5f5f5;
+  --player-muted-foreground: #d6d6d6;
 }
 
 /* Cover-driven playback uses neutral controls, independently of the library theme. */
@@ -94,20 +106,20 @@ body:has([data-player-fullscreen]) :is(.floating-panel, .dialog-panel, .sheet-pa
   --action: #f5f5f5;
   --action-hover: #ffffff;
   --action-foreground: #171819;
-  --foreground: #f5f5f5;
+  --foreground: var(--player-foreground);
   --popover-foreground: var(--foreground);
   --accent-foreground: var(--foreground);
-  --muted-foreground: #d6d6d6;
+  --muted-foreground: var(--player-muted-foreground);
   --faint-foreground: #bcbcbc;
   --success: #6fcf97;
   --warning: #f2c14e;
-  --destructive: #ff6680;
+  --destructive: #ff859b;
   --library-secondary: var(--muted-foreground);
   --library-tertiary: var(--faint-foreground);
   --library-surface: color-mix(in oklab, var(--card) 65%, var(--background));
   --border: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-strong: color-mix(in oklab, var(--foreground) 24%, transparent);
-  --control-border: color-mix(in oklab, var(--foreground) 40%, transparent);
+  --control-border: color-mix(in srgb, var(--foreground) 58%, transparent);
   --ring: var(--foreground);
   --tone-l: 0.56;
   --tone-c-max: 0.16;

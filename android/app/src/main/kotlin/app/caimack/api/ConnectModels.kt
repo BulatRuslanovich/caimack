@@ -18,6 +18,20 @@ data class ConnectRadio(
     @EncodeDefault val reasons: Map<String, RecommendationReason> = emptyMap(),
     val playlistId: String? = null,
     val sessionId: String? = null,
+    val mode: String,
+    val entries: Map<String, RadioEntry> = emptyMap(),
+)
+
+@Serializable
+data class RadioEntry(
+    val trackId: String,
+    val impressionId: String,
+    val mode: String,
+    val sessionId: String? = null,
+    val accepted: Boolean = false,
+    val attemptId: String? = null,
+    val listenedSeconds: Double = 0.0,
+    val finished: Boolean = false,
 )
 
 @Serializable

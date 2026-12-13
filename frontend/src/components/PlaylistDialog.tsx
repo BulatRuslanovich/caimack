@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { api } from "@/lib/api";
 import { playlistCoverUrl } from "@/lib/media";
+import { randomUuid } from "@/lib/randomUuid";
 import { limits, playlistSchema, type PlaylistValues } from "@/lib/schemas";
 import type { Playlist, PlaylistDetail } from "@/lib/types";
 import { useT } from "@/contexts/I18nContext";
@@ -52,7 +53,7 @@ export function PlaylistDialog({
     if (!playlist) {
       if (withTrack) {
         const key = JSON.stringify([name, description, isPublic, withTrack.id]);
-        const requestId = creationRequests.current.get(key) ?? crypto.randomUUID();
+        const requestId = creationRequests.current.get(key) ?? randomUuid();
         creationRequests.current.set(key, requestId);
         const created = await api.createPlaylistWithTracks({
           name,

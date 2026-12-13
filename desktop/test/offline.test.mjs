@@ -174,6 +174,22 @@ test("individual download resumes by range and plays after a restart without the
     range: "bytes=0-11",
   });
   assert.equal(audio.status, 206);
+  const tag = audio.headers.get("etag");
+  assert.ok(tag);
+  for (const [validator, status] of [
+    [tag, 206],
+    ['"previous"', 200],
+  ]) {
+    const resumed = await request(path + "/stream", undefined, undefined, {
+      range: "bytes=44-",
+      "if-range": validator,
+    });
+    assert.equal(resumed.status, status);
+    assert.deepEqual(
+      Buffer.from(await resumed.arrayBuffer()),
+      state.wave.subarray(status === 206 ? 44 : 0),
+    );
+  }
   assert.deepEqual(
     Buffer.from(await audio.arrayBuffer()),
     state.wave.subarray(0, 12),
@@ -204,27 +220,118 @@ test("popular search serves the last library ranking when the server is offline"
   assert.deepEqual(await (await request(path)).json(), popular);
 });
 
-test("individual downloads preserve a selected HLS rendition", async (t) => {
+test("a downloaded original cannot shadow a replacement with the same ID", async (t) => {
+  const { state, request, client } = await context(t);
+  const old = { ...track, mediaVersion: "a".repeat(64) };
+  await request("/desktop/downloads", { tracks: [old] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  const path = "/api/tracks/" + track.id + "/stream?v=";
+  const previous = Buffer.from(state.wave);
+  state.wave[45] = 123;
+  const fresh = await request(path + "b".repeat(64));
+  assert.deepEqual(Buffer.from(await fresh.arrayBuffer()), state.wave);
+  state.online = false;
+  const offline = await request(path + old.mediaVersion);
+  assert.deepEqual(Buffer.from(await offline.arrayBuffer()), previous);
+});
+
+test("downloads the original immediately when HLS would not save bandwidth", async (t) => {
   const { state, request, client } = await context(t);
   state.quality = "Normal";
+  state.hlsStatuses = ["original"];
   await request("/desktop/downloads", { tracks: [track] });
   await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(state.masterRequests, 1);
+  assert.equal(client().status().localTracks[track.id], "original");
+});
+
+test("retries a pending HLS download and cancels the wait on removal", async (t) => {
+  const { state, request, client } = await context(t);
+  state.quality = "Normal";
+  state.hlsStatuses = ["busy"];
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => state.masterRequests === 1);
+  await request("/desktop/downloads/" + track.id, {});
+  state.hlsStatuses = ["preparing"];
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(state.masterRequests, 3);
   assert.equal(client().status().localTracks[track.id], "hls");
-  state.online = false;
-  const base = "/api/tracks/" + track.id + "/hls/";
-  const master = await request(base + "master.m3u8?maxQuality=Low");
-  assert.match(await master.text(), /normal\/index\.m3u8/);
-  const segment = await request(
-    base + "normal/media.m4s",
-    undefined,
-    undefined,
-    { range: "bytes=44-50" },
+});
+
+for (const prefix of ["", "c".repeat(64) + "/"]) {
+  test(
+    "individual downloads preserve a " +
+      (prefix ? "versioned" : "legacy") +
+      " HLS rendition",
+    async (t) => {
+      const { state, request, client } = await context(t);
+      state.quality = "Normal";
+      state.hlsPrefix = prefix;
+      await request("/desktop/downloads", { tracks: [track] });
+      await waitFor(
+        () => client().status().downloads[0]?.status === "complete",
+      );
+      assert.equal(client().status().localTracks[track.id], "hls");
+      state.online = false;
+      const base = "/api/tracks/" + track.id + "/hls/";
+      const master = await request(base + "master.m3u8?maxQuality=Low");
+      assert.ok((await master.text()).includes(prefix + "normal/index.m3u8"));
+      const playlist = await request(base + prefix + "normal/index.m3u8");
+      assert.match(await playlist.text(), /URI="media.m4s"/);
+      const segment = await request(
+        base + prefix + "normal/media.m4s",
+        undefined,
+        undefined,
+        { range: "bytes=44-50" },
+      );
+      assert.equal(segment.status, 206);
+      assert.deepEqual(
+        Buffer.from(await segment.arrayBuffer()),
+        state.wave.subarray(44, 51),
+      );
+    },
   );
-  assert.equal(segment.status, 206);
+}
+
+test("sync publishes vectors only when the server confirms the snapshot version", async (t) => {
+  const { state, request, client, folder } = await context(t);
+  await request("/desktop/sync/folder", {});
+  await request("/desktop/sync/config", { enabled: true });
+  const run = async () => {
+    await request("/desktop/sync/run", {});
+    await waitFor(() => !client().status().sync.running);
+    assert.equal(client().status().sync.error, null);
+    return client().account.sync.mirror.item("vectors")?.version;
+  };
+  const initial = state.vectorVersion;
+  assert.equal(await run(), initial);
+  const vectors = join(
+    folder,
+    (await readdir(folder))[0],
+    ".caimack",
+    "vectors.json",
+  );
+  const original = await readFile(vectors, "utf8");
+  const next = "b".repeat(64);
+  state.vectorVersion = next;
+  state.vectorItems = [{ trackId: track.id }];
+  state.vectorStatus = 412;
+  state.vectorEtag = "c".repeat(64);
+  assert.equal(await run(), initial);
+  state.vectorStatus = 200;
+  assert.equal(await run(), initial);
+  state.vectorEtag = null;
+  assert.equal(await run(), initial);
+  assert.equal(await readFile(vectors, "utf8"), original);
+  state.vectorEtag = next;
+  assert.equal(await run(), next);
   assert.deepEqual(
-    Buffer.from(await segment.arrayBuffer()),
-    state.wave.subarray(44, 51),
+    JSON.parse(await readFile(vectors, "utf8")).items,
+    state.vectorItems,
   );
+  assert.equal(await run(), next);
+  assert.deepEqual(state.vectorRequests, [initial, next, next, next, next]);
 });
 
 test("sync exports a verified mirror, patches tags and replays durable changes once", async (t) => {
@@ -285,6 +392,13 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
   assert.match(await readFile(media, "utf8"), /new tags/);
   state.present = false;
   state.malformed = false;
+  for (const failure of ["disconnect", "incomplete-json"]) {
+    state.truncated = failure;
+    assert.ok((await run()).error);
+    assert.match(await readFile(media, "utf8"), /new tags/);
+    assert.equal(client().status().localTracks[track.id], "original");
+  }
+  state.truncated = false;
   assert.equal((await run()).error, null);
   await assert.rejects(readFile(media), { code: "ENOENT" });
   assert.equal(
@@ -303,4 +417,46 @@ test("cross-platform file names and server origins are constrained", () => {
     serverOrigin("https://example.com", false),
     "https://example.com",
   );
+});
+
+test("offline waveforms stay with the audio version they describe", async (t) => {
+  const { client } = await context(t);
+  const catalog = client().account.catalog;
+  const path = "/api/tracks/" + track.id + "/waveform";
+  const read = (mediaVersion) =>
+    catalog.read(path, new URLSearchParams({ v: "4", mediaVersion }), "GET");
+  const old = { peaks: [21], version: 4 };
+  catalog.cache(path, old);
+  catalog.cache(path + "?mediaVersion=old", old);
+  assert.deepEqual(read("old"), old);
+  catalog.accept(
+    { tracks: [{ ...track, mediaVersion: "old" }], detailsRevision: "first" },
+    [],
+  );
+  catalog.db.set(catalog.detailPrefix("first") + "waveform:" + track.id, old);
+  assert.deepEqual(read("new").peaks, []);
+  catalog.accept({ tracks: [{ ...track, mediaVersion: "new" }] }, []);
+  assert.deepEqual(read("new").peaks, []);
+  catalog.cache(path + "?mediaVersion=new", { peaks: [78], version: 4 });
+  assert.deepEqual(read("new").peaks, [78]);
+});
+
+test("forwards the upload filename and returns structured failures", async (t) => {
+  const { client } = await context(t);
+  const url = new URL("/api/tracks/upload", origin);
+  const fileName = "Песня - Song.mp3";
+  const request = new Request(url, {
+    method: "POST",
+    headers: {
+      "content-type": "audio/mpeg",
+      "x-file-name": encodeURIComponent(fileName),
+    },
+    body: new Uint8Array([1, 2, 3]),
+  });
+  const response = await client().handle(request, url);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), {
+    uploaded: [],
+    failed: [{ fileName, code: "conflict", reason: "Already in library" }],
+  });
 });

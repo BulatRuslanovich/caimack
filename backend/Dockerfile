@@ -68,7 +68,6 @@ COPY --from=media-tools /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
 COPY --from=denoland/deno:bin-2.9.7 /deno /usr/local/bin/deno
 COPY --from=build /src/target/release/caimack /usr/local/bin/caimack
 
-ENV MUSIC_CHROMIUM_NO_SANDBOX=true
 USER 65532:65532
 
 EXPOSE 8080

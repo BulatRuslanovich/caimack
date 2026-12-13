@@ -15,7 +15,13 @@ export function VirtualCardGrid({
   pinned?: number[];
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState({ columns: 1, estimate: 240, gap: 24, margin: 0 });
+  const [layout, setLayout] = useState({
+    columns: 1,
+    estimate: 240,
+    gap: 24,
+    margin: 0,
+    measured: false,
+  });
   const [focused, setFocused] = useState<number | null>(null);
   const pinnedKey = pinned
     .filter((index) => index >= 0)
@@ -26,6 +32,8 @@ export function VirtualCardGrid({
   const virtual = useVirtualizer({
     count: Math.ceil(items.length / layout.columns),
     getScrollElement: () => document.getElementById("content"),
+    initialOffset: () =>
+      typeof document === "undefined" ? 0 : (document.getElementById("content")?.scrollTop ?? 0),
     estimateSize: () => layout.estimate,
     gap: layout.gap,
     scrollMargin: layout.margin,
@@ -44,6 +52,8 @@ export function VirtualCardGrid({
     ),
   });
 
+  virtual.shouldAdjustScrollPositionOnItemSizeChange = layout.measured ? undefined : () => false;
+
   useLayoutEffect(() => {
     const element = root.current;
     const scroll = document.getElementById("content");
@@ -55,7 +65,10 @@ export function VirtualCardGrid({
       const width = (element.clientWidth - (columns - 1) * gap) / columns;
       const margin =
         element.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
-      const next = { columns, gap, estimate: width + 80, margin };
+      const rowHeight = element
+        .querySelector<HTMLElement>("[data-index]")
+        ?.getBoundingClientRect().height;
+      const next = { columns, gap, estimate: rowHeight || width + 80, margin, measured: true };
       setLayout((previous) =>
         Object.keys(next).every(
           (key) => next[key as keyof typeof next] === previous[key as keyof typeof next],
@@ -92,8 +105,8 @@ export function VirtualCardGrid({
           className="absolute inset-x-0 top-0 grid"
           style={{
             transform: `translateY(${row.start - layout.margin}px)`,
-            gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
-            columnGap: layout.gap,
+            gridTemplateColumns: "inherit",
+            columnGap: "inherit",
           }}
         >
           {items.slice(row.index * layout.columns, (row.index + 1) * layout.columns)}

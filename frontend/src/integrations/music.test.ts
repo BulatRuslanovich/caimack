@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { expect, it, vi } from "vitest";
-import { isMusicLink, searchMusic } from "./music";
-import { fetchWithSession } from "@/lib/http";
+import { isMusicLink, musicApi, searchMusic } from "./music";
+import { fetchWithSession, request } from "@/lib/http";
 
-vi.mock("@/lib/http", () => ({ API_BASE: "/api", fetchWithSession: vi.fn() }));
+vi.mock("@/lib/http", () => ({ API_BASE: "/api", fetchWithSession: vi.fn(), request: vi.fn() }));
+
+vi.mock("./yandex/yandexMusic", () => ({ yandexMusicToken: () => "fixture-token" }));
 
 it("routes pasted web links to the shared import instead of text search", () => {
   expect(
@@ -43,4 +45,14 @@ it("delivers one source while the next source is still streaming", async () => {
   feed.close();
   await search;
   expect(events).toEqual(["vk", "yandex"]);
+});
+
+it("reads history without reconnecting and sends the token only in headers on retry", async () => {
+  await musicApi.list();
+  expect(request).toHaveBeenLastCalledWith("/music/imports", { signal: undefined });
+  await musicApi.retry("job");
+  expect(request).toHaveBeenLastCalledWith("/music/imports/job/retry", {
+    method: "POST",
+    headers: { "x-yandex-music-token": "fixture-token" },
+  });
 });

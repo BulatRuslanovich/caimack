@@ -8,6 +8,7 @@ import type { AudioQuality, Track } from "@/lib/types";
 import { useToast } from "@/lib/useToast";
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { AdaptivePlayback } from "./adaptivePlayback";
+import { autoQualityEnabled } from "./autoQuality";
 import { bufferedAhead } from "./audioSource";
 import type { PlaybackRecovery } from "./playbackRecovery";
 import type { ListeningTracker } from "./playbackTelemetry";
@@ -18,6 +19,7 @@ interface RecoveryInput {
   currentTrack: Track | null;
   isPlaying: boolean;
   quality: AudioQuality;
+  autoQuality: boolean;
   positionRef: RefObject<number>;
   pendingSeekRef: RefObject<number | null>;
   recovery: PlaybackRecovery;
@@ -37,6 +39,7 @@ export function useProgressiveRecovery({
   currentTrack,
   isPlaying,
   quality,
+  autoQuality,
   positionRef,
   pendingSeekRef,
   recovery,
@@ -61,6 +64,7 @@ export function useProgressiveRecovery({
     const decision = recovery.decide({
       trackId: currentTrack.id,
       errorCode: audio.error?.code,
+      allowFallback: autoQuality,
       offline: typeof navigator !== "undefined" && !navigator.onLine,
     });
 
@@ -74,6 +78,7 @@ export function useProgressiveRecovery({
       decision.kind === "retry" &&
       decision.attempt > 0 &&
       audio.error?.code === 2 &&
+      autoQuality &&
       quality === "Original" &&
       !recovery.degraded
     ) {
@@ -97,7 +102,7 @@ export function useProgressiveRecovery({
       }
       recovery.recover();
 
-      tracker.discard();
+      tracker.finish("interrupted");
       if (isPlaying) {
         notify(t("player.skippedUnplayable", { title: currentTrack.title }), "info");
         onTrackEnded();
@@ -131,8 +136,10 @@ export function useProgressiveRecovery({
         void adaptiveRef.current
           ?.load({
             trackId: currentTrack.id,
+            mediaVersion: currentTrack.mediaVersion,
             quality,
-            forceAdaptive: recovery.forceAdaptive(quality, currentTrack.id),
+            autoQuality,
+            forceAdaptive: autoQuality && recovery.forceAdaptive(quality, currentTrack.id),
             startAt: resumeAt,
             play: true,
           })
@@ -148,6 +155,7 @@ export function useProgressiveRecovery({
     currentTrack,
     isPlaying,
     quality,
+    autoQuality,
     notify,
     t,
     recovery,
@@ -171,6 +179,7 @@ export function useProgressiveRecovery({
       !audio ||
       !currentTrack ||
       !isPlaying ||
+      !autoQuality ||
       quality !== "Original" ||
       audio.dataset.playbackMode !== "progressive" ||
       recovery.forceAdaptive(quality, currentTrack.id) ||
@@ -190,6 +199,7 @@ export function useProgressiveRecovery({
         (audio.paused && audio.dataset.sourceLoading !== "true") ||
         audio.seeking ||
         audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA ||
+        !autoQualityEnabled() ||
         !navigator.onLine
       )
         return;
@@ -201,6 +211,7 @@ export function useProgressiveRecovery({
   }, [
     currentTrack,
     quality,
+    autoQuality,
     recovery,
     isPlaying,
     notify,

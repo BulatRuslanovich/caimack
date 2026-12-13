@@ -224,7 +224,7 @@ async fn stream(
 ) -> ApiResult<Response> {
     let file = state.audiobooks.audio(id, chapter_id).await?;
     let reply = FileReply {
-        path: file.path,
+        source: file.source,
         content_type: file.content_type.to_owned(),
         etag: file.etag,
         cache_control: MEDIA_CACHE,

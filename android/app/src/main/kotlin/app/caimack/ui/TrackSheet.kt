@@ -118,7 +118,7 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
         if (!downloadedOnly && recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
             onDismiss()
             container.scope.launch {
-                val radio = runCatching { container.radio(RadioRequest(track.id, emptyList())) }.getOrNull()
+                val radio = runCatching { container.radio(RadioRequest(track.id, emptyList(), radioMode = "track")) }.getOrNull()
                 withContext(Dispatchers.Main) {
                     if (radio == null) say(resources.getString(R.string.radio_failed))
                     else container.player.startRadio(track, radio)
@@ -173,7 +173,7 @@ internal fun TrackActionSheet(track: Track, onDismiss: () -> Unit, content: @Com
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = palette.card,
+        containerColor = palette.popover,
         dragHandle = {
             // Route drags on the handle through the same nested scroll path as the list.
             BottomSheetDefaults.DragHandle(

@@ -15,9 +15,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SyncStreamingDeviceTest {
+    private fun vectorsResponse(version: String = "v1") = MockResponse.Builder().addHeader("ETag", "\"$version\"")
+
     private fun SyncDeviceFixture.vectorServer(): Pair<AtomicReference<() -> MockResponse>, AtomicInteger> {
         val response = AtomicReference<() -> MockResponse>({
-            MockResponse.Builder().body("""{"protocol":1,"items":[]}""").build()
+            vectorsResponse().body("""{"protocol":1,"items":[]}""").build()
         })
         val requests = AtomicInteger()
         web.dispatcher = object : Dispatcher() {
@@ -29,12 +31,35 @@ class SyncStreamingDeviceTest {
                 }.toString()).build()
                 "/api/sync/vectors" -> {
                     requests.incrementAndGet()
-                    response.get()()
+                    if (request.url.queryParameter("version") == "v1") response.get()()
+                    else MockResponse.Builder().code(400).build()
                 }
                 else -> MockResponse.Builder().code(404).build()
             }
         }
         return response to requests
+    }
+
+    @Test fun defersUnverifiedVectorsUntilTheNextSnapshot() = runBlocking {
+        withLibrarySync {
+            val (response, requests) = vectorServer()
+            val valid = response.get()
+            for (reply in listOf(
+                vectorsResponse("v2").code(412).build(),
+                vectorsResponse("v2").body("wrong version").build(),
+                MockResponse.Builder().body("missing version").build(),
+            )) {
+                response.set { reply }
+                sync.run()
+                assertNotEquals(store.status.value.message, 0L, store.status.value.lastSync)
+                assertEquals("", store.index.vectorVersion)
+                assertFalse(store.vectorFile.baseFile.isFile)
+            }
+            response.set(valid)
+            sync.run()
+            assertEquals("v1", store.index.vectorVersion)
+            assertEquals(4, requests.get())
+        }
     }
 
     @Test fun storesMoreThan100MbOfVectorsWithBoundedMemoryAndSkipsAnUnchangedVersion() = runBlocking {
@@ -55,7 +80,7 @@ class SyncStreamingDeviceTest {
             }
             val expected = MessageDigest.getInstance("SHA-256").apply { payload { update(it) } }.digest()
             response.set {
-                MockResponse.Builder().body(object : MockResponseBody {
+                vectorsResponse().body(object : MockResponseBody {
                     override val contentLength = length
                     override fun writeTo(sink: BufferedSink) { payload { sink.write(it); sink.emitCompleteSegments() } }
                 }).build()
@@ -94,7 +119,7 @@ class SyncStreamingDeviceTest {
             val started = CountDownLatch(1)
             val release = CountDownLatch(1)
             response.set {
-                MockResponse.Builder().body(object : MockResponseBody {
+                vectorsResponse().body(object : MockResponseBody {
                     override val contentLength = 100_000L
                     override fun writeTo(sink: BufferedSink) {
                         sink.writeUtf8("{\"items\":["); sink.flush(); started.countDown()
@@ -112,7 +137,7 @@ class SyncStreamingDeviceTest {
                 assertEquals("old-version", store.index.vectorVersion)
                 assertArrayEquals(original, vectors.readBytes())
                 assertFalse(store.status.value.running)
-                response.set { MockResponse.Builder().body("{\"protocol\":1,\"items\":[{\"trackId\":\"new\"}]}").build() }
+                response.set { vectorsResponse().body("{\"protocol\":1,\"items\":[{\"trackId\":\"new\"}]}").build() }
                 store.paused = false
                 sync.run()
                 assertEquals("v1", store.index.vectorVersion)

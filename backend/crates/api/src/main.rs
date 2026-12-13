@@ -25,10 +25,9 @@ use app::config::{Config, DatabaseConfig, ModelConfig};
 use app::integrations::deezer::Deezer;
 use app::integrations::enrichment::{self, Enrichment, EnrichmentQueue};
 use app::integrations::lrclib::Lrclib;
-use app::integrations::yandex::YandexMusic;
 use app::library_scan::LibraryScanner;
 use app::recommendations::Recommendations;
-use app::storage::Storage;
+use app::storage::{Storage, reconcile};
 use app::streaming::HashCache;
 use app::transcode::TranscodeQueue;
 use app::upload::Uploads;
@@ -60,11 +59,30 @@ fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> anyhow::Result<()> {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
         Some("migrate") => return migrate().await,
+        Some("storage-report") => {
+            anyhow::ensure!(args.next().is_none(), "Usage: caimack storage-report");
+            let db = storage_database().await?;
+            let report = reconcile::report(&db, app::config::storage_root_from_env()).await?;
+            serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
+            return Ok(());
+        }
+        Some("storage-quarantine") => {
+            let (Some(path), Some(hash), None) = (args.next(), args.next(), args.next()) else {
+                anyhow::bail!("Usage: caimack storage-quarantine <relative-path> <sha256>");
+            };
+            let db = storage_database().await?;
+            let target = reconcile::quarantine(&db, app::config::storage_root_from_env(), path, hash).await?;
+            println!("{}", target.display());
+            return Ok(());
+        }
         Some("serve") | None => {}
         Some(other) => {
-            anyhow::bail!("Unknown command '{other}'. Commands: serve, migrate, healthcheck.")
+            anyhow::bail!(
+                "Unknown command '{other}'. Commands: serve, migrate, healthcheck, storage-report, storage-quarantine."
+            )
         }
     }
 
@@ -78,7 +96,8 @@ async fn run() -> anyhow::Result<()> {
 
     let tokens = Arc::new(TokenService::new(&config.jwt));
     let auth = AuthService::new(db.clone(), tokens, LiveSessions::default());
-    let storage = Storage::open(&config.storage_root)?;
+    let storage = Storage::open_with_hls(&config.storage_root, config.hls)?;
+    let _storage_lock = reconcile::server_lock(&config.storage_root)?;
     if !media::ffmpeg::is_present().await {
         anyhow::bail!("ffmpeg is required but could not be started. Install it on PATH.");
     }
@@ -143,15 +162,14 @@ async fn run() -> anyhow::Result<()> {
         background.clone(),
     ));
 
-    let yandex = {
-        let (yandex, worker) =
-            YandexMusic::start_worker(config.yandex_music.clone(), uploads.clone(), background.clone());
-        workers.push(worker);
-        yandex
-    };
-    let music = app::integrations::music::Music::new(uploads.clone(), config.music_sources.clone(), yandex.clone())?;
+    let music = app::integrations::music::Music::new(
+        uploads.clone(),
+        config.music_sources.clone(),
+        config.yandex_music.clone(),
+    )?;
     workers.push(music.clone().spawn(background.clone()));
     let state = AppState {
+        audio_transfers: Default::default(),
         music,
         shutdown: background.clone(),
         config: Arc::clone(&config),
@@ -165,7 +183,6 @@ async fn run() -> anyhow::Result<()> {
         library,
         audiobooks,
         playback: Default::default(),
-        yandex,
         recommendations,
     };
 
@@ -189,6 +206,12 @@ async fn run() -> anyhow::Result<()> {
     lifecycle::serve(std::future::IntoFuture::into_future(server), workers, background, shutdown_signal()).await?;
     tracing::info!("Backend stopped");
     Ok(())
+}
+
+async fn storage_database() -> anyhow::Result<sqlx::PgPool> {
+    let db = app::db::connect(&DatabaseConfig::from_env()?).await?;
+    app::schema::verify(&db).await?;
+    Ok(db)
 }
 
 async fn migrate() -> anyhow::Result<()> {

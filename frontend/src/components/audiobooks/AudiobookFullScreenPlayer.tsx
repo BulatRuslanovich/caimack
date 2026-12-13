@@ -14,6 +14,7 @@ import { ArtBackdrop } from "../ArtBackdrop";
 import { FullPlayerLayout, fullPlayerControls, fullPlayerStage } from "../FullPlayerLayout";
 import { VolumeControls } from "../PlayerVolume";
 import { PrefetchLink } from "../PrefetchLink";
+import { SleepTimerControl } from "../SleepTimerButton";
 import { Button } from "../ui/button";
 import {
   AudiobookProgress,
@@ -26,9 +27,11 @@ import { AudiobookCover } from "./AudiobookViews";
 export function AudiobookFullScreenPlayer({
   artwork,
   onClose,
+  restoreFocus,
 }: {
   artwork: string | null;
   onClose: () => void;
+  restoreFocus?: () => void;
 }) {
   const t = useT();
   const { player } = useAudiobooks();
@@ -45,10 +48,19 @@ export function AudiobookFullScreenPlayer({
   return (
     <FullPlayerLayout
       onClose={onClose}
+      restoreFocus={restoreFocus}
       stage={stage}
       backdrop={<ArtBackdrop src={artwork} mode="player" />}
       actions={
         <div className="flex justify-self-end">
+          {player.setSleepTimer && (
+            <SleepTimerControl
+              audiobook
+              size="icon-lg"
+              sleepTimer={player.sleepTimer}
+              setSleepTimer={player.setSleepTimer}
+            />
+          )}
           <Button asChild variant="ghost" size="icon-lg">
             <PrefetchLink
               href={audiobookHref(book.id)}

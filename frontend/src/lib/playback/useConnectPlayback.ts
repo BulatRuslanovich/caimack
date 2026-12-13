@@ -4,6 +4,7 @@
 
 import { useT } from "@/contexts/I18nContext";
 import { api } from "@/lib/api";
+import { randomUuid } from "@/lib/randomUuid";
 import type { Track } from "@/lib/types";
 import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
@@ -19,6 +20,8 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { queries } from "@/lib/queries";
 import { CommandQueue } from "./commandQueue";
 import type {
   ActiveBook,
@@ -32,6 +35,7 @@ import { positionAt, remoteState } from "./connect";
 import { applyConnectCommand, lookupQueue } from "./connectCommands";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
 import { queueEntries } from "./queueEntries";
+import { packRadioEntries, unpackRadioEntries } from "./radioEntries";
 import { useConnectTransport, type ConnectRenderer } from "./useConnectTransport";
 import { useRemotePlaybackView, type RemoteView } from "./useRemotePlaybackView";
 
@@ -69,7 +73,7 @@ function playbackState(
     muted: state.muted,
     shuffle: state.shuffle,
     repeat: state.repeat,
-    radio: state.radioSession,
+    radio: packRadioEntries(state.queue, state.radioSession),
     collection: state.collection,
     crossfade: state.crossfade,
     smartTransitions: state.smartTransitions,
@@ -89,6 +93,16 @@ export function useConnectPlayback(
   receiveAudiobookExperiment: (enabled: boolean) => void,
 ) {
   const t = useT();
+  const transferSettings = useQuery({
+    ...queries.settings(),
+    enabled: userId !== null,
+    refetchInterval: 5000,
+  });
+  const disableAutoTransfer = transferSettings.data?.disableAutoTransfer ?? true;
+  const disableAutoTransferRef = useRef(disableAutoTransfer);
+  useLayoutEffect(() => {
+    disableAutoTransferRef.current = disableAutoTransfer;
+  }, [disableAutoTransfer]);
   const { notifyError } = useToast();
   const [snapshot, setSnapshot] = useState<ConnectSnapshot>({
     epoch: "",
@@ -196,7 +210,10 @@ export function useConnectPlayback(
       setRemote((previous) => {
         const shared = replaceEqualDeep(previous, {
           active,
-          tracks: active.trackIds.map((id) => known.get(id)!),
+          tracks: unpackRadioEntries(
+            active.trackIds.map((id) => known.get(id)!),
+            active.radio,
+          ),
           receivedAt:
             previous?.active.reportedAt === active.reportedAt
               ? previous.receivedAt
@@ -278,6 +295,7 @@ export function useConnectPlayback(
     connected &&
     (selectedId === null || snapshot.devices.some((device) => device.id === selectedId));
   const takeLocal = useCallback((automatic: boolean) => {
+    if (automatic && disableAutoTransferRef.current) return;
     const value = latest.current;
     const target = value.selectedId;
     if (!target) return;
@@ -314,7 +332,7 @@ export function useConnectPlayback(
   }, []);
 
   useEffect(() => {
-    if (!userId || !selectedId || available) return;
+    if (!userId || !selectedId || available || disableAutoTransfer) return;
     const epoch = selectionEpoch.current;
     const timer = window.setTimeout(() => {
       if (epoch !== selectionEpoch.current || latest.current.selectedId !== selectedId) return;
@@ -325,7 +343,7 @@ export function useConnectPlayback(
         takeLocal(true);
     }, DEVICE_FALLBACK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [userId, selectedId, available, takeLocal]);
+  }, [userId, selectedId, available, disableAutoTransfer, takeLocal]);
 
   const send = useCallback(
     (
@@ -369,12 +387,7 @@ export function useConnectPlayback(
               return;
             }
             try {
-              const next = await api.connectCommand(
-                crypto.randomUUID(),
-                target,
-                command,
-                queueRevision,
-              );
+              const next = await api.connectCommand(randomUuid(), target, command, queueRevision);
               if (epoch === selectionEpoch.current) receive(next);
             } catch (reason) {
               if (!isFallback()) throw reason;
@@ -447,7 +460,7 @@ export function useConnectPlayback(
         shuffle: visible.state.shuffle,
         repeat: visible.state.repeat,
         order: visible.state.queueOrder,
-        radio: visible.state.radioSession,
+        radio: packRadioEntries(visible.state.queue, visible.state.radioSession),
         collection: visible.state.collection,
       };
       wantsLocal.current = false;

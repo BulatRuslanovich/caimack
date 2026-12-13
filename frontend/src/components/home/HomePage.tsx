@@ -32,6 +32,10 @@ export function HomePage() {
   return status && !status.online ? <OfflineHome status={status} /> : <OnlineHome />;
 }
 
+function withoutNewAlbums<T extends { blocks: HomeBlock[] }>(feed: T): T {
+  return { ...feed, blocks: feed.blocks.filter((block) => block.baseKey !== "newAlbums") };
+}
+
 function OfflineHome({ status }: { status: DesktopStatus }) {
   const t = useT();
   const home = useQuery({
@@ -45,6 +49,7 @@ function OfflineHome({ status }: { status: DesktopStatus }) {
     queryFn: () =>
       desktopRequest<{ blocks: HomeBlock[]; downloads: Track[]; radio: Track[] }>("/offline-home"),
     networkMode: "always",
+    select: withoutNewAlbums,
   });
   return (
     <>
@@ -85,7 +90,7 @@ function OfflineHome({ status }: { status: DesktopStatus }) {
 function OnlineHome() {
   const t = useT();
   const { isAdmin } = useAuth();
-  const feed = useQuery(queries.homeFeed());
+  const feed = useQuery({ ...queries.homeFeed(), select: withoutNewAlbums });
 
   return (
     <>
@@ -124,6 +129,12 @@ function Blocks({
       blocks.flatMap((block) => block.tracks ?? []).map((track) => [track.id, track]),
     ).values(),
   ];
+  const recentAlbums = new Set(
+    quick.flatMap((block) => [
+      ...(block.albums ?? []).map((album) => album.id),
+      ...(block.tracks ?? []).map((track) => track.albumId ?? track.id),
+    ]),
+  );
   const shown = new Set(
     blocks
       .filter((block) => block.zone !== "Browse" && block.layout !== "Tile")
@@ -138,9 +149,9 @@ function Blocks({
   const seen = new Set(shown);
   const browse = [];
   let includesPopular = false;
-  const audiobookAnchor =
-    blocks.find((block) => block.zone === "Browse" && block.baseKey === "newArrivals") ??
-    blocks.find((block) => block.zone === "Browse" && block.baseKey === "newAlbums");
+  const audiobookAnchor = blocks.find(
+    (block) => block.zone === "Browse" && block.baseKey === "newArrivals",
+  );
 
   for (const block of blocks) {
     if (block.zone !== "Browse") continue;
@@ -175,7 +186,12 @@ function Blocks({
   return (
     <div className="home-page [&_h2]:line-clamp-2 [&_h2]:whitespace-normal">
       <div className="home-listening-stage">
-        <RadioHero tracks={localRadio ?? radioTracks} offline={offline} />
+        <RadioHero
+          tracks={localRadio ?? radioTracks}
+          recentAlbums={recentAlbums}
+          offline={offline}
+        />
+        {quick.length > 0 && <QuickTiles blocks={quick} />}
         {lead.length > 0 && (
           <div className="home-daily-selection">
             {lead.map((block) => (
@@ -183,7 +199,6 @@ function Blocks({
             ))}
           </div>
         )}
-        {quick.length > 0 && <QuickTiles blocks={quick} />}
       </div>
 
       {!offline && <RecapBanner />}
@@ -260,15 +275,14 @@ function BlockBody({ block, shown }: { block: HomeBlock; shown: Set<string> }) {
         );
       }
 
-      const wholeCards = block.baseKey === "newAlbums";
       return (
         <Shelf
+          wholeCards
           title={title}
           titleHref={titleHref}
           note={note}
           href={href}
-          className={wholeCards ? undefined : section}
-          wholeCards={wholeCards}
+          className={section}
         >
           <ShelfItems block={block} />
         </Shelf>
@@ -326,14 +340,14 @@ function PopularMusic() {
             </Section>
           )}
           {albums.length > 0 && (
-            <Shelf title={t("search.mostPlayedAlbums")} className="gap-2.5">
+            <Shelf title={t("search.mostPlayedAlbums")} className="gap-2.5" wholeCards>
               {albums.map((album) => (
                 <AlbumCard key={album.id} album={album} />
               ))}
             </Shelf>
           )}
           {artists.length > 0 && (
-            <Shelf title={t("search.mostPlayedArtists")} className="gap-2.5">
+            <Shelf title={t("search.mostPlayedArtists")} className="gap-2.5" wholeCards>
               {artists.map((artist) => (
                 <ArtistCard key={artist.id} artist={artist} bare />
               ))}

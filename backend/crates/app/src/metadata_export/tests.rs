@@ -101,8 +101,16 @@ async fn seed(db: &PgPool, storage: &Storage, audio: &Path) -> anyhow::Result<(U
     .await?;
     sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES($1,ARRAY[1.0]::real[],1,'model','strategy',$2,true,'2020-01-01T00:00Z')")
         .bind(id).bind(&hash).execute(db).await?;
-    sqlx::query("INSERT INTO track_cues(track_id,source_hash,version,succeeded,analyzed_at) VALUES($1,$2,1,true,'2020-01-01T00:00Z')")
-        .bind(id).bind(&hash).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO track_cues(track_id,source_hash,version,succeeded,audio_start_seconds,audio_end_seconds,
+         outro_start_seconds,tempo_bpm,loudness_lufs,true_peak_db,musical_key,waveform,analyzed_at)
+         VALUES($1,$2,$3,true,0,2,1.8,100,-13,-1,5,decode('0102ff','hex'),'2020-01-01T00:00Z')",
+    )
+    .bind(id)
+    .bind(&hash)
+    .bind(media::cues::VERSION)
+    .execute(db)
+    .await?;
     let cache = storage.hls_variant_dir(&hash, AudioQuality::Low)?;
     fs::create_dir_all(&cache)?;
     fs::write(cache.join(media::ffmpeg::HLS_INDEX), "#EXTM3U\n")?;
@@ -136,6 +144,12 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         let current = get_track(&db, id).await?;
         assert_ne!(current.content_hash, old_hash);
         assert_eq!(current.content_hash, storage::hash_file(&audio)?.1);
+        let dto = crate::catalog::tracks::get(&db, Uuid::nil(), id).await?;
+        assert_eq!(dto.media_version, current.content_hash);
+        assert_eq!(dto.cues.context("retained cues")?.bpm, Some(100.0));
+        assert_eq!(dto.loudness.context("retained loudness")?.lufs, -13.0);
+        assert!(dto.key.is_some());
+        assert_eq!(streaming::waveform(&db, id).await?, [1, 2, 255]);
         let retained:(String,String,Vec<f32>,chrono::DateTime<chrono::Utc>)=sqlx::query_as("SELECT t.media_cache_hash,e.source_hash,e.vector,e.analyzed_at FROM tracks t JOIN track_embeddings e ON e.track_id=t.id WHERE t.id=$1")
             .bind(id).fetch_one(&db).await?;
         assert_eq!(retained.0, old_hash);
@@ -143,18 +157,94 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
         assert_eq!(retained.2, [1.0]);
         assert_eq!(retained.3.timestamp(), 1_577_836_800);
         let (queue, _) = TranscodeQueue::new();
-        let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low).await?;
-        assert!(master.playlist.is_some());
-        let segment =
-            streaming::hls_asset(&db, &storage, &HashCache::default(), id, AudioQuality::Low, media::ffmpeg::HLS_MEDIA)
-                .await?;
-        assert_eq!(fs::read(segment.path)?, b"cached audio");
+        let master = streaming::hls_master(&db, &storage, &queue, id, AudioQuality::Low, false).await?;
+        assert!(master.playlist.is_ok());
+        let mut segment = streaming::hls_asset(
+            &db,
+            &storage,
+            &HashCache::default(),
+            id,
+            AudioQuality::Low,
+            media::ffmpeg::HLS_MEDIA,
+            None,
+        )
+        .await?;
+        let mut received = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut segment.source.file, &mut received).await?;
+        assert_eq!(received, b"cached audio");
         let modified = fs::metadata(&audio)?.modified()?;
         assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.exported, 0);
         assert_eq!(fs::metadata(&audio)?.modified()?, modified);
         // Only the track belonging to this filesystem participates in the next iteration.
         sqlx::query("DELETE FROM tracks WHERE id=$1").bind(id).execute(&db).await?;
     }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+#[cfg_attr(not(feature = "integration-tests"), ignore = "requires PostgreSQL and ffmpeg")]
+async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Result<()> {
+    let (_folder, storage, audio) = fixture("mp3")?;
+    let (id, hash) = seed(&db, &storage, &audio).await?;
+    let quality = AudioQuality::Low;
+    let dir = storage.hls_variant_dir(&hash, quality)?;
+    let hashes = HashCache::default();
+    for name in [media::ffmpeg::HLS_MEDIA, media::ffmpeg::HLS_INDEX] {
+        assert!(storage.hls_variant_ready(&hash, quality).await?);
+        let path = dir.join(name);
+        let bytes = tokio::fs::read(&path).await?;
+        tokio::fs::remove_file(&path).await?;
+        assert!(matches!(
+            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, None).await,
+            Err(crate::AppError::NotFound(_))
+        ));
+        let (queue, _receiver) = TranscodeQueue::new();
+        let master = streaming::hls_master(&db, &storage, &queue, id, quality, true).await?;
+        assert_eq!(master.playlist, Err(crate::streaming::HlsUnavailable::Preparing));
+        tokio::fs::write(path, bytes).await?;
+    }
+    assert!(storage.hls_variant_ready(&hash, quality).await?);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+#[cfg_attr(not(feature = "integration-tests"), ignore = "requires PostgreSQL and ffmpeg")]
+async fn cancelled_export_recovers_after_install_before_commit(db: PgPool) -> anyhow::Result<()> {
+    let (_folder, storage, audio) = fixture("flac")?;
+    let (id, old_hash) = seed(&db, &storage, &audio).await?;
+    let (job, mut guard) = prepare(&storage, &get_track(&db, id).await?, Uuid::now_v7())?;
+    journal(&db, &job).await?;
+    guard.journaled = true;
+    let new_hash = job.new_hash.clone();
+    assert_ne!(new_hash, old_hash);
+
+    // Stop the transaction at save_state, after installation and verification.
+    let mut blocker = db.begin().await?;
+    sqlx::query("LOCK TABLE file_metadata_state IN ACCESS EXCLUSIVE MODE").execute(&mut *blocker).await?;
+    let pool = db.clone();
+    let store = storage.clone();
+    let task = tokio::spawn(async move { finish(&pool, &store, &job).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='file_metadata_state'::regclass
+             AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted)",
+        )
+        .fetch_one(&mut *blocker)
+        .await?
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    blocker.rollback().await?;
+    assert_eq!(storage::hash_file(&audio)?.1, new_hash);
+    assert_eq!(get_track(&db, id).await?.content_hash, old_hash);
+    assert_eq!(recover(&db, &storage).await?.exported, 1);
+    assert_eq!(get_track(&db, id).await?.content_hash, new_hash);
+    assert_eq!(recover(&db, &storage).await?.exported, 0);
     Ok(())
 }
 
@@ -252,4 +342,13 @@ async fn tag_exports_preserve_lookup_progress_but_audio_replacements_reset_it(db
             .await?;
     assert_eq!(outcomes, vec![None, None]);
     Ok(())
+}
+
+async fn run(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+) -> anyhow::Result<crate::library_scan::maintenance::Summary> {
+    use crate::library_scan::maintenance::{self, Scope};
+    maintenance::run(db, storage, cancel, Scope::Full, false, true).await
 }

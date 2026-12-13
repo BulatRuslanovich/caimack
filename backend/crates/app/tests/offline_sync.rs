@@ -5,9 +5,15 @@
 use app::library::playlists::{self, MembershipChange, PlaylistRequest};
 use app::sync::actions::{self, Action, Batch};
 use chrono::{Duration, Utc};
+use media::mert;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+async fn snapshot_json(db: &PgPool, storage: &app::storage::Storage, user: Uuid) -> anyhow::Result<Value> {
+    let export = app::sync::snapshot(db, storage, user).await?.finish().await?;
+    Ok(serde_json::from_reader(export.file.into_std().await)?)
+}
 
 async fn fixture(db: &PgPool) -> anyhow::Result<(Uuid, Uuid, Vec<Uuid>)> {
     let user = Uuid::now_v7();
@@ -289,19 +295,19 @@ async fn metadata_exports_keep_audio_identity_but_replacements_change_it(db: PgP
     let (user, _, tracks) = fixture(&db).await?;
     let directory = std::env::temp_dir().join(format!("caimack-sync-{}", Uuid::now_v7()));
     let storage = app::storage::Storage::open(&directory)?;
-    let before = app::sync::snapshot(&db, &storage, user).await?;
+    let before = snapshot_json(&db, &storage, user).await?;
     sqlx::query("UPDATE tracks SET media_cache_hash=content_hash,content_hash='tagged' WHERE id=$1")
         .bind(tracks[0])
         .execute(&db)
         .await?;
-    let tagged = app::sync::snapshot(&db, &storage, user).await?;
+    let tagged = snapshot_json(&db, &storage, user).await?;
     assert_eq!(before["files"][0]["audioVersion"], tagged["files"][0]["audioVersion"]);
     assert_ne!(before["files"][0]["fileHash"], tagged["files"][0]["fileHash"]);
     sqlx::query("UPDATE tracks SET media_cache_hash=NULL,content_hash='new-audio' WHERE id=$1")
         .bind(tracks[0])
         .execute(&db)
         .await?;
-    let replaced = app::sync::snapshot(&db, &storage, user).await?;
+    let replaced = snapshot_json(&db, &storage, user).await?;
     assert_ne!(tagged["files"][0]["audioVersion"], replaced["files"][0]["audioVersion"]);
     std::fs::remove_dir_all(directory)?;
     Ok(())
@@ -315,7 +321,7 @@ async fn external_tag_edits_keep_the_encoded_audio_identity(db: PgPool) -> anyho
     let path = directory.join("music/0.mp3");
     let original = b"ID3\x04\x00\x00\x00\x00\x00\x05helloENCODED AUDIO";
     std::fs::write(&path, original)?;
-    let before = app::sync::snapshot(&db, &storage, user).await?;
+    let before = snapshot_json(&db, &storage, user).await?;
     let edited = b"ID3\x04\x00\x00\x00\x00\x00\x07goodbyeENCODED AUDIO";
     std::fs::write(&path, edited)?;
     sqlx::query("UPDATE tracks SET content_hash=$2,media_cache_hash=NULL WHERE id=$1")
@@ -323,7 +329,7 @@ async fn external_tag_edits_keep_the_encoded_audio_identity(db: PgPool) -> anyho
         .bind(app::sync::hash(edited))
         .execute(&db)
         .await?;
-    let after = app::sync::snapshot(&db, &storage, user).await?;
+    let after = snapshot_json(&db, &storage, user).await?;
     assert_eq!(before["files"][0]["audioVersion"], after["files"][0]["audioVersion"]);
     let replacement = b"ID3\x04\x00\x00\x00\x00\x00\x07goodbyeDIFFERENT AUDIO";
     std::fs::write(&path, replacement)?;
@@ -332,7 +338,7 @@ async fn external_tag_edits_keep_the_encoded_audio_identity(db: PgPool) -> anyho
         .bind(app::sync::hash(replacement))
         .execute(&db)
         .await?;
-    let replaced = app::sync::snapshot(&db, &storage, user).await?;
+    let replaced = snapshot_json(&db, &storage, user).await?;
     assert_ne!(after["files"][0]["audioVersion"], replaced["files"][0]["audioVersion"]);
     std::fs::remove_dir_all(directory)?;
     Ok(())
@@ -347,7 +353,7 @@ async fn snapshot_preserves_rich_lyrics_and_provider_attribution(db: PgPool) -> 
     sqlx::query("INSERT INTO track_lyrics(track_id,plain,synced,source,provider,source_format,attribution,original_lyrics,updated_at)
         VALUES($1,'Hello',$2,2,'Test provider','ttml',$3,'original rich text',now())")
         .bind(tracks[0]).bind(&lines).bind(json!({"url":"https://example.test/lyrics"})).execute(&db).await?;
-    let snapshot = app::sync::snapshot(&db, &storage, user).await?;
+    let snapshot = snapshot_json(&db, &storage, user).await?;
     let lyric = &snapshot["lyrics"][tracks[0].to_string()];
     assert_eq!(lyric["lines"], lines);
     assert_eq!(lyric["provider"], "Test provider");
@@ -405,5 +411,133 @@ async fn duration_edits_restart_provider_lookup_after_audio_identity_migration(d
             .fetch_all(&db)
             .await?;
     assert_eq!(outcomes, vec![None, None]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn concurrent_cold_snapshots_share_the_audio_hash(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, tracks) = fixture(&db).await?;
+    let directory = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(directory.path())?;
+    let bytes = b"\xff\xfbfixture-audio";
+    std::fs::write(storage.resolve("music/0.mp3")?, bytes)?;
+    // A second upsert would hide duplicate work behind the same final hash.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_rehash() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'duplicate audio hash'; END $$;
+         CREATE TRIGGER reject_rehash BEFORE UPDATE ON sync_audio_payloads
+         FOR EACH ROW EXECUTE FUNCTION reject_rehash();",
+    )
+    .execute(&db)
+    .await?;
+    let (first, second) = tokio::try_join!(snapshot_json(&db, &storage, user), snapshot_json(&db, &storage, user))?;
+    assert_eq!(first["files"], second["files"]);
+    assert_eq!(first["files"][0]["id"], json!(tracks[0]));
+    assert_eq!(first["files"][0]["audioVersion"], app::sync::hash(bytes));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn snapshot_preserves_playlist_order_visibility_and_missing_dates(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, tracks) = fixture(&db).await?;
+    let directory = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(directory.path())?;
+    let other = Uuid::now_v7();
+    sqlx::query("INSERT INTO users(id,username,password_hash,created_at) VALUES ($1,'other','unused',now())")
+        .bind(other)
+        .execute(&db)
+        .await?;
+    let mut ids = Vec::new();
+    for (owner, public) in [(user, false), (other, true), (other, false)] {
+        let id = Uuid::now_v7();
+        ids.push(id);
+        sqlx::query(
+            "INSERT INTO playlists(id,name,user_id,is_public,created_at,updated_at)
+                     VALUES ($1,'List',$2,$3,now(),now())",
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(public)
+        .execute(&db)
+        .await?;
+        sqlx::query(
+            "INSERT INTO playlist_tracks(id,playlist_id,track_id,position,added_at)
+                     VALUES (gen_random_uuid(),$1,$2,2,NULL), (gen_random_uuid(),$1,$3,1,'2026-01-02T03:04:05Z')",
+        )
+        .bind(id)
+        .bind(tracks[0])
+        .bind(tracks[1])
+        .execute(&db)
+        .await?;
+    }
+    let snapshot = snapshot_json(&db, &storage, user).await?;
+    let order = json!([tracks[1], tracks[0]]);
+    let dates = json!({ (tracks[1].to_string()): "2026-01-02T03:04:05Z" });
+    assert_eq!(snapshot["playlistTracks"], json!({(ids[0].to_string()):order, (ids[1].to_string()):order}));
+    assert_eq!(snapshot["playlistTrackAddedAt"], json!({(ids[0].to_string()):dates, (ids[1].to_string()):dates}));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn vector_export_keeps_protocol_one_and_checks_the_snapshot_version(db: PgPool) -> anyhow::Result<()> {
+    let empty = app::sync::vectors(&db, None).await?;
+    let data: Value = serde_json::from_reader(empty.export.unwrap().file.into_std().await)?;
+    assert_eq!(data, json!({"protocol":1,"items":[]}));
+
+    let (user, _, tracks) = fixture(&db).await?;
+    let directory = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(directory.path())?;
+    let mut vector = vec![0.0_f32; mert::DIMENSION];
+    vector[..2].copy_from_slice(&[0.25, -0.5]);
+    sqlx::query(
+        "INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at)
+         VALUES ($1,$2,$3,$4,$5,'hash0',true,now())",
+    )
+    .bind(tracks[0])
+    .bind(&vector)
+    .bind(mert::DIMENSION as i32)
+    .bind(mert::MODEL_ID)
+    .bind(mert::windows::STRATEGY)
+    .execute(&db)
+    .await?;
+    let snapshot = snapshot_json(&db, &storage, user).await?;
+    let expected = snapshot["vectorVersion"].as_str().unwrap();
+    assert_ne!(expected, empty.version);
+    let result = app::sync::vectors(&db, Some(expected)).await?;
+    assert_eq!(result.version, expected);
+    let data: Value = serde_json::from_reader(result.export.unwrap().file.into_std().await)?;
+    assert_eq!(
+        data,
+        json!({"protocol":1,"items":[{
+            "trackId":tracks[0],"modelId":mert::MODEL_ID,"strategy":mert::windows::STRATEGY,
+            "dimension":mert::DIMENSION,"sourceHash":"hash0","vector":vector
+        }]})
+    );
+
+    // A backfill can replace the vector without changing the source or timestamp.
+    sqlx::query("UPDATE track_embeddings SET vector[1] = 0.75").execute(&db).await?;
+    let changed = app::sync::vectors(&db, Some(expected)).await?;
+    assert!(changed.export.is_none());
+    assert_ne!(changed.version, expected);
+    assert_eq!(snapshot_json(&db, &storage, user).await?["vectorVersion"], changed.version);
+
+    // Replacing audio invalidates the old embedding even before reanalysis.
+    sqlx::query("UPDATE tracks SET content_hash = 'replacement' WHERE id = $1").bind(tracks[0]).execute(&db).await?;
+    let stale = app::sync::vectors(&db, Some(&changed.version)).await?;
+    assert!(stale.export.is_none());
+    assert_eq!(stale.version, empty.version);
+    sqlx::query("UPDATE track_embeddings SET analyzed_at = now()").execute(&db).await?;
+    let retry = app::sync::vectors(&db, Some(&stale.version)).await?;
+    let data: Value = serde_json::from_reader(retry.export.unwrap().file.into_std().await)?;
+    assert_eq!(data, json!({"protocol":1,"items":[]}));
+
+    sqlx::query("UPDATE track_embeddings SET source_hash = 'replacement'").execute(&db).await?;
+    let fresh = snapshot_json(&db, &storage, user).await?;
+    let expected = fresh["vectorVersion"].as_str().unwrap();
+    assert_ne!(expected, stale.version);
+    let result = app::sync::vectors(&db, Some(expected)).await?;
+    let data: Value = serde_json::from_reader(result.export.unwrap().file.into_std().await)?;
+    assert_eq!(data["items"][0]["sourceHash"], "replacement");
+    assert_eq!(data["items"][0]["vector"][0], 0.75);
     Ok(())
 }

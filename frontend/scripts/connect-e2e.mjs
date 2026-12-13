@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
+const { version: appVersion } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const artifacts = await mkdtemp(join(tmpdir(), "caimack-connect-"));
 const browserPath =
   process.env.CAIMACK_TEST_BROWSER ||
@@ -23,6 +24,8 @@ const browserPath =
     "/usr/bin/google-chrome",
   ].find(existsSync);
 assert(browserPath, "Set CAIMACK_TEST_BROWSER to a Chromium browser executable");
+let disableAutoTransfer = false;
+let largePlaylist = false;
 const user = { id: randomUUID(), username: "connect-test", isAdmin: false };
 const albumId = randomUUID();
 const artistId = randomUUID();
@@ -90,6 +93,7 @@ const epoch = randomUUID();
 let playback = null;
 let holder = null;
 let audiobooksEnabled = false;
+const playbackSignals = [];
 const devices = new Map();
 const pending = new Map();
 const commands = [];
@@ -240,13 +244,14 @@ const backend = createServer(async (request, response) => {
     if (path === "/api/auth/me" || path === "/api/auth/login") return json(response, user);
     if (path === "/api/config")
       return json(response, {
+        version: appVersion,
         maxUploadBytes: 10000000,
         maxImageUploadBytes: 1000000,
         accessTokenMinutes: 60,
         recommendationsEnabled: false,
       });
     if (path === "/api/me/settings")
-      return json(response, { quality: "Original", timeZone: "UTC" });
+      return json(response, { quality: "Original", timeZone: "UTC", disableAutoTransfer });
     if (path === "/api/home/feed") return json(response, { blocks: [] });
     if (path === "/api/library/overview")
       return json(response, {
@@ -268,6 +273,14 @@ const backend = createServer(async (request, response) => {
     if (path === `/api/albums/${albumId}`) return json(response, { ...album, tracks });
     if (path === "/api/albums")
       return json(response, { items: [album], total: 1, page: 1, pageSize: 50, totalPages: 1 });
+    if (path === `/api/playlists/${playlistId}` && largePlaylist) {
+      const items = Array.from({ length: 100_000 }, (_, i) => ({
+        ...tracks[0],
+        id: randomUUID(),
+        title: `Large queue ${i + 1}`,
+      }));
+      return json(response, { ...playlist, trackCount: items.length, tracks: items });
+    }
     if (path === `/api/playlists/${playlistId}`) return json(response, { ...playlist, tracks });
     if (path === "/api/playlists") return json(response, [playlist]);
     if (path === "/api/tracks/lookup")
@@ -294,6 +307,7 @@ const backend = createServer(async (request, response) => {
       return;
     }
     if (path === "/api/history" || path === "/api/playback/signals") {
+      if (path === "/api/playback/signals") playbackSignals.push(...body.events);
       response.writeHead(204);
       response.end();
       return;
@@ -470,8 +484,9 @@ try {
   const browserInfo = await (await fetch(`http://127.0.0.1:${debugging}/json/version`)).json();
   const browserSession = await Cdp.open(browserInfo.webSocketDebuggerUrl);
   sessions.push(browserSession);
-  const page = async () => {
-    const { browserContextId } = await browserSession.send("Target.createBrowserContext");
+  const page = async (savedPlayer, context) => {
+    const { browserContextId } =
+      context ?? (await browserSession.send("Target.createBrowserContext"));
     const { targetId } = await browserSession.send("Target.createTarget", {
       url: "about:blank",
       browserContextId,
@@ -484,7 +499,7 @@ try {
     await page.send("Page.addScriptToEvaluateOnNewDocument", {
       // Effects are off by default. Enable one explicitly for the fullscreen
       // renderer checks instead of depending on a previous browser preference.
-      source: `localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
+      source: `if (location.origin === "${frontendUrl}") localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
     });
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
@@ -503,21 +518,371 @@ try {
       ["ms_locale", "en"],
     ])
       await page.send("Network.setCookie", { name, value, url: frontendUrl });
+    if (savedPlayer)
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `localStorage.setItem("music-streaming.player:${user.id}", JSON.stringify(${JSON.stringify(savedPlayer)}));`,
+      });
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
-      () => page.eval("Boolean(document.querySelector('[aria-label=\"Play First tone\"]'))"),
+      // The controller may already have received the renderer's playing state.
+      () =>
+        page.eval(
+          `!!document.querySelector('[aria-label="Play First tone"], [aria-label="Pause First tone"]')`,
+        ),
       "track list hydration",
     );
-    return { page, targetId };
+    return { page, targetId, browserContextId };
   };
+  const cursor = (tab) =>
+    tab.eval(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('caimack-player');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('sessions').objectStore('sessions').get('${user.id}');
+      read.onsuccess = () => resolve(read.result);
+      read.onerror = () => reject(read.error);
+      db.close();
+    };
+  })`);
+  if (process.env.CAIMACK_TEST_LARGE_QUEUE) {
+    largePlaylist = true;
+    const profile = await page();
+    const tab = profile.page;
+    await tab.send("Page.bringToFront");
+    await tab.eval(`(() => {
+      window.chunkWrites = 0;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === "chunks") window.chunkWrites++;
+        return put.apply(this, args);
+      };
+      [...document.querySelectorAll('[aria-label="Result types"] button')]
+        .find(b => b.textContent.trim() === 'Playlists').click();
+    })()`);
+    await click(tab, "Play Test playlist");
+    await until(() => playing(tab), "large playlist playing");
+    await until(async () => (await cursor(tab))?.length === 100_000, "large queue committed");
+    const writes = await tab.eval("window.chunkWrites");
+    assert.ok(writes > 1);
+    await delay(31_000);
+    assert.equal(await tab.eval("window.chunkWrites"), writes, "no periodic queue writes");
+    await click(tab, "Pause");
+    await until(async () => !(await playing(tab)), "large queue paused");
+    await tab.send("Page.navigate", { url: "about:blank" });
+    await until(() => devices.size === 0, "large queue closed");
+    largePlaylist = false;
+    const reloaded = await page(undefined, profile);
+    await until(
+      async () => (await text(reloaded.page)).includes("Large queue 1"),
+      "large queue restored",
+    );
+    await browserSession.send("Target.disposeBrowserContext", {
+      browserContextId: profile.browserContextId,
+    });
+    for (const entry of [profile, reloaded]) sessions.splice(sessions.indexOf(entry.page), 1);
+    await until(() => devices.size === 0, "large queue disconnected");
+    console.log("100,000 tracks restored without periodic queue writes");
+  }
+  {
+    const first = await page();
+    const second = await page(undefined, first);
+    const leave = async (tab) => {
+      await tab.send("Page.navigate", { url: "about:blank" });
+      await until(() => tab.eval("location.href === 'about:blank'"), "tab left the player");
+    };
+    await until(() => devices.size === 2, "two tabs sharing storage");
+    await first.page.send("Page.bringToFront");
+    await click(first.page, "Play First tone");
+    await until(() => playing(first.page), "first tab playing");
+    await click(first.page, "Pause");
+    await until(async () => !(await playing(first.page)), "first tab paused");
+    await until(async () => (await cursor(second.page))?.length === 3, "queue visible across tabs");
+    await leave(second.page);
+    assert.equal((await cursor(first.page)).length, 3, "idle tab preserves the queue");
+    await leave(first.page);
+    await until(() => devices.size === 0, "both tabs disconnected");
+    const restored = await page(undefined, first);
+    await until(
+      () =>
+        restored.page.eval(
+          "document.querySelector('footer.player-shell')?.innerText.includes('First tone')",
+        ),
+      "paused queue restored",
+    );
+    await click(restored.page, "Playback queue");
+    await until(
+      () =>
+        restored.page.eval(`(() => {
+      const clear = [...document.querySelectorAll('[data-queue-panel] button')].find(b => b.textContent.trim() === 'Clear');
+      clear?.click();
+      return !!clear;
+    })()`),
+      "explicitly clear restored queue",
+    );
+    await until(async () => (await cursor(restored.page)).length === 0, "clear persisted");
+    // Leave the owner first. Returning through history may resume a cached, stale player.
+    await leave(restored.page);
+    const history = await first.page.send("Page.getNavigationHistory");
+    await first.page.send("Page.navigateToHistoryEntry", {
+      entryId: history.entries[history.currentIndex - 1].id,
+    });
+    await until(
+      () => first.page.eval(`!!document.querySelector('[aria-label="Play First tone"]')`),
+      "first tab returned through history",
+    );
+    await leave(first.page);
+    const reopened = await page(undefined, first);
+    assert.equal((await cursor(reopened.page)).length, 0, "clear survives both tabs");
+    await browserSession.send("Target.disposeBrowserContext", {
+      browserContextId: first.browserContextId,
+    });
+    for (const tab of [first, second, restored, reopened])
+      sessions.splice(sessions.indexOf(tab.page), 1);
+    await until(() => devices.size === 0, "shared profile disconnected");
+    console.log("Shared profile queue persistence passed");
+  }
+  const stateRequests = () => requests.get("PUT /api/playback/connect/state") ?? 0;
+  const initialReports = stateRequests();
+  {
+    const { page: player, targetId } = await page({
+      queue: tracks.slice(0, 2),
+      index: 0,
+      repeat: "one",
+      autoplay: false,
+      crossfade: 8,
+    });
+    await player.send("Page.bringToFront");
+    await click(player, "Open the full player");
+    const active = "[...document.querySelectorAll('audio')].filter(a => !a.paused)";
+    const play = async () => {
+      await player.eval(`document.querySelector('[role=dialog] button[aria-label=Play]').click()`);
+      await until(() => playing(player), "full player resumes");
+    };
+    const arm = async () => {
+      await player.eval(`document.querySelector('[role=dialog] button[aria-label="Sleep timer"]')
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))`);
+      await until(
+        () =>
+          player.eval(`(() => {
+        const item = [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.trim() === 'End of track');
+        item?.click();
+        return !!item;
+      })()`),
+        "end of track menu item",
+        5000,
+      );
+      await until(
+        () =>
+          player.eval(
+            `!!document.querySelector('[aria-label="Sleep timer: stops after this track"]')`,
+          ),
+        "timer armed",
+        5000,
+      );
+    };
+    const end = (index) =>
+      player.eval(
+        `${active}.find(a => a.dataset.trackId === "${tracks[index].id}").currentTime = 239.6`,
+      );
+    const stopped = (repeat, index) =>
+      until(
+        async () => {
+          const saved = await cursor(player);
+          return (
+            saved?.repeat === repeat &&
+            saved.index === index &&
+            player.eval(`
+      ${active}.length === 0 && !!document.querySelector('[role=dialog] button[aria-label=Play]') &&
+      !!document.querySelector('[role=dialog] button[aria-label="Sleep timer"]')`)
+          );
+        },
+        `stopped with repeat ${repeat}`,
+        5000,
+      );
+    const started = (index) =>
+      until(
+        () =>
+          player.eval(`${active}.some(a =>
+      a.dataset.trackId === "${tracks[index].id}" && a.currentTime > 0.1 && a.currentTime < 2)`),
+        `playing entry ${index}`,
+        5000,
+      );
+
+    await until(
+      () => player.eval(`!!document.querySelector('[role=dialog] button[aria-label=Play]')`),
+      "full player ready",
+    );
+    await play();
+    await arm();
+    await end(0);
+    await stopped("one", 0);
+    await play();
+    await end(0);
+    await started(0);
+    await click(player, "Repeat: one track");
+    await player.eval(`${active}[0].currentTime = 231`);
+    await until(() => player.eval(`${active}.length === 2`), "crossfade started", 6000);
+    await arm();
+    await end(1);
+    await stopped("off", 1);
+    await play();
+    await end(1);
+    await stopped("off", 1);
+    await click(player, "Repeat: off");
+    await play();
+    await end(1);
+    await started(0);
+    await arm();
+    await end(0);
+    await stopped("all", 1);
+    await browserSession.send("Target.closeTarget", { targetId });
+    sessions.splice(sessions.indexOf(player), 1);
+    await until(() => devices.size === 0, "sleep timer test disconnected");
+    console.log("End-of-track timer and repeat modes passed");
+  }
+  for (const queue of [[tracks[0]], [tracks[0], tracks[0]]]) {
+    const { page: player, targetId } = await page({
+      queue,
+      index: 0,
+      repeat: "all",
+      autoplay: false,
+    });
+    await player.send("Page.bringToFront");
+    await until(
+      () => player.eval("!!document.querySelector('footer.player-shell [aria-label=Play]')"),
+      "restored player",
+    );
+    await player.eval("document.querySelector('footer.player-shell [aria-label=Play]').click()");
+    await until(() => playing(player), "restored queue playing");
+    const audio = "[...document.querySelectorAll('audio')].find(a => !a.paused)";
+    const restarted = async (index, action) => {
+      await until(
+        async () =>
+          (await cursor(player))?.index === index &&
+          player.eval(`(() => {
+        const a = ${audio};
+        return a && !a.ended && a.currentTime > 0.1 && a.currentTime < 1.5 &&
+          !!document.querySelector('footer.player-shell [aria-label=Pause]');
+      })()`),
+        action,
+        5000,
+      );
+    };
+    if (queue.length === 2) {
+      await player.eval(`${audio}.currentTime = 5`);
+      await player.eval(
+        `document.querySelector('footer.player-shell [aria-label="Add to favourites"]').click()`,
+      );
+      await until(
+        () =>
+          player.eval(
+            `!!document.querySelector('footer.player-shell [aria-label="Remove from favourites"]')`,
+          ),
+        "current track marked as favourite",
+      );
+      assert.ok(await player.eval(`${audio}.currentTime >= 5`), "metadata preserves playback");
+      await click(player, "Next track");
+      await restarted(1, "next restarts the duplicate");
+      await player.eval(`${audio}.currentTime = 2`);
+      await click(player, "Previous track");
+      await restarted(0, "previous restarts the first copy");
+    }
+    const completed = () => playbackSignals.filter((e) => e.type === "trackCompleted").length;
+    const before = completed();
+    await player.eval(`${audio}.currentTime = 239.6`);
+    await restarted(queue.length - 1, "natural end restarts the same source");
+    await until(() => completed() > before, "completion reported once");
+    assert.equal(completed(), before + 1);
+    await browserSession.send("Target.closeTarget", { targetId });
+    sessions.splice(sessions.indexOf(player), 1);
+    await until(() => devices.size === 0, "repeat test disconnected");
+  }
+  console.log("Repeat all and duplicate queue entries passed");
   const renderer = await page();
   await until(() => devices.size === 1, "renderer online on its own");
   await renderer.page.send("Page.bringToFront");
   await click(renderer.page, "Play First tone");
+  await until(() => playing(renderer.page), "first track playing");
+  // The fixture uses tracks without cover images. The sleeve and the spinning
+  // disc must travel together, without restarting the current media element.
+  const opening = await renderer.page.eval(`(() => {
+    const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
+    const events = [];
+    const capture = event => events.push(event.type);
+    const types = ["pause", "seeking", "emptied", "waiting"];
+    for (const type of types) audio.addEventListener(type, capture);
+    const start = audio.currentTime;
+    window.finishPlayerCheck = () => {
+      for (const type of types) audio.removeEventListener(type, capture);
+      delete window.finishPlayerCheck;
+      return {events, advanced: !audio.paused && audio.currentTime > start};
+    };
+    const artwork = document.querySelector('.player-artwork');
+    const name = getComputedStyle(artwork.querySelector('.record')).viewTransitionName;
+    artwork.click();
+    return name;
+  })()`);
+  await until(
+    () =>
+      renderer.page.eval(
+        "!!document.querySelector('.fullscreen-player-art .record') && !document.documentElement.dataset.playerTransition",
+      ),
+    "fullscreen record finished opening",
+  );
+  assert.equal(opening, "player-record");
+  assert.equal(
+    await renderer.page.eval(
+      "getComputedStyle(document.querySelector('.fullscreen-player-art .record')).viewTransitionName",
+    ),
+    opening,
+  );
+  await click(renderer.page, "Close the full player");
+  await until(
+    () =>
+      renderer.page.eval(
+        "!document.querySelector('[data-player-fullscreen]') && !document.documentElement.dataset.playerTransition",
+      ),
+    "fullscreen record returned to the player bar",
+  );
+  assert.deepEqual(await renderer.page.eval("window.finishPlayerCheck()"), {
+    events: [],
+    advanced: true,
+  });
+
+  for (const track of tracks.slice(1)) {
+    await click(renderer.page, "Next track");
+    await until(
+      () =>
+        renderer.page.eval(`[...document.querySelectorAll('audio')].some(audio =>
+        !audio.paused && audio.currentTime > 0 && audio.currentSrc.includes(${JSON.stringify(track.id)}))`),
+      `${track.title} playing`,
+    );
+  }
+  await click(renderer.page, "Next track");
+  await until(async () => !(await playing(renderer.page)), "next pauses at the end of the queue");
+  await click(renderer.page, "Play");
+  await until(() => playing(renderer.page), "last track resumes");
+  await renderer.page.eval(`(() => {
+    const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
+    audio.currentTime = audio.duration - 0.25;
+  })()`);
+  await until(
+    () =>
+      playbackSignals.some(
+        (event) => event.trackId === tracks[2].id && event.type === "trackCompleted",
+      ),
+    "resuming the last track still records its completion",
+  );
+  assert.ok(
+    !playbackSignals.some(
+      (event) => event.trackId === tracks[2].id && event.type === "trackSkipped",
+    ),
+  );
+  await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "renderer audio started");
-  const stateRequests = () => requests.get("PUT /api/playback/connect/state") ?? 0;
   await delay(2200);
-  assert.equal(stateRequests(), 0, "a lone renderer does not publish playback state");
+  assert.equal(stateRequests(), initialReports, "a lone renderer does not publish playback state");
 
   const controller = await page();
   await until(() => devices.size === 2, "both playback devices online");
@@ -1089,6 +1454,8 @@ try {
 
   const lastTrack = playback.trackIds[playback.index];
   const lastPosition = playback.positionSeconds;
+  disableAutoTransfer = true;
+  await delay(6000);
   const disconnectedAt = performance.now();
   await browserSession.send("Target.closeTarget", { targetId: renderer.targetId });
   await until(() => devices.size === 1, "renderer disconnected");
@@ -1102,6 +1469,14 @@ try {
     true,
     "a remote command cannot bypass the grace period",
   );
+  await delay(32_000);
+  assert.equal(await playing(controller.page), false, "disabled transfer keeps local audio paused");
+  assert.equal(
+    await rendererUnavailable(),
+    true,
+    "disabled transfer keeps the remote device selected",
+  );
+  disableAutoTransfer = false;
   await until(
     () =>
       controller.page.eval(`[...document.querySelectorAll('audio')].some(audio =>
@@ -1138,8 +1513,10 @@ try {
     JSON.stringify({
       passed: true,
       checks: [
+        "fullscreen record transitions keep playback running",
         "queued pause/play events settle without feedback",
         "automatic track advance keeps playing",
+        "pausing with Next on the last track preserves listening telemetry",
         "discovery",
         "playback reports begin at peer arrival and stop at peer departure",
         "mirrored player",
@@ -1163,6 +1540,8 @@ try {
         "fullscreen cleanup",
         "recovery after a brief renderer disconnect",
         "30-second grace period before local playback after renderer disconnect",
+        "account setting prevents automatic transfer after renderer disconnect",
+        "disabling the experiment restores automatic transfer",
       ],
       screenshot: join(artifacts, "controller.png"),
     }),

@@ -2,221 +2,66 @@
 
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { HeartIcon, ListMusicIcon } from "lucide-react";
-import type { Route } from "next";
-import { PrefetchLink as Link } from "@/components/PrefetchLink";
-import type { ReactNode } from "react";
-import { cn } from "@/lib/cn";
 import { PlaySource } from "@/lib/playback/playSource";
-import { queries } from "@/lib/queries";
 import { useShelfImpression } from "@/lib/useShelfImpression";
 import { formatArtists } from "@/lib/format";
-import { coverUrl, playlistCoverUrl, trackCoverUrl } from "@/lib/media";
-import { useTone } from "@/lib/useCoverTone";
+import { trackCoverUrl } from "@/lib/media";
 import type { HomeBlock, Track } from "@/lib/types";
 import { usePlayback } from "@/lib/playback/usePlayback";
-import { useNowPlaying } from "@/contexts/PlayerContext";
 import { useT } from "@/contexts/I18nContext";
-import { CoverMosaic } from "@/components/collection/CoverMosaic";
-import { PlaylistCover } from "../collection/PlaylistCover";
-import { AlbumCover, TrackCover } from "../Cover";
-import { CardPlayButton } from "../MediaCard";
+import { Shelf } from "../Shelf";
+import { TrackCover } from "../Cover";
+import { AlbumCard, Card } from "../MediaCard";
 import { PlayBadge } from "../PlayBadge";
 
 export function QuickTiles({ blocks }: { blocks: HomeBlock[] }) {
+  const t = useT();
   const ref = useShelfImpression<HTMLDivElement>("home:quickTiles");
-  const favorites = blocks.find((block) => block.layout === "Tile");
-
   const tiles = blocks
     .filter((block) => block.layout !== "Tile")
-    .flatMap((block) =>
-      recentTiles(block).map((tile) => (
+    .flatMap((block) => {
+      const tracks = block.tracks ?? [];
+      return [
+        ...(block.albums ?? []).map((album) => <AlbumCard key={album.id} album={album} />),
+        ...tracks.map((track) => <TrackTile key={track.id} track={track} context={tracks} />),
+      ].map((tile) => (
         <PlaySource key={`${block.key}:${tile.key}`} value={`home:${block.baseKey}`}>
           {tile}
         </PlaySource>
-      )),
-    );
+      ));
+    });
 
-  if (!favorites && !tiles.length) return null;
-
+  if (!tiles.length) return null;
   return (
-    <div ref={ref} className="home-quick-access">
-      {favorites && <FavoritesTile block={favorites} />}
-      {tiles.slice(0, favorites ? 3 : 4)}
+    <div ref={ref} className="home-recent">
+      <Shelf title={t("home.quickPicks")} href="/recently-played" wholeCards>
+        {tiles.slice(0, 12)}
+      </Shelf>
     </div>
-  );
-}
-
-function FavoritesTile({ block }: { block: HomeBlock }) {
-  const t = useT();
-  const tracks = block.tracks ?? [];
-
-  return (
-    <Tile
-      href="/favorites"
-      label={t("home.likedSongs")}
-      sublabel={t("count.tracks", { count: block.totalCount ?? tracks.length })}
-      art={<CoverMosaic tracks={tracks} />}
-      toneSrc={tracks[0] ? trackCoverUrl(tracks[0], "thumb") : null}
-      action={
-        <HeartIcon
-          size={16}
-          aria-hidden="true"
-          className="quick-tile-favorite shrink-0 fill-current text-primary"
-        />
-      }
-    />
-  );
-}
-
-function recentTiles(block: HomeBlock) {
-  const tracks = block.tracks ?? [];
-
-  return [
-    ...(block.albums ?? []).map((album) => <AlbumTile key={album.id} album={album} />),
-    ...(block.playlists ?? []).map((playlist) => (
-      <PlaylistTile key={playlist.id} playlist={playlist} />
-    )),
-    ...tracks.map((track) => <TrackTile key={track.id} track={track} context={tracks} />),
-  ];
-}
-
-function AlbumTile({ album }: { album: NonNullable<HomeBlock["albums"]>[number] }) {
-  const client = useQueryClient();
-  const { currentAlbumId } = useNowPlaying();
-  const detail = useQuery({ ...queries.album(album.id), enabled: currentAlbumId === album.id });
-
-  return (
-    <Tile
-      href={`/albums/${album.id}`}
-      label={album.title}
-      sublabel={album.artistName}
-      art={<AlbumCover album={album} />}
-      toneSrc={coverUrl({ albumId: album.id, hasCover: album.hasCover, variant: "thumb" })}
-      play={
-        <CardPlayButton
-          name={album.title}
-          tracks={detail.data?.tracks}
-          load={async () => (await client.fetchQuery(queries.album(album.id))).tracks}
-          size={8}
-          className="quick-tile-play [@media(hover:none)]:hidden"
-        />
-      }
-    />
   );
 }
 
 function TrackTile({ track, context }: { track: Track; context: Track[] }) {
   const { currentTrackId, playTrack, soundingNow } = usePlayback();
-  const isCurrent = currentTrackId === track.id;
-
+  const current = currentTrackId === track.id;
+  const playing = soundingNow(track.id);
+  const t = useT();
   return (
-    <Tile
-      current={isCurrent}
-      label={track.title}
-      sublabel={formatArtists(track)}
+    <Card
+      current={current}
+      actionLabel={[
+        playing ? t("action.pause") : t("action.play"),
+        track.title,
+        formatArtists(track),
+      ].join(": ")}
+      title={track.title}
+      subtitle={formatArtists(track)}
       onClick={() => playTrack(track, context)}
-      art={<TrackCover track={track} />}
+      cover={<TrackCover track={track} />}
       toneSrc={trackCoverUrl(track, "thumb")}
       action={
-        <PlayBadge
-          size={8}
-          playing={soundingNow(track.id)}
-          visible={isCurrent}
-          className="quick-tile-play-badge"
-        />
+        <PlayBadge playing={playing} visible={current} className="absolute right-2.5 bottom-2.5" />
       }
     />
-  );
-}
-
-function PlaylistTile({ playlist }: { playlist: NonNullable<HomeBlock["playlists"]>[number] }) {
-  const t = useT();
-  const client = useQueryClient();
-  const detail = useQuery({ ...queries.playlist(playlist.id), enabled: false });
-
-  return (
-    <Tile
-      href={`/playlists/${playlist.id}`}
-      label={playlist.name}
-      sublabel={t("count.tracks", { count: playlist.trackCount })}
-      art={<PlaylistCover playlist={playlist} fallback={<ListMusicIcon />} />}
-      toneSrc={playlistCoverUrl({
-        playlistId: playlist.id,
-        hasCover: playlist.hasCover,
-        coverTrackId: playlist.coverTrackId,
-        variant: "thumb",
-      })}
-      play={
-        playlist.trackCount > 0 && (
-          <CardPlayButton
-            name={playlist.name}
-            tracks={detail.data?.tracks}
-            load={async () => (await client.fetchQuery(queries.playlist(playlist.id))).tracks}
-            size={8}
-            className="quick-tile-play [@media(hover:none)]:hidden"
-          />
-        )
-      }
-    />
-  );
-}
-
-function Tile<T extends string>({
-  href,
-  onClick,
-  art,
-  label,
-  sublabel,
-  current = false,
-  action,
-  toneSrc,
-  play,
-}: {
-  href?: Route<T>;
-  onClick?: () => void;
-  art: ReactNode;
-  label: string;
-  sublabel?: ReactNode;
-  current?: boolean;
-  action?: ReactNode;
-  toneSrc?: string | null;
-  play?: ReactNode;
-}) {
-  const tone = useTone<HTMLDivElement>(toneSrc);
-
-  const body = (
-    <>
-      <span className="quick-tile-art size-14 shrink-0 overflow-hidden">{art}</span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span
-          className={cn("line-clamp-2 text-sm leading-snug font-medium", current && "text-primary")}
-          title={label}
-        >
-          {label}
-        </span>
-        {sublabel && <span className="truncate text-xs text-muted-foreground">{sublabel}</span>}
-      </span>
-      {action}
-    </>
-  );
-
-  const shell =
-    "quick-tile flex min-h-16 w-full items-center gap-3 overflow-hidden rounded-sm py-1 pr-3 text-left transition-colors duration-150 ease-brand hover:no-underline";
-
-  return (
-    <div {...tone} className="group relative min-w-0">
-      {href ? (
-        <Link href={href} className={shell}>
-          {body}
-        </Link>
-      ) : (
-        <button type="button" onClick={onClick} className={shell}>
-          {body}
-        </button>
-      )}
-      {play}
-    </div>
   );
 }

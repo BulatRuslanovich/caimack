@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT file_path AS \"file_path!\", mime_type AS \"mime_type!\", content_hash AS \"content_hash!\"\n           FROM readable_tracks WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "file_path!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "file_path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mime_type!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "mime_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "content_hash!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "content_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8784db0fd3079b8eeb3fc07b7e864983e75675cfc46ae4f14c4028c64beaefb1"
+}

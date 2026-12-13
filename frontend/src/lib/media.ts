@@ -16,9 +16,15 @@ function sizeQuery(variant: CoverVariant): string {
 }
 
 export const mediaUrl = {
-  stream: (trackId: string) => `${API_BASE}/tracks/${trackId}/stream`,
-  hls: (trackId: string, maxQuality: Exclude<AudioQuality, "Original">) =>
-    `${API_BASE}/tracks/${trackId}/hls/master.m3u8?maxQuality=${maxQuality}`,
+  stream: (trackId: string, version = "current") =>
+    `${API_BASE}/tracks/${trackId}/stream?v=${encodeURIComponent(version)}`,
+  hls: (
+    trackId: string,
+    maxQuality: Exclude<AudioQuality, "Original">,
+    fixedQuality = false,
+    version = "current",
+  ) =>
+    `${API_BASE}/tracks/${trackId}/hls/master.m3u8?maxQuality=${maxQuality}${fixedQuality ? "&fixedQuality=true" : ""}&v=${encodeURIComponent(version)}`,
   trackCover: (trackId: string, variant: CoverVariant = "full") =>
     `${API_BASE}/tracks/${trackId}/cover${sizeQuery(variant)}`,
   albumCover: (albumId: string, variant: CoverVariant = "full") =>

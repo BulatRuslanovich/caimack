@@ -3,7 +3,7 @@
 "use client";
 
 import { api } from "@/lib/api";
-import { ApiError, GATEWAY_STATUSES, onSessionExpired, refreshSession } from "@/lib/http";
+import { ApiError, onSessionExpired, refreshSession } from "@/lib/http";
 import { describeDevice } from "@/lib/playback/deviceName";
 import { queries } from "@/lib/queries";
 import { cacheAppShell, clearStreamCache } from "@/lib/serviceWorker";
@@ -20,6 +20,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -58,6 +59,7 @@ export function AuthProvider({
   const hint = isDesktop ? initialUser : cookieHint;
 
   const [resolved, setResolved] = useState<{ user: User | null } | null>(null);
+  const sessionCheck = useRef<AbortController | null>(null);
   const router = useRouter();
   const client = useQueryClient();
 
@@ -70,64 +72,63 @@ export function AuthProvider({
   useSessionRenewal(user !== null, config.data?.accessTokenMinutes ?? 0);
 
   useEffect(() => {
-    let cancelled = false;
+    const check = new AbortController();
+    sessionCheck.current = check;
 
     api
-      .me()
+      .me(check.signal)
       .then((me) => {
-        if (!cancelled) setResolved({ user: me });
+        if (!check.signal.aborted) setResolved({ user: me });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (!check.signal.aborted) {
           const unavailable =
             error instanceof ApiError
-              ? GATEWAY_STATUSES.has(error.status)
+              ? error.status >= 500 || error.status === 429
               : !navigator.onLine || error instanceof TypeError;
           setResolved({ user: unavailable ? hint : null });
         }
       });
 
-    return () => {
-      cancelled = true;
-    };
+    return () => check.abort();
   }, [hint]);
 
-  useEffect(
-    () =>
-      onSessionExpired(() => {
-        cachedHint = null;
-        void clearStreamCache().catch(() => {});
-        client.clear();
-        setResolved({ user: null });
-        router.replace("/login");
-      }),
-    [client, router],
-  );
+  const endSession = useCallback(() => {
+    sessionCheck.current?.abort();
+    cachedHint = null;
+    client.clear();
+    setResolved({ user: null });
+    router.replace("/login");
+  }, [client, router]);
 
   useEffect(() => {
-    if (!isDesktop) return;
     const signedOut = () => {
-      cachedHint = null;
       void clearStreamCache().catch(() => {});
-      client.clear();
-      setResolved({ user: null });
-      router.replace("/login");
+      endSession();
     };
-    window.addEventListener("caimack:signed-out", signedOut);
-    return () => window.removeEventListener("caimack:signed-out", signedOut);
-  }, [client, router]);
+    const unsubscribe = onSessionExpired(signedOut);
+    if (isDesktop) window.addEventListener("caimack:signed-out", signedOut);
+    return () => {
+      unsubscribe();
+      if (isDesktop) window.removeEventListener("caimack:signed-out", signedOut);
+    };
+  }, [endSession]);
 
   useEffect(() => {
     if (user) void cacheAppShell();
   }, [user]);
 
   const signIn = useCallback(async (username: string, password: string) => {
-    setResolved({ user: await api.login(username, password, describeDevice(navigator.userAgent)) });
+    const user = await api.login(username, password, describeDevice(navigator.userAgent));
+    sessionCheck.current?.abort();
+    setResolved({ user });
   }, []);
 
   const register = useCallback(async (token: string, username: string, password: string) => {
     const deviceName = describeDevice(navigator.userAgent);
-    setResolved({ user: await api.register({ token, username, password, deviceName }) });
+    const user = await api.register({ token, username, password, deviceName });
+    sessionCheck.current?.abort();
+    setResolved({ user });
   }, []);
 
   const signOut = useCallback(async () => {
@@ -135,13 +136,9 @@ export function AuthProvider({
       await api.logout();
     } finally {
       await clearStreamCache().catch(() => {});
-      cachedHint = null;
-      client.clear();
-
-      setResolved({ user: null });
-      router.replace("/login");
+      endSession();
     }
-  }, [client, router]);
+  }, [endSession]);
 
   const value = useMemo<AuthState>(
     () => ({

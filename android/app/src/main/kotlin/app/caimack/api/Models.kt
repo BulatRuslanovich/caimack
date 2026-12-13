@@ -47,6 +47,7 @@ data class Track(
     val bitrateKbps: Int? = null,
     val sampleRateHz: Int? = null,
     val bitsPerSample: Int? = null,
+    val mediaVersion: String? = null,
 )
 
 @Serializable
@@ -263,6 +264,12 @@ data class PlaybackSignal(
     val occurredAt: String,
     val sessionId: String,
     val source: String? = null,
+    val eventId: String? = null,
+    val impressionId: String? = null,
+    val attemptId: String? = null,
+    val endReason: String? = null,
+    val segmentId: String? = null,
+    val segmentListenedMs: Int? = null,
 )
 
 @Serializable
@@ -278,6 +285,9 @@ data class RadioRequest(
     val sessionId: String? = null,
     val focus: String? = null,
     val playlistId: String? = null,
+    val radioMode: String,
+    val radioClient: String? = null,
+    val transitionFromTrackId: String? = null,
 )
 
 @Serializable
@@ -287,7 +297,7 @@ data class AddTracksRequest(val trackIds: List<String>)
 data class PlaylistChanges(val name: String, val description: String? = null, val isPublic: Boolean = false)
 
 @Serializable
-data class QueueSignals(val explore: Boolean = false)
+data class QueueSignals(val explore: Boolean = false, val impressionId: String? = null)
 
 @Serializable
 data class RecommendedTrack(val track: Track, val reason: RecommendationReason? = null, val signals: QueueSignals? = null)
@@ -297,6 +307,8 @@ data class RadioBatch(
     val tracks: List<RecommendedTrack> = emptyList(),
     val seedTrackId: String? = null,
     val playlistSeedCount: Int? = null,
+    val mode: String? = null,
+    val sessionId: String? = null,
 )
 
 @Serializable
@@ -346,7 +358,7 @@ data class Recap(
 data class TrackLookup(val ids: List<String>)
 
 @kotlinx.serialization.Serializable
-data class ServerCapabilities(val recommendationsEnabled: Boolean = false)
+data class ServerCapabilities(val recommendationsEnabled: Boolean = false, val version: String? = null)
 
 @kotlinx.serialization.Serializable
 data class AudiobookExperiment(val enabled: Boolean = false)

@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.caimack.R
 import app.caimack.api.Lyrics
 import app.caimack.api.Track
+import app.caimack.api.Waveform
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -57,6 +59,7 @@ private class ShareSources(val cover: Bitmap?, val lyrics: Lyrics?, val peaks: L
 @Composable
 fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
+    val festive = LocalNewYearActive.current
     val container = LocalContainer.current
     val context = LocalContext.current
     var format by remember { mutableStateOf(ShareFormat.Story) }
@@ -64,7 +67,8 @@ fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
     val caption = stringResource(R.string.share_caption)
     val artist = artistsOf(track)
 
-    val sources by produceState<ShareSources?>(null, track.id) {
+    val sources by produceState<ShareSources?>(null, track.id, track.mediaVersion) {
+        value = null
         value = withContext(Dispatchers.IO) {
             val coverUrl = container.media.cover(track.albumId, track.id, track.hasCover, small = false)
             val cover = coverUrl?.let { url ->
@@ -72,7 +76,10 @@ fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
                 (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()
             }
             val lyrics = runCatching { container.lyrics(track.id) }.getOrNull()
-            val peaks = runCatching { container.api.waveform(track.id).body()?.peaks }.getOrNull().orEmpty()
+            val peaks = runCatching {
+                container.api.waveform(track.id, track.mediaVersion).body()
+                    ?.takeIf { it.version == Waveform.VERSION }?.peaks
+            }.getOrNull().orEmpty()
             ShareSources(cover, lyrics, peaks)
         }
     }
@@ -81,30 +88,33 @@ fun ShareSheet(track: Track, positionMs: Long, onDismiss: () -> Unit) {
         (lines.lastOrNull { it.at <= positionMs } ?: lines.firstOrNull { it.text.isNotBlank() })?.text?.trim()?.ifEmpty { null }
     }
 
-    val card by produceState<Bitmap?>(null, sources, format, withLyric, palette) {
-        val loaded = sources ?: return@produceState
-        value = withContext(Dispatchers.Default) {
-            renderShareCard(
-                context,
-                ShareCardInput(
-                    title = track.title,
-                    artist = artist,
-                    album = track.albumTitle,
-                    cover = loaded.cover,
-                    lyric = if (withLyric) lyric else null,
-                    peaks = loaded.peaks,
-                    progress = if (track.durationSeconds > 0) positionMs / 1000f / track.durationSeconds else 0f,
-                    caption = caption,
-                ),
-                format,
-                palette,
-            )
+    val card by key(festive, track.id, track.mediaVersion) {
+        produceState<Bitmap?>(null, sources, format, withLyric, palette) {
+            val loaded = sources ?: return@produceState
+            value = withContext(Dispatchers.Default) {
+                renderShareCard(
+                    context,
+                    ShareCardInput(
+                        title = track.title,
+                        artist = artist,
+                        album = track.albumTitle,
+                        cover = loaded.cover,
+                        lyric = if (withLyric) lyric else null,
+                        peaks = loaded.peaks,
+                        progress = if (track.durationSeconds > 0) positionMs / 1000f / track.durationSeconds else 0f,
+                        caption = caption,
+                    ),
+                    format,
+                    palette,
+                    festive = festive,
+                )
+            }
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = palette.card,
+        containerColor = palette.popover,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(

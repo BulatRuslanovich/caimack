@@ -19,6 +19,7 @@ const INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Signature {
+    recording_revision: i64,
     tracks: i64,
     fingerprints: i64,
     analyzed_at: Option<DateTime<Utc>>,
@@ -39,6 +40,17 @@ impl SoundAlikes {
             .ok()
             .and_then(|current| current.as_ref().map(|(_, found)| Arc::clone(found)))
             .unwrap_or_default()
+    }
+
+    // Keep the delayed first comparison, but never attach matches from an
+    // earlier recording revision to a newly rebuilt recommendation index.
+    pub(super) async fn for_snapshot(&self, db: &PgPool, revision: i64) -> AppResult<Arc<Vec<Match>>> {
+        let cached = self.current.lock().ok().and_then(|current| current.clone());
+        match cached {
+            None => Ok(Arc::default()),
+            Some((signature, found)) if signature.recording_revision == revision => Ok(found),
+            Some(_) => Ok(self.refresh(db).await?.0),
+        }
     }
 
     pub async fn refresh(&self, db: &PgPool) -> AppResult<(Arc<Vec<Match>>, bool)> {
@@ -90,13 +102,19 @@ pub fn groups(found: &[Match], dismissed: &HashSet<(Uuid, Uuid)>) -> Vec<Duplica
 
 async fn signature(db: &PgPool) -> sqlx::Result<Signature> {
     let row = sqlx::query!(
-        r#"SELECT (SELECT count(*) FROM tracks) AS "tracks!",
+        r#"SELECT recording_revision AS "recording_revision!",
+                  (SELECT count(*) FROM tracks) AS "tracks!",
                   (SELECT count(*) FROM track_fingerprints) AS "fingerprints!",
-                  (SELECT max(analyzed_at) FROM track_cues) AS analyzed_at"#
+                  (SELECT max(analyzed_at) FROM track_cues) AS analyzed_at FROM catalog_revision"#
     )
     .fetch_one(db)
     .await?;
-    Ok(Signature { tracks: row.tracks, fingerprints: row.fingerprints, analyzed_at: row.analyzed_at })
+    Ok(Signature {
+        recording_revision: row.recording_revision,
+        tracks: row.tracks,
+        fingerprints: row.fingerprints,
+        analyzed_at: row.analyzed_at,
+    })
 }
 
 async fn load(db: &PgPool) -> sqlx::Result<Vec<Recording>> {

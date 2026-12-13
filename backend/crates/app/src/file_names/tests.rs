@@ -64,8 +64,8 @@ async fn path(db: &PgPool, id: Uuid) -> sqlx::Result<String> {
     sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1").bind(id).fetch_one(db).await
 }
 
-#[test]
-fn names_are_portable_unicode_and_bounded() -> anyhow::Result<()> {
+#[tokio::test]
+async fn names_are_portable_unicode_and_bounded() -> anyhow::Result<()> {
     assert_eq!(stem("Артист / Band", "Трек: \"Live\"?\n."), Some("Артист Band - Трек Live".into()));
     assert!(stem("Unknown Artist", "Track").is_none());
     assert!(stem("Band", "... / ").is_none());
@@ -74,8 +74,8 @@ fn names_are_portable_unicode_and_bounded() -> anyhow::Result<()> {
     assert!(canonical("Artist - Track (2)", "Artist - Track"));
     assert!(!canonical("Artist - Track (Live)", "Artist - Track"));
     let (_folder, storage) = folder()?;
-    let _guard = lock(&storage)?.context("lock")?;
-    assert!(lock(&storage)?.is_none());
+    let _guard = lock(&storage).await?.context("lock")?;
+    assert!(lock(&storage).await?.is_none());
     Ok(())
 }
 
@@ -133,14 +133,14 @@ async fn collisions_sidecars_and_rescans_keep_identity_and_embeddings(db: PgPool
     scanner.request();
     let worker = scanner.clone().spawn(None, cancel.clone());
     for _ in 0..100 {
-        if scanner.status(Lang::En).finished_at.is_some() {
+        if scanner.status(Lang::En).await.finished_at.is_some() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     cancel.cancel();
     worker.await?;
-    let status = scanner.status(Lang::En);
+    let status = scanner.status(Lang::En).await;
     assert!(status.finished_at.is_some());
     assert_eq!((status.added, status.moved, status.updated, status.missing, status.failed), (0, 0, 0, 0, 0));
     assert_eq!(path(&db, track.id).await?, target);
@@ -269,14 +269,14 @@ async fn managed_uploads_are_renamed_without_an_external_library(db: PgPool) -> 
     scanner.request();
     let worker = scanner.clone().spawn(None, cancel.clone());
     for _ in 0..100 {
-        if scanner.status(Lang::En).renamed == 1 {
+        if scanner.status(Lang::En).await.renamed == 1 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     cancel.cancel();
     worker.await?;
-    assert_eq!(scanner.status(Lang::En).renamed, 1);
+    assert_eq!(scanner.status(Lang::En).await.renamed, 1);
     assert_eq!(path(&db, track.id).await?, "music/Artist - Upload.mp3");
     assert_eq!(storage::hash_file(&storage.resolve("music/Artist - Upload.mp3")?)?.1, track.content_hash);
     Ok(())
@@ -326,19 +326,24 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
         .bind(size)
         .execute(&db)
         .await?;
+    // The generated MP3 replaces the placeholder in both scanner and catalog state.
+    sqlx::query("UPDATE library_files SET content_hash=$2,size_bytes=$3,modified_at=$4 WHERE track_id=$1")
+        .bind(track.id)
+        .bind(&hash)
+        .bind(size)
+        .bind(chrono::DateTime::<chrono::Utc>::from(fs::metadata(&source)?.modified()?))
+        .execute(&db)
+        .await?;
+    let (queue, receivers) = TranscodeQueue::new();
+    let quality = crate::library::settings::AudioQuality::Low;
+    let master = crate::streaming::hls_master(&db, &storage, &queue, track.id, quality, true).await?;
+    assert_eq!(master.playlist, Err(crate::streaming::HlsUnavailable::Preparing));
     assert_eq!(run(&db, &storage, &CancellationToken::new()).await?.renamed, 1);
     put(&storage, &track.file_path, b"a different recording now occupies the old name")?;
-    let (queue, receivers) = TranscodeQueue::new();
     let cancel = CancellationToken::new();
-    let workers = crate::transcode::spawn(db, storage.clone(), queue.clone(), receivers, cancel.clone());
-    let quality = crate::library::settings::AudioQuality::Low;
-    assert!(queue.try_enqueue_urgent(crate::transcode::TranscodeRequest {
-        content_hash: hash.clone(),
-        source: track.file_path,
-        quality,
-    }));
+    let workers = crate::transcode::spawn(db, storage.clone(), queue, receivers, cancel.clone());
     for _ in 0..250 {
-        if storage.hls_variant_ready(&hash, quality) {
+        if storage.hls_variant_ready(&hash, quality).await? {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -347,6 +352,15 @@ async fn queued_hls_work_follows_the_track_after_its_old_name_is_reused(db: PgPo
     for worker in workers {
         worker.await?;
     }
-    assert!(storage.hls_variant_ready(&hash, quality));
+    assert!(storage.hls_variant_ready(&hash, quality).await?);
     Ok(())
+}
+
+async fn run(
+    db: &PgPool,
+    storage: &Storage,
+    cancel: &CancellationToken,
+) -> anyhow::Result<crate::library_scan::maintenance::Summary> {
+    use crate::library_scan::maintenance::{self, Scope};
+    maintenance::run(db, storage, cancel, Scope::Full, true, false).await
 }

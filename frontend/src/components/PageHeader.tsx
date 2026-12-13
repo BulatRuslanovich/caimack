@@ -65,10 +65,13 @@ export function SectionHeader<T extends string, U extends string>({
         {href && (
           <Link
             href={href}
-            className="flex items-center gap-0.5 text-sm text-muted-foreground transition-colors duration-150 ease-brand hover:text-foreground hover:no-underline"
+            className="flex min-h-9 items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center gap-0.5 text-sm font-medium text-muted-foreground transition-colors duration-150 ease-brand hover:text-foreground hover:no-underline"
           >
-            {t("action.seeAll")}
-            <ChevronRightIcon size={16} />
+            <span className="max-sm:sr-only">{t("action.seeAll")}</span>
+            <span aria-hidden="true" className="px-1 text-primary sm:hidden">
+              {t("collection.all")}
+            </span>
+            <ChevronRightIcon size={16} className="max-sm:hidden" />
           </Link>
         )}
       </div>

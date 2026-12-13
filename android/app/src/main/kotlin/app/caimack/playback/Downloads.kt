@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import app.caimack.api.Track
 import app.caimack.api.UserSettings
+import app.caimack.api.audioUrl
 import app.caimack.session.Server
 import java.io.File
 import java.util.concurrent.Executors
@@ -30,7 +31,6 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import okhttp3.Request
 
 @OptIn(UnstableApi::class)
 data class Offline(val download: Download, val track: Track?) {
@@ -115,9 +115,11 @@ class Downloads(
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     suspend fun add(
-        tracks: List<Track>, settings: UserSettings, beforeDownload: suspend () -> Unit = {},
+        tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
+        beforeDownload: suspend () -> Unit = {},
     ) = withContext(Dispatchers.Main.immediate) {
         val origin = server.url.value ?: return@withContext
+        if (!active()) return@withContext
         val batch = missing(tracks).filterNot { it.id in submissions }.associateBy { it.id }
         if (batch.isEmpty()) return@withContext
         val requests = batch.mapValues { Submission() }
@@ -128,10 +130,10 @@ class Downloads(
             for ((id, track) in batch) {
                 val submission = requests.getValue(id)
                 if (submission.cancelled) continue
-                if (!canDownload() || server.url.value != origin) break
+                if (!active() || !canDownload() || server.url.value != origin) break
                 val request = request(track, settings)
                 if (submission.cancelled || completed(id) != null) continue
-                if (!canDownload() || server.url.value != origin) break
+                if (!active() || !canDownload() || server.url.value != origin) break
                 DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
                 submission.sent = true
                 yield()
@@ -145,14 +147,14 @@ class Downloads(
         }
     }
 
-    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings): List<String> {
-        if (!canDownload()) return emptyList()
-        withContext(Dispatchers.Main) { manager.resumeDownloads() }
+    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> {
+        withContext(Dispatchers.Main) { if (active() && canDownload()) manager.resumeDownloads() }
         val added = mutableListOf<String>()
         for (track in missing(tracks)) {
+            if (!active()) break
             val request = request(track, settings)
             withContext(Dispatchers.Main) {
-                if (canDownload()) {
+                if (active() && canDownload()) {
                     manager.addDownload(request)
                     added += track.id
                 }
@@ -162,7 +164,11 @@ class Downloads(
         return added
     }
 
-    fun removeInBackground(trackIds: Collection<String>) = trackIds.forEach { manager.removeDownload(it) }
+    fun removeInBackground(trackIds: Collection<String>): List<String> {
+        val owned = trackIds.filter { current.value[it]?.let(::visible) == true }
+        owned.forEach { manager.removeDownload(it) }
+        return owned
+    }
 
     suspend fun awaitIdle() = withContext(Dispatchers.Main) { awaitIdle(manager) }
 
@@ -208,25 +214,16 @@ class Downloads(
     }
 
     private suspend fun sourceOf(track: Track, settings: UserSettings): Pair<String, String?> {
-        val original = server.resolve("api/tracks/${track.id}/stream").toString() to null
+        val original = server.audioUrl(track.id, track.mediaVersion).toString() to null
         if (settings.quality == "Original") return original
 
-        val master = server.resolve("api/tracks/${track.id}/hls/master.m3u8")
-            ?.newBuilder()?.addQueryParameter("maxQuality", if (settings.quality == "Original") "Normal" else settings.quality)?.build()
-            ?: return original
+        val master = server.audioUrl(track.id, track.mediaVersion, settings.quality) ?: return original
 
-        val variant = withContext(Dispatchers.IO) {
-            runCatching {
-                http.newCall(Request.Builder().url(master).build()).execute().use { response ->
-                    if (response.code != 200) return@use null
-                    response.body.string().lines()
-                        .zipWithNext()
-                        .filter { (info, _) -> info.startsWith("#EXT-X-STREAM-INF") }
-                        .maxByOrNull { (info, _) -> BANDWIDTH.find(info)?.groupValues?.get(1)?.toLong() ?: 0 }
-                        ?.let { (_, path) -> master.resolve(path) }
-                }
-            }.getOrNull()
-        }
+        val variant = http.hlsMaster(master)?.lines()
+            ?.zipWithNext()
+            ?.filter { (info, _) -> info.startsWith("#EXT-X-STREAM-INF") }
+            ?.maxByOrNull { (info, _) -> BANDWIDTH.find(info)?.groupValues?.get(1)?.toLong() ?: 0 }
+            ?.let { (_, path) -> master.resolve(path) }
         return variant?.let { it.toString() to MimeTypes.APPLICATION_M3U8 } ?: original
     }
 

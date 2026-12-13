@@ -800,8 +800,12 @@ export class Catalog {
     if (resource === "tracks" && uuid.test(id ?? "")) {
       const details = this.detail(this.snapshot?.detailsRevision, detail, id);
       if (detail === "lyrics") return details ?? this.cached(path) ?? null;
-      if (detail === "waveform")
-        return details ?? this.cached(path) ?? { peaks: [] };
+      if (detail === "waveform") {
+        const version = params.get("mediaVersion");
+        if (version && version !== byId.get(id)?.mediaVersion)
+          return exact ?? { peaks: [] };
+        return details ?? (version ? exact : undefined) ?? { peaks: [] };
+      }
     }
     if (path === "/api/me/settings") return this.snapshot?.settings ?? exact;
     if (path === "/api/config")

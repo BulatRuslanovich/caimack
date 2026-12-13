@@ -29,9 +29,12 @@ fn mp3_behind_a_large_cover_is_analysed() {
     let written = AudioTags { title: "Big cover".to_owned(), cover: Some(cover), ..AudioTags::default() };
     tags::write(&file, &written).expect("write tags");
 
-    let analysis = media::analysis::analyze(&file, 10.0, false);
+    let analysis = media::analysis::analyze(&file, None);
+    let fingerprint = media::analysis::fingerprint_only(&file);
     std::fs::remove_file(&file).expect("clean up");
 
     let analysis = analysis.expect("the audio after a 2 MB tag must be readable");
     assert!(analysis.loudness.is_some());
+    assert!(analysis.fingerprint.is_some());
+    assert_eq!(fingerprint.expect("read the audio fingerprint"), analysis.fingerprint);
 }

@@ -113,6 +113,7 @@ describe("the existing player controlling a remote renderer", () => {
   it("keeps radio and actual playback order when restoring a remote queue", () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const radio = {
+      mode: "playlist" as const,
       seedTrackId: "first",
       playlistId: "playlist",
       sessionId: "radio-session",

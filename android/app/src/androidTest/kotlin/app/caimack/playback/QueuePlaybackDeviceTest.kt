@@ -290,7 +290,7 @@ class QueuePlaybackDeviceTest {
             val tree = LibraryTree(context, (context.applicationContext as CaimackApp).container, onQueueJump = { index, id, discardBefore ->
                 check(player.getMediaItemAt(index).mediaId == id)
                 queue.jumpTo(index, discardBefore)
-            }) { it }
+            }, onExplicitNext = {}) { it }
             session = MediaLibrarySession.Builder(context, player, tree).setId("queue-test").build()
             pending = MediaController.Builder(context, session.token).buildAsync()
         }

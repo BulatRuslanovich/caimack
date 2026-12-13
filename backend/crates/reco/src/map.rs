@@ -39,6 +39,20 @@ impl MapLayout {
     }
 }
 
+// A full build searches every row. At 80% reuse, only changed rows
+// search the fixed anchors. Keep the work estimate and projection in sync.
+fn incremental(count: usize, reused: usize) -> bool {
+    reused >= count - count / 5
+}
+
+pub fn neighbour_comparisons(count: usize, reused: usize) -> usize {
+    if incremental(count, reused) {
+        count.saturating_sub(reused).saturating_mul(reused)
+    } else {
+        count.saturating_mul(count)
+    }
+}
+
 /// Previous coordinates must belong to unchanged audio vectors in the same model space.
 pub fn layout(snapshot: &Snapshot, previous: Option<&MapLayout>) -> MapLayout {
     project::<2>(snapshot, previous)
@@ -78,14 +92,14 @@ fn project<const D: usize>(snapshot: &Snapshot, previous: Option<&MapLayout>) ->
         normalize(&mut points);
         points
     } else {
-        let neighbours = nearest_neighbours(snapshot, NEIGHBOURS.min(count - 1));
+        let incremental = incremental(count, reused);
+        let fixed: Vec<_> = anchors.iter().map(|point| incremental && point.is_some()).collect();
+        let neighbours = nearest_neighbours(snapshot, &fixed);
         let edges = fuzzy_graph(&neighbours);
 
         // Large changes start from the same PCA initialization as a fresh build.
-        let incremental = reused * 5 >= count * 4;
         let mut points =
             if incremental { from_previous(&anchors, &neighbours) } else { principal_components(snapshot) };
-        let fixed: Vec<_> = anchors.iter().map(|point| incremental && point.is_some()).collect();
         let epochs = if incremental {
             80
         } else if count <= 10_000 {
@@ -115,36 +129,25 @@ fn project<const D: usize>(snapshot: &Snapshot, previous: Option<&MapLayout>) ->
 
 type Neighbourhood = Vec<(usize, f32)>;
 
-fn nearest_neighbours(snapshot: &Snapshot, k: usize) -> Vec<Neighbourhood> {
+// The caller already owns one compute slot. Do not start nested workers.
+fn nearest_neighbours(snapshot: &Snapshot, fixed: &[bool]) -> Vec<Neighbourhood> {
     let count = snapshot.len();
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(count);
-    let chunk = count.div_ceil(threads.max(1));
-
-    let neighbours_of = |row: usize| -> Neighbourhood {
-        let query = snapshot.vector(row);
-        let scores: Vec<f32> = (0..count).map(|other| dot(query, snapshot.vector(other))).collect();
-        top_k(&scores, k, |other| other == row)
-            .into_iter()
-            .map(|hit| (hit.row, (2.0 - 2.0 * hit.score).max(0.0).sqrt()))
-            .collect()
-    };
-
-    let mut result: Vec<Neighbourhood> = Vec::with_capacity(count);
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..count)
-            .step_by(chunk.max(1))
-            .map(|start| {
-                let neighbours_of = &neighbours_of;
-                scope.spawn(move || (start..(start + chunk).min(count)).map(neighbours_of).collect::<Vec<_>>())
-            })
-            .collect();
-        for handle in handles {
-            match handle.join() {
-                Ok(part) => result.extend(part),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
+    let incremental = fixed.iter().any(|&anchor| anchor);
+    let candidates: Vec<_> = (0..count).filter(|&row| !incremental || fixed[row]).collect();
+    let mut scores = Vec::with_capacity(candidates.len());
+    let mut result = vec![Vec::new(); count];
+    for row in 0..count {
+        if fixed[row] {
+            continue;
         }
-    });
+        let query = snapshot.vector(row);
+        scores.clear();
+        scores.extend(candidates.iter().map(|&other| dot(query, snapshot.vector(other))));
+        result[row] = top_k(&scores, NEIGHBOURS, |i| candidates[i] == row)
+            .into_iter()
+            .map(|hit| (candidates[hit.row], (2.0 - 2.0 * hit.score).max(0.0).sqrt()))
+            .collect();
+    }
     result
 }
 
@@ -477,6 +480,25 @@ mod tests {
         let again = layout(&snapshot, Some(&first));
         assert_eq!(first.x, again.x);
         assert_eq!(first.y, again.y);
+    }
+
+    #[test]
+    fn only_moved_rows_search_the_fixed_anchors() {
+        let snapshot = clusters();
+        let fixed: Vec<_> = (0..40).map(|row| row % 5 != 0).collect();
+        let neighbours = nearest_neighbours(&snapshot, &fixed);
+        for (row, hits) in neighbours.iter().enumerate() {
+            if fixed[row] {
+                assert!(hits.is_empty());
+            } else {
+                assert_eq!(hits.len(), NEIGHBOURS);
+                assert!(hits.iter().all(|&(other, _)| fixed[other]));
+            }
+        }
+        assert_eq!(neighbour_comparisons(40, 32), 8 * 32);
+        assert_eq!(neighbour_comparisons(40, 31), 40 * 40);
+        assert_eq!(neighbour_comparisons(10_000, 9_999), 9_999);
+        assert_eq!(neighbour_comparisons(10_000, 10_000), 0);
     }
 
     #[test]

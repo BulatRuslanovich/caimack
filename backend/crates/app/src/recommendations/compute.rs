@@ -18,6 +18,10 @@ impl Default for ComputePool {
 }
 
 impl ComputePool {
+    pub(super) fn single() -> Self {
+        Self(Arc::new(Semaphore::new(1)))
+    }
+
     pub async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
         let permit = Arc::clone(&self.0).acquire_owned().await.map_err(AppError::internal)?;
         tokio::task::spawn_blocking(move || {

@@ -7,7 +7,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { isDesktop } from "@/desktop/api";
 import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import {
   AudioLinesIcon,
   ChartLineIcon,
@@ -62,9 +62,9 @@ const SECTIONS: SettingsSection[] = [
   "listening",
   "recommendations",
   "account",
+  "music",
+  "experimental",
 ];
-
-const ADMIN_SECTIONS: SettingsSection[] = [...SECTIONS, "music", "experimental"];
 
 const DEFAULT_SECTION: SettingsSection = "playback";
 
@@ -83,17 +83,27 @@ function SettingsSections() {
   const params = useSearchParams();
   const { isAdmin } = useAuth();
   const recommendations = useRecommendations();
-  const sections = (isAdmin ? ADMIN_SECTIONS : SECTIONS).filter(
-    (key) => key !== "recommendations" || recommendations,
+  const sections = SECTIONS.filter(
+    (key) =>
+      (key !== "recommendations" || recommendations) &&
+      (key !== "music" || isAdmin) &&
+      (key !== "experimental" || isAdmin || !isDesktop),
   );
 
   const raw = params.get("tab");
   const section = sections.find((key) => key === raw) ?? DEFAULT_SECTION;
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navigation.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return;
+    nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+  }, [section]);
 
   return (
     <div className="settings-workspace">
       <div className="settings-sidebar">
-        <nav aria-label={t("settings.title")} className="settings-navigation">
+        <nav ref={navigation} aria-label={t("settings.title")} className="settings-navigation">
           {sections.map((key) => {
             const Icon = SECTION_ICONS[key];
             return (
@@ -119,7 +129,6 @@ function SettingsSections() {
             );
           })}
         </nav>
-        <AppVersion className="mt-4 px-3 text-left" />
       </div>
 
       <div className="settings-content">
@@ -129,8 +138,9 @@ function SettingsSections() {
         {section === "recommendations" && <RecommendationStats />}
         {section === "account" && <Account />}
         {section === "music" && <MusicSources />}
-        {section === "experimental" && <Experimental />}
+        {section === "experimental" && <Experimental showAudiobooks={isAdmin} />}
       </div>
+      <AppVersion className="px-3 text-left" />
     </div>
   );
 }

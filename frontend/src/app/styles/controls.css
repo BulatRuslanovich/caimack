@@ -3,7 +3,7 @@
 @layer components {
   .control-surface {
     border: 1px solid transparent;
-    border-radius: 9999px;
+    border-radius: var(--radius-md);
     background: color-mix(in oklab, var(--foreground) 9%, transparent);
     color: var(--foreground);
   }

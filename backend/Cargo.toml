@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.2.3"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-only"
@@ -28,7 +28,7 @@ futures-util = "0.3"
 hmac = "0.13.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 ipnet = "2"
-jsonwebtoken = { version = "11.1.0", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_lc_rs"] }
 lofty = "0.25.5"
 moka = { version = "0.12.16", features = ["sync"] }
 rand = "0.10.3"
@@ -38,12 +38,13 @@ roxmltree = "0.21"
 html-escape = "0.2"
 rusty-chromaprint = "0.3.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "query", "rustls"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serde_with = "3.24.0"
 sha2 = "0.11.1"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac", "id3v2"] }
-sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+tempfile = { version = "3.27.0", default-features = false }
 thiserror = "2.0.21"
 time = "0.3"
 tokio = { version = "1.54.1", features = ["full"] }

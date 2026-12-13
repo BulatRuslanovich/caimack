@@ -2,8 +2,9 @@
 
 import type Hls from "hls.js";
 import type { ErrorData, HlsConfig } from "hls.js";
+import { preparePlaybackAudio } from "./equalizer";
 import { createSessionAwareLoader } from "@/lib/playback/hlsSessionLoader";
-import { fetchWithSession } from "@/lib/http";
+import { delay, fetchWithSession } from "@/lib/http";
 import { mediaUrl } from "@/lib/media";
 import { localSource } from "@/desktop/api";
 import type { AudioQuality } from "@/lib/types";
@@ -12,8 +13,10 @@ type AdaptiveQuality = Exclude<AudioQuality, "Original">;
 
 interface PlaybackRequest {
   trackId: string;
+  mediaVersion?: string;
   quality: AudioQuality;
   forceAdaptive: boolean;
+  autoQuality?: boolean;
   startAt: number;
   play: boolean;
 }
@@ -25,6 +28,20 @@ interface PlaybackCallbacks {
 
 const HLS_RETRY_DELAYS = [800, 2500, 6000];
 const MANIFEST_TIMEOUT_MS = 5_000;
+const HLS_STATUS = "X-Caimack-HLS-Status";
+const PREPARATION_RETRY_MS = 2_000;
+
+function shouldWait(status: string | null, retries: number): boolean {
+  return retries < 2 && (status === "preparing" || status === "busy");
+}
+
+// hls.js exposes either the underlying XHR or the Fetch response.
+function manifestStatus(details?: XMLHttpRequest | Response | null): string | null {
+  if (!details) return null;
+  return "getResponseHeader" in details
+    ? details.getResponseHeader(HLS_STATUS)
+    : (details.headers?.get(HLS_STATUS) ?? null);
+}
 
 export const STREAM_CHANGE = "streamchange";
 
@@ -56,9 +73,9 @@ function adaptiveCap(quality: AudioQuality): AdaptiveQuality {
 }
 
 export function adaptiveWanted(
-  request: Pick<PlaybackRequest, "quality" | "forceAdaptive">,
+  request: Pick<PlaybackRequest, "quality" | "forceAdaptive" | "autoQuality">,
 ): boolean {
-  return request.forceAdaptive || request.quality !== "Original";
+  return (request.autoQuality !== false && request.forceAdaptive) || request.quality !== "Original";
 }
 
 export class AdaptivePlayback {
@@ -95,13 +112,18 @@ export class AdaptivePlayback {
 
     this.audio.pause();
 
-    const local = localSource(request.trackId);
+    const local = localSource(request.trackId, request.mediaVersion);
     const adaptive = local ? local === "hls" : adaptiveWanted(request);
     if (adaptive) this.hlsApi = await loadHls();
     if (generation !== this.generation) return;
 
     if (adaptive) {
-      const url = mediaUrl.hls(request.trackId, adaptiveCap(request.quality));
+      const url = mediaUrl.hls(
+        request.trackId,
+        adaptiveCap(request.quality),
+        request.autoQuality === false,
+        request.mediaVersion,
+      );
       if (this.hlsApi?.default.isSupported()) {
         this.attachAdaptive(url, request.startAt);
         return;
@@ -115,7 +137,10 @@ export class AdaptivePlayback {
       }
     }
 
-    if (generation === this.generation) this.attachProgressive(request.startAt);
+    if (generation === this.generation) {
+      if (adaptive && request.autoQuality === false) this.callbacks.onFatalError();
+      else this.attachProgressive(request.startAt);
+    }
   }
 
   destroy(): void {
@@ -160,6 +185,7 @@ export class AdaptivePlayback {
     }
 
     const generation = this.generation;
+    preparePlaybackAudio(this.audio);
     void this.audio.play().catch((error: unknown) => {
       // Source errors are handled by the media recovery path.
       if (
@@ -212,8 +238,25 @@ export class AdaptivePlayback {
       this.manifestParsed = true;
       this.resumeAt(startAt);
     });
+    let preparationRetries = 0;
     hls.on(Events.ERROR, (_, data) => {
+      if (this.hls !== hls) return;
       if (data.fatal && !this.manifestParsed) {
+        const status = data.response?.code === 202 ? manifestStatus(data.networkDetails) : null;
+        const reload = () => {
+          if (this.hls === hls) hls.loadSource(url);
+        };
+        if (shouldWait(status, preparationRetries)) {
+          preparationRetries++;
+          this.clearRetryTimer();
+          this.retryTimer = window.setTimeout(reload, PREPARATION_RETRY_MS);
+          return;
+        }
+        if (this.request?.autoQuality === false) {
+          // A fixed tier must not silently switch to a different quality.
+          if (status || !this.scheduleRetry(reload)) this.callbacks.onFatalError();
+          return;
+        }
         queueMicrotask(() => {
           if (this.hls === hls) this.attachProgressive(startAt);
         });
@@ -233,7 +276,7 @@ export class AdaptivePlayback {
     this.destroyDriver();
     this.audio.dataset.playbackMode = "progressive";
     this.audio.dataset.sourceLoading = "true";
-    this.audio.src = mediaUrl.stream(this.request!.trackId);
+    this.audio.src = mediaUrl.stream(this.request!.trackId, this.request!.mediaVersion);
     this.audio.load();
     this.resumeAt(startAt);
     this.reportStream(null);
@@ -310,9 +353,13 @@ export class AdaptivePlayback {
     const timeout = window.setTimeout(() => controller.abort(), MANIFEST_TIMEOUT_MS);
 
     try {
-      const response = await fetchWithSession(url, { signal: controller.signal });
-      await response.body?.cancel().catch(() => {});
-      return response.ok && response.status !== 202;
+      for (let retries = 0; ; retries++) {
+        const response = await fetchWithSession(url, { signal: controller.signal });
+        await response.body?.cancel().catch(() => {});
+        if (response.status !== 202) return response.ok;
+        if (!shouldWait(response.headers.get(HLS_STATUS), retries)) return false;
+        await delay(PREPARATION_RETRY_MS, controller.signal);
+      }
     } catch {
       return false;
     } finally {

@@ -17,7 +17,7 @@ class RetainedContentUiTest {
     @Test fun failedRefreshKeepsCachedMusicAndCanRetry() {
         val key = "retained-content-test"
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        Remote.cache[key] = "Cached music"
+        Remote.standalone.cache[key] = "Cached music"
         var attempts = 0
         try {
             compose.setContent {
@@ -33,6 +33,6 @@ class RetainedContentUiTest {
             compose.onNodeWithText(context.getString(R.string.error_refresh)).assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.action_try_again)).performClick()
             compose.onNodeWithText("Refreshed music").assertIsDisplayed()
-        } finally { Remote.cache.remove(key) }
+        } finally { Remote.standalone.cache.remove(key) }
     }
 }

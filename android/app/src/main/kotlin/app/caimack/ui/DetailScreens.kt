@@ -240,8 +240,12 @@ internal fun Actions(
                     container.downloads.cancelPending(downloadTracks.map { it.id })
                 } else if (complete) confirmRemoval = true
                 else container.scope.launch(Dispatchers.Main.immediate) {
+                    val owner = container.accountKey
                     try {
-                        container.downloads.add(downloadTracks, container.settings.value, beforeDownload)
+                        container.downloads.add(
+                            downloadTracks, container.settings.value, active = { container.accountKey == owner },
+                            beforeDownload = beforeDownload,
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

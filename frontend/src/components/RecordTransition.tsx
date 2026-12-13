@@ -9,7 +9,11 @@ import { Record } from "./Record";
 
 type RecordProps = ComponentProps<typeof Record>;
 
-export function RecordTransition({ className, ...props }: Omit<RecordProps, "track">) {
+export function RecordTransition({
+  className,
+  onPointerEnter,
+  ...props
+}: Omit<RecordProps, "track"> & { onPointerEnter?: () => void }) {
   const { current, previous, direction, trackId, onAnimationEnd } = useArtworkScene();
   const active = current.item.id === trackId;
 
@@ -38,6 +42,7 @@ export function RecordTransition({ className, ...props }: Omit<RecordProps, "tra
         key={current.key}
         className="record-transition-layer"
         data-state={previous ? "entering" : "settled"}
+        onPointerEnter={onPointerEnter}
         onAnimationEnd={onAnimationEnd}
       >
         <Record

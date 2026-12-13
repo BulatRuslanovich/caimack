@@ -62,10 +62,10 @@ internal inline fun <T> playlistResult(request: () -> T): Result<T> = runCatchin
     if (it is CancellationException && it !is TimeoutCancellationException) throw it
 }
 
-internal fun invalidatePlaylistLists() {
-    Remote.invalidate("playlists:mine")
-    Remote.invalidate("playlists:public")
-    Remote.invalidate(SAVED_LIBRARY)
+internal fun Remote.invalidatePlaylistLists() {
+    invalidate("playlists:mine")
+    invalidate("playlists:public")
+    invalidate(SAVED_LIBRARY)
 }
 
 internal fun restoreTrackOrder(current: List<Track>, trackId: String, originalOrder: List<String>): List<Track> {

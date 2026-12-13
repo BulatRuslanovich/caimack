@@ -39,6 +39,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -50,7 +52,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.caimack.AppContainer
 import app.caimack.R
-import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -67,8 +68,14 @@ val LocalAvailableCollections = compositionLocalOf<Map<Pair<String, String>, Int
 internal fun catalogApi() = LocalContainer.current.api
 
 val LocalSnackbar = staticCompositionLocalOf<androidx.compose.material3.SnackbarHostState> { error("No snackbar host") }
-object Remote {
-    val cache = ConcurrentHashMap<String, Any>()
+internal val LocalRemote = staticCompositionLocalOf { Remote.standalone }
+
+internal class Remote {
+    val cache: MutableMap<String, Any> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Any>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean = size > 64
+        },
+    )
     val updates = MutableSharedFlow<Pair<String, Any>>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val invalidations = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -80,6 +87,10 @@ object Remote {
     fun invalidate(key: String) {
         cache.remove(key)
         invalidations.tryEmit(key)
+    }
+
+    companion object {
+        val standalone = Remote()
     }
 }
 @Composable
@@ -95,23 +106,24 @@ fun <T : Any> Load(
     tabContent: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
+    val remote = LocalRemote.current
     val local = LocalOfflineLibrary.current
     val tabResults = if (local && tabContent) LocalTabResults.current else null
     val artworkRevision = if (local) LocalArtworkRevision.current else 0L
     @Suppress("UNCHECKED_CAST")
-    var value by remember(key, local, tabResults) {
-        mutableStateOf((if (local) tabResults?.get(key) else Remote.cache[key]) as T?)
+    var value by remember(remote, key, local, tabResults) {
+        mutableStateOf((if (local) tabResults?.get(key) else remote.cache[key]) as T?)
     }
-    var failed by remember(key) { mutableStateOf(false) }
-    var attempt by remember(key) { mutableIntStateOf(0) }
+    var failed by remember(remote, key, local) { mutableStateOf(false) }
+    var attempt by remember(remote, key) { mutableIntStateOf(0) }
 
-    LaunchedEffect(key) {
-        Remote.invalidations.collect { if (it == key) attempt++ }
+    LaunchedEffect(remote, key) {
+        remote.invalidations.collect { if (it == key) attempt++ }
     }
 
-    LaunchedEffect(key, local) {
+    LaunchedEffect(remote, key, local) {
         if (local) return@LaunchedEffect
-        Remote.updates.collect { (updatedKey, updatedValue) ->
+        remote.updates.collect { (updatedKey, updatedValue) ->
             if (updatedKey == key) {
                 @Suppress("UNCHECKED_CAST")
                 value = updatedValue as T
@@ -120,22 +132,22 @@ fun <T : Any> Load(
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(key, attempt, artworkRevision, local, revision, tabResults, lifecycle) {
+    LaunchedEffect(remote, key, attempt, artworkRevision, local, revision, tabResults, lifecycle) {
         failed = false
         // A tab with content can finish sliding into view before refreshing its catalog.
         if (tabContent && value != null) {
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
         }
-        val cachedBeforeRequest = Remote.cache[key]
+        val cachedBeforeRequest = remote.cache[key]
         runCatching { withNetworkRetries(load) }
             .onSuccess {
                 // A completed edit takes precedence over an older in-flight read.
-                val edited = if (local) null else Remote.cache[key]
+                val edited = if (local) null else remote.cache[key]
                 if (edited != null && edited !== cachedBeforeRequest) {
                     @Suppress("UNCHECKED_CAST")
                     value = edited as T
                 } else {
-                    if (local) tabResults?.put(key, it) else Remote.cache[key] = it
+                    if (local) tabResults?.put(key, it) else remote.cache[key] = it
                     value = it
                 }
             }
@@ -213,6 +225,8 @@ fun Empty(title: String, description: String? = null) {
 @Composable
 fun RecordLoading(size: Dp) {
     val palette = LocalPalette.current
+    val festive = LocalNewYearActive.current
+    val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
     val armed = size > 24.dp
     val spin = rememberInfiniteTransition(label = "record")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "spin")
@@ -225,15 +239,19 @@ fun RecordLoading(size: Dp) {
         val radius = disc / 2
         val center = Offset(radius, radius)
 
-        drawCircle(Color(0xFF121010), radius, center)
-        var groove = radius * 0.42f
-        while (groove < radius * 0.96f) {
-            drawCircle(Color(0xFF221E1C), groove, center, style = Stroke(width = 1f))
-            groove += 2.4f
+        if (pressing != null) {
+            rotate(angle, center) { drawCherryPressing(pressing, radius, center) }
+        } else {
+            drawCircle(Color(0xFF121010), radius, center)
+            var groove = radius * 0.42f
+            while (groove < radius * 0.96f) {
+                drawCircle(Color(0xFF221E1C), groove, center, style = Stroke(width = 1f))
+                groove += 2.4f
+            }
+            drawCircle(palette.borderStrong, radius, center, style = Stroke(width = 1.dp.toPx()))
         }
-        drawCircle(palette.borderStrong, radius, center, style = Stroke(width = 1.dp.toPx()))
-        drawCircle(palette.primary, radius * 0.36f, center)
-        drawCircle(palette.background, radius * 0.08f, center)
+        drawCircle(if (festive) CherryLabel else palette.primary, radius * 0.36f, center)
+        drawCircle(if (festive) CherrySpindle else palette.background, radius * 0.08f, center)
 
         rotate(angle, center) {
             if (armed) {

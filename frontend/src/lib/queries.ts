@@ -11,6 +11,7 @@ import type {
   HomeMixSlug,
   MapProjection,
   PageParams,
+  SortDirection,
   Paged,
   Track,
   TrackListParams,
@@ -18,6 +19,7 @@ import type {
 import {
   infiniteQueryOptions,
   keepPreviousData,
+  matchQuery,
   queryOptions,
   type PlaceholderDataFunction,
   type QueryClient,
@@ -88,12 +90,12 @@ export const queries = {
   homeFeed: () =>
     queryOptions({ queryKey: ["homeFeed"], queryFn: ({ signal }) => api.homeFeed(signal) }),
 
-  waveform: (trackId: string) =>
+  waveform: (trackId: string, mediaVersion?: string) =>
     queryOptions({
-      queryKey: ["waveform", trackId, WAVEFORM_VERSION],
+      queryKey: ["waveform", trackId, WAVEFORM_VERSION, mediaVersion],
       queryFn: async () => {
         try {
-          const waveform = await api.waveform(trackId);
+          const waveform = await api.waveform(trackId, mediaVersion);
           return waveform.version === WAVEFORM_VERSION && waveform.peaks.length > 0
             ? waveform.peaks
             : null;
@@ -137,7 +139,15 @@ export const queries = {
       placeholderData: keepPreviousData,
     }),
 
-  albums: (params: PageParams & { artistId?: string; recentFirst?: boolean; q?: string }) =>
+  albums: (
+    params: PageParams & {
+      artistId?: string;
+      recentFirst?: boolean;
+      sort?: "title" | "recent" | "release";
+      direction?: SortDirection;
+      q?: string;
+    },
+  ) =>
     queryOptions({
       queryKey: ["albums", params],
       queryFn: ({ signal }) => api.albums(params, signal),
@@ -147,11 +157,31 @@ export const queries = {
   album: (id: string) =>
     queryOptions({ queryKey: ["album", id], queryFn: ({ signal }) => api.album(id, signal) }),
 
-  albumsFeed: ({ recentFirst = false, q }: { recentFirst?: boolean; q?: string } = {}) =>
+  albumsFeed: ({
+    recentFirst = false,
+    sort,
+    direction,
+    q,
+  }: {
+    recentFirst?: boolean;
+    sort?: "title" | "recent" | "release";
+    direction?: SortDirection;
+    q?: string;
+  } = {}) =>
     infiniteQueryOptions({
-      queryKey: ["albums", "feed", { recentFirst, q }],
+      queryKey: ["albums", "feed", { recentFirst, sort, direction, q }],
       queryFn: ({ pageParam, signal }) =>
-        api.albums({ page: pageParam, pageSize: CARD_PAGE_SIZE, recentFirst, q }, signal),
+        api.albums(
+          {
+            page: pageParam,
+            pageSize: CARD_PAGE_SIZE,
+            recentFirst,
+            ...(sort ? { sort } : {}),
+            ...(direction ? { direction } : {}),
+            q,
+          },
+          signal,
+        ),
       initialPageParam: 1,
       getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
       placeholderData: keepPreviousData,
@@ -192,7 +222,7 @@ export const queries = {
       queryKey: ["search", q],
       queryFn: ({ signal }) => api.search(q, 25, signal),
       enabled: q.length >= SEARCH_MIN_LENGTH,
-      placeholderData: keepPreviousData,
+      meta: { handlesError: true },
     }),
 
   searchPopular: () =>
@@ -229,6 +259,8 @@ export const queries = {
       refetchInterval: (query) => {
         const data = query.state.data;
         if (!data) return false;
+        if (data.deferredReason) return false;
+        if (data.updating && data.points.length === 0) return 2_000;
         if (data.updating || data.points.length === 0) return 15_000;
         return data.points.length < data.totalTracks ? 60_000 : false;
       },
@@ -342,7 +374,7 @@ export async function prefetchRouteData(client: QueryClient, href: string): Prom
     ]);
 }
 
-export const invalidates = {
+const invalidates = {
   library: [
     ["libraryFolders"],
     ["savedLibrary"],
@@ -352,6 +384,7 @@ export const invalidates = {
     ["artists"],
     ["artist"],
     ["genres"],
+    ["genreTracks"],
     ["search"],
     ["homeFeed"],
     ["homeMix"],
@@ -385,3 +418,12 @@ export const invalidates = {
   history: [["history"], ["homeFeed"], ["homeMix"], popularSearchKey],
   recommendations: [["tasteRules"], ["homeFeed"], ["homeMix"]],
 } as const;
+
+export type InvalidationScope = keyof typeof invalidates;
+
+export function invalidateScopes(client: QueryClient, scopes: InvalidationScope[]) {
+  const keys = scopes.flatMap((scope) => [...invalidates[scope]]);
+  return client.invalidateQueries({
+    predicate: (query) => keys.some((queryKey) => matchQuery({ queryKey }, query)),
+  });
+}

@@ -37,6 +37,10 @@ impl FingerprintBuilder {
         self.fingerprinter.consume(&self.samples);
     }
 
+    pub(crate) fn is_full(&self) -> bool {
+        self.remaining == 0
+    }
+
     pub fn complete(mut self) -> Option<Vec<u32>> {
         if !self.ready {
             return None;

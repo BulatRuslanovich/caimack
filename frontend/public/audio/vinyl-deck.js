@@ -113,6 +113,8 @@ class VinylDeckProcessor extends AudioWorkletProcessor {
     const input = inputs[0] ?? [];
     const output = outputs[0];
     if (!output?.length) return true;
+    // A source worklet receives zeroed output buffers while the needle is idle.
+    if (!input.length && !this.held && this.wet < 0.00001) return true;
     const smooth = 1 - Math.exp(-1 / (sampleRate * 0.002));
     const positionSmooth = 1 - Math.exp(-1 / (sampleRate * POSITION_SMOOTH_SECONDS));
     for (let frame = 0; frame < output[0].length; frame++) {

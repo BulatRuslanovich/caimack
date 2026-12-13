@@ -28,14 +28,18 @@ in `backend/.env`.
 cp backend/.env.example backend/.env
 ```
 
+Use a signing key of at least 32 bytes and a new owner password. Install
+`sqlx-cli` with PostgreSQL support before running Make targets that migrate.
+These commands use checked-in SQL metadata for compilation.
+
 Then start the API.
 
 ```bash
-make backend
+SQLX_OFFLINE=true make backend
 ```
 
-`make backend` starts the local PostgreSQL container, applies migrations, and
-runs the API at `http://127.0.0.1:5199`. In another terminal, start the web app.
+`make backend` starts local PostgreSQL, waits for TCP readiness, applies
+migrations and runs the API at `http://127.0.0.1:5199`. In another terminal, start the web app.
 
 ```bash
 npm ci --prefix frontend
@@ -76,6 +80,15 @@ Development requests to `/api/*` go to the configured backend. Library edits
 and playback history are saved to that account.
 
 ## Run checks
+
+Install the web dependencies before running Make checks. Run web tests from a
+full checkout because palette tests also read Android source files. For SQLx queries
+covered by checked-in metadata, export `SQLX_OFFLINE=true` when running checks
+without a compile-time database. For `make sqlx`, use the migrated database and
+unset that flag. If `make db` times out, inspect
+`docker logs caimack-rust-dev-db` and rerun the command after resolving the
+startup error.
+
 
 | Command | Checks |
 | --- | --- |
@@ -148,55 +161,19 @@ APK without the flag. The
 [synchronization guide](android-library-sync.md#protocol-and-verification)
 lists focused device tests for the offline pipeline.
 
-## Architecture
+## Production builds and shared contracts
 
-Web, Android, and desktop clients connect to the same Caimack server. In the
-standard deployment, Caddy serves the web app and forwards API and playback
-event requests to the Rust backend. PostgreSQL stores application state.
-Music, artwork, and stream caches live in mounted storage.
+Build the web standalone output with `npm run build --prefix frontend`. It
+expects a same-origin API proxy in production. Build the Rust binary with
+`(cd backend && SQLX_OFFLINE=true cargo build --release --locked --bin caimack)`.
+The server's [Compose source build](server-manager.md#configure-compose-by-hand)
+packages both components and the runtime media tools.
 
-```mermaid
-flowchart LR
-    browser["Browser / PWA"]
-    android["Android"]
-    desktop["Desktop"]
-    caddy["Caddy · HTTPS"]
-    web["Next.js"]
-    api["Rust API · axum"]
-    workers["Background workers"]
-    db[("PostgreSQL 17")]
-    disk[("Music and storage")]
-    mert["Optional MERT GPU service"]
+Add a new numbered migration instead of editing a deployed migration. Refresh
+the checked SQL metadata for changed compile-time queries. Read the
+[database guide](../db/README.md) for the application migrator and legacy schema
+checks. For API changes, check the [client contracts](api.md) and update all
+affected clients in the same change.
 
-    browser --> caddy
-    android --> caddy
-    desktop --> caddy
-    caddy --> web
-    caddy --> api
-    web --> api
-    api --> db
-    api --> disk
-    api --> workers
-    workers --> db
-    workers --> disk
-    workers -. embeddings .-> mert
-```
-
-### Source layout
-
-| Directory | Responsibility |
-| --- | --- |
-| [backend](../backend) | Rust API, SQLx, background jobs, ffmpeg HLS, cue analysis, Chromaprint, metadata lookup, and the in-memory recommendation index. |
-| [frontend](../frontend) | Next.js and React web app using TanStack Query and hls.js. The service worker caches the app shell, artwork, and stream segments. |
-| [android](../android) | Kotlin with Jetpack Compose and Media3 for playback, downloads, Android Auto, and the radio quick-settings tile. |
-| [desktop](../desktop) | Electron packaging, desktop services, and offline storage for Windows and Linux. |
-| [db](../db/README.md) | Numbered PostgreSQL migrations applied by `caimack migrate`. The API checks the schema at startup. |
-| [deploy](../deploy) | Caddy configuration and optional LAN monitoring. |
-
-### Playback history contract
-
-Web and Android report cumulative `listenedSeconds` alongside `playbackPosition`
-in `POST /api/history`. A seek can change playback position without adding
-listening time. Deploy matching web and Android clients with a backend that
-requires the field. See [Listening stats](listening-stats.md) for how the
-server aggregates progress reports.
+See [architecture](architecture.md) for the component boundaries and the
+content lifecycle.

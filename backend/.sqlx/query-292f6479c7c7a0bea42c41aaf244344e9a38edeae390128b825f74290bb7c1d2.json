@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id AS \"id!\", t.file_path AS \"file_path!\", t.content_hash AS \"content_hash!\",\n                    ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash\n                     OR (e.succeeded AND e.dimension <> $6)\n                     OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS \"embed!\"\n             FROM readable_tracks t\n             LEFT JOIN track_cues c ON c.track_id = t.id\n             LEFT JOIN track_embeddings e ON e.track_id = t.id\n             WHERE c.track_id IS NULL OR c.version <> $1 OR c.source_hash <> t.content_hash\n                OR (NOT c.succeeded AND c.analyzed_at <= $4)\n                OR ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash\n                OR (e.succeeded AND e.dimension <> $6)\n                OR (NOT e.succeeded AND e.analyzed_at <= $4)))\n             ORDER BY t.created_at DESC\n             LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "file_path!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "file_path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "content_hash!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "content_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "embed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Int8",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "292f6479c7c7a0bea42c41aaf244344e9a38edeae390128b825f74290bb7c1d2"
+}

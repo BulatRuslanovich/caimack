@@ -22,6 +22,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+
+      - name: Check the entire lockfile
+        run: cargo audit --deny unsound --deny yanked
+
+      - name: Enforce advisory policy for the dependency graph
+        run: cargo deny --locked --all-features check advisories
+
   rust:
     runs-on: ubuntu-latest
     defaults:

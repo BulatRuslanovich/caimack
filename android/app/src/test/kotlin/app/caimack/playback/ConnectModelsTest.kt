@@ -25,7 +25,7 @@ class ConnectModelsTest {
     }
 
     @Test fun nativeReportsKeepTheSharedDefaultsAndEmptyRadioReasons() {
-        val state = ConnectState(trackIds = listOf("track"), order = listOf(0), radio = ConnectRadio())
+        val state = ConnectState(trackIds = listOf("track"), order = listOf(0), radio = ConnectRadio(mode = "personal"))
         val wire = json.parseToJsonElement(json.encodeToString(state)).jsonObject
         assertEquals("1.0", wire.getValue("volume").jsonPrimitive.content)
         assertEquals("off", wire.getValue("repeat").jsonPrimitive.content)

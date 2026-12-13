@@ -6,7 +6,7 @@
 
 .feature {
   display: grid;
-  gap: 1.5rem;
+  gap: var(--section-space);
 }
 
 @container books (min-width: 40rem) {
@@ -63,7 +63,7 @@
   .shelf .actions > button {
     pointer-events: auto;
     background-color: var(--card);
-    box-shadow: 0 1px 6px #0004;
+    box-shadow: var(--elevation-art);
   }
 
   .shelf .row:hover .actions,
@@ -77,7 +77,7 @@
   }
 
   .feature h3 {
-    font-size: clamp(1.25rem, 2.3cqi, 2rem);
+    font-size: var(--text-title);
   }
 
   .queue h3 {

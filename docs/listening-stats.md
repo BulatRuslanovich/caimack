@@ -42,26 +42,39 @@ when the required metadata or ranking is unavailable.
 
 These statistics are private to the account.
 
+## Open your monthly recap
+
+With [recommendations enabled](mert.md), open your recap from Home during the
+first seven days of the month. It covers the previous month in your account's
+time zone and appears when you have qualifying plays.
+
+On the web and Android, use the arrows or swipe on a touchscreen to move through
+the stories. From the last chapter, you can play your top tracks and save a PNG
+of your highlights. Android saves it to **Pictures → Caimack** and can send it
+through the system share sheet.
+
 ## Recommendation metrics
 
 When [recommendations are enabled](mert.md), open **Settings → Recommendations**
-in the web app and select a period. This view measures listening outcomes for
-radio and personalised recommendations. Expand **How to read these numbers** for
-definitions and the number of excluded attempts.
+in the web app and select 7, 30, or 90 days. The report uses radio offers linked
+to an exact queue entry on the web, desktop, or Android. It starts collecting
+data after the update. Historical listens remain available in **Listening stats**.
 
-| Outcome | Listening evidence |
-| --- | --- |
-| Early skip | Explicit skip before 20% of the song and before 30 seconds. |
-| Partial listen | At least 50% and less than 80% of the track heard. |
-| Near-complete listen | At least 80% heard, even if the outro was skipped. |
-| Unrated | No clear outcome, including unfinished attempts, missing duration, and ambiguous fractions. |
+The table separates My radio, autoplay, track radio, and playlist radio.
+Suggested tracks came back from the server. Queued tracks reached a player's
+queue. Started tracks began playing. Positions 1, 2, and 3+ refer to the
+original server response.
 
-Percentages use rated attempts. Suggestions that never start receive no rating.
-Seeking adds no listening time, and technical failures do not count as skips.
-The next track on the same device starts a new attempt, and retries of a final
-event count once.
+Both percentages use natural completions and explicit skips with a known track
+duration. A near-complete listen means at least 80% was heard. An early skip
+requires an explicit skip before 20% of the song and before 30 seconds. Pending
+offers and queued tracks that were never reached appear separately. Listening
+time includes partial progress and retains the actual elapsed time across a
+Connect handoff.
 
-Radio compares close matches with discoveries, including pending or unreached
-suggestions. Expand the source table for metrics ranked by listening time.
-Metrics refresh every 30 minutes or on demand. They reflect listening context
-and changes to your library as well as recommendation quality.
+Metrics refresh every 30 minutes or on demand. The signed-in account's
+`GET /api/recommendations/stats?days=30` response includes the
+request client, radio policy version and model revision. Compare the same
+mode and cohort across time windows, and check how many offers reached the
+queue and how many starts produced a measured outcome before interpreting
+skip or completion rates.

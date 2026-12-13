@@ -102,6 +102,7 @@ private enum class Editing { None, Manage, Details, Delete, Order, Sort, Catalog
 @Composable
 private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit, downloadedOnly: Boolean) {
     val container = LocalContainer.current
+    val remote = LocalRemote.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -151,8 +152,8 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
 
     fun updatePlaylist(updated: PlaylistDetail) {
         playlist = updated
-        Remote.update("playlist:${loaded.id}", updated)
-        invalidatePlaylistLists()
+        remote.update("playlist:${loaded.id}", updated)
+        remote.invalidatePlaylistLists()
     }
 
     fun updateTracks(tracks: List<Track>, latest: PlaylistDetail = playlist) {
@@ -199,7 +200,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         val sameDevice = container.connect.captureSelection()
         scope.launch {
             val sessionId = UUID.randomUUID().toString()
-            playlistResult { container.radio(RadioRequest(null, emptyList(), sessionId = sessionId, playlistId = loaded.id)) }
+            playlistResult { container.radio(RadioRequest(null, emptyList(), sessionId = sessionId, playlistId = loaded.id, radioMode = "playlist")) }
                 .onSuccess { batch ->
                     val seed = batch.seedTrackId?.takeIf { batch.playlistSeedCount == 1 }?.let { id ->
                         playlist.tracks.find { it.id == id } ?:
@@ -246,7 +247,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
                         // Adding may have succeeded even if restoring the order failed.
                         val latest = runCatching { container.api.playlist(loaded.id) }.getOrNull()
                         withContext(Dispatchers.Main) {
-                            Remote.cache.remove("playlist:${loaded.id}")
+                            remote.cache.remove("playlist:${loaded.id}")
                             if (latest != null) updateTracks(latest.tracks, latest)
                             say(resources.getString(R.string.playlist_restore_failed))
                         }
@@ -316,8 +317,8 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
                 } else {
                     container.api.changePlaylistMembership(destination, PlaylistMembershipChange(selected.map(Track::id), present = true))
                 }
-                Remote.invalidate("playlist:$destination")
-                invalidatePlaylistLists()
+                remote.invalidate("playlist:$destination")
+                remote.invalidatePlaylistLists()
                 val message = if (result.pendingSync) R.string.playlist_copy_pending else R.string.playlist_copy_result
                 say(resources.getString(message, result.changed, result.unchanged))
                 if (!copyAll) selection = null
@@ -488,7 +489,7 @@ private fun ManageSheet(
     onRadio: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.popover) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
             if (canCopy) SheetRow(stringResource(R.string.playlist_copy_all), Lucide.ListMusic, onClick = onCopy)
             if (canRecommend) SheetRow(stringResource(R.string.playlist_radio), Lucide.Radio, onClick = onRadio)

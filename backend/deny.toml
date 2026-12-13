@@ -1,0 +1,16 @@
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0543"
+reason = "No fixed chrono release. Replacing it requires migrating SQLx timestamps and API serialization."
+allow = ["api", "app", "sqlx-core", "sqlx-postgres", "tracing-subscriber"]
+expiry = "2027-03-01"
+
+[[advisories.ignore]]
+id = "RUSTSEC-2024-0436"
+reason = "Lofty still requires the paste procedural macro to build the media crate."
+allow = ["lofty"]
+expiry = "2027-03-01"

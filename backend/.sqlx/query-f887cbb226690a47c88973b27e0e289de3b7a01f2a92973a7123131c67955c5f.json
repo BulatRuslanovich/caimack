@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE albums SET title = COALESCE($2, title), normalized_title = COALESCE($3, normalized_title),\n                               artist_id = COALESCE($4, artist_id), year = COALESCE($5, year)\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Varchar",
+        "Varchar",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f887cbb226690a47c88973b27e0e289de3b7a01f2a92973a7123131c67955c5f"
+}

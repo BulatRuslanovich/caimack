@@ -13,24 +13,23 @@ const NONE: string[] = [];
 
 const listeners = new Set<() => void>();
 
-let value: string[] = NONE;
-let hydrated = false;
+let value: string[] | undefined;
 
 function notify() {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void) {
-  if (!hydrated) {
-    hydrated = true;
-
+function snapshot(): string[] {
+  if (!value) {
     const stored = readStoredJson(STORAGE_KEY);
-    if (Array.isArray(stored)) {
-      value = stored.filter((entry): entry is string => typeof entry === "string").slice(0, LIMIT);
-      queueMicrotask(notify);
-    }
+    value = Array.isArray(stored)
+      ? stored.filter((entry): entry is string => typeof entry === "string").slice(0, LIMIT)
+      : NONE;
   }
+  return value;
+}
 
+function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -48,11 +47,13 @@ export function rememberSearch(query: string) {
   if (!trimmed) return;
 
   const key = trimmed.toLocaleLowerCase();
-  save([trimmed, ...value.filter((entry) => entry.toLocaleLowerCase() !== key)].slice(0, LIMIT));
+  save(
+    [trimmed, ...snapshot().filter((entry) => entry.toLocaleLowerCase() !== key)].slice(0, LIMIT),
+  );
 }
 
 export function forgetSearch(query: string) {
-  save(value.filter((entry) => entry !== query));
+  save(snapshot().filter((entry) => entry !== query));
 }
 
 export function clearSearches() {
@@ -60,9 +61,5 @@ export function clearSearches() {
 }
 
 export function useRecentSearches(): string[] {
-  return useSyncExternalStore(
-    subscribe,
-    () => value,
-    () => NONE,
-  );
+  return useSyncExternalStore(subscribe, snapshot, () => NONE);
 }

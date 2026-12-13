@@ -1,0 +1,11 @@
+import Caddyfile
+
+http://{$LAN_HTTP_HOST}:8082 {
+	@lan remote_ip {$LAN_HTTP_CIDR}
+	handle @lan {
+		import app
+	}
+	handle {
+		respond 403
+	}
+}

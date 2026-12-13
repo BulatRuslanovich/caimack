@@ -14,6 +14,7 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.navigation.NavController
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
@@ -82,6 +84,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import app.caimack.BuildConfig
 import app.caimack.R
 import app.caimack.api.Track
 import app.caimack.api.PlaybackCollection
@@ -89,6 +92,8 @@ import app.caimack.api.User
 import app.caimack.audiobooks.Audiobook
 import app.caimack.playback.PlayerState
 import kotlin.reflect.KClass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -163,7 +168,7 @@ internal fun NavController.openSection(route: Any) {
 }
 
 @Composable
-fun App(user: User, dark: Boolean, colorway: Colorway) {
+fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean, Boolean) -> Unit) {
     val container = LocalContainer.current
     val playbackState = container.player.state.collectAsStateWithLifecycle()
     val playback by playbackState
@@ -177,6 +182,8 @@ fun App(user: User, dark: Boolean, colorway: Colorway) {
     }
     val bookCover = audiobookCover(activeAudiobook)
     val toneEnabled by container.appearance.coverTone.collectAsStateWithLifecycle()
+    val newYearMode by container.appearance.newYearMode.collectAsStateWithLifecycle()
+    val newYear = rememberNewYearActive(newYearMode)
     val artworkRevision by container.downloadedCatalog.revision.collectAsStateWithLifecycle()
     val syncArtworkRevision by container.syncStore.artworkRevision.collectAsStateWithLifecycle()
     val resolveArtwork = remember(container, user.id) { container::cachedArtwork }
@@ -186,20 +193,25 @@ fun App(user: User, dark: Boolean, colorway: Colorway) {
         LocalArtworkRevision provides (artworkRevision + syncArtworkRevision),
         LocalArtworkResolver provides resolveArtwork,
         LocalUiHaptics provides rememberPlayerHaptics(),
+        LocalNewYearActive provides newYear,
     ) {
         val adaptive = colorway == Colorway.Cover
-        val cover = if (toneEnabled || adaptive) {
-            if (activeAudiobook != null) bookCover else playback.current?.let { trackCover(it) }
-        } else null
+        val cover = if (activeAudiobook != null) bookCover else playback.current?.let { trackCover(it) }
         val loadedTone = rememberLoadedPlayerTone(cover)
+        val tone = rememberSettledPlayerTone(cover, loadedTone)
         val palette = if (adaptive) {
-            rememberCoverPalette(dark, cover, loadedTone)
+            rememberCoverPalette(dark, tone)
         } else {
             paletteOf(colorway, dark)
         }
         CaimackTheme(dark = dark, colorway = colorway, palette = palette) {
             Surface(Modifier.fillMaxSize()) {
-                AppContent(user, playback, activeAudiobook, bookCover, toneEnabled, loadedTone.takeIf { toneEnabled })
+                Box(Modifier.fillMaxSize()) {
+                    AppContent(user, playback, activeAudiobook, bookCover, toneEnabled, tone, applySystemBars)
+                    if (newYear) {
+                        NewYearSnow(if (dark) Color(0xFFE9F9EE) else Color(0xFF5E8A7B), Modifier.matchParentSize())
+                    }
+                }
             }
         }
     }
@@ -213,13 +225,16 @@ private fun AppContent(
     activeAudiobook: Audiobook?,
     bookCover: String?,
     toneEnabled: Boolean,
-    loadedTone: LoadedPlayerTone?,
+    coverTone: PlayerBackdropTone?,
+    applySystemBars: (Boolean, Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val newYear = LocalNewYearActive.current
     val container = LocalContainer.current
     val nav = rememberNavController()
     val destination = nav.currentBackStackEntryAsState().value?.destination
     val collectionPage = destination?.let { it.hasRoute<AlbumRoute>() || it.hasRoute<PlaylistRoute>() } == true
+    val primaryPage = destination == null || tabs.any { destination.hasRoute(it.type) }
     val searchPage = destination?.hasRoute<SearchRoute>() == true
     LaunchedEffect(destination) {
         if (destination != null && (
@@ -233,6 +248,23 @@ private fun AppContent(
         nav.openSection(HomeRoute)
     }
     val scope = rememberCoroutineScope()
+    val serverAddress by container.server.url.collectAsStateWithLifecycle()
+    val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
+    val serverVersion by container.serverVersion.collectAsStateWithLifecycle()
+    val version = serverVersion?.takeIf { it.address == serverAddress }
+    val versionLabel = version?.version.orEmpty()
+    var dismissedVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    val warnVersion = !offlineLibrary && version != null &&
+        versionLabel != BuildConfig.VERSION_NAME && versionLabel != dismissedVersion
+    LifecycleStartEffect(serverAddress, offlineLibrary) {
+        val refresh = scope.launch {
+            while (isActive) {
+                runCatching { container.refreshCapabilities() }
+                delay(30_000)
+            }
+        }
+        onStopOrDispose { refresh.cancel() }
+    }
     val snackbar = remember { SnackbarHostState() }
     var account by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -241,7 +273,6 @@ private fun AppContent(
         account = true
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
     val audiobookPlayback by container.audiobookPlayback.state.collectAsStateWithLifecycle()
     val openAudiobook by container.audiobookPlayback.openFromNotification.collectAsStateWithLifecycle()
@@ -276,10 +307,16 @@ private fun AppContent(
 
     val hasPlayback = bookPlayback != null || playback.current != null
     val full = expanded && hasPlayback
+    val playerVisibility = remember { MutableTransitionState(false) }
+    playerVisibility.targetState = full
+    // The player enters from the navigation bar and covers the status bar last.
+    val darkStatus = palette.dark || (playerVisibility.currentState && full)
+    val darkNavigation = palette.dark || playerVisibility.currentState || full
+    LaunchedEffect(darkStatus, darkNavigation) { applySystemBars(darkStatus, darkNavigation) }
     val libraryDensity by container.appearance.libraryDensity.collectAsStateWithLifecycle()
 
     val colorway = LocalColorway.current
-    val tone = loadedTone?.tone?.let { CoverTone(it.hue, it.chroma) }
+    val tone = coverTone?.takeIf { toneEnabled }?.let { CoverTone(it.hue, it.chroma) }
     val toneTarget = if (colorway == Colorway.Graphite && palette.dark) Color.Transparent else tone?.color(palette, colorway) ?: Color.Transparent
     val motion = playerMotionEnabled()
     val nowPlayingTone by animateColorAsState(toneTarget, tween(if (motion) 900 else 0), label = "tone")
@@ -320,9 +357,10 @@ private fun AppContent(
         LocalAvailableTracks provides availableTracks,
         LocalAvailableCollections provides localLibrary.collections,
         LocalNowPlayingTone provides nowPlayingTone,
-        LocalNowPlayingCoverTone provides loadedTone,
+        LocalNowPlayingCoverTone provides coverTone,
         LocalToneEnabled provides toneEnabled,
         LocalSnackbar provides snackbar,
+        LocalNewYearOverlayInset provides if (newYear && !warnVersion && !appUpdate.showBanner) NewYearGarlandInset else 0.dp,
     ) {
     SettingsDrawer(
         open = account,
@@ -330,13 +368,13 @@ private fun AppContent(
         menu = {
             SettingsMenu(user, onClose = { focus.clearFocus(); account = false }, onSignOut = {
                 account = false
-                Remote.cache.clear()
                 container.audiobookPlayback.pauseForMusic()
                 container.player.stop()
                 scope.launch { container.session.logout() }
             })
         },
     ) {
+    Box(Modifier.fillMaxSize()) {
     PlayerScaffold(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -346,7 +384,7 @@ private fun AppContent(
                 Snackbar(
                     snackbarData = data,
                     shape = Radius.panel,
-                    containerColor = palette.raised,
+                    containerColor = palette.popover,
                     contentColor = palette.foreground,
                     actionColor = palette.primary,
                     dismissActionContentColor = palette.muted,
@@ -354,11 +392,17 @@ private fun AppContent(
             }
         },
         topBar = {
-            Column {
-                if (!collectionPage) Header(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
-                if (appUpdate.showBanner) {
-                    Box(if (collectionPage) Modifier.statusBarsPadding() else Modifier) {
-                        UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
+            Column(if (!collectionPage || warnVersion || appUpdate.showBanner) Modifier.statusBarsPadding() else Modifier) {
+                if (newYear && (!collectionPage || warnVersion || appUpdate.showBanner)) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(NewYearGarlandInset))
+                }
+                if (!collectionPage && !primaryPage) NavigationToolbar(nav, user, onBack = { nav.popBackStack() }, onAccount = openAccount)
+                if (warnVersion || appUpdate.showBanner) {
+                    Column {
+                        if (warnVersion) ServerVersionBanner(versionLabel, onDismiss = { dismissedVersion = versionLabel })
+                        if (appUpdate.showBanner) {
+                            UpdateBanner(appUpdate, onDetails = { updateDetails = true }, onDismiss = { container.updates.dismiss() })
+                        }
                     }
                 }
             }
@@ -386,14 +430,20 @@ private fun AppContent(
                 key(entry.reselection()) {
                     var category by rememberSaveable { mutableStateOf("all") }
                     var downloads by rememberSaveable { mutableStateOf(false) }
-                    HomeScreen(nav, category, downloads) { selected, downloaded ->
+                    HomeScreen(nav, category, downloads, account = { AccountButton(user, openAccount) }) { selected, downloaded ->
                         category = selected
                         downloads = downloaded
                     }
                 }
             }
-            composable<SearchRoute> { SearchScreen(nav, play, it.toRoute<SearchRoute>().initialCategory(), it.reselection()) }
-            composable<LibraryRoute> { entry -> key(entry.reselection()) { LibraryScreen(nav) } }
+            composable<SearchRoute> { entry ->
+                SearchScreen(nav, play, entry.toRoute<SearchRoute>().initialCategory(), entry.reselection()) {
+                    AccountButton(user, openAccount)
+                }
+            }
+            composable<LibraryRoute> { entry ->
+                key(entry.reselection()) { LibraryScreen(nav, account = { AccountButton(user, openAccount) }) }
+            }
             composable<SavedAudiobooksRoute> { LibraryScreen(nav, initialFilter = if (audiobooksEnabled) "audiobook" else "all") }
             composable<AudiobookRoute> {
                 if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
@@ -430,9 +480,15 @@ private fun AppContent(
             composable<MixRoute> { MixScreen(it.toRoute<MixRoute>().kind, play) }
         }
     }
+    if (newYear) {
+        Box(Modifier.align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .statusBarsPadding()) { NewYearGarland() }
+    }
+    }
 
     AnimatedVisibility(
-        full,
+        visibleState = playerVisibility,
         enter = slideInVertically(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0, easing = FastOutSlowInEasing)) { it },
         exit = slideOutVertically(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0, easing = FastOutSlowInEasing)) { it },
     ) {
@@ -466,7 +522,7 @@ internal fun SheetRow(label: String, icon: ImageVector, enabled: Boolean = true,
 }
 
 @Composable
-private fun Header(nav: NavController, user: User, onBack: () -> Unit, onAccount: () -> Unit) {
+private fun NavigationToolbar(nav: NavController, user: User, onBack: () -> Unit, onAccount: () -> Unit) {
     val palette = LocalPalette.current
     val entry = nav.currentBackStackEntryAsState().value
     val destination = entry?.destination
@@ -474,43 +530,32 @@ private fun Header(nav: NavController, user: User, onBack: () -> Unit, onAccount
     val settingsCategory = entry?.takeIf { destination?.hasRoute(SettingsSectionRoute::class) == true }
         ?.toRoute<SettingsSectionRoute>()?.section?.let(SettingsCategory::of)
     val isSettings = destination?.let { it.hasRoute(SettingsRoute::class) || it.hasRoute(SettingsSectionRoute::class) || it.hasRoute(ListeningRoute::class) } == true
-    val showBack = isSettings || (tabs.none { destination?.hasRoute(it.type) == true } && destination != null)
-
-    Column(Modifier.background(palette.background).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(start = if (showBack) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (showBack) {
-                IconButton(onClick = onBack) {
-                    Icon(Lucide.ArrowLeft, stringResource(R.string.nav_back), tint = palette.foreground)
-                }
-            } else {
-                BrandMark(palette.foreground, palette.primary, Modifier.size(28.dp))
-            }
-            if (isSettings) {
-                Text(
-                    stringResource(when (listening?.view) {
-                        "minutes" -> R.string.listening_minutes
-                        "artists" -> R.string.listening_artists
-                        "songs" -> R.string.listening_songs
-                        "decade", "artistShare", "variety" -> R.string.listening_insights
-                        "overview" -> R.string.listening_header
-                        else -> settingsCategory?.title ?: R.string.settings_title
-                    }),
-                    style = if (listening != null) Type.body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold) else Type.title.copy(fontSize = 18.sp, letterSpacing = (-0.025).em),
-                    textAlign = if (listening != null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                    modifier = Modifier.padding(start = 8.dp).weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Box(Modifier.padding(start = 8.dp).weight(1f)) {
-                    BrandWordmark(palette.foreground, Modifier.width(127.dp).height(24.dp))
-                }
-            }
-            if (listening != null) {
-                androidx.compose.foundation.layout.Spacer(Modifier.width(48.dp))
-            } else AccountButton(user, onAccount)
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Lucide.ArrowLeft, stringResource(R.string.nav_back), tint = palette.foreground)
         }
-        HorizontalDivider(color = palette.border)
+        if (isSettings) {
+            Text(
+                stringResource(when (listening?.view) {
+                    "minutes" -> R.string.listening_minutes
+                    "artists" -> R.string.listening_artists
+                    "songs" -> R.string.listening_songs
+                    "decade", "artistShare", "variety" -> R.string.listening_insights
+                    "overview" -> R.string.listening_header
+                    else -> settingsCategory?.title ?: R.string.settings_title
+                }),
+                style = if (listening != null) Type.body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold) else Type.title.copy(fontSize = 18.sp, letterSpacing = (-0.025).em),
+                textAlign = if (listening != null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
+                modifier = Modifier.padding(start = 8.dp).weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        }
+        if (listening != null) {
+            androidx.compose.foundation.layout.Spacer(Modifier.width(48.dp))
+        } else AccountButton(user, onAccount)
     }
 }
 

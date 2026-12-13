@@ -5,6 +5,8 @@ import type { AdaptivePlayback } from "@/lib/playback/adaptivePlayback";
 import type { RepeatMode } from "@/lib/playback/playerTypes";
 import type { Track } from "@/lib/types";
 
+export type TrackEndReason = "completed" | "unplayable";
+
 export interface PlaybackEngineInput {
   currentTrack: Track | null;
   nextTrack: Track | null;
@@ -16,7 +18,7 @@ export interface PlaybackEngineInput {
   setIsPlaying: Dispatch<SetStateAction<boolean>>;
   volume: number;
   muted: boolean;
-  onTrackEnded: () => void;
+  onTrackEnded: (reason: TrackEndReason) => void;
 }
 
 export interface PlaybackEngine {
@@ -41,6 +43,9 @@ export interface PlaybackEngine {
   recoverSource: () => boolean;
 
   startQueue: (track: Track, position?: number) => void;
+  playEntry: (track: Track) => void;
+  skipCurrent: () => void;
+  interruptCurrent: () => void;
   resetProgress: () => void;
   resumeAt: (trackId: string | undefined, seconds: number) => void;
 }

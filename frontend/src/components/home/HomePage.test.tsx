@@ -47,9 +47,10 @@ vi.mock("@/components/MediaCard", () => ({
 }));
 vi.mock("@/components/PageHeader", () => ({
   SectionHeader: ({ title }: { title: string }) => <h2>{title}</h2>,
-  Section: ({ title, children }: { title: string; children: ReactNode }) => (
+  Section: ({ title, href, children }: { title: string; href?: string; children: ReactNode }) => (
     <section>
       <h2>{title}</h2>
+      {href && <a href={href}>See all</a>}
       {children}
     </section>
   ),
@@ -108,7 +109,7 @@ function render(blocks: HomeBlock[], books: Audiobook[]) {
     hasCover: false,
   };
   client.setQueryData(queries.searchPopular().queryKey, {
-    tracks: Array.from({ length: 10 }, (_, index) => ({
+    tracks: Array.from({ length: 12 }, (_, index) => ({
       ...metadata,
       id: `track-${index}`,
       title: `Track ${index}`,
@@ -116,13 +117,13 @@ function render(blocks: HomeBlock[], books: Audiobook[]) {
       isFavorite: false,
       hasLyrics: false,
     })),
-    albums: Array.from({ length: 5 }, (_, index) => ({
+    albums: Array.from({ length: 12 }, (_, index) => ({
       ...metadata,
       id: `album-${index}`,
       title: `Album ${index}`,
       trackCount: 2,
     })),
-    artists: Array.from({ length: 5 }, (_, index) => ({
+    artists: Array.from({ length: 12 }, (_, index) => ({
       id: `artist-${index}`,
       name: `Artist ${index}`,
       trackCount: 2,
@@ -138,8 +139,24 @@ function render(blocks: HomeBlock[], books: Audiobook[]) {
 }
 
 it("shows only the most recent unfinished audiobook immediately after fresh arrivals", () => {
+  const newAlbums: HomeBlock = {
+    ...block("newAlbums"),
+    layout: "Shelf",
+    albums: [
+      {
+        id: "new-album",
+        title: "Separate new album",
+        artistId: "artist",
+        artistName: "Artist",
+        trackCount: 1,
+        durationSeconds: 180,
+        hasCover: false,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+  };
   const html = render(
-    [block("newAlbums"), block("newArrivals"), block("topTracks")],
+    [newAlbums, block("newArrivals"), block("topTracks")],
     [
       book("previous-book", 2),
       book("last-book", 3),
@@ -150,6 +167,8 @@ it("shows only the most recent unfinished audiobook immediately after fresh arri
   expect(html).toMatch(
     /home\.newArrivals.*audiobooks\.continueAtHome.*href="\/audiobooks\/last-book".*search\.mostPlayedTracks/,
   );
+  expect(html).not.toContain("Separate new album");
+  expect(html).toContain('href="/mixes/new"');
   expect(html.match(/href="\/audiobooks\//g)).toHaveLength(1);
 });
 
@@ -161,14 +180,15 @@ it("keeps the last audiobook available without a music feed and hides the card w
 });
 
 it("replaces the weekly chart with popular tracks, albums and artists", () => {
-  const markup = render([block("topTracks"), block("newAlbums")], []);
+  const markup = render([block("topTracks"), block("newArrivals")], []);
   expect(markup).toMatch(
-    /search.mostPlayedTracks.*search.mostPlayedAlbums.*search.mostPlayedArtists.*home.newAlbums/,
+    /search.mostPlayedTracks.*search.mostPlayedAlbums.*search.mostPlayedArtists.*home.newArrivals/,
   );
   expect(markup).not.toContain("home.topThisWeek");
   expect(markup).toContain('data-density="compact" data-ranked="false"');
-  expect(markup.match(/<li>Track \d+<\/li>/g)).toHaveLength(10);
-  expect(markup.match(/<p>Album \d+<\/p>/g)).toHaveLength(5);
-  expect(markup.match(/<p data-bare="true">Artist \d+<\/p>/g)).toHaveLength(5);
+  expect(markup.match(/whole-card-shelf/g)).toHaveLength(2);
+  expect(markup.match(/<li>Track \d+<\/li>/g)).toHaveLength(12);
+  expect(markup.match(/<p>Album \d+<\/p>/g)).toHaveLength(12);
+  expect(markup.match(/<p data-bare="true">Artist \d+<\/p>/g)).toHaveLength(12);
   expect(render([block("newArrivals")], [])).toContain("search.mostPlayedTracks");
 });

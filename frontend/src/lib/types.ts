@@ -26,6 +26,7 @@ export interface TrackLoudness {
 
 export interface Track {
   id: string;
+  mediaVersion?: string;
   title: string;
   artistId: string;
   artistName: string;
@@ -78,6 +79,7 @@ export interface MapPoint {
 export type MapProjection = "2d" | "3d";
 
 export interface LibraryMap {
+  deferredReason?: "tooLarge";
   points: MapPoint[];
   totalTracks: number;
   updating?: boolean;
@@ -94,6 +96,7 @@ export interface Artist {
 export type ArtistDetail = Omit<Artist, "albumCount" | "trackCount"> & {
   albums: Album[];
   tracks: Paged<Track>;
+  genres: string[];
 };
 
 export interface Album {
@@ -108,7 +111,10 @@ export interface Album {
   createdAt: string;
 }
 
-export type AlbumDetail = Omit<Album, "trackCount" | "createdAt"> & { tracks: Track[] };
+export type AlbumDetail = Omit<Album, "trackCount" | "createdAt"> & {
+  tracks: Track[];
+  genres: string[];
+};
 
 export interface Genre {
   id: string;
@@ -273,6 +279,26 @@ export interface RecommendationReason {
 
 export interface QueueSignals {
   explore: boolean;
+  impressionId?: string;
+}
+
+export type RadioMode = "personal" | "autoplay" | "track" | "playlist";
+
+export interface ExactRadioStats {
+  mode: RadioMode;
+  client: string;
+  position: number;
+  policyVersion: number;
+  modelVersion: number | null;
+  offered: number;
+  queued: number;
+  started: number;
+  measured: number;
+  finished: number;
+  earlySkips: number;
+  pending: number;
+  unplayed: number;
+  listenedSeconds: number;
 }
 
 export interface RecommendedTrack {
@@ -335,43 +361,9 @@ export interface ListeningWeek {
   artistShare: number | null;
 }
 
-export interface SourceStats {
-  source?: string | null;
-  recommended: boolean;
-  impressions: number;
-  starts: number;
-  completed: number;
-  skipped: number;
-  skippedEarly: number;
-  liked: number;
-  listenedSeconds: number;
-}
-
-export interface RadioImpressionStats {
-  explore: boolean;
-  shown: number;
-  finished: number;
-  partial: number;
-  earlySkips: number;
-  unplayed: number;
-  pending: number;
-}
-
 export interface RecommendationStats {
   days: number;
-  listenedSeconds: number;
-  recommendedSeconds: number;
-  sources: SourceStats[];
-  radio?: RadioImpressionStats[];
-  behavior?: ListeningStats[];
-}
-
-export interface ListeningStats {
-  source: string;
-  earlySkips: number;
-  partial: number;
-  nearComplete: number;
-  unrated: number;
+  exactRadio: ExactRadioStats[];
 }
 
 export interface AccountSession {
@@ -476,6 +468,7 @@ export interface AdminUser extends User {
 }
 
 export interface ClientConfig {
+  version?: string;
   maxUploadBytes: number;
   maxImageUploadBytes: number;
   accessTokenMinutes: number;
@@ -486,13 +479,20 @@ export interface ClientConfig {
 export type AudioQuality = "Low" | "Normal" | "Original";
 
 export interface UserSettings {
+  disableAutoTransfer?: boolean;
   quality: AudioQuality;
   timeZone: string;
 }
 
 export interface UploadResult {
   uploaded: Track[];
-  failed: { fileName: string; reason: string }[];
+  failed: {
+    fileName: string;
+    reason: string;
+    code?: "invalidFile" | "tooLarge" | "conflict" | "internal" | "outcomeUnknown";
+  }[];
+  /** Committed tracks whose details could not be loaded. */
+  acceptedTrackIds?: string[];
 }
 
 export interface UploadProgress {
@@ -512,9 +512,10 @@ export interface UploadProbeFile {
   contentHash?: string;
   title?: string;
   artist?: string;
+  durationSeconds?: number;
 }
 
-export type UploadProbeVerdict = "New" | "Duplicate" | "Upgrade";
+export type UploadProbeVerdict = "New" | "Duplicate" | "PossibleMatch";
 
 export type UploadProbeBasis = "None" | "Tags" | "Hash" | "HashAndTags";
 

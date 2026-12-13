@@ -22,7 +22,7 @@ async fn popular_search_ranks_tracks_and_aggregates_plays_by_album_and_credited_
     let mut artists = Vec::new();
     let mut albums = Vec::new();
     let mut tracks = Vec::new();
-    for group in 0..6 {
+    for group in 0..14 {
         let artist = Uuid::now_v7();
         let album = Uuid::now_v7();
         artists.push(artist);
@@ -78,7 +78,7 @@ async fn popular_search_ranks_tracks_and_aggregates_plays_by_album_and_credited_
         .execute(&db)
         .await?;
     let popular = search::popular(&db, Uuid::now_v7()).await?;
-    assert_eq!((popular.tracks.len(), popular.albums.len(), popular.artists.len()), (10, 5, 5));
+    assert_eq!((popular.tracks.len(), popular.albums.len(), popular.artists.len()), (12, 12, 12));
     assert_eq!(
         popular.tracks[..3].iter().map(|track| track.id).collect::<Vec<_>>(),
         [tracks[0], tracks[10], tracks[11]]
@@ -123,11 +123,13 @@ async fn shuffle_applies_the_same_search_tempo_and_key_filters_as_the_track_list
         .await?;
         sqlx::query(
             "INSERT INTO track_cues(track_id,source_hash,version,succeeded,audio_start_seconds,audio_end_seconds,
-            outro_start_seconds,tempo_bpm,musical_key,analyzed_at) VALUES ($1,'test',1,true,0,180,175,$2,$3,now())",
+            outro_start_seconds,tempo_bpm,musical_key,analyzed_at)
+            SELECT id,content_hash,$4,true,0,180,175,$2,$3,now() FROM tracks WHERE id=$1",
         )
         .bind(track)
         .bind(bpm)
         .bind(key)
+        .bind(media::cues::VERSION)
         .execute(&db)
         .await?;
     }
@@ -140,6 +142,26 @@ async fn shuffle_applies_the_same_search_tempo_and_key_filters_as_the_track_list
         shuffled.iter().map(|t| t.id).collect::<Vec<_>>(),
         listed.items.iter().map(|t| t.id).collect::<Vec<_>>()
     );
+
+    let track = &listed.items[0];
+    let hash = track.media_version.as_str();
+    let current = media::cues::VERSION;
+    for (version, succeeded, source) in [(current - 1, true, hash), (current, false, hash), (current, true, "old")] {
+        sqlx::query("UPDATE track_cues SET version=$2, succeeded=$3, source_hash=$4 WHERE track_id=$1")
+            .bind(track.id)
+            .bind(version)
+            .bind(succeeded)
+            .bind(source)
+            .execute(&db)
+            .await?;
+        let dto = tracks::get(&db, user, track.id).await?;
+        assert!(dto.cues.is_none() && dto.key.is_none());
+        let listed =
+            tracks::list(&db, user, PageRequest::default(), TrackSort::Title, None, Some("slow"), &filter).await?;
+        assert_eq!(listed.total, 0);
+        assert!(listed.items.is_empty());
+        assert!(tracks::shuffle(&db, user, None, Some("slow"), &filter).await?.is_empty());
+    }
     Ok(())
 }
 
@@ -186,5 +208,52 @@ async fn track_order_applies_before_pagination_and_keeps_missing_values_last(db:
             assert_eq!(result.items.iter().map(|track| track.title.as_str()).collect::<Vec<_>>(), [title]);
         }
     }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn search_preview_matches_category_pages_with_tied_titles(db: PgPool) -> AppResult<()> {
+    let user = Uuid::now_v7();
+    let artist = Uuid::now_v7();
+    let album = Uuid::now_v7();
+    let genre = Uuid::now_v7();
+    sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+        .bind(artist)
+        .execute(&db)
+        .await?;
+    sqlx::query("INSERT INTO albums(id,title,normalized_title,artist_id,created_at) VALUES ($1,'Artist Album','artist album',$2,now())")
+        .bind(album).bind(artist).execute(&db).await?;
+    sqlx::query(
+        "INSERT INTO genres(id,name,normalized_name,created_at) VALUES ($1,'Artist Genre','artist genre',now())",
+    )
+    .bind(genre)
+    .execute(&db)
+    .await?;
+    let ids = [Uuid::from_u128(2), Uuid::from_u128(1)];
+    for id in ids {
+        sqlx::query(
+            "INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,genre_id,duration_seconds,file_path,
+            original_file_name,mime_type,file_size,content_hash,created_at)
+            VALUES ($1,'Artist Song','artist song',$2,$3,$4,180,$5,$5,'audio/mpeg',1,$5,now())",
+        )
+        .bind(id)
+        .bind(artist)
+        .bind(album)
+        .bind(genre)
+        .bind(id.to_string())
+        .execute(&db)
+        .await?;
+    }
+    let term = Some("artist");
+    let preview = search::search(&db, user, term, 1).await?;
+    assert_eq!(preview.top.unwrap().kind, search::SearchResultKind::Artist);
+    assert_eq!(preview.artists[0].id, artist);
+    assert_eq!(preview.albums[0].id, album);
+    assert_eq!(preview.genres[0].id, genre);
+    assert_eq!(preview.tracks.iter().map(|t| t.id).collect::<Vec<_>>(), [ids[1]]);
+    let second = search::search_tracks(&db, user, term, PageRequest::new(Some(2), Some(1))).await?;
+    assert_eq!((second.total, second.items[0].id), (2, ids[0]));
+    let lookup = tracks::lookup(&db, user, &[ids[0], ids[0], Uuid::nil(), ids[1]]).await?;
+    assert_eq!(lookup.iter().map(|t| t.id).collect::<Vec<_>>(), ids);
     Ok(())
 }

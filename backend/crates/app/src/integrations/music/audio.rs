@@ -15,8 +15,12 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
     pub async fn new() -> AppResult<Self> {
         let path = std::env::temp_dir().join(format!("caimack-music-{}", Uuid::now_v7().simple()));
-        tokio::fs::create_dir(&path).await.map_err(AppError::internal)?;
-        Ok(Self(path))
+        tokio::task::spawn_blocking(move || {
+            std::fs::create_dir(&path).map_err(AppError::internal)?;
+            Ok(Self(path))
+        })
+        .await
+        .map_err(AppError::internal)?
     }
 
     pub fn file(&self, name: &str) -> PathBuf {
@@ -26,11 +30,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, "Could not remove temporary music files");
-        }
+        let path = std::mem::take(&mut self.0);
+        media::cleanup::defer(move || media::cleanup::remove_dir(&path));
     }
 }
 
@@ -73,4 +74,24 @@ pub(crate) async fn stream_to(mut response: reqwest::Response, path: &std::path:
         file.write_all(&chunk).await.map_err(AppError::internal)?;
     }
     file.flush().await.map_err(AppError::internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scratch_folder_is_removed_on_drop() -> anyhow::Result<()> {
+        let scratch = Scratch::new().await?;
+        let file = scratch.file("test.mp3");
+        tokio::fs::write(&file, b"audio").await?;
+        drop(scratch);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while tokio::fs::try_exists(file.parent().unwrap()).await.unwrap() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
 }

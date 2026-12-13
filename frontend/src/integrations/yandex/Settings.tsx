@@ -3,20 +3,22 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form";
 import { useT } from "@/contexts/I18nContext";
 import { useToast } from "@/lib/useToast";
-import { useYandexMusicSettings } from "./useYandexMusic";
+import { useHasYandexToken } from "./useYandexMusic";
 import { setYandexMusicToken } from "./yandexMusic";
 import { musicApi } from "../music";
-import { YandexImportActivity } from "./YandexImports";
+import { usePlaylistLinkImport } from "../useMusicSources";
 
 export function YandexMusicSettings() {
   const t = useT();
   const { notify } = useToast();
-  const yandex = useYandexMusicSettings();
+  const hasToken = useHasYandexToken();
+  const linkImport = usePlaylistLinkImport();
   const client = useQueryClient();
   const form = useForm<{ token: string }>({ defaultValues: { token: "" } });
 
@@ -38,7 +40,7 @@ export function YandexMusicSettings() {
           label={t("settings.yandexToken")}
           type="password"
           autoComplete="off"
-          placeholder={yandex.hasToken ? "••••••••••••" : undefined}
+          placeholder={hasToken ? "••••••••••••" : undefined}
           hint={t("settings.yandexTokenHint")}
           error={form.formState.errors.token?.message}
           registration={form.register("token", {
@@ -50,7 +52,7 @@ export function YandexMusicSettings() {
           <Button variant="primary" type="submit">
             {t("settings.yandexTokenSave")}
           </Button>
-          {yandex.hasToken && (
+          {hasToken && (
             <Button
               variant="text"
               size="auto"
@@ -69,10 +71,13 @@ export function YandexMusicSettings() {
           )}
         </div>
       </form>
-      {yandex.enabled && (
-        <div>
-          <YandexImportActivity />
-        </div>
+      {hasToken && linkImport && (
+        <Link
+          className="w-fit text-sm text-primary hover:underline"
+          href="/search?q=https%3A%2F%2Fmusic.yandex.ru%2Fcollection%2Ftracks"
+        >
+          {t("music.importYandexLikes")}
+        </Link>
       )}
     </div>
   );

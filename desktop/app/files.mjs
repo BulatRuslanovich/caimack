@@ -125,7 +125,7 @@ export async function download(
   return { etag: incomingEtag, size };
 }
 
-export async function serveFile(request, path, contentType) {
+export async function serveFile(request, path, contentType, etag) {
   const stat = await fileInfo(path);
   if (!stat) return null;
   const size = stat.size;
@@ -135,7 +135,12 @@ export async function serveFile(request, path, contentType) {
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
   });
-  const wanted = request.headers.get("range");
+  if (etag) headers.set("etag", etag);
+  const validator = request.headers.get("if-range");
+  const wanted =
+    validator === null || (validator.startsWith('"') && validator === etag)
+      ? request.headers.get("range")
+      : null;
   let start = 0;
   let end = size - 1;
   if (wanted) {

@@ -22,40 +22,32 @@ const CAPACITY: usize = 2048;
 const ARTIST_PAUSE: Duration = Duration::from_secs(2);
 const BACKFILL_DELAY: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Clone)]
-pub struct EnrichmentRequest {
-    pub track: Option<Uuid>,
-    pub artists: Vec<Uuid>,
-}
-
+/// PostgreSQL owns the jobs. Track IDs only deduplicate wake-ups for the workers.
 #[derive(Clone)]
 pub struct EnrichmentQueue {
-    sender: mpsc::Sender<EnrichmentRequest>,
+    sender: mpsc::Sender<Uuid>,
     queued_tracks: Arc<Mutex<HashSet<Uuid>>>,
 }
 
 impl EnrichmentQueue {
-    pub fn new() -> (Self, mpsc::Receiver<EnrichmentRequest>) {
+    pub fn new() -> (Self, mpsc::Receiver<Uuid>) {
         let (sender, receiver) = mpsc::channel(CAPACITY);
         (Self { sender, queued_tracks: Arc::default() }, receiver)
     }
 
-    pub fn try_enqueue(&self, request: EnrichmentRequest) -> bool {
-        if let Some(track) = request.track
-            && !self.queued_tracks.lock().is_ok_and(|mut queued| queued.insert(track))
-        {
+    pub fn try_enqueue(&self, track: Uuid) -> bool {
+        if !self.queued_tracks.lock().is_ok_and(|mut queued| queued.insert(track)) {
             return false;
         }
-        let track = request.track;
-        if self.sender.try_send(request).is_ok() {
+        if self.sender.try_send(track).is_ok() {
             return true;
         }
         self.finished(track);
         false
     }
 
-    fn finished(&self, track: Option<Uuid>) {
-        if let (Some(track), Ok(mut queued)) = (track, self.queued_tracks.lock()) {
+    fn finished(&self, track: Uuid) {
+        if let Ok(mut queued) = self.queued_tracks.lock() {
             queued.remove(&track);
         }
     }
@@ -78,17 +70,19 @@ enum Outcome {
 }
 
 impl Enrichment {
-    fn image_exists(&self, path: Option<&str>) -> bool {
-        path.is_some_and(|path| {
-            [CoverSize::Full, CoverSize::Thumb, CoverSize::Large]
-                .into_iter()
-                .any(|size| self.storage.existing(&Storage::cover_variant(path, size)).is_some())
-        })
+    async fn image_exists(&self, path: Option<&str>) -> bool {
+        let Some(path) = path else { return false };
+        for size in [CoverSize::Full, CoverSize::Thumb, CoverSize::Large] {
+            if self.storage.existing(&Storage::cover_variant(path, size)).await.is_some() {
+                return true;
+            }
+        }
+        false
     }
 
     async fn track_cover(&self, track: Uuid) -> anyhow::Result<Outcome> {
         let row = sqlx::query!(
-            r#"SELECT t.title AS "title!", t.artist_id AS "artist_id!", t.album_id, t.year, ar.name AS "artist_name!",
+            r#"SELECT t.title AS "title!", t.artist_id AS "artist_id!", t.album_id, t.year, t.file_path, ar.name AS "artist_name!",
                       al.title AS "album_title?", al.cover_path
                FROM tracks t JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
                WHERE t.id = $1"#,
@@ -96,12 +90,11 @@ impl Enrichment {
         )
         .fetch_optional(&self.db)
         .await?;
-        let Some(row) = row.filter(|row| !self.image_exists(row.cover_path.as_deref())) else {
+        let Some(row) = row else { return Ok(Outcome::Skipped) };
+        if self.image_exists(row.cover_path.as_deref()).await {
             return Ok(Outcome::Skipped);
-        };
-        let file: Option<String> =
-            sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1").bind(track).fetch_optional(&self.db).await?;
-        let embedded = if let Some(path) = file.and_then(|path| self.storage.existing(&path)) {
+        }
+        let embedded = if let Some(path) = self.storage.existing(&row.file_path).await {
             tokio::task::spawn_blocking(move || {
                 media::tags::read(&path).and_then(|tags| tags.cover.map(|bytes| (bytes, tags.album)))
             })
@@ -128,31 +121,25 @@ impl Enrichment {
         let set = covers::renditions(cover.bytes).await?;
         // Keep network requests and image processing outside the transaction.
         let mut tx = self.db.begin().await?;
-        let current = sqlx::query!("SELECT album_id FROM tracks WHERE id = $1 FOR UPDATE", track)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let current = sqlx::query!(
+            "SELECT album_id FROM tracks WHERE id=$1 AND title=$2 AND artist_id=$3 FOR UPDATE",
+            track,
+            row.title,
+            row.artist_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
         let Some(current) = current.filter(|current| current.album_id == row.album_id) else {
             return Ok(Outcome::Skipped);
         };
-        let unchanged: bool = sqlx::query_scalar("SELECT title=$2 AND artist_id=$3 FROM tracks WHERE id=$1")
-            .bind(track)
-            .bind(&row.title)
-            .bind(row.artist_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if !unchanged {
-            return Ok(Outcome::Skipped);
-        }
         let album = match current.album_id {
             Some(album) => album,
             None => tags::album(&mut tx, &cover.album_title, row.artist_id, row.year).await?,
         };
-        let available = sqlx::query_scalar!("SELECT cover_path IS NULL FROM albums WHERE id = $1 FOR UPDATE", album)
+        let current_path = sqlx::query_scalar!("SELECT cover_path FROM albums WHERE id=$1 FOR UPDATE", album)
             .fetch_one(&mut *tx)
             .await?;
-        let current_path: Option<String> =
-            sqlx::query_scalar("SELECT cover_path FROM albums WHERE id=$1").bind(album).fetch_one(&mut *tx).await?;
-        if available != Some(true) && self.image_exists(current_path.as_deref()) {
+        if self.image_exists(current_path.as_deref()).await {
             if current.album_id.is_none() {
                 sqlx::query!("UPDATE tracks SET album_id = $2 WHERE id = $1", track, album).execute(&mut *tx).await?;
                 tx.commit().await?;
@@ -168,7 +155,7 @@ impl Enrichment {
         }
         .await;
         if let Err(error) = result {
-            self.storage.delete_cover(&path);
+            self.storage.delete_cover(&path).await;
             return Err(error);
         }
         Ok(Outcome::Saved)
@@ -177,9 +164,10 @@ impl Enrichment {
     async fn artist_image(&self, artist: Uuid) -> anyhow::Result<Outcome> {
         let row =
             sqlx::query!("SELECT name, image_path FROM artists WHERE id = $1", artist).fetch_optional(&self.db).await?;
-        let Some(row) = row.filter(|row| !self.image_exists(row.image_path.as_deref())) else {
+        let Some(row) = row else { return Ok(Outcome::Skipped) };
+        if self.image_exists(row.image_path.as_deref()).await {
             return Ok(Outcome::Skipped);
-        };
+        }
 
         let Some(bytes) = self.deezer.artist_image(&row.name).await? else { return Ok(Outcome::NotFound) };
         if bytes.is_empty() {
@@ -200,11 +188,11 @@ impl Enrichment {
         match updated {
             Ok(done) if done.rows_affected() == 1 => Ok(Outcome::Saved),
             Ok(_) => {
-                self.storage.delete_cover(&path);
+                self.storage.delete_cover(&path).await;
                 Ok(Outcome::Skipped)
             }
             Err(error) => {
-                self.storage.delete_cover(&path);
+                self.storage.delete_cover(&path).await;
                 Err(error.into())
             }
         }
@@ -300,7 +288,7 @@ async fn save_lyrics(
 pub fn spawn(
     enrichment: Enrichment,
     queue: EnrichmentQueue,
-    mut requests: mpsc::Receiver<EnrichmentRequest>,
+    mut requests: mpsc::Receiver<Uuid>,
     cancel: CancellationToken,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let wake = Arc::new(tokio::sync::Notify::new());
@@ -311,8 +299,8 @@ pub fn spawn(
         loop {
             tokio::select! {
                 () = stop.cancelled() => return,
-                request = requests.recv() => match request {
-                    Some(request) => { queue.finished(request.track); signal.notify_waiters(); }
+                track = requests.recv() => match track {
+                    Some(track) => { queue.finished(track); signal.notify_waiters(); }
                     None => return,
                 }
             }
@@ -471,6 +459,64 @@ async fn pause(cancel: &CancellationToken, how_long: Duration) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wakeups_are_deduplicated_until_received_and_can_retry_after_overflow() {
+        let (queue, mut requests) = EnrichmentQueue::new();
+        let track = Uuid::now_v7();
+        assert!(queue.try_enqueue(track));
+        assert!(!queue.try_enqueue(track));
+        assert_eq!(requests.try_recv().unwrap(), track);
+        queue.finished(track);
+        assert!(queue.try_enqueue(track));
+
+        for _ in 1..CAPACITY {
+            assert!(queue.try_enqueue(Uuid::now_v7()));
+        }
+        let retry = Uuid::now_v7();
+        assert!(!queue.try_enqueue(retry));
+        queue.finished(requests.try_recv().unwrap());
+        assert!(queue.try_enqueue(retry));
+    }
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    #[cfg_attr(not(feature = "integration-tests"), ignore = "requires local PostgreSQL and ffmpeg")]
+    async fn import_with_a_full_channel_leaves_new_artist_and_track_jobs_claimable(db: PgPool) -> anyhow::Result<()> {
+        use crate::integrations::enrichment_jobs::claim;
+        use crate::transcode::TranscodeQueue;
+        use crate::upload::{UploadMode, Uploads};
+
+        let root = tempfile::tempdir()?;
+        let audio = root.path().join("song.flac");
+        let status = tokio::process::Command::new(media::ffmpeg::EXECUTABLE)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2"])
+            .args(["-metadata", "artist=New Artist", "-metadata", "title=Song"])
+            .arg(&audio)
+            .status()
+            .await?;
+        anyhow::ensure!(status.success());
+
+        let (enrichment, requests) = EnrichmentQueue::new();
+        for _ in 0..CAPACITY {
+            assert!(enrichment.try_enqueue(Uuid::now_v7()));
+        }
+        let uploads = Uploads {
+            db: db.clone(),
+            storage: Storage::open(root.path())?,
+            transcodes: TranscodeQueue::new().0,
+            hashes: Default::default(),
+            enrichment,
+        };
+        let file = tokio::fs::File::open(audio).await?;
+        let track = uploads.upload_single(Uuid::nil(), "song.flac", None, file, UploadMode::Default).await?;
+        assert_eq!(requests.len(), CAPACITY);
+        let artist: Uuid = sqlx::query_scalar("SELECT id FROM artists WHERE name='New Artist'").fetch_one(&db).await?;
+        for (kind, id) in [("artist", artist), ("cover", track.id), ("lyrics", track.id)] {
+            assert_eq!(claim(&db, kind).await?.unwrap().entity_id, id);
+            assert!(claim(&db, kind).await?.is_none());
+        }
+        Ok(())
+    }
+
     #[sqlx::test(migrations = "../../../db/migrations")]
     #[cfg_attr(not(feature = "integration-tests"), ignore = "requires local PostgreSQL")]
     async fn lyric_upgrades_preserve_manual_edits_and_reject_stale_recordings(db: PgPool) -> anyhow::Result<()> {
@@ -587,9 +633,9 @@ mod tests {
                 .bind(track)
                 .fetch_one(&db)
                 .await?;
-        assert!(storage.existing(&path).is_some());
+        assert!(storage.existing(&path).await.is_some());
         assert_eq!(enrichment.track_cover(track).await?, Outcome::Skipped);
-        storage.delete_cover(&path);
+        storage.delete_cover(&path).await;
         assert_eq!(enrichment.track_cover(track).await?, Outcome::Saved);
         std::fs::remove_dir_all(root)?;
         Ok(())

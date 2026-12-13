@@ -83,7 +83,12 @@ export class PlaybackRecovery {
     this.retry.attempts = 0;
   }
 
-  decide(input: { trackId: string; errorCode: number | undefined; offline: boolean }): Recovery {
+  decide(input: {
+    trackId: string;
+    errorCode: number | undefined;
+    offline: boolean;
+    allowFallback?: boolean;
+  }): Recovery {
     if (this.retry.trackId !== input.trackId) {
       this.retry = { trackId: input.trackId, attempts: 0 };
     }
@@ -94,7 +99,7 @@ export class PlaybackRecovery {
     const undecodable =
       input.errorCode === MEDIA_ERR_DECODE || input.errorCode === MEDIA_ERR_SRC_NOT_SUPPORTED;
 
-    if (undecodable && !fellBack && this.retry.attempts > 0) {
+    if (input.allowFallback !== false && undecodable && !fellBack && this.retry.attempts > 0) {
       this.fellBack.add(input.trackId);
       this.retry = { trackId: input.trackId, attempts: 0 };
       return { kind: "fallback" };

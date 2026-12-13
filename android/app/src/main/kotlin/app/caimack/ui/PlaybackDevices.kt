@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
 import app.caimack.api.ConnectCommand
-import app.caimack.playback.RadioNote
+import app.caimack.playback.restoredRadioState
 import app.caimack.playback.RadioState
 import app.caimack.playback.SleepTimerState
 import kotlinx.coroutines.CancellationException
@@ -120,7 +120,7 @@ fun PlaybackDevicesButton(
             }
         }
     }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = palette.card) {
+    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = palette.popover) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = Type.heading)
             Text(stringResource(if (audiobook) R.string.connect_audiobook_description else R.string.connect_description), style = Type.small, color = palette.muted)
@@ -144,7 +144,7 @@ internal fun displayedRadio(): RadioState {
     val local by container.radio.state.collectAsStateWithLifecycle()
     if (connect.selectedId == null) return local
     val radio = connect.playback?.radio ?: return RadioState()
-    return RadioState(seedTrackId = radio.seedTrackId, notes = radio.reasons.mapValues { RadioNote(it.value, false) }, active = true, focus = radio.focus)
+    return radio.restoredRadioState()
 }
 
 @Composable

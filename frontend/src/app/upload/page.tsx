@@ -228,7 +228,11 @@ export default function UploadPage() {
 
             {failed.length > 0 && (
               <Section
-                title={t("upload.notAdded")}
+                title={t(
+                  failed.some((item) => item.code === "outcomeUnknown")
+                    ? "upload.review"
+                    : "upload.notAdded",
+                )}
                 actions={
                   <Button variant="text" size="auto" onClick={clearFailed}>
                     {t("action.clear")}
@@ -243,7 +247,9 @@ export default function UploadPage() {
                       tone="destructive"
                       status={
                         <span className="text-xs font-medium text-destructive">
-                          {failure.reason}
+                          {failure.code === "outcomeUnknown"
+                            ? t("upload.unconfirmed")
+                            : failure.reason}
                         </span>
                       }
                     />

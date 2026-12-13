@@ -12,7 +12,7 @@ use super::audio::Audio;
 use super::browser::Browser;
 use super::transport::Transport;
 use super::{Candidate, Music, PlaylistSnapshot, SearchKind, SearchResults};
-use crate::integrations::yandex::YandexMusic;
+use crate::config::YandexMusicConfig;
 use crate::{AppError, AppResult};
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -65,8 +65,8 @@ pub(super) trait MusicProvider: Send + Sync {
     fn parse_link(&self, _url: &Url) -> Option<String> {
         None
     }
-    fn is_album_link(&self, _id: &str) -> bool {
-        false
+    fn creates_playlist(&self, _id: &str) -> bool {
+        true
     }
 
     fn search<'a>(&'a self, _user: Uuid, _query: &'a str, _albums: bool) -> BoxFuture<'a, AppResult<SearchResults>> {
@@ -100,7 +100,7 @@ pub(super) struct PlaylistLink<'a> {
 pub(super) struct ProviderContext {
     pub transport: Transport,
     pub browser: Arc<Browser>,
-    pub yandex: YandexMusic,
+    pub yandex: YandexMusicConfig,
 }
 
 include!(concat!(env!("OUT_DIR"), "/music_providers.rs"));

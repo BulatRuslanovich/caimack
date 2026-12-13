@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -62,7 +63,7 @@ fun wrapLines(measure: (String) -> Float, text: String, maxWidth: Float, maxLine
     return kept
 }
 
-fun renderShareCard(context: Context, input: ShareCardInput, format: ShareFormat, palette: Palette): Bitmap {
+fun renderShareCard(context: Context, input: ShareCardInput, format: ShareFormat, palette: Palette, festive: Boolean = false): Bitmap {
     val width = format.width
     val height = format.height
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -93,7 +94,12 @@ fun renderShareCard(context: Context, input: ShareCardInput, format: ShareFormat
     val coverX = margin
     val coverY = if (story) 300f else margin + 20
 
-    drawVinyl(canvas, coverX + cover * 0.82f, coverY + cover / 2, cover * 0.47f, input.cover, palette)
+    val pressing = if (festive) BitmapFactory.decodeResource(context.resources, R.drawable.new_year_cherry_vinyl) else null
+    try {
+        drawVinyl(canvas, coverX + cover * 0.82f, coverY + cover / 2, cover * 0.47f, input.cover, palette, pressing)
+    } finally {
+        pressing?.recycle()
+    }
 
     val jacket = RectF(coverX, coverY, coverX + cover, coverY + cover)
     canvas.drawRoundRect(
@@ -224,14 +230,22 @@ private fun boxBlur(source: Bitmap, passes: Int): Bitmap {
     return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
 }
 
-internal fun drawVinyl(canvas: Canvas, centreX: Float, centreY: Float, radius: Float, image: Bitmap?, palette: Palette) {
+internal fun drawVinyl(canvas: Canvas, centreX: Float, centreY: Float, radius: Float, image: Bitmap?, palette: Palette, pressing: Bitmap? = null) {
     canvas.drawCircle(
         centreX, centreY, radius,
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF121010.toInt()
+            color = if (pressing == null) 0xFF121010.toInt() else CherryVinyl.toArgb()
             setShadowLayer(40f, 0f, 0f, 0x8C000000.toInt())
         },
     )
+
+    if (pressing != null) {
+        canvas.save()
+        canvas.clipPath(android.graphics.Path().apply { addCircle(centreX, centreY, radius, android.graphics.Path.Direction.CW) })
+        val area = RectF(centreX - radius, centreY - radius, centreX + radius, centreY + radius)
+        canvas.drawBitmap(pressing, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.restore()
+    }
 
     val groove = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -239,46 +253,64 @@ internal fun drawVinyl(canvas: Canvas, centreX: Float, centreY: Float, radius: F
     }
     var ring = radius * 0.36f
     while (ring < radius * 0.97f) {
-        groove.color = if (ring % 15 < 5) 0x0DFFFFFF else 0x59000000
+        groove.color = if (pressing != null) 0x66230913 else if (ring % 15 < 5) 0x0DFFFFFF else 0x59000000
         canvas.drawCircle(centreX, centreY, ring, groove)
         ring += 5
     }
 
     val label = radius * 0.33f
     val area = RectF(centreX - label, centreY - label, centreX + label, centreY + label)
+    if (pressing != null) canvas.drawCircle(centreX, centreY, label + radius * 0.018f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CherryLabel.toArgb() })
     canvas.save()
     canvas.clipPath(android.graphics.Path().apply { addCircle(centreX, centreY, label, android.graphics.Path.Direction.CW) })
     if (image != null) canvas.drawBitmap(image, coverCrop(image), area, Paint(Paint.FILTER_BITMAP_FLAG))
-    else canvas.drawCircle(centreX, centreY, label, Paint().apply { color = palette.primary.toArgb() })
+    else canvas.drawCircle(centreX, centreY, label, Paint().apply { color = if (pressing == null) palette.primary.toArgb() else CherryLabel.toArgb() })
     canvas.restore()
 
-    canvas.drawCircle(centreX, centreY, label * 0.12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.background.toArgb() })
+    canvas.drawCircle(centreX, centreY, label * 0.12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (pressing == null) palette.background.toArgb() else CherrySpindle.toArgb()
+    })
 }
 
 private fun fileName(title: String, artist: String) = "$title — $artist".replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".png"
 
 fun shareCard(context: Context, card: Bitmap, title: String, artist: String) {
     val folder = File(context.cacheDir, "share").apply { mkdirs() }
-    folder.listFiles()?.forEach { it.delete() }
+    folder.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
     val file = File(folder, fileName(title, artist))
-    file.outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    context.startActivity(cardShareIntent(context, card, title, file))
+}
 
+internal fun cardShareIntent(context: Context, card: Bitmap, title: String, file: File): Intent {
+    check(file.outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) })
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-fun saveCard(context: Context, card: Bitmap, title: String, artist: String): Boolean {
+fun saveCard(context: Context, card: Bitmap, title: String, artist: String): Boolean =
+    saveNamedCard(context, card, fileName(title, artist))
+
+internal fun saveNamedCard(context: Context, card: Bitmap, name: String): Boolean {
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, fileName(title, artist))
+        put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
         put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Caimack")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    return resolver.openOutputStream(uri)?.use { card.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+    var published = false
+    try {
+        if (resolver.openOutputStream(uri)?.use { card.compress(Bitmap.CompressFormat.PNG, 100, it) } != true) return false
+        published = resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
+        return published
+    } finally {
+        if (!published) resolver.delete(uri, null, null)
+    }
 }

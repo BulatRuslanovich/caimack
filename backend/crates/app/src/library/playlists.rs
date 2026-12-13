@@ -154,7 +154,7 @@ pub async fn fetch<'e>(
     Ok(query.build_query_as().fetch_all(db).await?)
 }
 
-async fn summary(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<PlaylistDto> {
+pub(crate) async fn summary(db: &PgPool, user: Uuid, id: Uuid) -> AppResult<PlaylistDto> {
     let mut query = select();
     query.push(" WHERE p.id = ").push_bind(id).push(" AND p.user_id = ").push_bind(user);
     fetch(db, query).await?.into_iter().next().ok_or_else(|| AppError::not_found("Playlist not found."))
@@ -314,7 +314,7 @@ pub async fn delete(db: &PgPool, storage: &Storage, user: Uuid, id: Uuid) -> App
     let mut tx = db.begin().await?;
     let deleted = delete_row(&mut tx, user, id).await?.ok_or_else(|| AppError::not_found("Playlist not found."))?;
     tx.commit().await?;
-    deleted.cleanup(storage);
+    deleted.cleanup(storage).await;
     Ok(())
 }
 
@@ -323,9 +323,9 @@ pub(crate) struct DeletedPlaylist {
 }
 
 impl DeletedPlaylist {
-    pub(crate) fn cleanup(self, storage: &Storage) {
+    pub(crate) async fn cleanup(self, storage: &Storage) {
         if let Some(cover) = self.cover_path {
-            storage.delete_cover(&cover);
+            storage.delete_cover(&cover).await;
         }
     }
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE recommendation_impressions SET track_id = $1 WHERE track_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4ffc01ba2aa8ec4a6162fab269f5ef16437d13819c4ed140c63f3281953ae4ba"
+}

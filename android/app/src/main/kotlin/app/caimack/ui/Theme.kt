@@ -52,7 +52,7 @@ data class Palette(
     val cabinetEdge: Color get() = foreground.copy(alpha = if (dark) 0.09f else 0.11f)
     val border = foreground.copy(alpha = 0.12f)
     val borderStrong = foreground.copy(alpha = 0.24f)
-    val controlBorder = foreground.copy(alpha = if (dark) 0.40f else 0.55f)
+    val controlBorder = foreground.copy(alpha = 0.58f)
 }
 
 enum class Colorway(val key: String) {
@@ -62,7 +62,8 @@ enum class Colorway(val key: String) {
     Plum("plum"),
     Studio("studio"),
     Dodo("dodo"),
-    Cover("cover");
+    Cover("cover"),
+    NewYear("new-year");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Coffee
@@ -224,8 +225,8 @@ private val PlumDark = Palette(
     primary = Color(0xFFCCB7E5),
     onPrimary = Color(0xFF2B1E3E),
     primarySoft = Color(0x1FCCB7E5),
-    action = Color(0xFFE8D5C4),
-    onAction = Color(0xFF35201F),
+    action = Color(0xFFE0CCF2),
+    onAction = Color(0xFF2B1E3E),
     destructive = Color(0xFFFF9AB0),
     warning = Color(0xFFF4C779),
     success = Color(0xFF9BD3AD),
@@ -248,8 +249,8 @@ private val PlumLight = Palette(
     primary = Color(0xFF664485),
     onPrimary = Color(0xFFFFFFFF),
     primarySoft = Color(0x1A664485),
-    action = Color(0xFF884E42),
-    onAction = Color(0xFFFFF7F2),
+    action = Color(0xFF684279),
+    onAction = Color(0xFFFFF7FF),
     destructive = Color(0xFFA22648),
     warning = Color(0xFF744E0E),
     success = Color(0xFF2D6540),
@@ -344,14 +345,62 @@ private val DodoLight = Palette(
     primary = Color(0xFF923B07),
     onPrimary = Color(0xFFFFFAF6),
     primarySoft = Color(0x17923B07),
-    action = Color(0xFFFF6900),
-    onAction = Color(0xFF291508),
+    action = Color(0xFFAA460C),
+    onAction = Color(0xFFFFF7EB),
     destructive = Color(0xFFA32A26),
     warning = Color(0xFF754B00),
     success = Color(0xFF24674D),
     sleeves = listOf(
         Color(0xFFFFD2AC), Color(0xFFF3DCA4), Color(0xFFDFD9AD),
         Color(0xFFF5C4B9), Color(0xFFC9DDD2), Color(0xFFE8CCD6),
+    ),
+    dark = false,
+)
+
+private val NewYearDark = Palette(
+    background = Color(0xFF10251F),
+    card = Color(0xFF19332A),
+    popover = Color(0xFF20392F),
+    raised = Color(0xFF234034),
+    accent = Color(0xFF284137),
+    foreground = Color(0xFFF3F5EF),
+    muted = Color(0xFFB6CCC2),
+    faint = Color(0xFFA7BEB3),
+    primary = Color(0xFFF3CA7A),
+    onPrimary = Color(0xFF261B0F),
+    primarySoft = Color(0x1FF3CA7A),
+    action = Color(0xFFE9C382),
+    onAction = Color(0xFF261B0F),
+    destructive = Color(0xFFFFA39A),
+    warning = Color(0xFFF5CC7E),
+    success = Color(0xFFADD9A8),
+    sleeves = listOf(
+        Color(0xFF624247), Color(0xFF57513A), Color(0xFF244738),
+        Color(0xFF3A5550), Color(0xFF644D34), Color(0xFF394B55),
+    ),
+    dark = true,
+)
+
+private val NewYearLight = Palette(
+    background = Color(0xFFEAF2ED),
+    card = Color(0xFFF6FAF7),
+    popover = Color(0xFFFDFFFD),
+    raised = Color(0xFFF3F8F4),
+    accent = Color(0xFFD6E4DB),
+    foreground = Color(0xFF19372B),
+    muted = Color(0xFF3F594E),
+    faint = Color(0xFF476254),
+    primary = Color(0xFF6C4415),
+    onPrimary = Color(0xFFF7FBF6),
+    primarySoft = Color(0x176C4415),
+    action = Color(0xFF264F3D),
+    onAction = Color(0xFFF7FBF6),
+    destructive = Color(0xFF8D222B),
+    warning = Color(0xFF69470F),
+    success = Color(0xFF285C39),
+    sleeves = listOf(
+        Color(0xFFE6CCC9), Color(0xFFE3DABE), Color(0xFFD0E3D8),
+        Color(0xFFCDDFDC), Color(0xFFE8D5B9), Color(0xFFD4DFE8),
     ),
     dark = false,
 )
@@ -363,6 +412,7 @@ fun paletteOf(colorway: Colorway, dark: Boolean): Palette = when (colorway) {
     Colorway.Plum -> if (dark) PlumDark else PlumLight
     Colorway.Studio -> if (dark) StudioDark else StudioLight
     Colorway.Dodo -> if (dark) DodoDark else DodoLight
+    Colorway.NewYear -> if (dark) NewYearDark else NewYearLight
 }
 
 /** The cover supplies the stage colour; library palette and light mode never tint its controls. */
@@ -373,7 +423,7 @@ val PlayerPalette = Palette(
     primary = Color(0xFFF5F5F5), onPrimary = Color(0xFF171819),
     primarySoft = Color(0x24F5F5F5),
     action = Color(0xFFF5F5F5), onAction = Color(0xFF171819),
-    destructive = Color(0xFFFF6680), warning = Color(0xFFF2C14E), success = Color(0xFF6FCF97),
+    destructive = Color(0xFFFF859B), warning = Color(0xFFF2C14E), success = Color(0xFF6FCF97),
     sleeves = listOf(Color(0xFF282828), Color(0xFF343434), Color(0xFF404040)),
     dark = true,
 )

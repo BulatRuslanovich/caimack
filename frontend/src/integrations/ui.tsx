@@ -28,22 +28,3 @@ export function ProviderArtwork({ url, className }: { url?: string | null; class
     </span>
   );
 }
-
-export function ImportProgress({
-  value,
-  total,
-  label,
-}: {
-  value: number;
-  total: number;
-  label: string;
-}) {
-  return (
-    <progress
-      aria-label={label}
-      max={total}
-      value={value}
-      className="block h-1.5 w-full overflow-hidden rounded-full bg-border [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-border [&::-webkit-progress-value]:bg-primary"
-    />
-  );
-}

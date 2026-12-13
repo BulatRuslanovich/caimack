@@ -115,6 +115,7 @@ function FullScreenProgress({ track, chrome }: { track: Track; chrome: string })
     <div className="fullscreen-player-progress flex flex-col gap-0.5">
       <WaveformSeekbar
         trackId={track.id}
+        mediaVersion={track.mediaVersion}
         cues={smartTransitions ? track.cues : null}
         transition={
           plan && nextTrack
@@ -176,6 +177,7 @@ function ShareCardButton({ track }: { track: Track }) {
 
 interface FullScreenPlayerProps {
   onClose: () => void;
+  restoreFocus?: () => void;
   onToggleFavorite: () => void;
 }
 
@@ -190,7 +192,11 @@ export function FullScreenPlayer(props: FullScreenPlayerProps) {
   );
 }
 
-function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayerProps) {
+function FullScreenPlayerContent({
+  onClose,
+  restoreFocus,
+  onToggleFavorite,
+}: FullScreenPlayerProps) {
   const player = usePlayer();
   const connect = useConnect();
   const t = useT();
@@ -202,18 +208,29 @@ function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayer
   const track = player.currentTrack;
   const trackId = track?.id;
   const trackDuration = track?.durationSeconds;
+  const [deckTrack, setDeckTrack] = useState<string>();
   const idle = useIdle(IDLE_MS, panel === "art" && !menuOpen && !optionsOpen && !membershipTrack);
   const stage = useRef<HTMLDivElement>(null);
 
+  // Decoding an entire second copy of the track can compete with the stream.
+  // Wait for interest in the record, or warm it after entry on touch screens.
   useEffect(() => {
-    if (!trackId || trackDuration === undefined || connect.selectedId) return;
+    if (!trackId || panel !== "art" || connect.selectedId || deckTrack === trackId) return;
+    if (!window.matchMedia("(any-pointer: coarse)").matches) return;
+    const timer = window.setTimeout(() => setDeckTrack(trackId), 700);
+    return () => window.clearTimeout(timer);
+  }, [trackId, panel, connect.selectedId, deckTrack]);
+
+  useEffect(() => {
+    if (!trackId || deckTrack !== trackId || trackDuration === undefined || connect.selectedId)
+      return;
     const controller = new AbortController();
-    void prepareVinylDeck(trackId, trackDuration, controller.signal);
+    void prepareVinylDeck(trackId, trackDuration, controller.signal, track?.mediaVersion);
     return () => {
       controller.abort();
       releaseVinylDeck();
     };
-  }, [trackId, trackDuration, connect.selectedId]);
+  }, [trackId, trackDuration, track?.mediaVersion, connect.selectedId, deckTrack]);
 
   const chrome = cn(
     "transition-opacity duration-300 ease-brand focus-within:opacity-100",
@@ -250,6 +267,7 @@ function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayer
   return (
     <FullPlayerLayout
       onClose={onClose}
+      restoreFocus={restoreFocus}
       stage={stage}
       artworkShown={panel === "art"}
       chrome={chrome}
@@ -351,11 +369,13 @@ function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayer
         )}
       >
         {panel === "art" && (
-          <div className="fullscreen-player-art flex min-h-0 flex-[1.2] items-center justify-end pr-[min(40%,20vh)] max-lg:flex-[1_0_auto] max-lg:justify-center max-lg:pr-0">
+          <div className="fullscreen-player-art flex min-h-0 flex-1 items-center justify-end pr-[min(16vw,20vh)] max-lg:flex-[1_0_auto] max-lg:justify-center max-lg:pr-0">
             <RecordTransition
+              onPointerEnter={() => setDeckTrack(track.id)}
               out
               spinning={player.isPlaying && !player.buffering}
               scratchable
+              sleeveTouchFeedback
               aura
               axis="responsive"
               sizes="(orientation: landscape) and (min-width: 34rem) and (max-height: 36rem) min(22vw, 54vh, 18rem), (max-width: 1023px) min(76vw, 22rem), min(48vh, 28rem)"
@@ -367,7 +387,7 @@ function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayer
 
         <div
           className={cn(
-            "fullscreen-player-controls flex min-h-0 flex-1 flex-col justify-center gap-6 max-lg:flex-none max-lg:pb-4",
+            "fullscreen-player-controls flex min-h-0 min-w-0 flex-1 flex-col justify-center gap-6 max-lg:flex-none max-lg:pb-4",
             panel !== "art" && "max-lg:hidden lg:max-w-[50%] lg:flex-none lg:basis-1/2",
           )}
         >
@@ -394,7 +414,7 @@ function FullScreenPlayerContent({ onClose, onToggleFavorite }: FullScreenPlayer
                   />
                   {track.albumId && (
                     <>
-                      <span className="fullscreen-player-divider">{", "}</span>
+                      <span className="fullscreen-player-divider">{" · "}</span>
                       <Link
                         href={`/albums/${track.albumId}`}
                         onClick={onClose}

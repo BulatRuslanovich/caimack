@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.waveform AS \"waveform!\"\n           FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash\n           WHERE c.track_id = $1 AND c.version = $2 AND c.succeeded AND c.waveform IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waveform!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "track_cues",
+            "name": "waveform"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7e59d5d2ba60b0784a052083d1eb7e4dfbd17882ccc31359e4d4f7626cea873a"
+}

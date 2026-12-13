@@ -5,8 +5,10 @@ package app.caimack.playback
 import app.caimack.api.CaimackApi
 import app.caimack.api.HistoryEntryRequest
 import app.caimack.api.PlaybackSignal
+import app.caimack.api.RadioEntry
 import app.caimack.api.SignalBatch
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,6 +29,7 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
     private var timer: Job? = null
     private var recorded: String? = null
     private var trackSessionId: String? = null
+    private val acceptedImpressions = mutableSetOf<String>()
     private val changes = MutableSharedFlow<PlaybackSignal>(extraBufferCapacity = 64)
     val reactions = changes.asSharedFlow()
 
@@ -35,11 +38,14 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
             PlaybackSignal(
                 event.type, event.trackId, event.durationSeconds, event.positionSeconds, event.listenedSeconds,
                 Instant.now().toString(), trackSessionId ?: sessionId, event.source,
+                eventId = event.eventId, impressionId = event.impressionId, attemptId = event.attemptId, endReason = event.endReason,
+                segmentId = event.segmentId, segmentListenedMs = event.segmentListenedMs,
             ),
         )
     }
 
-    fun add(signal: PlaybackSignal) {
+    fun add(input: PlaybackSignal) {
+        val signal = if (input.eventId != null) input else input.copy(eventId = UUID.randomUUID().toString())
         if(persist("signal",Json.encodeToJsonElement(signal).jsonObject,signal.occurredAt)) {
             changes.tryEmit(signal)
             return
@@ -58,6 +64,14 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
             sessionId = PlaySources.sessionOf(trackId) ?: sessionId, source = PlaySources.of(trackId)))
     }
 
+    fun accept(entry: RadioEntry) {
+        if (!acceptedImpressions.add(entry.impressionId) || entry.accepted) return
+        add(PlaybackSignal("radioQueueAccepted", entry.trackId, 0, occurredAt = Instant.now().toString(),
+            sessionId = entry.sessionId ?: sessionId, source = radioSource(entry.mode), impressionId = entry.impressionId))
+    }
+
+    fun accepted(entry: RadioEntry) = entry.accepted || entry.impressionId in acceptedImpressions
+
     fun progress(trackId: String, durationSeconds: Int, positionSeconds: Double) {
         tracker.accumulate(positionSeconds)
         val listened = tracker.listenedSeconds
@@ -69,10 +83,10 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
         scope.launch { runCatching { api.recordPlay(entry) } }
     }
 
-    fun begin(trackId: String, durationSeconds: Int) {
-        trackSessionId = PlaySources.sessionOf(trackId)
+    fun begin(trackId: String, durationSeconds: Int, attribution: RadioEntry? = null) {
+        trackSessionId = attribution?.sessionId ?: PlaySources.sessionOf(trackId)
         if (recorded != trackId) recorded = null
-        tracker.begin(trackId, durationSeconds)
+        tracker.begin(trackId, durationSeconds, attribution)
     }
 
     internal fun hasSameSession(trackId: String): Boolean = trackSessionId == PlaySources.sessionOf(trackId)

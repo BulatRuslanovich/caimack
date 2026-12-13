@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO track_artists (track_id, artist_id, position)\n         SELECT $1, id, (ordinality-1)::int FROM unnest($2::uuid[]) WITH ORDINALITY AS credits(id, ordinality)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0bdc26cf65238f3b89bf5bac25405d16508afbe930de51d0c80320f1a19c8017"
+}

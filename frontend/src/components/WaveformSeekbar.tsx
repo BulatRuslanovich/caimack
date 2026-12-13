@@ -19,12 +19,13 @@ interface Marks {
 
 export function WaveformSeekbar({
   trackId,
+  mediaVersion,
   cues,
   transition,
   className,
   ...seekbar
-}: ComponentProps<typeof Seekbar> & Marks & { trackId: string }) {
-  const { data: peaks } = useQuery(queries.waveform(trackId));
+}: ComponentProps<typeof Seekbar> & Marks & { trackId: string; mediaVersion?: string }) {
+  const { data: peaks } = useQuery(queries.waveform(trackId, mediaVersion));
 
   if (!peaks || peaks.length === 0) return <Seekbar {...seekbar} className={className} />;
 
@@ -49,10 +50,7 @@ export function WaveformSeekbar({
         />
       )}
 
-      <Bars
-        peaks={peaks}
-        className="wave-bars text-[color-mix(in_oklab,var(--foreground)_28%,transparent)]"
-      />
+      <Bars peaks={peaks} className="wave-bars text-control-border" />
       <Bars peaks={peaks} className="wave-bars wave-played text-foreground" />
 
       {transition && total > 0 && transition.at < total && (

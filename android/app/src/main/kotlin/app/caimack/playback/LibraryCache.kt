@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.playback
 
+import app.caimack.api.CatalogRead
 import app.caimack.sync.OfflineCatalog
 import app.caimack.sync.SyncAction
 import app.caimack.sync.string
@@ -141,7 +142,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
 
     // Retrofit must choose the dispatcher before OkHttp can run the cache interceptor.
     fun isOfflineRead(request: Request): Boolean =
-        offline.value && request.method == "GET" &&
+        offline.value && request.tag(CatalogRead::class.java) != CatalogRead.NetworkOnly && request.method == "GET" &&
             cacheable(request.url.encodedPath.substringAfter("/api/", ""))
 
     val interceptor = Interceptor { chain ->
@@ -150,7 +151,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         val key = identity()
         val readable = request.method == "GET" && cacheable(path) && key != null
         fun fallback(): Response? {
-            if (!readable || identity() != key) return null
+            if (!readable || identity() != key || request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly) return null
             val result = OfflineCatalog.read(path, request.url, buildJsonObject {}, catalog(key)) ?: return null
             if (identity() != key) return null
             return OfflineCatalog.response(request, result)

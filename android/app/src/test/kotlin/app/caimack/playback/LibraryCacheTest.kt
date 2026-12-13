@@ -93,6 +93,27 @@ class LibraryCacheTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun `network-only catalog reads cannot use an offline projection`() {
+        val directory = Files.createTempDirectory("library-network-only").toFile()
+        try {
+            MockWebServer().use { web ->
+                web.start()
+                val cache = LibraryCache(directory, { "account" }, ::local, json)
+                val client = OkHttpClient.Builder().addInterceptor(cache.interceptor).build()
+                val read = Request.Builder().url(web.url("/api/albums/album")).build()
+                val networkOnly = read.newBuilder().tag(CatalogRead::class.java, CatalogRead.NetworkOnly).build()
+                assertTrue(cache.isOfflineRead(read))
+                assertFalse(cache.isOfflineRead(networkOnly))
+                client.newCall(read).execute().use { assertEquals(200, it.code) }
+                assertEquals(0, web.requestCount)
+
+                web.enqueue(MockResponse.Builder().code(503).build())
+                client.newCall(networkOnly).execute().use { assertEquals(503, it.code) }
+                assertEquals(1, web.requestCount)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun `responses are written separately and entry and byte budgets survive restart`() {
         val directory = Files.createTempDirectory("library-limits").toFile()
         MockWebServer().use { web ->

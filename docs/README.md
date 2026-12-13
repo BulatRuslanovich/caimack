@@ -21,7 +21,8 @@ of the app.
 | --- | --- |
 | [Server manager](server-manager.md) | Installation, upgrades, backup locations, and owner password recovery. |
 | [Optional recommendations module](mert.md) | Enable MERT on NVIDIA or AMD and diagnose the worker. |
-| [Backend logging](backend-logging.md) | Follow logs, configure severity filters, and trace requests by ID. |
+| [Configuration](configuration.md) | Environment variables, defaults and Compose overrides. |
+| [Operations](operations.md) | Back up, restore and diagnose a server. |
 | [LAN monitoring](../deploy/monitoring/README.md) | Monitor the Linux server from a Windows PC using Grafana. |
 | [Database migrations](../db/README.md) | Apply the schema, upgrade older deployments, and run database tests. |
 
@@ -31,8 +32,7 @@ of the app.
 | --- | --- |
 | [Audiobooks](audiobooks.md) | Add books, choose artwork, and sync listening progress. |
 | [Lyrics lookup and synchronization](lyrics.md) | Understand lyric matching, karaoke timing, and provider settings. |
-| [Music file naming](file-names.md) | Rename registered files from accepted catalog metadata. |
-| [Artwork and lyric export](metadata-export.md) | Embed covers and save lyric files beside your music. |
+| [Music files and metadata](library-files.md) | Rename music and write artwork or lyrics to disk. |
 | [Library map](library-map.md) | Explore sound similarity and understand why points appear or move. |
 
 ### Import from music services
@@ -52,7 +52,14 @@ from the selected sources. Expand the status beside the track or playlist
 link to retry missing tracks or choose a match manually.
 
 The backend Docker image includes FFmpeg, the standalone yt-dlp executable
-for YouTube and SoundCloud, and headless Chromium for long Spotify playlists.
+for YouTube and SoundCloud, and headless Chromium. Spotify imports read
+the embedded playlist by default. To let Chromium try to complete the list,
+set `MUSIC_SPOTIFY_BROWSER_ENABLED=true` and reapply your Compose configuration
+or restart the native backend. The browser
+requires a working sandbox, which some container runtimes restrict. If it
+cannot start, the preview marks any available tracks as a partial playlist.
+The old `MUSIC_CHROMIUM_NO_SANDBOX` setting has no effect.
+
 A local backend looks for yt-dlp on PATH and next to the server executable.
 Use `MUSIC_EXTRACTOR` or `MUSIC_CHROMIUM` to set a custom executable path.
 SoundCloud search is available without yt-dlp. Its audio downloads need it.
@@ -66,5 +73,6 @@ the source layout and registration contract.
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | What to include in a pull request and how contributions are licensed. |
 | [Development](development.md) | Run the app locally, find the relevant source directory, and run checks. |
+| [Architecture](architecture.md) and [API conventions](api.md) | Follow media, account and client data through the system. |
 | [Releases](releases.md) | Bump versions, create a tag, and publish Docker images and app packages. |
 | [Android release automation](android-release.md) | Configure signing and update checks, publish the APK, and retry a release. |

@@ -52,7 +52,7 @@ export function Pin({ children }: { children: ReactNode }) {
           event.preventDefault();
           event.stopPropagation();
         }}
-        className="inline-flex touch-none"
+        className="brand-pin relative inline-flex touch-none"
         style={{
           transform: offset ? `translate(${offset.x}px, ${offset.y}px)` : undefined,
           transition: offset ? "none" : "transform 420ms cubic-bezier(0.3, 1.6, 0.5, 1)",

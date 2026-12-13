@@ -173,8 +173,15 @@ fn russian(template: &str) -> Option<&'static str> {
         "Only {0} files are supported." => "Подходят только файлы {0}.",
         "The file is not a readable {0} file." => "Файл {0} не читается.",
         "The file is not a {0} file despite its name." => "Это не {0}, хотя так назван.",
-        "The uploaded file could not be read back." => "Загруженный файл не читается.",
+        "The server could not confirm whether the file was saved." => "Сервер не смог подтвердить сохранение файла.",
+        "The file could not be read." => "Не удалось прочитать файл.",
+        "The file changed while it was being read." => "Файл изменился во время чтения.",
+        "The file is waiting for another scan." => "После ошибки файл ожидает повторной проверки.",
+        "The file now has the same content as another track." => "Теперь содержимое файла совпадает с другим треком.",
         "The file could not be processed." => "Файл не удалось обработать.",
+        "Music file maintenance failed. Check the server log." => {
+            "Не удалось обработать музыкальные файлы. Проверьте журнал сервера."
+        }
         "Artwork and lyrics could not be exported. Check write permissions and the server log." => {
             "Не удалось сохранить обложку и текст рядом с музыкой. Проверьте права записи и журнал сервера."
         }
@@ -182,7 +189,6 @@ fn russian(template: &str) -> Option<&'static str> {
             "Не удалось переименовать файл. Проверьте права записи в папку и журнал сервера."
         }
         "This file is already in the library." => "Этот файл уже есть в библиотеке.",
-        "A lossless version of this track is already in the library." => "Этот трек уже есть в библиотеке в lossless.",
 
         "The audio file for this track is missing from storage." => "Аудиофайл трека пропал из хранилища.",
         "HLS asset not found." => "Поток не найден.",
@@ -198,6 +204,9 @@ fn russian(template: &str) -> Option<&'static str> {
         "Radio limit must be between 1 and {0}." => "Радио берёт от 1 до {0} треков.",
         "Days must be between 1 and {0}." => "Период — от 1 до {0} дней.",
         "Unknown audio quality." => "Неизвестное качество звука.",
+        "The offline export exceeds the server size limit." => {
+            "Размер данных для офлайн-синхронизации превышает лимит сервера."
+        }
         "The time zone name is not valid." => "Неверный часовой пояс.",
         "Unknown time zone '{0}'." => "Неизвестный часовой пояс «{0}».",
 
@@ -212,25 +221,19 @@ fn russian(template: &str) -> Option<&'static str> {
             "У трека VK Музыки некорректное название или имя исполнителя."
         }
         "Could not read the audio from VK Music." => "Не удалось прочитать аудио из VK Музыки.",
-        "The Yandex Music token is too long." => "Токен Яндекс Музыки слишком длинный.",
         "Yandex Music rejected the token." => "Яндекс Музыка не приняла токен.",
         "Yandex Music did not answer ({0})." => "Яндекс Музыка не ответила ({0}).",
-        "Unknown import source." => "Непонятно, что импортировать.",
+        "The import queue is full. Try again in {0} s." => "Очередь импорта заполнена. Повторите через {0} с.",
         "This import is already running." => "Этот импорт уже идёт.",
-        "Import not found." => "Импорт не найден.",
         "Nothing to import here." => "Здесь нечего импортировать.",
-        "Enter a Yandex Music playlist link." => "Вставьте ссылку на плейлист Яндекс Музыки.",
         "Yandex Music returned an incomplete playlist. Try importing it again." => {
             "Яндекс Музыка вернула неполный плейлист. Попробуйте импортировать его снова."
         }
-        "No tracks were available to add to the playlist." => "В плейлисте нет треков, доступных для добавления.",
-        "This track is not available on Yandex Music." => "Трек недоступен в Яндекс Музыке.",
         "Yandex Music did not give a download link for this track." => "Яндекс Музыка не дала ссылку на этот трек.",
         "Yandex Music offered only {0}, which Caimack does not store." => {
             "Яндекс Музыка отдаёт только {0}, а Caimack такое не хранит."
         }
         "The FLAC stream could not be unpacked." => "Не удалось распаковать FLAC.",
-        "The import failed." => "Импорт не удался.",
 
         _ => return None,
     })

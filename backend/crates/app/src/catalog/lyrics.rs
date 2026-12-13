@@ -3,6 +3,7 @@
 use std::sync::LazyLock;
 
 use chrono::Utc;
+use futures_util::{Stream, StreamExt, future::ready};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -256,13 +257,8 @@ pub async fn get(db: &PgPool, track_id: Uuid) -> AppResult<Option<LyricsDto>> {
     Ok(row.and_then(lyric_dto))
 }
 
-pub(crate) async fn all(db: &mut sqlx::PgConnection) -> AppResult<Vec<LyricsDto>> {
-    Ok(sqlx::query_as::<_, StoredLyrics>(SELECT_LYRICS)
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .filter_map(lyric_dto)
-        .collect())
+pub(crate) fn all(db: &mut sqlx::PgConnection) -> impl Stream<Item = sqlx::Result<LyricsDto>> {
+    sqlx::query_as::<_, StoredLyrics>(SELECT_LYRICS).fetch(db).filter_map(|row| ready(row.map(lyric_dto).transpose()))
 }
 
 fn lyric_dto(row: StoredLyrics) -> Option<LyricsDto> {

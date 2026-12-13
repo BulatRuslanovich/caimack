@@ -23,18 +23,15 @@ impl PreparedCover {
                 return Ok(None);
             }
         };
-        Self::save(storage, &set).await.map(Some)
+        Self::save(storage, COVER_DIRECTORY, &set).await.map(Some)
     }
 
-    pub(crate) async fn save(storage: &Storage, set: &[Rendition]) -> AppResult<Self> {
+    pub(crate) async fn save(storage: &Storage, directory: &str, set: &[Rendition]) -> AppResult<Self> {
         let owner = Uuid::now_v7();
         // A unique path keeps rollback cleanup from touching another upload's cover.
-        let cover = Self {
-            storage: storage.clone(),
-            path: format!("{COVER_DIRECTORY}/{}.webp", owner.simple()),
-            persisted: false,
-        };
-        storage.save_renditions(COVER_DIRECTORY, owner, set).await?;
+        let cover =
+            Self { storage: storage.clone(), path: format!("{directory}/{}.webp", owner.simple()), persisted: false };
+        storage.save_renditions(directory, owner, set).await?;
         Ok(cover)
     }
 
@@ -50,7 +47,9 @@ impl PreparedCover {
 impl Drop for PreparedCover {
     fn drop(&mut self) {
         if !self.persisted {
-            self.storage.delete_cover(&self.path);
+            let storage = self.storage.clone();
+            let path = std::mem::take(&mut self.path);
+            media::cleanup::defer(move || storage.delete_cover_blocking(&path));
         }
     }
 }
@@ -64,15 +63,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("caimack-prepared-cover-{}", Uuid::now_v7()));
         let storage = Storage::open(&root)?;
         let set = [Rendition { edge: media::images::FULL_EDGE, webp: b"cover".to_vec() }];
-        let discarded = PreparedCover::save(&storage, &set).await?;
-        let mut kept = PreparedCover::save(&storage, &set).await?;
+        let discarded = PreparedCover::save(&storage, COVER_DIRECTORY, &set).await?;
+        let mut kept = PreparedCover::save(&storage, COVER_DIRECTORY, &set).await?;
         let discarded_path = discarded.path().to_owned();
         let kept_path = kept.path().to_owned();
         kept.persist();
         drop(discarded);
         drop(kept);
-        assert!(storage.existing(&discarded_path).is_none());
-        assert!(storage.existing(&kept_path).is_some());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while storage.existing(&discarded_path).await.is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert!(storage.existing(&kept_path).await.is_some());
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

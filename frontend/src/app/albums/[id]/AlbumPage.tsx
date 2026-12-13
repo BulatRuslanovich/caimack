@@ -46,7 +46,7 @@ export function AlbumPage() {
 
   const id = useParams<{ id: string }>().id;
   const [editing, setEditing] = useState(false);
-  const album = useQuery(queries.album(id));
+  const album = useQuery({ ...queries.album(id), meta: { handlesError: true } });
 
   useEntityOpened("albumOpened", id);
 
@@ -99,6 +99,7 @@ export function AlbumPage() {
               />
             }
             byline={<Link href={`/artists/${detail.artistId}`}>{detail.artistName}</Link>}
+            description={detail.genres?.join(" · ")}
             facts={[
               detail.year,
               t("count.tracks", { count: detail.tracks.length }),

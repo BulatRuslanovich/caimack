@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { useFormat } from "@/lib/useFormat";
 import { useSettings } from "@/lib/useSettings";
@@ -45,17 +45,16 @@ export function ImagePicker({
   const { notify } = useToast();
   const input = useRef<HTMLInputElement | null>(null);
 
-  const preview = useMemo(
-    () => (value.file ? URL.createObjectURL(value.file) : null),
+  const preview = useCallback(
+    (image: HTMLImageElement | null) => {
+      if (!image || !value.file) return;
+      const url = URL.createObjectURL(value.file);
+      image.src = url;
+      return () => URL.revokeObjectURL(url);
+    },
     [value.file],
   );
-
-  useEffect(() => {
-    if (!preview) return;
-    return () => URL.revokeObjectURL(preview);
-  }, [preview]);
-
-  const shown = preview ?? (value.removed ? null : currentUrl);
+  const shown = !value.removed && (value.file || currentUrl);
   const hasSomethingToRemove =
     ((ownImage && currentUrl !== null) || value.file !== null) && !value.removed;
   const photo = kind === "photo";
@@ -70,7 +69,8 @@ export function ImagePicker({
       >
         {shown ? (
           <img
-            src={shown}
+            ref={preview}
+            src={value.file ? undefined : (currentUrl ?? undefined)}
             alt={t(photo ? "image.photoAlt" : "image.coverAlt", { name })}
             className="size-full object-cover"
           />

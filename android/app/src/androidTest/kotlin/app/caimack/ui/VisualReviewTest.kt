@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.ContentUris
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.widget.FrameLayout
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -65,6 +67,10 @@ import app.caimack.api.SearchResults
 import app.caimack.api.Track
 import app.caimack.api.RadioBatch
 import app.caimack.api.RecommendedTrack
+import app.caimack.api.Artist
+import app.caimack.api.Recap
+import app.caimack.api.RecapArtist
+import app.caimack.api.RecapTrack
 import app.caimack.api.User
 import app.caimack.playback.PlayerState
 import app.caimack.playback.toMediaItem
@@ -135,7 +141,7 @@ class VisualReviewTest {
         container.connectionPreferences.setAllowLocalHttp(true)
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         if (android.os.Build.VERSION.SDK_INT >= 37) InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
@@ -199,7 +205,7 @@ class VisualReviewTest {
         shell("settings put system font_scale $originalFontScale")
         container.session.expire()
         container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         web.close()
     }
 
@@ -219,6 +225,10 @@ class VisualReviewTest {
         Thread.sleep(80) // Let the emulator compositor present the frame before the system screenshot.
         val bitmap = componentTag?.let { compose.onNodeWithTag(it).captureToImage().asAndroidBitmap() }
             ?: checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        saveCapture(name, bitmap)
+    }
+
+    private fun saveCapture(name: String, bitmap: Bitmap) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, "${InstrumentationRegistry.getArguments().getString("visualPrefix").orEmpty()}$name.png")
             put(MediaStore.Downloads.MIME_TYPE, "image/png")
@@ -491,7 +501,7 @@ class VisualReviewTest {
         try {
             container.appearance.setLanguage("ru")
             compose.activityRule.scenario.recreate()
-            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings()) }
+            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings(), active = { true }) }
             compose.waitUntil(15_000) { saved.all { it.id in container.localLibrary.value.trackIds } }
             tab(R.string.nav_library).performClick()
             awaitLabel("Ночной город")
@@ -535,7 +545,7 @@ class VisualReviewTest {
         val downloads = container.downloads
         val ids = original.map { it.id }
         try {
-            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings()) }
+            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings(), active = { true }) }
             compose.waitUntil(15_000) { container.localLibrary.value.collections["playlist" to playlist.id] == 1 }
             tab(R.string.nav_library).performClick()
             awaitLabel(playlist.name)
@@ -548,7 +558,7 @@ class VisualReviewTest {
             compose.runOnIdle { container.player.pause() }
             assertEquals(listOf(saved.id), container.player.state.value.queue.map { it.id })
             val adding = container.scope.launch {
-                downloads.add(original, app.caimack.api.UserSettings()) { release.await() }
+                downloads.add(original, app.caimack.api.UserSettings(), active = { true }) { release.await() }
             }
             compose.waitUntil(10_000) { downloads.preparing.value.contains(original.first().id) }
             tab(R.string.nav_search).performClick()
@@ -572,6 +582,183 @@ class VisualReviewTest {
                 downloads.remove(ids)
             }
             compose.waitUntil(10_000) { ids.none { it in downloads.state.value } }
+        }
+    }
+
+    @Test
+    fun monthlyRecapNavigatesFromHomeAndSavesPoster() {
+        val screenshots = InstrumentationRegistry.getArguments().containsKey("visualPrefix")
+        val songs = original.mapIndexed { index, track -> track.copy(hasCover = true, isFavorite = index == 0) }
+        val featured = Artist("artist", "Электрические сны", hasImage = true)
+        val recap = Recap(
+            year = 2026, month = 11, listenedSeconds = 102840, plays = 482, distinctTracks = 203, distinctArtists = 74,
+            previousListenedSeconds = 91000, topTracks = songs.mapIndexed { index, track -> RecapTrack(track, 32 - index * 4) },
+            topArtists = listOf(RecapArtist(featured, 62, 9000)), topGenre = "Электроника",
+            daySeconds = List(30) { if (it == 18) 8100L else 220L * it }, hourSeconds = List(24) { if (it > 16) 4200L else 500L },
+            soundOfMonth = songs.last(), newArtists = 18, newArtistPicks = listOf(featured),
+        )
+        val covers = listOf(0xFF3B2461, 0xFF27594F, 0xFF8A485F).mapIndexed { index, color -> reviewCover(color.toInt(), index) }
+        val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("sync/tone.mp3").use { it.readBytes() }
+        val previous = web.dispatcher
+        val saved = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        var export: android.net.Uri? = null
+        try {
+            web.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.url.encodedPath
+                    if (path.endsWith("/cover") || path.endsWith("/image")) {
+                        val index = songs.indexOfFirst { "/${it.id}/" in path }.coerceAtLeast(0)
+                        return MockResponse.Builder().code(200).addHeader("Content-Type", "image/png").body(Buffer().write(covers[index])).build()
+                    }
+                    if (path.endsWith("/stream")) {
+                        return MockResponse.Builder().code(200).addHeader("Content-Type", "audio/mpeg").body(Buffer().write(audio)).build()
+                    }
+                    val body = when (path) {
+                        "/api/recap" -> Json.encodeToString(recap)
+                        "/api/home/feed" -> Json.encodeToString(HomeFeed(listOf(HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = songs))))
+                        else -> return previous.dispatch(request)
+                    }
+                    return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
+                }
+            }
+            Remote.standalone.cache.clear()
+            container.appearance.setLanguage("ru")
+            compose.activityRule.scenario.recreate()
+            if (compose.onAllNodesWithText("Ваш ноябрь в музыке").fetchSemanticsNodes().isEmpty()) {
+                compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(2)
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Ваш ноябрь в музыке").fetchSemanticsNodes().isNotEmpty() }
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText("Ваш ноябрь в музыке").performClick()
+            compose.mainClock.advanceTimeBy(320)
+            compose.onAllNodesWithContentDescription(label(R.string.recap_pause)).fetchSemanticsNodes().firstOrNull()?.let {
+                compose.onNodeWithContentDescription(label(R.string.recap_pause)).performClick()
+            }
+            compose.mainClock.advanceTimeBy(80)
+            compose.mainClock.autoAdvance = true
+            compose.onNodeWithText("Ноябрь").assertIsDisplayed()
+            if (screenshots) capture("android-cover", seedPlayback = false)
+
+            compose.onNode(isDialog()).performTouchInput {
+                swipe(Offset(width * 0.8f, height * 0.55f), Offset(width * 0.23f, height * 0.55f))
+            }
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText(label(R.string.recap_time_eyebrow)).assertIsDisplayed()
+            repeat(3) { compose.onNodeWithContentDescription(label(R.string.recap_next)).performClick() }
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText(label(R.string.recap_repeat_label)).assertIsDisplayed()
+            compose.onNodeWithContentDescription("${label(R.string.action_play)} ${songs[1].title}").assertIsDisplayed()
+            if (screenshots) capture("android-on-repeat", seedPlayback = false)
+            compose.onNodeWithText(label(R.string.recap_add_favorite)).performClick()
+            compose.onNodeWithText(label(R.string.recap_favorited)).assertIsDisplayed()
+
+            repeat(5) { compose.onNodeWithContentDescription(label(R.string.recap_next)).performClick() }
+            compose.mainClock.advanceTimeBy(400)
+            compose.onNodeWithText("Ноябрь в цифрах").assertIsDisplayed()
+            if (screenshots) capture("android-summary", seedPlayback = false)
+            compose.onNodeWithText(label(R.string.recap_save_png)).performClick()
+            compose.waitUntil(10_000) {
+                context.contentResolver.query(
+                    saved, arrayOf(MediaStore.Images.Media._ID),
+                    "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.IS_PENDING} = 0",
+                    arrayOf("caimack-2026-11.png"), "${MediaStore.Images.Media._ID} DESC",
+                )?.use { cursor -> if (cursor.moveToFirst()) export = ContentUris.withAppendedId(saved, cursor.getLong(0)) }
+                export != null
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(checkNotNull(export)).use { BitmapFactory.decodeStream(it, null, bounds) }
+            assertEquals(1080, bounds.outWidth)
+            assertEquals(1920, bounds.outHeight)
+            compose.onNodeWithText(label(R.string.recap_play_top)).performClick()
+            compose.waitUntil(10_000) { container.player.state.value.queue.take(songs.size).map { it.id } == songs.map { it.id } }
+            compose.onNodeWithContentDescription(label(R.string.recap_again)).performClick()
+            compose.onNodeWithText("Ноябрь").assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            export?.let { context.contentResolver.delete(it, null, null) }
+            web.dispatcher = previous
+        }
+    }
+
+    @Test
+    fun newYearDecorationsAndPaletteAreIndependent() {
+        val savedMode = container.appearance.newYearMode.value
+        val captureSeason = InstrumentationRegistry.getArguments().containsKey("visualPrefix")
+        val previous = web.dispatcher
+        try {
+            web.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val body = when (request.url.encodedPath) {
+                        "/api/config" -> """{"recommendationsEnabled":true,"version":"${app.caimack.BuildConfig.VERSION_NAME}"}"""
+                        "/api/home/feed" -> Json.encodeToString(HomeFeed(listOf(
+                            HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = original),
+                        )))
+                        else -> return previous.dispatch(request)
+                    }
+                    return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
+                }
+            }
+            Remote.standalone.cache.clear()
+            container.appearance.setLanguage("ru")
+            container.appearance.setTheme(Appearance.DARK)
+            container.appearance.setColorway(Colorway.Graphite)
+            container.appearance.setNewYearMode(NewYearMode.Off)
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithTag("new-year-garland").assertDoesNotExist()
+
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_experimental)).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(label(R.string.settings_new_year)).performClick()
+            compose.onNodeWithText(label(R.string.settings_new_year_on)).performClick()
+            compose.onNodeWithTag("new-year-garland").assertIsDisplayed()
+            assertEquals(NewYearMode.On, Appearance(context).newYearMode.value)
+            assertEquals(Colorway.Graphite, Appearance(context).colorway.value)
+            if (captureSeason) capture("settings", seedPlayback = false)
+
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(label(R.string.radio_mine)).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle {
+                (container.player.state as MutableStateFlow<PlayerState>).value = PlayerState(queue = original, index = 1)
+            }
+            compose.onNodeWithTag("mini-player").assertIsDisplayed()
+            if (captureSeason) capture("home-dark", seedPlayback = false)
+            compose.onNodeWithContentDescription(label(R.string.player_open_full)).performClick()
+            compose.onNodeWithTag("new-year-player-frost").assertIsDisplayed()
+            if (captureSeason) capture("player", seedPlayback = false)
+            compose.onNodeWithContentDescription(label(R.string.player_close_full)).performClick()
+
+            val shared = renderShareCard(
+                context, ShareCardInput(original[1].title, original[1].artistName, null, null, null, emptyList(), 0f, "Caimack"),
+                ShareFormat.Story, PlayerPalette, festive = true,
+            )
+            val vinyl = shared.getPixel(861, 620)
+            assertTrue(android.graphics.Color.red(vinyl) > android.graphics.Color.blue(vinyl) + 10)
+            if (captureSeason) saveCapture("share-card", shared) else shared.recycle()
+
+            compose.runOnIdle {
+                (container.player.state as MutableStateFlow<PlayerState>).value = PlayerState()
+            }
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_appearance)).performClick()
+            compose.onNode(hasText(label(R.string.settings_colorway_new_year)) and hasClickAction())
+                .performScrollTo().performClick().assertIsSelected()
+            compose.runOnIdle { assertEquals(Colorway.NewYear, Appearance(context).colorway.value) }
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            container.appearance.setTheme(Appearance.LIGHT)
+            if (captureSeason) capture("home-light")
+
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_experimental)).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(label(R.string.settings_new_year)).performClick()
+            compose.onNodeWithText(label(R.string.settings_new_year_off)).performClick()
+            compose.onNodeWithTag("new-year-garland").assertDoesNotExist()
+            assertEquals(Colorway.NewYear, Appearance(context).colorway.value)
+            compose.onNode(hasText("В") and hasClickAction()).performClick()
+            compose.onNodeWithText(label(R.string.settings_appearance)).performClick()
+            compose.onNodeWithText(label(R.string.settings_colorway_new_year)).assertDoesNotExist()
+        } finally {
+            container.appearance.setNewYearMode(savedMode)
+            web.dispatcher = previous
         }
     }
 
@@ -831,7 +1018,7 @@ class VisualReviewTest {
                 return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
             }
         }
-        Remote.cache.clear()
+        Remote.standalone.cache.clear()
         container.appearance.setLanguage("ru")
         container.appearance.setTheme(Appearance.DARK)
         container.appearance.setLibraryDensity(LibraryDensity.Comfortable)
@@ -1170,4 +1357,112 @@ class VisualReviewTest {
             shell("appwidget revokebind --package ${context.packageName} --user 0")
         }
     }
+    @Test
+    fun fullPlayerUsesLightSystemIconsEvenInLightMode() {
+        container.appearance.setTheme(Appearance.LIGHT)
+        compose.runOnIdle {
+            (container.player.state as MutableStateFlow<PlayerState>).value = PlayerState(queue = original)
+        }
+
+        fun iconsAreDark(): Boolean = compose.runOnIdle {
+            val window = compose.activity.window
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
+        }
+
+        assertTrue("Light library needs dark status icons", iconsAreDark())
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_open_full)).performClick()
+        assertTrue("The dark artwork stage needs light status icons", !iconsAreDark())
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_close_full)).performClick()
+        assertTrue("Closing the player restores the library's system icons", iconsAreDark())
+    }
+
+
+    @Test fun widgetCoverColoursFollowCurrentArtworkWithGlowDisabled() {
+        val originalGlow = container.appearance.coverTone.value
+        val colours = mapOf("widget-emerald" to 0xFF22835A.toInt(), "widget-violet" to 0xFFA21AC5.toInt())
+        val images = colours.mapValues { (_, colour) ->
+            val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
+            java.io.ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }.also { bitmap.recycle() }
+        }
+        val previous = web.dispatcher
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
+                val image = images[path.substringBeforeLast("/").substringAfterLast("/")]
+                if (path.endsWith("/cover") && image != null) {
+                    val reply = MockResponse.Builder().addHeader("Content-Type", "image/png").body(Buffer().write(image))
+                    if (path.contains("violet")) reply.bodyDelay(550, TimeUnit.MILLISECONDS)
+                    return reply.build()
+                }
+                return previous.dispatch(request)
+            }
+        }
+        fun song(id: String, title: String) = Track(id, title, "north", "North Pier", durationSeconds = 240, hasCover = id in colours)
+        val emerald = song("widget-emerald", "After Hours")
+        val violet = song("widget-violet", "Ultraviolet")
+        val bare = song("widget-bare", "Unmarked Tape")
+        val manager = AppWidgetManager.getInstance(context)
+        val host = AppWidgetHost(context, 2473)
+        shell("appwidget grantbind --package ${context.packageName} --user 0")
+        try {
+            val id = host.allocateAppWidgetId()
+            assertTrue(manager.bindAppWidgetIdIfAllowed(id, ComponentName(context, NowPlayingWidget::class.java)))
+            lateinit var widget: android.appwidget.AppWidgetHostView
+            compose.runOnIdle {
+                host.startListening()
+                widget = host.createView(compose.activity, id, manager.getAppWidgetInfo(id))
+                val frame = FrameLayout.LayoutParams(940, 500, android.view.Gravity.CENTER)
+                compose.activity.addContentView(widget, frame)
+            }
+            fun captureWidget(name: String) {
+                if (!InstrumentationRegistry.getArguments().containsKey("visualPrefix")) return
+                val bitmap = compose.runOnIdle {
+                    Bitmap.createBitmap(widget.width, widget.height, Bitmap.Config.ARGB_8888).also {
+                        widget.draw(Canvas(it))
+                    }
+                }
+                saveCapture(name, bitmap)
+            }
+            fun fill(vararg ids: Int): List<Int?> = compose.runOnIdle {
+                ids.map { widget.findViewById<android.view.View>(it)?.backgroundTintList?.defaultColor }
+            }
+            fun show(track: Track) {
+                compose.runOnIdle { NowPlayingWidget.show(context, track, false) }
+                compose.waitUntil(10_000) { widget.findViewById<TextView>(R.id.widget_title)?.text == track.title }
+                Thread.sleep(750)
+            }
+            fun expect(track: Track, dark: Boolean) {
+                val base = paletteOf(Colorway.Cover, dark)
+                val tone = colours[track.id]?.let { colour -> playerBackdropTone(IntArray(64 * 64) { colour }) }
+                val expected = if (tone != null) coverPalette(dark, coverPaletteSeed(tone)) else base
+                val actual = fill(R.id.widget_root, R.id.widget_primary)
+                assertEquals(listOf(expected.card.toArgb(), expected.action.toArgb()), actual)
+            }
+            container.appearance.setTheme(Appearance.LIGHT)
+            container.appearance.setColorway(Colorway.Cover)
+            container.appearance.setCoverTone(true)
+            show(emerald)
+            expect(emerald, false)
+            captureWidget("widget-cover-glow-on")
+            container.appearance.setCoverTone(false)
+            Thread.sleep(800)
+            expect(emerald, false)
+            captureWidget("widget-cover-glow-off")
+            compose.runOnIdle { NowPlayingWidget.show(context, violet, false) }
+            show(bare)
+            expect(bare, false)
+            captureWidget("widget-no-cover")
+            container.appearance.setTheme(Appearance.DARK)
+            show(violet)
+            expect(violet, true)
+            captureWidget("widget-violet-dark")
+        } finally {
+            container.appearance.setCoverTone(originalGlow)
+            host.stopListening()
+            host.deleteHost()
+            shell("appwidget revokebind --package ${context.packageName} --user 0")
+        }
+    }
+
+
 }

@@ -29,10 +29,10 @@ export function FileCheckBadge({ check }: { check?: FileCheck }) {
       </Note>
     );
 
-  if (check.verdict === "Upgrade")
+  if (check.verdict === "PossibleMatch")
     return (
-      <Note tone="faint">
-        {t("upload.upgrade")}
+      <Note tone="warning">
+        {t("upload.possibleMatch")}
         <MatchedTrack track={check.match} />
       </Note>
     );

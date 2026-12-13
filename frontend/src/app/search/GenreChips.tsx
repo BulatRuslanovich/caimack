@@ -26,7 +26,7 @@ function GenreCategory({ genre }: { genre: Genre }) {
   return (
     <Link
       href={`/search?tab=genres&id=${genre.id}`}
-      className="flex min-h-23 min-w-0 items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2.5 py-3 hover:bg-raised hover:no-underline focus-visible:outline-2 focus-visible:outline-ring sm:min-h-30 sm:gap-3 sm:p-4"
+      className="flex min-h-18 min-w-0 items-center gap-2 rounded-md bg-card p-2 transition-colors hover:bg-raised hover:no-underline focus-visible:outline-2 focus-visible:outline-ring sm:gap-4 sm:p-3"
     >
       <span className="flex min-w-0 flex-col gap-1">
         <span className="wrap-anywhere text-sm leading-tight font-semibold sm:text-base">
@@ -38,7 +38,7 @@ function GenreCategory({ genre }: { genre: Genre }) {
       </span>
       <span
         aria-hidden="true"
-        className="size-11 shrink-0 overflow-hidden rounded-xs shadow-art min-[375px]:size-13 sm:size-22"
+        className="order-first size-11 shrink-0 overflow-hidden rounded-sm min-[375px]:size-13 sm:size-20"
       >
         {albumId ? (
           <AlbumCover album={{ id: albumId, title: name, hasCover: true }} />

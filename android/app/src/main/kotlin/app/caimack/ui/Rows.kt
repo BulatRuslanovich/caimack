@@ -47,8 +47,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +99,25 @@ fun SectionHeader(title: String, note: String? = null, onSeeAll: (() -> Unit)? =
     }
 }
 @Composable
+internal fun PlaybackTitle(
+    title: String, playing: Boolean, style: TextStyle,
+    color: Color = LocalPalette.current.foreground, maxLines: Int = 2,
+) {
+    if (!playing) {
+        Text(title, style = style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    val label = stringResource(R.string.player_now_playing)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, Modifier.weight(1f, fill = false), style = style, color = color,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
+            NowPlayingBars(LocalPalette.current.primary, Modifier.semantics { contentDescription = label })
+        }
+    }
+}
+
+@Composable
 fun Card(
     title: String,
     subtitle: String,
@@ -107,13 +129,15 @@ fun Card(
     details: String? = null,
     menu: (@Composable () -> Unit)? = null,
     reserveDetailsSpace: Boolean = false,
+    playing: Boolean = false,
     cover: @Composable (Modifier) -> Unit,
 ) {
     val palette = LocalPalette.current
     val shape = if (round) CircleShape else Radius.cover
     val text: @Composable (Modifier) -> Unit = { textModifier ->
         Column(textModifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = Type.body.copy(fontWeight = FontWeight.Medium),
+            if (playing) PlaybackTitle(title, true, Type.body.copy(fontWeight = FontWeight.Medium))
+            else Text(title, style = Type.body.copy(fontWeight = FontWeight.Medium),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = if (round && !list) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth())
@@ -162,6 +186,7 @@ fun TrackRow(
     selectionNote: String? = null,
     showAlbum: Boolean = false,
     downloadedOnly: Boolean = false,
+    playbackInTitle: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
@@ -223,19 +248,19 @@ fun TrackRow(
         }
         Box(Modifier.size(density.coverSize)) {
             Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true)
-            if (playing && index == null) {
+            if (playing && index == null && !playbackInTitle) {
                 Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     NowPlayingBars(Color.White)
                 }
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(
+            PlaybackTitle(
                 track.title,
+                playing = playbackInTitle && playing && !playback.value.buffering,
                 style = Type.body.copy(fontWeight = FontWeight.Medium),
                 color = if (current) palette.primary else palette.foreground,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (showAlbum) track.albumTitle?.takeIf(String::isNotBlank)?.let {

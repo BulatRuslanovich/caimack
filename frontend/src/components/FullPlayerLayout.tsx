@@ -15,6 +15,7 @@ export const fullPlayerControls = "flex w-full max-w-[34rem] flex-col gap-6 max-
 
 export function FullPlayerLayout({
   onClose,
+  restoreFocus,
   stage,
   artworkShown = true,
   backdrop,
@@ -24,6 +25,7 @@ export function FullPlayerLayout({
   children,
 }: {
   onClose: () => void;
+  restoreFocus?: () => void;
   stage: RefObject<HTMLDivElement | null>;
   artworkShown?: boolean;
   backdrop: ReactNode;
@@ -54,9 +56,18 @@ export function FullPlayerLayout({
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Content asChild aria-describedby={undefined}>
+        <DialogPrimitive.Content
+          asChild
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (!restoreFocus) return;
+            event.preventDefault();
+            restoreFocus();
+          }}
+        >
           <div
             data-player-fullscreen="true"
+            data-art={artworkShown}
             data-aura-host
             onTouchStart={(event) => {
               const target = event.target as Element;
@@ -83,6 +94,7 @@ export function FullPlayerLayout({
           >
             <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
             {backdrop}
+            {artworkShown && <div aria-hidden="true" className="winter-lights" />}
             <header
               className={cn(
                 "relative z-1 grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 max-sm:flex max-sm:justify-between max-sm:gap-0",

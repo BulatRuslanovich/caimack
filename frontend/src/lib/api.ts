@@ -29,6 +29,7 @@ import type {
   LibraryOverview,
   Lyrics,
   PageParams,
+  SortDirection,
   Paged,
   PlaybackHandoff,
   PlaybackStateReport,
@@ -152,7 +153,7 @@ export const api = {
       sessionless: true,
     }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
-  me: () => request<User>("/auth/me", { allowUnauthenticated: true }),
+  me: (signal?: AbortSignal) => request<User>("/auth/me", { allowUnauthenticated: true, signal }),
   config: () => request<ClientConfig>("/config"),
   settings: () => request<UserSettings>("/me/settings"),
   updateSettings: (changes: Partial<UserSettings>) =>
@@ -193,7 +194,13 @@ export const api = {
   artistTopTracks: (id: string) =>
     request<Track[]>(`/artists/${id}/top-tracks${qs({ limit: 10 })}`),
   albums: (
-    params: PageParams & { artistId?: string; recentFirst?: boolean; q?: string },
+    params: PageParams & {
+      artistId?: string;
+      recentFirst?: boolean;
+      sort?: "title" | "recent" | "release";
+      direction?: SortDirection;
+      q?: string;
+    },
     signal?: AbortSignal,
   ) => request<Paged<Album>>(`/albums${qs(params)}`, { signal }),
   album: (id: string, signal?: AbortSignal) => request<AlbumDetail>(`/albums/${id}`, { signal }),
@@ -205,9 +212,9 @@ export const api = {
   searchPopular: (signal?: AbortSignal) => request<SearchPopular>("/search/popular", { signal }),
   searchTab: <T extends SearchTab>(tab: T, q: string, params: PageParams, signal?: AbortSignal) =>
     request<SearchTabResult[T]>(`/search/${tab}${qs({ q, ...params })}`, { signal }),
-  waveform: (trackId: string) =>
+  waveform: (trackId: string, mediaVersion?: string) =>
     request<{ peaks: number[]; version?: number }>(
-      `/tracks/${trackId}/waveform?v=${WAVEFORM_VERSION}`,
+      `/tracks/${trackId}/waveform${qs({ v: WAVEFORM_VERSION, mediaVersion })}`,
       {
         headers: { "Cache-Control": "no-cache" },
       },
@@ -328,13 +335,19 @@ export const api = {
       exclude: string[];
       limit?: number;
       focus?: RadioFocus | null;
+      radioMode: import("./types").RadioMode;
+      transitionFromTrackId?: string;
     },
     signal?: AbortSignal,
   ) => {
     await flushEvents(EVENTS_FLUSH_WAIT_MS);
     return request<RadioBatch>("/recommendations/radio", {
       method: "POST",
-      body: { ...body, sessionId: body.sessionId ?? deviceId() },
+      body: {
+        ...body,
+        sessionId: body.sessionId ?? deviceId(),
+        radioClient: isDesktop ? "desktop" : "web",
+      },
       signal,
     });
   },

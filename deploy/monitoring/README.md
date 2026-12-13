@@ -13,13 +13,13 @@ support [`configs.content`](https://docs.docker.com/reference/compose-file/confi
 Copy [`.env.example`](.env.example) to `deploy/monitoring/.env` and fill in the
 connection settings.
 
-| Setting | Value |
-| --- | --- |
-| `CAIMACK_MONITORING_LAN_IP` | LAN address of the Linux server. |
-| `CAIMACK_MONITORING_DOMAIN` | Hostname on Caimack's HTTPS certificate. |
-| `CAIMACK_MONITORING_SSH_TARGET` | SSH destination, such as `user@192.168.1.10`. |
-| `GRAFANA_ADMIN_PASSWORD` | Initial Grafana admin password. |
-| `GRAFANA_LOCAL_PORT` | Local dashboard port, `3030` by default. |
+| Setting | Default | Value |
+| --- | --- | --- |
+| `CAIMACK_MONITORING_LAN_IP` | Required | Replace with the Linux server's LAN address. |
+| `CAIMACK_MONITORING_DOMAIN` | Required | Replace with the hostname on Caimack's HTTPS certificate. |
+| `CAIMACK_MONITORING_SSH_TARGET` | None for the Windows manager | Set an SSH destination such as `user@192.168.1.10`. |
+| `GRAFANA_ADMIN_PASSWORD` | Required | Set the initial Grafana admin password. |
+| `GRAFANA_LOCAL_PORT` | `3030` | Local dashboard port. |
 
 Connect to the server over SSH once to verify and save its host key. The SSH
 account needs key authentication, Docker access, and local TCP forwarding.

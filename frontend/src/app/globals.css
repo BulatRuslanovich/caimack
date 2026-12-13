@@ -6,6 +6,7 @@
 
 @import "./styles/theme.css";
 @import "./styles/colorways.css";
+@import "./styles/new-year.css";
 @import "./styles/tone.css";
 
 @import "./styles/seekbar.css";
@@ -35,10 +36,10 @@
   html,
   body {
     height: 100%;
+    background: var(--background);
   }
 
   body {
-    background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
     font-size: 0.9375rem;

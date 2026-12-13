@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Route } from "next";
 import { isDesktop } from "@/desktop/api";
@@ -17,6 +17,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { LibraryDragList, type LibraryDragEntry } from "@/components/LibraryDragList";
 import { orderedKeys, mergeVisibleOrder } from "@/lib/libraryOrder";
+import { readStored, writeStored } from "@/lib/storage";
 import { api } from "@/lib/api";
 import { folderTrail } from "@/lib/libraryFolders";
 import {
@@ -34,10 +35,10 @@ import { queries } from "@/lib/queries";
 import type { LibraryItem, LibraryKind } from "@/lib/types";
 import { useT } from "@/contexts/I18nContext";
 import { useInvalidate } from "@/lib/useInvalidate";
-import { Query } from "@/components/Query";
+import { Query, RefreshError } from "@/components/Query";
 import { Card, SavedLibraryCard } from "@/components/MediaCard";
 import { FolderCover } from "@/components/collection/FolderCover";
-import { PageHeader } from "@/components/PageHeader";
+import { CardGridSkeleton, PageHeader } from "@/components/PageHeader";
 import { SortSelect } from "@/components/PageToolbar";
 import { SearchField } from "@/components/SearchField";
 import { ToggleGroup, ToggleGroupButton } from "@/components/ui/toggle-group";
@@ -47,6 +48,24 @@ import { Button } from "@/components/ui/button";
 import { LibraryAudiobookCard } from "@/components/audiobooks/AudiobookViews";
 import { useAudiobooks } from "@/contexts/AudiobookContext";
 import { filterAudiobooks } from "@/lib/audiobooks";
+
+const viewKey = "music-streaming.library-view";
+
+function subscribeView(listener: () => void) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
+
+function groupByFolder<T>(items: T[], parent: (item: T) => string | null) {
+  const groups = new Map<string | null, T[]>();
+  for (const item of items) {
+    const id = parent(item);
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
+  }
+  return groups;
+}
 
 export default function LibraryPage() {
   const t = useT();
@@ -85,7 +104,14 @@ export default function LibraryPage() {
     setSearchExpanded(false);
   };
   const [sort, setSort] = useState<"manual" | "recent" | "name">("manual");
-  const [grid, setGrid] = useState(false);
+  const storedGrid = useSyncExternalStore(
+    subscribeView,
+    () => readStored(viewKey) !== "list",
+    () => true,
+  );
+  // Keep the control usable even when the browser blocks storage.
+  const [selectedGrid, setGrid] = useState<boolean | null>(null);
+  const grid = selectedGrid ?? storedGrid;
   const [creating, setCreating] = useState(false);
   const filters = [
     ["all", t("collection.all")],
@@ -104,11 +130,14 @@ export default function LibraryPage() {
       ? filterAudiobooks(savedBooks, q)
       : [];
   const renderCollection = (items: LibraryItem[]) => {
+    const itemsByFolder = groupByFolder(items, (item) => item.folderId ?? null);
+    const childrenByFolder = groupByFolder(folders, (folder) => folder.parentId);
+    const folderItems = itemsByFolder.get(folderId) ?? [];
+    const childFolders = childrenByFolder.get(folderId) ?? [];
     const shown = [
-      ...items
+      ...(q ? items : folderItems)
         .filter(
           (item) =>
-            (q ? true : (item.folderId ?? null) === folderId) &&
             (filter === "all" || item.kind === filter) &&
             `${item.title} ${item.subtitle}`.toLocaleLowerCase().includes(q),
         )
@@ -131,12 +160,8 @@ export default function LibraryPage() {
     ].sort((a, b) =>
       sort === "name" ? a.title.localeCompare(b.title) : b.savedAtMs - a.savedAtMs,
     );
-    const shownFolders = folders
-      .filter(
-        (folder) =>
-          filter !== "audiobook" &&
-          (q ? folder.name.toLocaleLowerCase().includes(q) : folder.parentId === folderId),
-      )
+    const shownFolders = (q ? folders : childFolders)
+      .filter((folder) => filter !== "audiobook" && folder.name.toLocaleLowerCase().includes(q))
       .sort((a, b) =>
         sort === "name"
           ? a.name.localeCompare(b.name)
@@ -144,14 +169,14 @@ export default function LibraryPage() {
       );
     const allKeys = [
       ...(folderId === null ? ["favorites"] : []),
-      ...folders
-        .filter((f) => f.parentId === folderId)
+      ...childFolders
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         .map((f) => `folder:${f.id}`),
       ...[
-        ...items
-          .filter((item) => (item.folderId ?? null) === folderId)
-          .map((item) => ({ key: `${item.kind}:${item.id}`, savedAtMs: Date.parse(item.savedAt) })),
+        ...folderItems.map((item) => ({
+          key: `${item.kind}:${item.id}`,
+          savedAtMs: Date.parse(item.savedAt),
+        })),
         ...(folderId === null
           ? savedBooks.map((book) => ({
               key: `audiobook:${book.id}`,
@@ -189,7 +214,7 @@ export default function LibraryPage() {
                   }
                   cover={
                     <div className="grid size-full place-items-center bg-primary-soft text-primary">
-                      <HeartIcon size={32} />
+                      <HeartIcon className="size-1/3 fill-current" />
                     </div>
                   }
                 />
@@ -220,8 +245,8 @@ export default function LibraryPage() {
           ]
         : []),
       ...shownFolders.map((folder) => {
-        const folderItems = items.filter((item) => item.folderId === folder.id);
-        const childCount = folders.filter((child) => child.parentId === folder.id).length;
+        const folderItems = itemsByFolder.get(folder.id) ?? [];
+        const childCount = childrenByFolder.get(folder.id)?.length ?? 0;
         return {
           key: `folder:${folder.id}`,
           id: folder.id,
@@ -293,8 +318,10 @@ export default function LibraryPage() {
             {t("folders.failed")}
           </p>
         )}
-        {q && <p className="text-sm text-muted-foreground">{t("collection.dragSearch")}</p>}
-        {shown.length === 0 && shownFolders.length === 0 && !favorites && !showDownloads && (
+        {q && entries.length > 0 && (
+          <p className="text-sm text-muted-foreground">{t("collection.dragSearch")}</p>
+        )}
+        {entries.length === 0 && (
           <EmptyState
             title={t(
               q
@@ -311,12 +338,25 @@ export default function LibraryPage() {
                           ? "collection.emptyPlaylists"
                           : "collection.empty",
             )}
-            description={t(currentFolder ? "folders.emptyHint" : "collection.hint")}
+            description={q ? undefined : t(currentFolder ? "folders.emptyHint" : "collection.hint")}
+            action={
+              q && (
+                <Button
+                  onClick={() => {
+                    setSearch("");
+                    searchInput.current?.focus();
+                  }}
+                >
+                  {t("action.clear")}
+                </Button>
+              )
+            }
           />
         )}
       </>
     );
   };
+  const skeleton = grid ? <CardGridSkeleton /> : undefined;
   return (
     <section className="saved-library space-y-5 max-md:space-y-3">
       <div>
@@ -414,8 +454,8 @@ export default function LibraryPage() {
           ))}
         </nav>
       )}
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 shadow-[inset_0_-1px_0_var(--border)] max-md:flex-col max-md:items-stretch max-md:shadow-none">
+      <div className={grid ? "space-y-5" : "space-y-1"}>
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 shadow-[inset_0_-1px_0_var(--border)] max-md:flex-col max-md:flex-nowrap max-md:items-stretch max-md:shadow-none">
           <ToggleGroup
             aria-label={t("nav.mediaLibrary")}
             className="min-w-0 shadow-none"
@@ -448,19 +488,37 @@ export default function LibraryPage() {
               size="icon"
               className="size-10 pointer-coarse:size-11"
               aria-label={t(grid ? "collection.list" : "collection.grid")}
-              onClick={() => setGrid(!grid)}
+              onClick={() => {
+                writeStored(viewKey, grid ? "list" : "grid");
+                setGrid(!grid);
+              }}
             >
               {grid ? <ListIcon /> : <Grid2X2Icon />}
             </Button>
           </div>
         </div>
-        {filter === "audiobook" && bookResult.isPending && !shownBooks.length ? (
+        {filter === "audiobook" && !shownBooks.length ? (
           <Query result={bookResult}>{() => renderCollection(result.data ?? [])}</Query>
-        ) : shownBooks.length > 0 || filter === "audiobook" ? (
-          renderCollection(result.data ?? [])
+        ) : shownBooks.length > 0 ? (
+          <>
+            {bookResult.isError && <RefreshError onRetry={() => void bookResult.refetch()} />}
+            {filter === "all" && (result.isError || folderResult.isError) && (
+              <RefreshError
+                onRetry={() => {
+                  if (result.isError) void result.refetch();
+                  if (folderResult.isError) void folderResult.refetch();
+                }}
+              />
+            )}
+            {renderCollection(result.data ?? [])}
+          </>
         ) : (
-          <Query result={folderResult}>
-            {() => <Query result={result}>{renderCollection}</Query>}
+          <Query result={folderResult} skeleton={skeleton}>
+            {() => (
+              <Query result={result} skeleton={skeleton}>
+                {renderCollection}
+              </Query>
+            )}
           </Query>
         )}
       </div>

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE library_files SET status = $1, next_attempt_at = NULL, problem = NULL\n             WHERE status IN ($2, $3, $4) AND track_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Int2",
+        "Int2",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eefb370df55e84ae59392c7b5624c0223f25e0bfeec95873700589c847a3cd81"
+}

@@ -2,7 +2,6 @@
 
 import { readStored, writeStored } from "@/lib/storage";
 
-const ENABLED_KEY = "music-streaming.yandexMusic";
 const TOKEN_KEY = "music-streaming.yandexMusic.token";
 
 const listeners = new Set<() => void>();
@@ -16,17 +15,8 @@ export function subscribeYandexMusic(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function yandexMusicEnabled(): boolean {
-  return readStored(ENABLED_KEY) === "on";
-}
-
 export function yandexMusicToken(): string | null {
   return readStored(TOKEN_KEY);
-}
-
-export function setYandexMusicEnabled(on: boolean): void {
-  writeStored(ENABLED_KEY, on ? "on" : null);
-  notify();
 }
 
 export function setYandexMusicToken(token: string): void {

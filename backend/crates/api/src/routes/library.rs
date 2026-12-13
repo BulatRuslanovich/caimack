@@ -16,11 +16,30 @@ use uuid::Uuid;
 use crate::auth::{self, Admin, CurrentUser};
 use crate::client::ClientInfo;
 use crate::extract::{Json, Paging, Query, RoutePath};
+use crate::logging::AudioTotals;
 use crate::problem::ApiResult;
 use crate::state::AppState;
 
 const MAX_UPLOAD_BYTES: i64 = 200 * 1024 * 1024;
 const MAX_IMAGE_UPLOAD_BYTES: i64 = 8 * 1024 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Diagnostics {
+    audio_transfers: AudioTotals,
+    free_bytes: Option<u64>,
+    oldest_pending_seconds: admin::QueueAges,
+}
+
+async fn diagnostics(State(state): State<AppState>, Admin(_): Admin) -> ApiResult<impl IntoResponse> {
+    let oldest_pending_seconds = admin::queue_ages(&state.db).await?;
+    let free_bytes = state.storage.available_bytes().await;
+    let audio_transfers = state.audio_transfers.snapshot();
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(Diagnostics { audio_transfers, free_bytes, oldest_pending_seconds }),
+    ))
+}
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +92,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/playlists/{id}/copy-tracks", post(copy_playlist_tracks))
         .route("/api/playlists/{id}/tracks/order", put(reorder_playlist))
         .route("/api/playlists/{id}/tracks/{track_id}", axum::routing::delete(remove_playlist_track))
+        .route("/api/admin/diagnostics", get(diagnostics))
         .route("/api/admin/users", get(list_users).post(create_user))
         .route("/api/admin/users/{id}/active", put(set_user_active))
         .route("/api/admin/users/{id}/role", put(set_user_role))
@@ -83,6 +103,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientConfig {
+    version: &'static str,
     max_upload_bytes: i64,
     max_image_upload_bytes: i64,
     access_token_minutes: i64,
@@ -92,6 +113,7 @@ struct ClientConfig {
 
 async fn client_config(State(state): State<AppState>) -> Json<ClientConfig> {
     Json(ClientConfig {
+        version: env!("CARGO_PKG_VERSION"),
         max_upload_bytes: MAX_UPLOAD_BYTES,
         max_image_upload_bytes: MAX_IMAGE_UPLOAD_BYTES,
         access_token_minutes: state.auth.tokens().access_token_minutes(),

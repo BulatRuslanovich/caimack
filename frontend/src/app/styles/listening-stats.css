@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 .listening-stats {
-  --stats-blue: #89cff2;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -8,16 +7,13 @@
   width: 100%;
   font-family: var(--font-onest), sans-serif;
 }
-:root[data-theme="light"] .listening-stats {
-  --stats-blue: #17658e;
-}
 .stats-page-heading {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 .stats-page-heading h2 {
-  font-size: 19px;
+  font-size: var(--text-section);
   font-weight: 700;
 }
 .stats-week-heading {
@@ -36,7 +32,7 @@
 }
 .stats-heading-line h3,
 .stats-section-heading {
-  font-size: 25px;
+  font-size: var(--text-heading);
   font-weight: 750;
   letter-spacing: -0.6px;
 }
@@ -106,12 +102,12 @@
 .stats-tile .stats-minutes-number {
   font-size: clamp(48px, 6vw, 78px);
   line-height: 1.12;
-  font-weight: 850;
+  font-weight: 700;
   letter-spacing: -3px;
   padding: 4px 0;
 }
 .stats-count {
-  font-size: 19px;
+  font-size: var(--text-section);
   font-weight: 700;
 }
 .stats-muted {
@@ -144,24 +140,13 @@
   width: 240px;
   flex-shrink: 0;
   overflow: hidden;
-  color: #162b21;
-}
-.stats-insight::before {
-  content: "♪";
-  position: absolute;
-  z-index: -1;
-  inset: -70px auto auto -40px;
-  font-size: 410px;
-  line-height: 1;
-  opacity: 0.07;
-  transform: rotate(-20deg);
+  color: var(--foreground);
 }
 .stats-insight-green {
-  background: #93deab;
+  background: var(--primary-soft);
 }
 .stats-insight-pink {
-  background: #f0bac6;
-  color: #4b2b50;
+  background: var(--card);
 }
 .stats-insight-art {
   display: grid;
@@ -174,8 +159,8 @@
 }
 .stats-insight > strong {
   text-align: center;
-  font-size: 29px;
-  font-weight: 850;
+  font-size: var(--text-title);
+  font-weight: 700;
   line-height: 1.1;
   letter-spacing: -1px;
   text-wrap: balance;
@@ -233,7 +218,7 @@
   flex: 1;
 }
 .stats-archive-text strong {
-  font-size: 19px;
+  font-size: var(--text-section);
   font-weight: 750;
 }
 .stats-archive-text > span {
@@ -261,7 +246,7 @@
   text-wrap: pretty;
 }
 .stats-hero > span {
-  color: var(--stats-blue);
+  color: var(--primary);
 }
 .stats-ranking {
   display: flex;
@@ -341,7 +326,7 @@
   color: var(--muted-foreground);
 }
 .stats-day > div {
-  background: var(--stats-blue);
+  background: var(--primary);
   width: 100%;
   border-radius: 4px;
 }

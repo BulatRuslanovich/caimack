@@ -1,0 +1,757 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+:root[data-colorway="new-year"],
+[data-colorway-preview="new-year"][data-theme-preview="dark"] {
+  --background: #10251f;
+  --card: #19332a;
+  --popover: #20392f;
+  --surface-raised: #234034;
+  --accent: #284137;
+
+  --foreground: #f3f5ef;
+  --muted-foreground: #b6ccc2;
+  --faint-foreground: #a7beb3;
+
+  --primary: #f3ca7a;
+  --primary-foreground: #261b0f;
+  --primary-soft: rgb(243 202 122 / 12%);
+
+  --action: #e9c382;
+  --action-hover: #f7d79d;
+  --action-foreground: #261b0f;
+
+  --destructive: #ffa39a;
+  --warning: #f5cc7e;
+  --success: #add9a8;
+
+  --sleeve-0: #624247;
+  --sleeve-1: #57513a;
+  --sleeve-2: #244738;
+  --sleeve-3: #3a5550;
+  --sleeve-4: #644d34;
+  --sleeve-5: #394b55;
+}
+
+:root[data-new-year="on"] {
+  --frost: #cee6ed;
+  --garland-height: 2rem;
+  --garland-wire: #5d6753;
+  --garland-socket: #424a3b;
+  --snow-ink: #e9f9ee;
+}
+
+:root[data-colorway="new-year"][data-theme="light"],
+[data-colorway-preview="new-year"][data-theme-preview="light"] {
+  --background: #eaf2ed;
+  --card: #f6faf7;
+  --popover: #fdfffd;
+  --surface-raised: #f3f8f4;
+  --accent: #d6e4db;
+
+  --foreground: #19372b;
+  --muted-foreground: #3f594e;
+  --faint-foreground: #476254;
+
+  --primary: #6c4415;
+  --primary-foreground: #f7fbf6;
+  --primary-soft: rgb(108 68 21 / 9%);
+
+  --action: #264f3d;
+  --action-hover: #1b3d2e;
+  --action-foreground: #f7fbf6;
+
+  --destructive: #8d222b;
+  --warning: #69470f;
+  --success: #285c39;
+
+  --sleeve-0: #e6ccc9;
+  --sleeve-1: #e3dabe;
+  --sleeve-2: #d0e3d8;
+  --sleeve-3: #cddfdc;
+  --sleeve-4: #e8d5b9;
+  --sleeve-5: #d4dfe8;
+
+  --elevation-art: 0 10px 24px -12px rgb(19 53 39 / 35%);
+  --elevation-pop: 0 18px 40px -14px rgb(19 53 39 / 30%);
+}
+
+:root[data-new-year="on"][data-theme="light"] {
+  --frost: #688f9e;
+  --garland-wire: #778575;
+  --garland-socket: #58674f;
+  --snow-ink: #5e8a7b;
+}
+
+.new-year-garland {
+  display: none;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-garland"]) .app-shell:has(> .new-year-garland) {
+  --garland-inset: var(--garland-height);
+}
+
+/* Let the sidebar and page backgrounds reach the top. Only offset controls
+   that would otherwise start directly underneath the bulbs. */
+@media (width >= 48rem) {
+  :root[data-new-year="on"]:not([data-winter~="no-garland"]) .app-shell:has(> .new-year-garland) {
+    .app-sidebar {
+      padding-block-start: calc(var(--garland-inset) + 0.375rem);
+    }
+
+    :is(.queue-panel-docked, .map-toolbar) {
+      padding-block-start: var(--garland-inset);
+    }
+
+    .version-banner {
+      margin-block-start: var(--garland-inset);
+      inset-block-start: var(--garland-inset);
+    }
+  }
+}
+
+@media (width < 48rem) {
+  :root[data-new-year="on"]:not([data-winter~="no-garland"])
+    .app-shell:has(> .new-year-garland):has([data-playlist-mobile-header]) {
+    .version-banner {
+      margin-block-start: calc(env(safe-area-inset-top) + var(--garland-inset));
+    }
+  }
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-garland"]) .new-year-garland {
+  position: fixed;
+  z-index: 8;
+  inset: env(safe-area-inset-top) 0 auto;
+  display: flex;
+  justify-content: center;
+  height: var(--garland-height);
+  overflow: clip;
+  pointer-events: none;
+}
+
+.new-year-garland-swag {
+  --swag-delay: 0s;
+
+  position: relative;
+  flex: 1;
+  --sag: 13px;
+}
+
+.new-year-garland-swag:nth-child(3n + 2) {
+  --sag: 9px;
+  --swag-delay: -1.7s;
+}
+
+.new-year-garland-swag:nth-child(3n + 3) {
+  --sag: 15px;
+  --swag-delay: -3.1s;
+}
+
+.new-year-garland-swag::before {
+  position: absolute;
+  inset: 3px -0.5px auto;
+  height: var(--sag);
+  border: 1px solid var(--garland-wire);
+  border-top: 0;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+  content: "";
+}
+
+.new-year-garland-bulb {
+  --glass: #ffe1a1;
+  --rim: #d5924e;
+  --lit: #ffb766;
+  --tilt: 0deg;
+  --twinkle-period: 7.2s;
+  --bulb-delay: -3.9s;
+
+  position: absolute;
+  top: calc(2px + var(--sag));
+  left: 50%;
+  width: 7px;
+  height: 11px;
+  translate: -50% 0;
+  rotate: calc(var(--tilt) + var(--lean, 0deg));
+  transform-origin: center top;
+  border-radius: 43% 43% 56% 56% / 28% 28% 70% 70%;
+  background: radial-gradient(ellipse at 36% 34%, #fff8df 7%, var(--glass) 44%, var(--rim) 95%);
+}
+
+.new-year-garland-bulb::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 36% 34%, rgb(255 248 223 / 55%), transparent 72%);
+  box-shadow:
+    0 0 7px color-mix(in srgb, var(--lit) 65%, transparent),
+    0 3px 14px 1px color-mix(in srgb, var(--lit) 28%, transparent);
+  content: "";
+}
+
+.new-year-garland-bulb::before {
+  position: absolute;
+  z-index: 1;
+  inset: -2px 1px auto;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--garland-socket);
+  content: "";
+}
+
+.new-year-garland-bulb:nth-child(1),
+.new-year-garland-bulb:nth-child(5) {
+  top: calc(2px + var(--sag) * 0.68);
+}
+
+.new-year-garland-bulb:nth-child(1) {
+  --tilt: 15deg;
+  --twinkle-period: 5.15s;
+  --bulb-delay: -0.5s;
+  left: 13%;
+}
+
+.new-year-garland-bulb:nth-child(2) {
+  --tilt: 6deg;
+  --twinkle-period: 6s;
+  --bulb-delay: -2.6s;
+  left: 31%;
+}
+
+.new-year-garland-bulb:nth-child(4) {
+  --tilt: -6deg;
+  --twinkle-period: 4.5s;
+  --bulb-delay: -1.2s;
+  left: 69%;
+}
+
+.new-year-garland-bulb:nth-child(5) {
+  --tilt: -15deg;
+  --twinkle-period: 9s;
+  --bulb-delay: -4.8s;
+  left: 87%;
+}
+
+.new-year-garland-swag:nth-child(3n + 1) .new-year-garland-bulb:nth-child(2) {
+  --glass: #ffd2be;
+  --rim: #cb685c;
+  --lit: #eb8173;
+}
+
+.new-year-garland-swag:nth-child(3n + 2) .new-year-garland-bulb:nth-child(4) {
+  --glass: #cbe8dc;
+  --rim: #6ea68e;
+  --lit: #8ed3b7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-new-year="on"]:not([data-winter~="no-garland"]) .new-year-garland-bulb::after {
+    animation: new-year-twinkle var(--twinkle-period) ease-in-out infinite paused;
+    animation-delay: calc(var(--swag-delay) + var(--bulb-delay));
+  }
+
+  :root[data-new-year="on"]:not([data-winter~="no-garland"])
+    .new-year-garland[data-twinkle]
+    .new-year-garland-bulb::after {
+    animation-play-state: running;
+  }
+}
+
+@keyframes new-year-twinkle {
+  0%,
+  45%,
+  100% {
+    opacity: 0.6;
+  }
+
+  23% {
+    opacity: 1;
+  }
+
+  72% {
+    opacity: 0.46;
+  }
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .radio-platter {
+  --label-radius: 42%;
+  border: 1px solid #e8c99980;
+  outline-color: #ce965e;
+  box-shadow: 0 8px 18px -5px #170810ad;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) :is(.record-spin, .loading-record-disc) {
+  background: #351624;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-spin::before,
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .loading-record-disc {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  filter: var(--pressing-filter, none);
+  background:
+    repeating-radial-gradient(
+      circle closest-side,
+      transparent 0 1.65px,
+      #23091366 1.95px,
+      #ffdad135 2.4px,
+      transparent 2.7px
+    ),
+    url("/seasonal/cherry-vinyl.webp") center / cover #781b37;
+  box-shadow:
+    inset 0 0 0 2px #e58b984a,
+    inset 0 0 9px 3px #32051780;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .loading-record-disc::before {
+  position: absolute;
+  inset: 31%;
+  content: "";
+  border-radius: 50%;
+  background: radial-gradient(circle, #482b25 0 15%, #e8c999 18% 82%, #946b42 84%);
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-label {
+  box-shadow:
+    0 0 0 1px #57283a,
+    0 0 0 2px #f4cb85,
+    0 0 0 4px #440d24a8;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-label [data-placeholder]::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background:
+    url("/wordmark.svg") center 27% / 65% auto no-repeat,
+    radial-gradient(circle closest-side, transparent 90%, #d7be8380 91% 92%, transparent 93%),
+    linear-gradient(#29453e 59%, #e8c999 60% 64%, #98613f 65% 66%, #e8c999 67%);
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-sleeve [data-placeholder]::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background:
+    url("/wordmark.svg") 9% 92% / 27% auto no-repeat,
+    repeating-radial-gradient(
+      ellipse at 122% 120%,
+      transparent 0 7.8%,
+      #e2bf7f73 8% 8.15%,
+      transparent 8.4% 12%
+    ),
+    linear-gradient(90deg, #0002, transparent 2%, #fff2 2.4%, transparent 3%);
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  .player-artwork
+  .record[data-out="false"]
+  .record-disc {
+  transform: translateX(12%);
+}
+
+/* Use the same sleeve and window in both players, including the shared transition. */
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  :is(.player-artwork, .fullscreen-player-art)
+  .record:has(.record-sleeve > [data-placeholder]) {
+  --record-out: 18%;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  :is(.player-artwork, .fullscreen-player-art)
+  .record-sleeve:has(> [data-placeholder]) {
+  pointer-events: none;
+  --window: circle closest-side at 54% 46%;
+  mask: radial-gradient(var(--window), transparent 70%, #000 calc(70% + 1px));
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  :is(.player-artwork, .fullscreen-player-art)
+  .record-sleeve
+  > [data-placeholder] {
+  background:
+    radial-gradient(
+      var(--window),
+      #261a10 70%,
+      #e6c381 calc(70% + 1px),
+      transparent calc(70% + 3px)
+    ),
+    radial-gradient(var(--window), transparent 76%, #d2ad7059 76.4%, transparent 76.9%),
+    linear-gradient(
+      90deg,
+      #102720 0.6%,
+      #8d987d 1%,
+      transparent 1.4% 2.8%,
+      #0c211b 3.2%,
+      transparent 4%
+    ),
+    repeating-linear-gradient(22deg, #fff1 0 0.5px, transparent 0.8px 3px),
+    linear-gradient(135deg, #3f5b50, #1d3831 76%);
+  box-shadow: inset 0 0 0 1px #b3b39780;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  :is(.player-artwork, .fullscreen-player-art)
+  .record-sleeve
+  > [data-placeholder]
+  > span {
+  visibility: hidden;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+  :is(.player-artwork, .fullscreen-player-art)
+  .record-sleeve
+  > [data-placeholder]::after {
+  inset: auto auto -1% 3%;
+  width: 64%;
+  aspect-ratio: 36 / 25;
+  background: linear-gradient(28deg, #d6aa66, #f8e6ab 44%, #a67d4c 83%);
+  mask: url("/seasonal/window-frost.webp") center / contain no-repeat;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-label::after {
+  display: block;
+  inset: 47%;
+  background: #482b25;
+  box-shadow:
+    inset 0 1px 1px #1c0c13,
+    0 1px 1px #ffdead;
+}
+
+:root[data-new-year="on"]:not([data-winter~="no-vinyl"]) .record-sheen {
+  background: conic-gradient(
+    from -44deg,
+    transparent 0deg,
+    #ffc89c26 12deg,
+    #ffedc866 21deg,
+    #ffcca526 26deg,
+    transparent 42deg 176deg,
+    #ffb79b2e 194deg,
+    #ffe0af4d 203deg,
+    transparent 219deg
+  );
+  mask: radial-gradient(
+    circle closest-side,
+    transparent var(--label-radius, 32%),
+    #000 calc(var(--label-radius, 32%) + 2%)
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+    :is(.record, .radio-platter)
+    .record-sheen {
+    animation: vinyl-reflection 8s ease-in-out infinite paused;
+  }
+
+  :root[data-new-year="on"]:not([data-winter~="no-vinyl"])
+    :is(.radio-hero[data-playing="true"], .record[data-spinning="true"])
+    .record-sheen {
+    animation-play-state: running;
+  }
+}
+
+@keyframes vinyl-reflection {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+    opacity: 0.72;
+  }
+  50% {
+    transform: rotate(8deg);
+    opacity: 1;
+  }
+}
+
+/* Powder sits just over the rim and breaks up into a thin line of frost. */
+:root[data-new-year="on"]:not([data-winter~="no-drifts"]) .player-shell::after {
+  position: absolute;
+  inset: auto 0.65rem calc(100% - 2px);
+  height: 1.75rem;
+  content: "";
+  pointer-events: none;
+  background:
+    url("/seasonal/snow-cap.webp") left 0.3rem bottom / clamp(6.75rem, 16vw, 19rem) auto no-repeat,
+    url("/seasonal/snow-drift.webp") right 0.55rem bottom / clamp(5.5rem, 13vw, 14rem) auto
+      no-repeat,
+    linear-gradient(
+        90deg,
+        transparent,
+        rgb(209 233 248 / 55%) 10%,
+        rgb(209 233 248 / 16%) 37%,
+        transparent 52% 68%,
+        rgb(209 233 248 / 36%) 89%,
+        transparent
+      )
+      center bottom 1px / 100% 1px no-repeat;
+  filter: drop-shadow(0 1px 1px #384b61a0);
+}
+
+:root[data-new-year="on"]:not([data-winter~="minimal"])
+  [data-player-fullscreen][data-art="true"]::before,
+:root[data-new-year="on"]:not([data-winter~="minimal"])
+  [data-player-fullscreen][data-art="true"]::after {
+  position: absolute;
+  z-index: 1;
+  width: clamp(7rem, min(30vw, 42vh), 26rem);
+  aspect-ratio: 36 / 25;
+  content: "";
+  pointer-events: none;
+  background: linear-gradient(30deg, var(--frost), #97c4ce 58%, var(--frost));
+  mask: url("/seasonal/window-frost.webp") center / contain no-repeat;
+}
+
+:root[data-new-year="on"]:not([data-winter~="minimal"])
+  [data-player-fullscreen][data-art="true"]::before {
+  top: -1.35rem;
+  right: -0.5rem;
+  rotate: 180deg;
+  opacity: 0.28;
+}
+
+:root[data-new-year="on"]:not([data-winter~="minimal"])
+  [data-player-fullscreen][data-art="true"]::after {
+  z-index: 0;
+  bottom: -0.75rem;
+  left: -0.5rem;
+  opacity: 0.42;
+}
+
+/* Each length of wire carries five lamps. Reduce the number of lengths on narrow screens. */
+.garland-wire {
+  display: flex;
+  width: 100%;
+}
+.new-year-garland-swag:nth-child(even) {
+  --lean: -5deg;
+}
+.new-year-garland-swag:nth-child(3n) {
+  --lean: 4deg;
+}
+.new-year-garland-swag:nth-child(odd) .new-year-garland-bulb:nth-child(3) {
+  --glass: #fff3ca;
+  --lit: #ffda96;
+}
+@media (width < 125rem) {
+  .new-year-garland-swag:nth-child(n + 10) {
+    display: none;
+  }
+}
+@media (width < 96rem) {
+  .new-year-garland-swag:nth-child(n + 8) {
+    display: none;
+  }
+}
+@media (width < 74rem) {
+  .new-year-garland-swag:nth-child(n + 6) {
+    display: none;
+  }
+}
+@media (width < 54rem) {
+  .new-year-garland-swag:nth-child(n + 4) {
+    display: none;
+  }
+}
+@media (width < 34rem) {
+  .new-year-garland-swag:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .garland-wire[data-wave] .new-year-garland-bulb {
+    animation: lamp-wave 640ms ease-in-out calc(var(--lamp) * 36ms);
+  }
+  body:has(.winter-greeting) .new-year-garland[data-twinkle] .new-year-garland-bulb::before {
+    animation: lamp-wave 920ms ease-in-out calc(var(--lamp) * 55ms);
+    background: var(--rim);
+  }
+  :root[data-new-year="on"] .player-shell::after {
+    transform-origin: bottom;
+    animation: drift-settle 95s ease-in-out alternate infinite;
+  }
+}
+@keyframes lamp-wave {
+  45% {
+    filter: brightness(1.45) drop-shadow(0 3px 4px var(--lit));
+  }
+}
+@keyframes drift-settle {
+  from {
+    transform: scaleY(0.66);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+:root[data-new-year="on"] {
+  --winter-gold: #f1c47a;
+  --winter-paper: #fff2d6;
+  --winter-ink: #13352a;
+}
+:root[data-new-year="on"][data-theme="light"] {
+  --winter-gold: #825514;
+}
+:root[data-new-year="on"] .fullscreen-player-progress .wave-played {
+  color: var(--winter-gold);
+}
+:root[data-new-year="on"] .fullscreen-player-progress > .seekbar,
+:root[data-new-year="on"] .player-shell .player-seek {
+  --seek-fill: var(--winter-gold);
+}
+:root[data-new-year="on"] .player-progress-fill {
+  background: var(--winter-gold);
+}
+:root[data-new-year="on"] .radio-hero {
+  background: #12392f;
+  color: var(--winter-paper);
+  --foreground: var(--winter-paper);
+  --muted-foreground: #d6e4da;
+  --primary: #ffd89a;
+  --ring: var(--winter-paper);
+}
+:root[data-new-year="on"] .radio-hero::before {
+  background:
+    radial-gradient(
+      ellipse at 86% 45%,
+      color-mix(in oklab, var(--cover-light) 27%, transparent),
+      transparent 58%
+    ),
+    repeating-linear-gradient(15deg, #fff1 0, transparent 0.55px 3px);
+}
+:root[data-new-year="on"] .radio-start {
+  background: var(--winter-paper);
+  color: var(--winter-ink);
+}
+:root[data-new-year="on"] .radio-start:hover {
+  background: #ffdfaa;
+}
+:root[data-new-year="on"]:not([data-winter~="minimal"]) .brand-pin::after {
+  position: absolute;
+  content: "";
+  background: url("/seasonal/hat.svg") center/contain no-repeat;
+  aspect-ratio: 64/46;
+  pointer-events: none;
+  width: 70%;
+  top: -23%;
+  left: 40%;
+  rotate: 14deg;
+}
+:root[data-new-year="on"]:not([data-winter~="minimal"]):not([data-winter~="no-garland"])
+  [data-art="true"]
+  .winter-lights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 5% 23%, #ffd48636 0 1.2%, transparent 1.9%),
+    radial-gradient(circle at 9% 18%, #ffb56630 0 0.55%, transparent 1.1%),
+    radial-gradient(circle at 14% 12%, #f6e5c72e 0 0.75%, transparent 1.25%),
+    radial-gradient(circle at 21% 9%, #ffe49022 0 0.65%, transparent 1.25%),
+    radial-gradient(circle at 93% 86%, #ffb9702e 0 0.8%, transparent 1.6%),
+    radial-gradient(circle at 97% 77%, #ffdea72e 0 1.2%, transparent 2.1%);
+}
+
+/* Only animate transforms and opacity. Limit coverage over text and art. */
+.new-year-snow {
+  position: fixed;
+  z-index: 9;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  --flurry-period: 65s;
+}
+:root[data-winter~="festive"] .new-year-snow {
+  --flurry-period: 38s;
+}
+body:has([data-player-fullscreen][data-art="true"]) .new-year-snow {
+  z-index: 91;
+}
+body:has(
+    [role="dialog"]:not([data-player-fullscreen]),
+    [role="alertdialog"],
+    [data-player-fullscreen][data-art="false"],
+    [role="menu"],
+    input:focus,
+    textarea:focus
+  )
+  .new-year-snow {
+  display: none;
+}
+/* Skip interior flakes instead of masking an animated viewport-sized layer. */
+body:has(.library-track-list, .settings-workspace):not(:has([data-player-fullscreen]))
+  .new-year-snow
+  [data-interior] {
+  display: none;
+}
+.new-year-snow i {
+  --fall: 19s;
+  --size: 2px;
+  --light: 0.48;
+  position: absolute;
+  top: -1rem;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: var(--snow-ink);
+  --strength: calc(var(--density) * var(--light));
+  animation:
+    snow-fall var(--fall) linear var(--phase) infinite,
+    snow-wind 6.7s ease-in-out var(--phase) infinite alternate,
+    flurry var(--flurry-period) ease-in-out infinite;
+}
+.new-year-snow i:nth-child(3n + 2) {
+  --fall: 14s;
+  --size: 3px;
+  --light: 0.68;
+}
+.new-year-snow i:nth-child(3n) {
+  --fall: 10s;
+  --size: 5px;
+  --light: 0.8;
+  background: radial-gradient(circle, var(--snow-ink) 18%, transparent 74%);
+}
+@media (width < 48rem) {
+  .new-year-snow i:nth-child(even) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-year-snow {
+    display: none;
+  }
+}
+@keyframes flurry {
+  0%,
+  72%,
+  100% {
+    opacity: 0;
+  }
+  8%,
+  47% {
+    opacity: var(--strength);
+  }
+  28%,
+  60% {
+    opacity: calc(var(--strength) * 0.55);
+  }
+}
+@keyframes snow-fall {
+  to {
+    transform: translateY(calc(100dvh + 2rem));
+  }
+}
+@keyframes snow-wind {
+  0% {
+    translate: calc(-1.25rem * var(--wind));
+  }
+  47% {
+    translate: calc(0.5rem * var(--wind));
+  }
+  100% {
+    translate: calc(2rem * var(--wind));
+  }
+}

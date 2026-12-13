@@ -13,8 +13,11 @@ pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
     // upgrade cannot leave a session advisory lock in the pool.
     let mut conn = db.acquire().await?.detach();
     conn.lock().await?;
-    reconcile_fork_versions(&mut conn).await?;
-    reconcile_library_map_version(&mut conn).await?;
+    if table_exists(&mut conn, &MIGRATOR.table_name).await? {
+        reconcile_fork_versions(&mut conn).await?;
+        reconcile_library_map_version(&mut conn).await?;
+        reconcile_recommendation_versions(&mut conn).await?;
+    }
     let mut migrator = Migrator::with_migrations(MIGRATOR.iter().cloned().collect());
     migrator.set_locking(false);
     migrator.run(&mut conn).await.context("Could not migrate the database")?;
@@ -27,11 +30,6 @@ pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
 /// Their SQL is identical. Recognize only that exact history; never overwrite a
 /// checksum or mark new schema changes as applied.
 async fn reconcile_fork_versions(conn: &mut PgConnection) -> anyhow::Result<()> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL").fetch_one(&mut *conn).await?;
-    if !exists {
-        return Ok(());
-    }
     let applied = conn.list_applied_migrations(&MIGRATOR.table_name).await?;
     let checksum = |version| applied.iter().find(|m| m.version == version).map(|m| m.checksum.as_ref());
     let saved = MIGRATOR.iter().find(|m| m.version == 9).context("Missing saved-library migration")?;
@@ -58,12 +56,6 @@ async fn reconcile_fork_versions(conn: &mut PgConnection) -> anyhow::Result<()> 
 /// Upstream shipped the same library map SQL at version 13, already used by
 /// this fork's audiobooks. Move the recorded version only for that exact SQL.
 async fn reconcile_library_map_version(conn: &mut PgConnection) -> anyhow::Result<()> {
-    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL")
-        .fetch_one(&mut *conn)
-        .await?
-    {
-        return Ok(());
-    }
     let map = MIGRATOR.iter().find(|m| m.version == 17).context("Missing library map migration")?;
     let applied = conn.list_applied_migrations(&MIGRATOR.table_name).await?;
     if !applied.iter().any(|m| m.version == 13 && m.checksum == map.checksum) {
@@ -81,6 +73,47 @@ async fn reconcile_library_map_version(conn: &mut PgConnection) -> anyhow::Resul
     }
     sqlx::query("UPDATE _sqlx_migrations SET version=17 WHERE version=13").execute(&mut *conn).await?;
     tracing::info!("Aligned upstream library map migration with fork version 17");
+    Ok(())
+}
+
+/// The recommendations branch used versions 20–23 before the merge reserved 20
+/// for compilation albums. The four radio migrations kept their original SQL.
+async fn reconcile_recommendation_versions(conn: &mut PgConnection) -> anyhow::Result<()> {
+    const FIRST: i64 = 20;
+    const LAST: i64 = 23;
+
+    let first_radio = MIGRATOR.iter().find(|m| m.version == FIRST + 1).context("Missing radio outcomes migration")?;
+    let applied = conn.list_applied_migrations(&MIGRATOR.table_name).await?;
+    let Some(last) = applied.last().map(|m| m.version) else {
+        return Ok(());
+    };
+    if !applied.iter().any(|m| m.version == FIRST && m.checksum == first_radio.checksum) {
+        return Ok(());
+    }
+
+    let expected = MIGRATOR.iter().filter(|m| m.version != FIRST && m.version <= LAST + 1).map(|m| {
+        let version = if m.version > FIRST { m.version - 1 } else { m.version };
+        (version, &m.checksum)
+    });
+    if conn.dirty_version(&MIGRATOR.table_name).await?.is_some()
+        || !applied.iter().map(|m| (m.version, &m.checksum)).eq(expected.take(applied.len()))
+    {
+        bail!(
+            "Unrecognized recommendations migration history. No recommendations migration versions have been changed."
+        );
+    }
+
+    let albums = MIGRATOR.iter().find(|m| m.version == FIRST).context("Missing compilation album migration")?;
+    let mut tx = conn.begin().await?;
+    for version in (FIRST..=last).rev() {
+        sqlx::query("UPDATE _sqlx_migrations SET version = version + 1 WHERE version = $1")
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.apply(&MIGRATOR.table_name, albums).await.context("Could not apply the compilation album migration")?;
+    tx.commit().await?;
+    tracing::info!("Aligned pre-merge recommendations migration versions and applied the compilation album migration");
     Ok(())
 }
 
@@ -120,7 +153,7 @@ fn latest() -> i64 {
     MIGRATOR.iter().map(|migration| migration.version).max().unwrap_or(0)
 }
 
-async fn table_exists(db: &PgPool, table: &str) -> sqlx::Result<bool> {
+async fn table_exists<'e>(db: impl sqlx::PgExecutor<'e>, table: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT to_regclass('public.' || quote_ident($1)) IS NOT NULL").bind(table).fetch_one(db).await
 }
 

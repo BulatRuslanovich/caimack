@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashSet;
+mod hls;
+pub mod reconcile;
+mod source;
+pub(crate) use source::AudioSource;
+
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use media::ffmpeg::{HLS_INDEX, HLS_MEDIA};
 use media::images::{LARGE_EDGE, Rendition, THUMB_EDGE};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -44,6 +47,25 @@ impl CoverSize {
     }
 }
 
+/// Keep the bytes, metadata and HTTP validators tied to one open file even
+/// if the catalog renames it or replaces its directory entry.
+pub struct OpenedFile {
+    pub file: tokio::fs::File,
+    pub metadata: std::fs::Metadata,
+}
+
+impl OpenedFile {
+    pub async fn open(path: &Path) -> AppResult<Option<Self>> {
+        let file = match tokio::fs::File::open(path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(AppError::internal(error)),
+        };
+        let metadata = file.metadata().await.map_err(AppError::internal)?;
+        Ok(metadata.is_file().then_some(Self { file, metadata }))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StoredFile {
     pub relative_path: String,
@@ -55,11 +77,15 @@ pub struct StoredFile {
 pub struct Storage {
     root: PathBuf,
 
-    ready_variants: Arc<Mutex<HashSet<String>>>,
+    pub(crate) hls: Arc<hls::HlsCache>,
 }
 
 impl Storage {
     pub fn open(root: &Path) -> anyhow::Result<Self> {
+        Self::open_with_hls(root, crate::config::HlsConfig::default())
+    }
+
+    pub fn open_with_hls(root: &Path, config: crate::config::HlsConfig) -> anyhow::Result<Self> {
         for directory in
             [MUSIC_DIRECTORY, COVER_DIRECTORY, ARTIST_IMAGE_DIRECTORY, PLAYLIST_COVER_DIRECTORY, HLS_DIRECTORY]
         {
@@ -67,10 +93,8 @@ impl Storage {
                 .with_context(|| format!("Could not create {} in the storage root", directory))?;
         }
         let root = root.canonicalize().with_context(|| format!("Storage root {} is not usable", root.display()))?;
-        media::ffmpeg::cleanup_partial_hls(&root.join(HLS_DIRECTORY))
-            .context("Could not clean up interrupted HLS renditions")?;
         tracing::info!(folder = %root.display(), "Music storage ready");
-        Ok(Self { root, ready_variants: Arc::default() })
+        Ok(Self { root, hls: Arc::new(hls::HlsCache::new(config)) })
     }
 
     pub fn resolve(&self, relative: &str) -> anyhow::Result<PathBuf> {
@@ -84,23 +108,37 @@ impl Storage {
         Ok(self.root.join(path))
     }
 
-    pub fn existing(&self, relative: &str) -> Option<PathBuf> {
-        self.resolve(relative).ok().filter(|path| path.is_file())
+    pub async fn existing(&self, relative: &str) -> Option<PathBuf> {
+        let path = self.resolve(relative).ok()?;
+        tokio::fs::metadata(&path).await.ok()?.is_file().then_some(path)
     }
 
     pub fn is_library(relative: &str) -> bool {
         Path::new(relative).components().next() == Some(Component::Normal(LIBRARY_DIRECTORY.as_ref()))
     }
 
-    pub fn library_root(&self) -> Option<PathBuf> {
-        Some(self.root.join(LIBRARY_DIRECTORY)).filter(|path| path.is_dir())
+    pub async fn library_root(&self) -> Option<PathBuf> {
+        let root = self.root.join(LIBRARY_DIRECTORY);
+        tokio::fs::metadata(&root).await.ok()?.is_dir().then_some(root)
     }
 
     pub fn audiobooks_root(&self) -> PathBuf {
         self.root.join(AUDIOBOOKS_DIRECTORY)
     }
 
-    pub fn delete(&self, relative: &str) {
+    pub(crate) async fn archive_replaced_track(&self, track: Uuid, relative: &str) -> anyhow::Result<()> {
+        let source = self.resolve(relative)?;
+        let name = source.file_name().context("Missing audio file name")?;
+        let backups = self.root.join(".track-backups").join(track.to_string());
+        tokio::fs::create_dir_all(&backups).await?;
+        // Reserve a fresh directory so a later replacement can never overwrite an earlier backup.
+        let target = backups.join(Uuid::now_v7().to_string());
+        tokio::fs::create_dir(&target).await?;
+        tokio::fs::rename(&source, target.join(name)).await?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_blocking(&self, relative: &str) {
         if relative.trim().is_empty() {
             return;
         }
@@ -135,11 +173,17 @@ impl Storage {
             tokio::fs::create_dir_all(parent).await.context("Could not create the music directory")?;
         }
 
-        let written = write_hashed(&mut input, &path, max_bytes).await;
-        if written.is_err() {
-            remove_file(&path);
-        }
-        let (size_bytes, content_hash) = written?;
+        // Create the cleanup guard together with the file: cancelling while the blocking
+        // open is running must also clean up the file it eventually creates.
+        let (file, mut partial) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let file =
+                std::fs::File::create_new(&path).with_context(|| format!("Could not create {}", path.display()))?;
+            Ok((file, PartialUpload::new(path)))
+        })
+        .await
+        .map_err(AppError::internal)??;
+        let (size_bytes, content_hash) = write_hashed(&mut input, tokio::fs::File::from_std(file), max_bytes).await?;
+        partial.persist();
         Ok(StoredFile { relative_path, size_bytes, content_hash })
     }
 
@@ -181,9 +225,15 @@ impl Storage {
         Ok(full_path)
     }
 
-    pub fn delete_cover(&self, cover_path: &str) {
+    pub(crate) async fn delete_cover(&self, cover_path: &str) {
+        let storage = self.clone();
+        let path = cover_path.to_owned();
+        media::cleanup::run(move || storage.delete_cover_blocking(&path)).await;
+    }
+
+    pub(crate) fn delete_cover_blocking(&self, cover_path: &str) {
         for size in [CoverSize::Full, CoverSize::Thumb, CoverSize::Large] {
-            self.delete(&Self::cover_variant(cover_path, size));
+            self.delete_blocking(&Self::cover_variant(cover_path, size));
         }
     }
 
@@ -191,46 +241,53 @@ impl Storage {
         self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}/{}", quality.slug()))
     }
 
-    pub fn hls_variant_ready(&self, content_hash: &str, quality: AudioQuality) -> bool {
-        let key = format!("{content_hash}:{}", quality.slug());
-        if self.ready_variants.lock().is_ok_and(|ready| ready.contains(&key)) {
-            return true;
-        }
-        let Ok(directory) = self.hls_variant_dir(content_hash, quality) else { return false };
-        let ready = directory.join(HLS_INDEX).is_file() && directory.join(HLS_MEDIA).is_file();
-        if ready && let Ok(mut known) = self.ready_variants.lock() {
-            known.insert(key);
-        }
-        ready
+    pub(crate) async fn delete_transcodes(&self, content_hash: &str) {
+        let storage = self.clone();
+        let hash = content_hash.to_owned();
+        media::cleanup::run(move || storage.delete_transcodes_blocking(&hash)).await;
     }
 
-    pub fn delete_transcodes(&self, content_hash: &str) {
-        if let Ok(mut known) = self.ready_variants.lock() {
-            known.retain(|key| !key.starts_with(&format!("{content_hash}:")));
+    pub(crate) fn delete_transcodes_blocking(&self, content_hash: &str) {
+        for quality in crate::transcode::WARMUP_QUALITIES {
+            self.forget_variant(content_hash, quality);
         }
         match self.resolve(&format!("{HLS_DIRECTORY}/{content_hash}")) {
-            Ok(path) if path.exists() => {
-                if let Err(error) = std::fs::remove_dir_all(&path) {
-                    tracing::error!("Could not delete storage directory {}: {error}", path.display());
-                }
-            }
-            Ok(_) => {}
+            Ok(path) => media::cleanup::remove_dir(&path),
             Err(error) => tracing::error!("Could not delete the transcodes of {content_hash}: {error}"),
         }
     }
 
-    pub fn available_bytes(&self) -> u64 {
-        fs4::available_space(self.root.join(MUSIC_DIRECTORY)).unwrap_or(0)
+    pub async fn available_bytes(&self) -> Option<u64> {
+        let path = self.root.join(MUSIC_DIRECTORY);
+        tokio::task::spawn_blocking(move || fs4::available_space(path)).await.ok()?.ok()
     }
 }
 
-async fn write_hashed(input: &mut (impl AsyncRead + Unpin), path: &Path, max_bytes: i64) -> AppResult<(i64, String)> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-        .with_context(|| format!("Could not create {}", path.display()))?;
+pub(crate) struct PartialUpload(Option<PathBuf>);
+
+impl PartialUpload {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    pub(crate) fn persist(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PartialUpload {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            media::cleanup::defer(move || remove_file(&path));
+        }
+    }
+}
+
+async fn write_hashed(
+    input: &mut (impl AsyncRead + Unpin),
+    mut file: tokio::fs::File,
+    max_bytes: i64,
+) -> AppResult<(i64, String)> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; BUFFER_SIZE];
     let mut size: i64 = 0;
@@ -272,7 +329,7 @@ pub fn hash_file(path: &Path) -> std::io::Result<(i64, String)> {
     Ok((size, hex_lower(&hasher.finalize())))
 }
 
-fn remove_file(path: &Path) {
+pub(crate) fn remove_file(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -285,7 +342,7 @@ mod tests {
     use super::*;
 
     fn storage() -> Storage {
-        Storage { root: PathBuf::from("/storage"), ready_variants: Arc::default() }
+        Storage { root: PathBuf::from("/storage"), hls: Arc::new(hls::HlsCache::new(Default::default())) }
     }
 
     #[test]
@@ -310,23 +367,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn files_in_the_music_folder_are_never_deleted() {
+    #[tokio::test]
+    async fn files_in_the_music_folder_are_never_deleted() {
         let dir = std::env::temp_dir().join(format!("caimack-storage-{}", Uuid::now_v7().simple()));
         let storage = Storage::open(&dir).unwrap();
         std::fs::create_dir_all(dir.join("library/Artist")).unwrap();
         std::fs::write(dir.join("library/Artist/song.mp3"), b"music").unwrap();
         std::fs::write(dir.join("music/upload.mp3"), b"upload").unwrap();
 
-        storage.delete("library/Artist/song.mp3");
-        storage.delete("music/upload.mp3");
+        storage.delete_blocking("library/Artist/song.mp3");
+        storage.delete_blocking("music/upload.mp3");
 
         assert!(dir.join("library/Artist/song.mp3").is_file());
         assert!(!dir.join("music/upload.mp3").exists());
-        assert_eq!(storage.library_root(), Some(storage.root.join("library")));
+        assert_eq!(storage.library_root().await, Some(storage.root.join("library")));
         assert!(Storage::is_library("library/x.mp3") && !Storage::is_library("music/library/x.mp3"));
         assert_eq!(hash_file(&dir.join("library/Artist/song.mp3")).unwrap().0, 5);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_upload_discards_the_partial_file() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("caimack-upload-{}", Uuid::now_v7()));
+        let storage = Storage::open(&dir)?;
+        let (mut writer, reader) = tokio::io::duplex(1);
+        let upload = tokio::spawn(async move { storage.save_track(reader, ".mp3", 10).await });
+        // The second byte can enter the pipe only after save_track has opened the file.
+        writer.write_all(b"ab").await?;
+        upload.abort();
+        assert!(upload.await.unwrap_err().is_cancelled());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while walkdir::WalkDir::new(&dir).into_iter().any(|entry| entry.unwrap().file_type().is_file()) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[tokio::test]

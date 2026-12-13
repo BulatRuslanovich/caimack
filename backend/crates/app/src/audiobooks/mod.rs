@@ -71,7 +71,7 @@ impl Artwork {
 }
 
 pub struct AudioFile {
-    pub path: PathBuf,
+    pub source: crate::storage::OpenedFile,
     pub content_type: &'static str,
     pub etag: String,
 }
@@ -265,18 +265,18 @@ impl Audiobooks {
         let chapter = snapshot.book(id)?.chapter(chapter_id)?;
         let missing = || AppError::not_found("Audiobook audio file not found.");
         let content_type = scan::mime_type(&chapter.path).ok_or_else(missing)?;
-        let path = tokio::fs::canonicalize(snapshot.root.join(&chapter.path)).await.map_err(|_| missing())?;
+        let path = tokio::fs::canonicalize(snapshot.root.join(&chapter.path)).await.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound { missing() } else { AppError::internal(error) }
+        })?;
         if !path.starts_with(&snapshot.root) {
             return Err(missing());
         }
-        let metadata = tokio::fs::metadata(&path).await.map_err(|_| missing())?;
-        if !metadata.is_file() {
-            return Err(missing());
-        }
+        let source = crate::storage::OpenedFile::open(&path).await?.ok_or_else(missing)?;
+        let metadata = &source.metadata;
         let modified = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
         let modified = modified.map_or(0, |time| time.as_nanos());
         let etag = format!("\"{chapter_id}-{}-{modified}\"", metadata.len());
-        Ok(AudioFile { path, content_type, etag })
+        Ok(AudioFile { source, content_type, etag })
     }
 
     fn snapshot(&self) -> Arc<Snapshot> {

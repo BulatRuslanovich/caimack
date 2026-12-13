@@ -13,7 +13,7 @@ import {
   useTheme,
   useThemeChoice,
 } from "@/lib/theme";
-import { COLORWAYS } from "@/lib/themeScript";
+import { COLORWAYS, NEW_YEAR_COLORWAY } from "@/lib/themeScript";
 import { leanBack, useLeanBack } from "@/lib/leanBack";
 import { setVisualizer, useVisualizer } from "@/lib/visualizer";
 import { LIBRARY_DENSITIES, setLibraryDensity, useLibraryDensity } from "@/lib/libraryDensity";
@@ -54,7 +54,7 @@ export function Appearance() {
         }
         value={colorway}
         onChange={setColorway}
-        options={COLORWAYS.map((value) => ({
+        options={COLORWAYS.filter((value) => value !== NEW_YEAR_COLORWAY).map((value) => ({
           value,
           label: t(`settings.colorway.${value}`),
           preview: <ColorwaySwatch colorway={value} palette={palette} />,

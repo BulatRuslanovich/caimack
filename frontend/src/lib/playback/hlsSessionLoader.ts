@@ -82,7 +82,7 @@ export function createSessionAwareLoader(BaseLoader: LoaderConstructor): LoaderC
         onSuccess: (response, stats, responseContext, networkDetails) => {
           if (response.code === ACCEPTED) {
             callbacks.onError(
-              { code: ACCEPTED, text: "HLS is being prepared" },
+              { code: ACCEPTED, text: "HLS playlist unavailable" },
               responseContext,
               networkDetails,
               stats,

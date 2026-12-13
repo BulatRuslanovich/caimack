@@ -14,9 +14,9 @@ export function LoadError({ message, onRetry }: { message: string; onRetry?: () 
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-5 py-3"
+      className="flex flex-wrap items-center gap-3 rounded-sm border-l-2 border-destructive bg-destructive/10 px-5 py-3"
     >
-      <p className="flex-1">{message}</p>
+      <p className="min-w-0 flex-1 wrap-anywhere">{message}</p>
       {onRetry && (
         <Button variant="secondary" size="sm" onClick={onRetry}>
           {t("action.tryAgain")}
@@ -82,7 +82,7 @@ export function Query<T>({
         <div role="status" aria-label={t("common.loading")} className="flex flex-col gap-1">
           {Array.from({ length: SKELETON_ROWS }, (_, row) => (
             <div key={row} className="flex items-center gap-3 px-2.5 py-2">
-              <span className="size-10 shrink-0 animate-pulse rounded-xs bg-raised" />
+              <span className="size-(--library-cover-size) shrink-0 animate-pulse rounded-sm bg-card" />
               <span className="flex flex-1 flex-col gap-2">
                 <span className="h-3 w-2/5 animate-pulse rounded-sm bg-raised" />
                 <span className="h-3 w-1/4 animate-pulse rounded-sm bg-raised" />

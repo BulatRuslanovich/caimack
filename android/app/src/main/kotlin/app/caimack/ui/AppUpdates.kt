@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,6 +43,38 @@ import app.caimack.BuildConfig
 import app.caimack.R
 import app.caimack.updates.AppRelease
 import app.caimack.updates.UpdateState
+
+@Composable
+internal fun ServerVersionBanner(version: String, onDismiss: () -> Unit) {
+    val palette = LocalPalette.current
+    val unknown = version.isEmpty()
+    val title = stringResource(if (unknown) R.string.server_version_unknown_title else R.string.server_version_mismatch_title)
+    val message = if (unknown) {
+        stringResource(R.string.server_version_unknown, BuildConfig.VERSION_NAME)
+    } else {
+        stringResource(R.string.server_version_mismatch, BuildConfig.VERSION_NAME, version)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(palette.warning.copy(alpha = 0.08f), Radius.panel)
+            .border(1.dp, palette.warning.copy(alpha = 0.18f), Radius.panel)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Lucide.TriangleAlert, null, Modifier.padding(top = 1.dp).size(18.dp), tint = palette.warning)
+        Column(
+            Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = palette.warning)
+            Text(message, style = Type.tiny, color = palette.muted)
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterVertically)) {
+            Icon(Lucide.X, stringResource(R.string.server_version_dismiss), tint = palette.muted)
+        }
+    }
+}
 
 @Composable
 internal fun UpdateBanner(state: UpdateState, onDetails: () -> Unit, onDismiss: () -> Unit) {

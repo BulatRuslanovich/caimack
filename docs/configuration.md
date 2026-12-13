@@ -1,0 +1,118 @@
+# Configuration
+
+The root [`.env.example`](../.env.example) is for Compose and the server
+manager. Native development uses [`backend/.env.example`](../backend/.env.example).
+Compose passes only explicitly mapped settings to containers. Use an override
+with `services.backend.environment` to change a native setting that Compose
+does not map. Apply deployment changes with `./caimack.sh start` or `up -d`
+using the same Compose files. Keep environment files and their backups private.
+
+## Compose and manager
+
+Only the entries marked required need values for a base deployment. Boolean
+settings use `true` or `false`. Relative mount paths are based on the deployment
+directory.
+
+| Variable | Default | Meaning and constraints |
+| --- | --- | --- |
+| `PUBLIC_DOMAIN` | Required | Hostname for Caddy. Replace the example hostname. |
+| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy ports. HTTPS also publishes UDP. |
+| `BACKEND_PORT` | `8080` | Host loopback port. The container always listens on 8080 in the base stack. |
+| `CAIMACK_VERSION` | `latest` | GHCR image tag for image deployments, e.g. `1.3.0`. Use a matching release checkout to keep deployment files in sync. |
+| `COMPOSE_FILE` | Manager uses base + image override | Colon-separated file list for the manager. It saves the selected build and MERT overrides here. |
+| `CAIMACK_SOURCE_URL` | Upstream repository | HTTP(S) source URL embedded in a locally built web image. |
+| `POSTGRES_USER`, `POSTGRES_DB` | `music`, `music` | Initial database role and database. |
+| `POSTGRES_PASSWORD` | Required | Initial database password. Use a URL-safe secret such as hex because Compose interpolates it into `DATABASE_URL`. |
+| `OWNER_USERNAME` | `admin` | Bootstrap owner. The manager accepts 5–20 lowercase letters, digits, dots, underscores or hyphens, starting with a letter or digit. |
+| `OWNER_PASSWORD` | Required in Compose | Initial owner password. A native backend can omit it once the owner exists and reset is off. |
+| `OWNER_RESET_PASSWORD` | `false` | Set the configured owner's password and revoke sessions at startup. See [password recovery](server-manager.md#owner-and-password-recovery). |
+| `JWT_SIGNING_KEY` | Required | Secret of at least 32 bytes. Keep it stable to preserve access token validation across restarts. |
+| `JWT_ACCESS_TOKEN_MINUTES`, `JWT_REFRESH_TOKEN_DAYS` | `10`, `30` | Positive integer token lifetimes. |
+| `MUSIC_LIBRARY_PATH` | `./library` | Existing music mounted at `/storage/library`. |
+| `MUSIC_LIBRARY_ACCESS` | `ro` | Use `rw` for mutating source files. |
+| `MUSIC_STORAGE_PATH` | `./storage` | Writable application storage mounted at `/storage`. |
+| `AUDIOBOOKS_PATH` | `./audiobooks` | Host audiobook directory mounted at `/storage/audiobooks`. |
+| `PUID`, `PGID` | `1000`, `1000` | Numeric UID and GID for the API and MERT. Grant directory traversal and file read access on the music mount, plus write access where needed. |
+| `LIBRARY_SCAN_INTERVAL_MINUTES` | `60` | Nonnegative integer. `0` keeps startup and manual scans and disables recurring scans. |
+| `RENAME_MUSIC_FILES`, `EXPORT_MUSIC_METADATA` | `false` | Independently enable [changes to music files](library-files.md). |
+| `MAX_UPLOAD_BODY_BYTES` | `268435456` | Caddy request size limit in bytes. Audiobook upload routes use a separate fixed 2 GiB proxy limit. |
+| `BETTER_LYRICS_API_KEY` | Unset | Optional key for uncached Better Lyrics requests. |
+| `MUSIC_SPOTIFY_BROWSER_ENABLED` | `false` | Allow sandboxed Chromium to read Spotify playlists when the embedded track list is incomplete or unavailable. Also applies to native deployments. |
+| `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
+| `HLS_WARMUP` | `false` | Prepare eligible AAC variants at startup and after imports. Leave off to generate them only on playback requests. |
+| `HLS_MIN_FREE_MIB` | `1024` | Free space to preserve on the filesystem containing `STORAGE_ROOT/hls`. Use a nonnegative integer in MiB. |
+| `BACKGROUND_HEAVY_JOBS` | Half available CPU threads, bounded to 1–4 | Shared analysis/FFmpeg concurrency. Explicit integers are clamped to 1–16. |
+| `RUST_LOG` | `info` | Level or tracing filter directives. |
+| `LOG_FORMAT` | `text` | `text` or `json`, passed to API, migrator and MERT. |
+
+HLS workers check available space before encoding and account for other
+encodes in progress. The reserve is a threshold, so the cache can grow while
+there is room. Space checks during encoding run once a second. For a strict
+size limit, mount a separate volume at `/storage/hls` and set a reserve smaller
+than that volume.
+
+When space runs low, background warmup stops. Playback requests can reclaim
+space from old completed variants, starting with the least recently used.
+Cleanup skips open files, temporary directories and variants used in the last
+15 minutes. A sweep considers up to 128 candidates at most once every 30
+seconds. If space is still insufficient, HLS creation waits for a new request.
+Original streams and existing renditions remain available.
+
+PostgreSQL initialization values apply to an empty volume. Editing them in
+`.env` does not change existing roles, passwords or database names.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `POSTGRES_MEMORY_LIMIT`, `BACKEND_MEMORY_LIMIT`, `FRONTEND_MEMORY_LIMIT` | `1g`, `1g`, `512m` | Compose memory limits. |
+| `POSTGRES_SHARED_BUFFERS`, `POSTGRES_EFFECTIVE_CACHE_SIZE` | `256MB`, `1536MB` | PostgreSQL cache allocation and planner cache estimate. |
+| `POSTGRES_WORK_MEM`, `POSTGRES_MAINTENANCE_WORK_MEM` | `32MB`, `256MB` | Per-operation and maintenance memory settings. |
+| `POSTGRES_TEMP_FILE_LIMIT`, `POSTGRES_MAX_WAL_SIZE` | `4GB`, `2GB` | Temporary file limit and WAL checkpoint threshold. |
+
+## Optional LAN HTTP
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LAN_HTTP_HOST` | Required by `compose.lan.yml` | Private, loopback or link-local IPv4 address for the HTTP site and its cookie policy. |
+| `LAN_HTTP_CIDR` | Required by `compose.lan.yml` | Allowed client subnet in CIDR notation. |
+| `LAN_HTTP_PORT` | `8082` | Published port for the LAN endpoint. |
+
+See [local HTTP setup](android-local-http.md#enable-the-lan-endpoint-on-the-server).
+
+## Optional MERT
+
+| Variable | Default | Meaning and constraints |
+| --- | --- | --- |
+| `MERT_GPU_BACKEND` | `auto` | Manager selection. Also accepts `nvidia` and `amd`. |
+| `MERT_KFD_GID`, `MERT_RENDER_GID` | Required for AMD | Numeric host device group IDs. The manager can discover them locally. |
+| `MERT_CACHE_PATH` | `./storage/models/mert` | Writable cache for downloaded weights. |
+| `MERT_MEMORY_LIMIT` | `4g` | Container system RAM limit. GPU memory is managed by the worker process. |
+| `MERT_IDLE_TIMEOUT_SECONDS` | `300` | Idle time before worker exit. `0` keeps the loaded worker resident. |
+| `MERT_LOAD_TIMEOUT_SECONDS` | `1800` | Startup limit including the initial download. |
+| `MERT_INFERENCE_TIMEOUT_SECONDS` | `90` | Per-request worker limit. Keep below the API's 120-second HTTP timeout. |
+| `MERT_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. |
+
+Use positive load and inference timeouts. Keep a nonzero idle timeout above
+the backend's normal 30-second retry interval. See [MERT](mert.md) for enabling
+the Compose overlay, GPU requirements and the worker lifecycle.
+
+## Native backend and web development
+
+The Rust [configuration loader](../backend/crates/app/src/config.rs) defines
+the native defaults below. Shared settings such as the JWT key, owner and scan
+parameters keep the meanings above.
+
+| Variable | Native default | Meaning and constraints |
+| --- | --- | --- |
+| `APP_ENV` | `production` | `production` or `development`. The latter permits non-secure session cookies. |
+| `LISTEN_ADDR` | `0.0.0.0:8080` | Socket address. The development example uses `127.0.0.1:5199`. |
+| `DATABASE_URL` | Required | PostgreSQL connection URL, also required by `caimack migrate`. |
+| `STORAGE_ROOT` | `/storage` | Writable root with `music`, `covers`, `library` and `audiobooks` subdirectories. |
+| `TRUSTED_PROXIES` | Loopback and RFC 1918 IPv4 ranges | Comma-separated CIDR networks whose forwarding headers the API can trust. Restrict to actual proxy networks when exposing a custom topology. |
+| `RECOMMENDATIONS_ENABLED` | `false` | Enables recommendation routes and the embedding pipeline. Compose controls it through the recommendation overlay. |
+| `MERT_URL` | `http://127.0.0.1:8090` | HTTP(S) URL for an enabled native API. Compose sets `http://mert:8090`. |
+| `LRCLIB_BASE_URL`, `DEEZER_BASE_URL` | `https://lrclib.net`, `https://api.deezer.com` | Optional nonempty provider URL overrides. |
+| `YANDEX_MUSIC_BASE_URL`, `YANDEX_MUSIC_CLIENT`, `YANDEX_MUSIC_SIGN_KEY` | Built-in Yandex endpoint, client identifier and protocol signing value | Optional nonempty provider overrides. Normal setup uses the provider defaults and connects a user token in the app. |
+| `MUSIC_EXTRACTOR`, `MUSIC_CHROMIUM` | `yt-dlp`, `chromium-headless-shell` | Executable paths for supported provider imports. |
+| `NO_COLOR` | Unset | If present, disables colour in backend text logs. |
+| `BACKEND_INTERNAL_URL` | `http://127.0.0.1:5199` | Backend target for the Next.js development proxy. The base Compose frontend container sets its internal backend address. |
+| `NEXT_DISABLE_API_PROXY` | Unset | Set to `1` to disable Next.js development rewrites to the backend. |

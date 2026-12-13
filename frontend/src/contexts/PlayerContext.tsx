@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { useAudiobookExperiment } from "@/lib/audiobookExperiment";
 import { deviceId, recordEvent } from "@/lib/events";
 import { connectEqualizer } from "@/lib/playback/equalizer";
+import type { TrackEndReason } from "@/lib/playback/playbackEngineTypes";
 import {
   advanceIn,
   materializeQueue,
@@ -16,6 +17,7 @@ import {
   startPlaybackQueue,
 } from "@/lib/playback/playerQueue";
 import { queueEntries } from "@/lib/playback/queueEntries";
+import { radioSourceFor, unpackRadioEntries, withRadioEntry } from "@/lib/playback/radioEntries";
 import type {
   PlaybackCollection,
   PlayQueueOptions,
@@ -108,7 +110,9 @@ function PlayerSessionProvider({
     queueRef,
     orderRef,
     originalQueueRef,
+    updateQueue,
     applyQueue,
+    editRevision,
     currentTrack,
     nextTrack,
     restoreSession,
@@ -132,8 +136,8 @@ function PlayerSessionProvider({
   } = usePlaybackPreferences();
   const [localOutput, setLocalOutput] = useState(true);
 
-  const trackEnded = useRef(() => {});
-  const onTrackEnded = useCallback(() => trackEnded.current(), []);
+  const trackEnded = useRef<(reason: TrackEndReason) => void>(() => {});
+  const onTrackEnded = useCallback((reason: TrackEndReason) => trackEnded.current(reason), []);
 
   const sleep = useSleepTimer(() => setIsPlaying(false));
   const stopsAtTrackEnd = sleep.timer?.kind === "trackEnd";
@@ -157,7 +161,7 @@ function PlayerSessionProvider({
     autoplay: autoplay && localOutput,
     queueRef,
     orderRef,
-    applyQueue,
+    applyQueue: updateQueue,
     setCurrentIndex,
   });
 
@@ -178,6 +182,9 @@ function PlayerSessionProvider({
     getDuration,
     recoverSource,
     startQueue,
+    playEntry,
+    skipCurrent,
+    interruptCurrent,
     resetProgress,
     resumeAt,
   } = usePlaybackEngine({
@@ -216,7 +223,7 @@ function PlayerSessionProvider({
       radioSession,
       collection,
     },
-    isPlaying,
+    { isPlaying, localOutput, editRevision },
     {
       restoreQueue: restoreSession,
       restorePreferences,
@@ -247,9 +254,8 @@ function PlayerSessionProvider({
 
       resetRadio();
       if (session) restoreRadioSession(session);
-      startQueue(tracks[safeIndex]);
-
       originalQueueRef.current = queueEntries(tracks);
+      startQueue(originalQueueRef.current[safeIndex]);
       const next = startPlaybackQueue(originalQueueRef.current, safeIndex, shuffled);
       applyQueue(next.queue, next.order);
       setCollection(sourceCollection ?? null);
@@ -281,7 +287,13 @@ function PlayerSessionProvider({
         );
       }
       stopRadioSession();
-      replaceQueue(tracks, startIndex, options.shuffle, undefined, options.collection);
+      replaceQueue(
+        tracks.map((track) => withRadioEntry(track)),
+        startIndex,
+        options.shuffle,
+        undefined,
+        options.collection,
+      );
     },
     [replaceQueue, stopRadioSession],
   );
@@ -324,57 +336,60 @@ function PlayerSessionProvider({
           return;
 
         case "play":
+          if (!auto && direction === 1) skipCurrent();
           setCurrentIndex(step.index);
-          resetProgress();
-          setIsPlaying(true);
+          playEntry(queueRef.current[step.index]);
       }
     },
-    [orderRef, queueRef, resetProgress, seek, setCurrentIndex],
+    [orderRef, playEntry, queueRef, seek, setCurrentIndex, skipCurrent],
   );
 
   const { choose: chooseSleepTimer } = sleep;
 
-  useEffect(() => {
-    trackEnded.current = () => {
-      if (!stopsAtTrackEnd) {
-        advance(1, { auto: true });
-        return;
-      }
-
-      chooseSleepTimer(null);
-      setIsPlaying(false);
-
-      const step = advanceIn(orderRef.current, currentIndex, 1, repeat === "all");
-      if (step.kind === "play") {
-        setCurrentIndex(step.index);
-        resetProgress();
+  useLayoutEffect(() => {
+    trackEnded.current = (reason) => {
+      const replay = repeat === "one" && reason === "completed";
+      if (stopsAtTrackEnd) {
+        chooseSleepTimer(null);
+        setIsPlaying(false);
+        // Cue the entry that would have played next, without starting it.
+        const step = advanceIn(orderRef.current, currentIndex, 1, repeat === "all");
+        const index = !replay && step.kind === "play" ? step.index : currentIndex;
+        const track = queueRef.current[index];
+        if (track) startQueue(track);
+        setCurrentIndex(index);
+      } else if (replay && currentTrack) {
+        playEntry(currentTrack);
       } else {
-        seek(0);
+        advance(1, { auto: true });
       }
     };
   }, [
     advance,
     chooseSleepTimer,
     currentIndex,
+    currentTrack,
     orderRef,
+    playEntry,
+    queueRef,
     repeat,
-    resetProgress,
-    seek,
     setCurrentIndex,
+    startQueue,
     stopsAtTrackEnd,
   ]);
 
   const startRadio = useCallback(
     async (seedTrack?: Track | null, signal?: AbortSignal) => {
-      const tracks = await startRadioSession(seedTrack, signal);
-      if (tracks) {
+      const result = await startRadioSession(seedTrack, signal);
+      if (result) {
         tagSource(
-          tracks.filter((track) => track.id !== seedTrack?.id).map((track) => track.id),
-          radioSource(Boolean(seedTrack)),
+          result.tracks.filter((track) => track.id !== seedTrack?.id).map((track) => track.id),
+          radioSourceFor(result.session.mode),
+          result.session.sessionId ?? undefined,
         );
-        replaceQueue(tracks, 0);
+        replaceQueue(result.tracks, 0, undefined, result.session);
       }
-      return tracks !== null;
+      return result !== null;
     },
     [replaceQueue, startRadioSession],
   );
@@ -469,6 +484,7 @@ function PlayerSessionProvider({
     orderRef,
     live,
     applyQueue,
+    updateQueue,
     setCurrentIndex,
     noteRadioInsert,
   });
@@ -500,6 +516,7 @@ function PlayerSessionProvider({
   );
 
   const clearQueue = useCallback(() => {
+    interruptCurrent();
     stopRadioSession();
     resetRadio();
 
@@ -508,7 +525,15 @@ function PlayerSessionProvider({
     setCurrentIndex(-1);
     setIsPlaying(false);
     resetProgress();
-  }, [applyQueue, originalQueueRef, resetProgress, resetRadio, setCurrentIndex, stopRadioSession]);
+  }, [
+    applyQueue,
+    interruptCurrent,
+    originalQueueRef,
+    resetProgress,
+    resetRadio,
+    setCurrentIndex,
+    stopRadioSession,
+  ]);
 
   const jumpTo = useCallback(
     (index: number) => {
@@ -517,10 +542,9 @@ function PlayerSessionProvider({
       const next = selectQueueEntry(queueRef.current, live.current.currentIndex, index);
       applyQueue(next.queue, next.order);
       setCurrentIndex(next.index);
-      resetProgress();
-      setIsPlaying(true);
+      playEntry(next.queue[next.index]);
     },
-    [applyQueue, queueRef, resetProgress, setCurrentIndex],
+    [applyQueue, playEntry, queueRef, setCurrentIndex],
   );
 
   const takeOver = useCallback(
@@ -719,7 +743,7 @@ function PlayerSessionProvider({
       tracks: Track[],
       command: Extract<import("@/lib/playback/connect").ConnectCommand, { type: "play" }>,
     ) => {
-      const original = queueEntries(tracks);
+      const original = queueEntries(unpackRadioEntries(tracks, command.radio));
       const next = command.order
         ? materializeQueue(original, command.order, command.index)
         : startPlaybackQueue(original, command.index, command.shuffle);

@@ -37,10 +37,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("fetches and decodes the actual track, loading only the current deck", async () => {
-  await prepareVinylDeck("track", 180, new AbortController().signal);
+  await prepareVinylDeck("track", 180, new AbortController().signal, "new");
   expect(enableVinylScratch).toHaveBeenLastCalledWith(true);
   expect(fetchWithSession).toHaveBeenCalledWith(
-    "/api/tracks/track/stream",
+    "/api/tracks/track/stream?v=new",
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
   expect(loadVinylScratchTrack).toHaveBeenCalledWith("track", expect.any(Array), 24_000);

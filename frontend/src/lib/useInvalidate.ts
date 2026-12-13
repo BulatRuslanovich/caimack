@@ -4,18 +4,14 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { invalidates } from "@/lib/queries";
+import { invalidateScopes, type InvalidationScope } from "@/lib/queries";
 
-export function useInvalidate(): (...scopes: (keyof typeof invalidates)[]) => void {
+export function useInvalidate() {
   const client = useQueryClient();
 
   return useCallback(
-    (...scopes: (keyof typeof invalidates)[]) => {
-      for (const scope of scopes) {
-        for (const queryKey of invalidates[scope]) {
-          void client.invalidateQueries({ queryKey });
-        }
-      }
+    (...scopes: InvalidationScope[]) => {
+      void invalidateScopes(client, scopes);
     },
     [client],
   );

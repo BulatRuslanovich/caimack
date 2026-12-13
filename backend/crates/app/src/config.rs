@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,11 +11,13 @@ use serde::Deserialize;
 #[derive(Debug, Clone)]
 pub struct Config {
     pub app_env: AppEnv,
+    pub lan_http_host: Option<Ipv4Addr>,
     pub recommendations_enabled: bool,
     pub listen_addr: SocketAddr,
     pub database: DatabaseConfig,
     pub jwt: JwtConfig,
     pub storage_root: PathBuf,
+    pub hls: HlsConfig,
     pub owner: OwnerConfig,
     pub lrclib_base_url: String,
     pub better_lyrics_api_key: Option<String>,
@@ -105,21 +107,37 @@ pub struct YandexMusicConfig {
 pub struct MusicSourcesConfig {
     pub extractor: PathBuf,
     pub chromium: PathBuf,
-    pub chromium_no_sandbox: bool,
+    pub spotify_browser_enabled: bool,
 }
 
 impl Default for MusicSourcesConfig {
     fn default() -> Self {
-        Self { extractor: "yt-dlp".into(), chromium: "chromium-headless-shell".into(), chromium_no_sandbox: false }
+        Self { extractor: "yt-dlp".into(), chromium: "chromium-headless-shell".into(), spotify_browser_enabled: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct HlsConfig {
+    pub warmup: bool,
+    pub min_free_bytes: u64,
+}
+
+impl Default for HlsConfig {
+    fn default() -> Self {
+        Self { warmup: false, min_free_bytes: 1024 * 1024 * 1024 }
     }
 }
 
 #[derive(Deserialize)]
 struct Env {
     #[serde(default)]
+    hls_warmup: bool,
+    hls_min_free_mib: Option<u64>,
+    #[serde(default)]
     recommendations_enabled: bool,
     #[serde(default = "default_app_env")]
     app_env: AppEnv,
+    lan_http_host: Option<Ipv4Addr>,
     #[serde(default = "default_listen_addr")]
     listen_addr: String,
     database_url: Option<String>,
@@ -159,7 +177,7 @@ struct Env {
     music_extractor: Option<PathBuf>,
     music_chromium: Option<PathBuf>,
     #[serde(default)]
-    music_chromium_no_sandbox: bool,
+    music_spotify_browser_enabled: bool,
 }
 
 impl Config {
@@ -170,6 +188,12 @@ impl Config {
 
     fn from(env: Env) -> anyhow::Result<Self> {
         let mut problems = Vec::new();
+
+        if let Some(host) = env.lan_http_host
+            && !(host.is_private() || host.is_loopback() || host.is_link_local())
+        {
+            problems.push("LAN_HTTP_HOST must be a private, loopback or link-local IPv4 address.".to_owned());
+        }
 
         let database_url = env.database_url.filter(|url| !url.trim().is_empty()).unwrap_or_else(|| {
             problems.push("DATABASE_URL is required, e.g. postgres://music:password@localhost:5432/music.".to_owned());
@@ -235,11 +259,12 @@ impl Config {
         let music_sources = MusicSourcesConfig {
             extractor: env.music_extractor.unwrap_or_else(|| "yt-dlp".into()),
             chromium: env.music_chromium.unwrap_or_else(|| "chromium-headless-shell".into()),
-            chromium_no_sandbox: env.music_chromium_no_sandbox,
+            spotify_browser_enabled: env.music_spotify_browser_enabled,
         };
         Ok(Self {
             music_sources,
             app_env: env.app_env,
+            lan_http_host: env.lan_http_host,
             listen_addr,
             recommendations_enabled: env.recommendations_enabled,
             rename_music_files: env.rename_music_files,
@@ -251,6 +276,13 @@ impl Config {
                 refresh_token_days: env.jwt_refresh_token_days,
             },
             storage_root: env.storage_root,
+            hls: HlsConfig {
+                warmup: env.hls_warmup,
+                min_free_bytes: match env.hls_min_free_mib {
+                    Some(mib) => mib.checked_mul(1024 * 1024).context("HLS_MIN_FREE_MIB is too large")?,
+                    None => HlsConfig::default().min_free_bytes,
+                },
+            },
             owner: OwnerConfig {
                 username: env.owner_username,
                 password: env.owner_password.filter(|password| !password.trim().is_empty()),
@@ -297,6 +329,10 @@ fn default_refresh_token_days() -> i64 {
 
 fn default_storage_root() -> PathBuf {
     PathBuf::from("/storage")
+}
+
+pub fn storage_root_from_env() -> PathBuf {
+    std::env::var_os("STORAGE_ROOT").map_or_else(default_storage_root, PathBuf::from)
 }
 
 fn default_owner_username() -> String {
@@ -355,8 +391,29 @@ mod tests {
 
         assert_eq!(config.database.max_connections, 40);
         assert_eq!(config.app_env, AppEnv::Production);
+        assert_eq!(config.lan_http_host, None);
+        assert!(!config.music_sources.spotify_browser_enabled);
         assert_eq!(config.trusted_proxies.len(), 5);
         assert_eq!(config.library_scan_interval, Some(Duration::from_secs(3600)));
+        Ok(())
+    }
+
+    #[test]
+    fn local_http_and_spotify_browser_are_independent_opt_ins() -> anyhow::Result<()> {
+        let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
+        vars.push(("LAN_HTTP_HOST", "192.168.10.5"));
+        let lan = env(&vars)?;
+        assert_eq!(lan.app_env, AppEnv::Production);
+        assert_eq!(lan.lan_http_host, Some(Ipv4Addr::new(192, 168, 10, 5)));
+        assert!(!lan.music_sources.spotify_browser_enabled);
+        vars.pop();
+        vars.push(("LAN_HTTP_HOST", "0.0.0.0"));
+        assert!(env(&vars).is_err());
+        vars.pop();
+        vars.push(("MUSIC_SPOTIFY_BROWSER_ENABLED", "true"));
+        let browser = env(&vars)?;
+        assert!(browser.music_sources.spotify_browser_enabled);
+        assert_eq!(browser.lan_http_host, None);
         Ok(())
     }
 
@@ -379,6 +436,22 @@ mod tests {
         enabled.push(("EXPORT_MUSIC_METADATA", "true"));
         assert!(env(&enabled)?.export_music_metadata);
         assert!(!env(&enabled)?.rename_music_files);
+        Ok(())
+    }
+
+    #[test]
+    fn hls_warmup_is_opt_in_and_reserve_is_in_mib() -> anyhow::Result<()> {
+        let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
+        let defaults = env(&vars)?.hls;
+        assert!(!defaults.warmup);
+        assert_eq!(defaults.min_free_bytes, 1 << 30);
+        vars.extend([("HLS_WARMUP", "true"), ("HLS_MIN_FREE_MIB", "128")]);
+        let config = env(&vars)?.hls;
+        assert!(config.warmup);
+        assert_eq!(config.min_free_bytes, 128 << 20);
+        vars.pop();
+        vars.push(("HLS_MIN_FREE_MIB", "18446744073709551615"));
+        assert!(env(&vars).is_err());
         Ok(())
     }
 

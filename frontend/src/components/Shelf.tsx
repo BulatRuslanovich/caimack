@@ -51,7 +51,7 @@ export function Shelf<T extends string, U extends string>({
     const update = () => {
       const furthest = element.scrollWidth - element.clientWidth;
       const atStart = element.scrollLeft <= 1;
-      const atEnd = element.scrollLeft >= furthest - 1;
+      const atEnd = element.scrollLeft >= furthest - 2;
       setEdges((edges) =>
         edges.atStart === atStart && edges.atEnd === atEnd ? edges : { atStart, atEnd },
       );
@@ -65,7 +65,7 @@ export function Shelf<T extends string, U extends string>({
       resize.disconnect();
       element.removeEventListener("scroll", update);
     };
-  }, []);
+  }, [children]);
 
   const scroll = (direction: 1 | -1) => {
     const element = shelf.current;
@@ -83,8 +83,9 @@ export function Shelf<T extends string, U extends string>({
     const gap = Number.parseFloat(getComputedStyle(element).columnGap);
     const step = firstCard.getBoundingClientRect().width + gap;
     const visible = Math.max(1, Math.floor((element.clientWidth + gap + 1) / step));
-    const pageStart = Math.round(element.scrollLeft / step);
-    element.scrollTo({ left: (pageStart + direction * visible) * step, behavior });
+    const pagePosition = Math.round(element.scrollLeft / step) / visible;
+    const page = direction === 1 ? Math.floor(pagePosition) + 1 : Math.ceil(pagePosition) - 1;
+    element.scrollTo({ left: page * visible * step, behavior });
   };
 
   return (
@@ -101,10 +102,10 @@ export function Shelf<T extends string, U extends string>({
         note={note}
         href={href}
         actions={
-          (wholeCards || !(edges.atStart && edges.atEnd)) && (
+          !(edges.atStart && edges.atEnd) && (
             <div
               className={cn(
-                "flex gap-1",
+                "flex gap-1 max-sm:gap-0 max-sm:pointer-coarse:hidden",
                 !wholeCards &&
                   "opacity-0 transition-opacity duration-150 ease-brand group-focus-within/section:opacity-100 group-hover/section:opacity-100 max-md:hidden",
               )}

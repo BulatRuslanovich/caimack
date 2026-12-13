@@ -4,8 +4,14 @@
 
 import { deviceId } from "@/lib/events";
 import { api } from "@/lib/api";
+import { randomUuid } from "@/lib/randomUuid";
 import { useConnect } from "@/lib/playback/useConnectPlayback";
 import type { AudiobookHandoff } from "@/lib/playback/connect";
+import {
+  useSleepTimer,
+  type SleepTimer,
+  type SleepTimerChoice,
+} from "@/lib/playback/useSleepTimer";
 import { useT } from "@/contexts/I18nContext";
 import {
   downloadAudiobook,
@@ -29,6 +35,7 @@ import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
 import {
   createContext,
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -60,6 +67,8 @@ interface AudiobookPlayer {
   muted: boolean;
   setVolume: (volume: number) => void;
   toggleMute: () => void;
+  sleepTimer: SleepTimer | null;
+  setSleepTimer: ((choice: SleepTimerChoice) => void) | null;
   close: () => void;
   transferTo: (id: string | null) => Promise<void>;
 }
@@ -137,7 +146,7 @@ interface AudiobookProviderProps {
   children: ReactNode;
 }
 
-export function AudiobookProvider({
+export const AudiobookProvider = memo(function AudiobookProvider({
   scope,
   enabled,
   experimentReady,
@@ -188,6 +197,19 @@ export function AudiobookProvider({
   const lastBookReport = useRef<{ key: string; connection: string; selection: number } | null>(
     null,
   );
+  const {
+    timer: sleepTimer,
+    gain: sleepGain,
+    choose: setSleepTimer,
+  } = useSleepTimer(() => {
+    if (!current.current) return;
+    selectionId.current++;
+    loadId.current++;
+    selecting.current = false;
+    audioRef.current?.pause();
+    setPlaying(false);
+    setPending(false);
+  });
   const reportLocal = useCallback(() => {
     if (!connected || !connectionId || !ownDevice) return Promise.resolve();
     const send = async () => {
@@ -278,12 +300,13 @@ export function AudiobookProvider({
     selecting.current = false;
     loadId.current++;
     current.current = null;
+    setSleepTimer(null);
     unload();
     setActive(null);
     setPlaying(false);
     setPending(false);
     onActiveChange(false);
-  }, [checkpoint, onActiveChange, unload]);
+  }, [checkpoint, onActiveChange, setSleepTimer, unload]);
 
   useEffect(() => {
     if (!enabled) controller.current?.abort();
@@ -323,9 +346,9 @@ export function AudiobookProvider({
 
   useEffect(() => {
     if (!audioRef.current) return;
-    audioRef.current.volume = volume;
+    audioRef.current.volume = volume * sleepGain;
     audioRef.current.muted = muted;
-  }, [volume, muted]);
+  }, [volume, muted, sleepGain]);
 
   const reportPlayError = (error: unknown) => {
     if (error instanceof DOMException) {
@@ -393,6 +416,7 @@ export function AudiobookProvider({
     }
 
     const request = ++loadId.current;
+    if (session?.book.id !== book.id) setSleepTimer(null);
     current.current = null;
     unload();
     pauseMusic();
@@ -541,7 +565,7 @@ export function AudiobookProvider({
     playing,
   });
   const remoteAction = async (command: AudiobookHandoff, device = remoteTarget) => {
-    if (device) await api.connectCommand(crypto.randomUUID(), device, command);
+    if (device) await api.connectCommand(randomUuid(), device, command);
     else if (online) await receiveBook(command, AbortSignal.timeout(12_000));
     else if (remoteBook) await start(remoteBook, command.chapterId, false, command);
   };
@@ -575,7 +599,7 @@ export function AudiobookProvider({
       : clock.getSnapshot().positionMs;
     audio.pause();
     try {
-      await api.connectCommand(crypto.randomUUID(), device, {
+      await api.connectCommand(randomUuid(), device, {
         type: "playAudiobook",
         bookId: session.book.id,
         chapterId: session.book.chapters[session.chapterIndex].id,
@@ -692,6 +716,10 @@ export function AudiobookProvider({
 
     const next = session.chapterIndex + 1;
     const completed = next >= session.book.chapters.length;
+    const stopAtEnd =
+      sleepTimer?.kind === "trackEnd" ||
+      (sleepTimer?.kind === "minutes" && sleepTimer.endsAt <= Date.now());
+    if (completed || stopAtEnd) setSleepTimer(null);
     const chapter = session.book.chapters[completed ? session.chapterIndex : next];
     session.progress =
       catalog.checkpoint(
@@ -700,7 +728,7 @@ export function AudiobookProvider({
         session.progress,
       ) ?? session.progress;
     setPlaying(false);
-    if (!completed && !selecting.current) void start(session.book, chapter.id, true);
+    if (!completed && !stopAtEnd && !selecting.current) void start(session.book, chapter.id, true);
   };
 
   const play = (book: Audiobook, chapterId?: string) => {
@@ -899,6 +927,8 @@ export function AudiobookProvider({
           muted,
           setVolume,
           toggleMute,
+          sleepTimer: enabled && active ? sleepTimer : null,
+          setSleepTimer: enabled && active ? setSleepTimer : null,
           transferTo,
           close,
         },
@@ -952,4 +982,4 @@ export function AudiobookProvider({
       />
     </AudiobookContext.Provider>
   );
-}
+});

@@ -10,6 +10,30 @@ use crate::paging::{PageRequest, Paged};
 use crate::text::normalize_username;
 use crate::{AppError, AppResult, json};
 
+#[derive(Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueAges {
+    enrichment: Option<i64>,
+    music_imports: Option<i64>,
+}
+
+// Match the workers' claim predicates. A reclaimed job has only been
+// waiting since its lease expired, even if it was originally due earlier.
+pub async fn queue_ages(db: &PgPool) -> AppResult<QueueAges> {
+    Ok(sqlx::query_as(
+        "SELECT
+          (SELECT floor(extract(epoch FROM now() - min(greatest(next_attempt_at, locked_until))))::bigint
+           FROM enrichment_jobs WHERE next_attempt_at <= now() AND (locked_until IS NULL OR locked_until < now())
+          ) AS enrichment,
+          (SELECT floor(extract(epoch FROM now() - min(greatest(runnable_at, locked_until))))::bigint
+           FROM music_imports WHERE state IN ('queued','running','waiting') AND runnable_at <= now()
+             AND (locked_until IS NULL OR locked_until < now())
+          ) AS music_imports",
+    )
+    .fetch_one(db)
+    .await?)
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthUserDto {
@@ -153,4 +177,39 @@ pub async fn revoke_sessions(db: &PgPool, auth: &AuthService, id: Uuid) -> AppRe
 async fn revoke_tokens(conn: &mut sqlx::PgConnection, id: Uuid) -> AppResult<()> {
     sqlx::query!("DELETE FROM refresh_tokens WHERE user_id = $1", id).execute(&mut *conn).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    #[cfg_attr(not(feature = "integration-tests"), ignore = "requires PostgreSQL with CREATE DATABASE permission")]
+    async fn queue_ages_only_measure_time_available_to_workers(db: PgPool) -> anyhow::Result<()> {
+        sqlx::raw_sql(
+            "INSERT INTO artists(id,name,normalized_name,created_at) VALUES (gen_random_uuid(),'Test','test',now());
+             UPDATE enrichment_jobs SET next_attempt_at=now()+interval '1 hour';
+             INSERT INTO users(id,username,password_hash,created_at) VALUES (gen_random_uuid(),'test','test',now());
+             INSERT INTO music_imports(id,user_id,request,state,runnable_at,locked_until)
+             SELECT gen_random_uuid(),id,'{}','running',now()-interval '1 day',now()+interval '1 hour' FROM users;
+             INSERT INTO music_imports(id,user_id,request,state,runnable_at)
+             SELECT gen_random_uuid(),id,'{}','finished',now()-interval '2 days' FROM users;",
+        )
+        .execute(&db)
+        .await?;
+        let ages = queue_ages(&db).await?;
+        assert_eq!(ages.enrichment, None);
+        assert_eq!(ages.music_imports, None);
+
+        sqlx::raw_sql(
+            "UPDATE enrichment_jobs SET next_attempt_at=now()-interval '5 minutes';
+             UPDATE music_imports SET locked_until=now()-interval '1 minute' WHERE state='running';",
+        )
+        .execute(&db)
+        .await?;
+        let ages = queue_ages(&db).await?;
+        assert!(matches!(ages.enrichment, Some(300..=330)));
+        assert!(matches!(ages.music_imports, Some(60..=90)));
+        Ok(())
+    }
 }

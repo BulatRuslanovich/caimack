@@ -41,6 +41,8 @@ export function VirtualList({
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => document.getElementById("content"),
+    initialOffset: () =>
+      typeof document === "undefined" ? 0 : (document.getElementById("content")?.scrollTop ?? 0),
     getItemKey: (index) => {
       const item = items[index];
       return isValidElement(item) && item.key != null ? item.key : index;
