@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::path::Path;
 use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 use super::audio::Audio;
 use super::model::{query, rank, same_recording};
 use super::{Candidate, ImportItem, ImportRequest, ImportSummary, Music, PlaylistSnapshot, Recording};
-use crate::upload::UploadMode;
+use crate::upload::{UploadMode, Uploads};
 use crate::{AppError, AppResult};
 
 pub(super) const MAX_PLAYLIST_ITEMS: usize = 10_000;
@@ -46,6 +47,46 @@ struct LocalTrack {
     codec: Option<String>,
     file_path: String,
     content_hash: String,
+}
+
+impl LocalTrack {
+    async fn same_audio(&self, uploads: &Uploads, candidate: &Path) -> AppResult<bool> {
+        // Analysis writes cues and the fingerprint atomically. The cues carry
+        // their shared source version. Recheck the local selection after staging.
+        let cached = sqlx::query_scalar::<_, Option<Vec<i32>>>(
+            "SELECT f.fingerprint FROM readable_tracks t
+             LEFT JOIN track_cues c ON c.track_id=t.id AND c.source_hash=t.content_hash AND c.version=$4 AND c.succeeded
+             LEFT JOIN track_fingerprints f ON f.track_id=c.track_id
+             WHERE t.id=$1 AND t.content_hash=$2 AND t.file_path=$3",
+        )
+        .bind(self.id)
+        .bind(&self.content_hash)
+        .bind(&self.file_path)
+        .bind(media::cues::VERSION)
+        .fetch_optional(&uploads.db)
+        .await?;
+        let Some(cached) = cached else { return Ok(false) };
+        let Some(path) = uploads.storage.existing(&self.file_path).await else { return Ok(false) };
+        let candidate = candidate.to_owned();
+        let hash = self.content_hash.clone();
+        let error = tokio::task::spawn_blocking(move || {
+            let reference = match cached {
+                Some(items) => {
+                    // A file can be edited in place before the next library scan.
+                    if crate::storage::hash_file(&path).ok()?.1 != hash {
+                        return None;
+                    }
+                    items.into_iter().map(|item| u32::from_ne_bytes(item.to_ne_bytes())).collect()
+                }
+                None => media::analysis::fingerprint_only(&path).ok()??,
+            };
+            let incoming = media::analysis::fingerprint_only(&candidate).ok()??;
+            reco::duplicates::bit_error(&reference, &incoming)
+        })
+        .await
+        .map_err(AppError::internal)?;
+        Ok(error.is_some_and(|error| error <= reco::duplicates::MAX_BIT_ERROR))
+    }
 }
 
 impl Music {
@@ -227,7 +268,7 @@ impl Music {
         let audio = self.stage(user, &candidate, search_query, native_playlist).await?;
         let mut metadata = audio.metadata().await?;
         validate_duration(&target.track, &candidate.track, &metadata)?;
-        if metadata.codec != Some("flac") || !self.same_audio(&local, &audio).await {
+        if metadata.codec != Some("flac") || !local.same_audio(&self.uploads, &audio.path).await? {
             return Err(AppError::conflict("The source no longer has the verified FLAC copy."));
         }
         if let Some(path) = self.uploads.storage.existing(&local.file_path).await
@@ -536,7 +577,7 @@ impl Music {
 
         if let Some(local) = local {
             let upgrade = if let Some((candidate, audio, _, (true, _))) = &best {
-                self.same_audio(&local, audio).await.then_some(candidate)
+                local.same_audio(&self.uploads, &audio.path).await?.then_some(candidate)
             } else {
                 None
             };
@@ -628,20 +669,6 @@ impl Music {
                 },
             )
         }))
-    }
-
-    async fn same_audio(&self, local: &LocalTrack, audio: &Audio) -> bool {
-        let Some(path) = self.uploads.storage.existing(&local.file_path).await else { return false };
-        let candidate = audio.path.clone();
-        tokio::task::spawn_blocking(move || {
-            let reference = media::analysis::analyze(&path, None).ok()?.fingerprint?;
-            let incoming = media::analysis::analyze(&candidate, None).ok()?.fingerprint?;
-            reco::duplicates::bit_error(&reference, &incoming)
-        })
-        .await
-        .ok()
-        .flatten()
-        .is_some_and(|error| error <= reco::duplicates::MAX_BIT_ERROR)
     }
 
     async fn publish(

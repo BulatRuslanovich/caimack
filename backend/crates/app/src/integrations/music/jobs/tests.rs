@@ -245,3 +245,74 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
     yandex_worker.abort();
     Ok(())
 }
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn upgrade_uses_only_the_current_recording_fingerprint(db: PgPool) -> anyhow::Result<()> {
+    if !media::ffmpeg::is_present().await {
+        eprintln!("ffmpeg is required to create test audio");
+        return Ok(());
+    }
+    let scratch = Scratch::new().await?;
+    let uploads = Uploads {
+        db: db.clone(),
+        storage: Storage::open(&scratch.file("storage"))?,
+        transcodes: TranscodeQueue::new().0,
+        enrichment: EnrichmentQueue::new().0,
+        hashes: Default::default(),
+    };
+    let bytes = audio_fixture(&scratch, "candidate.flac", 16).await?;
+    let candidate = scratch.file("candidate.flac");
+    let local = LocalTrack {
+        id: Uuid::now_v7(),
+        artist: "Artist".into(),
+        duration: 16,
+        codec: Some("flac".into()),
+        file_path: "music/local.flac".into(),
+        content_hash: crate::sync::hash(&bytes),
+    };
+    let path = uploads.storage.resolve(&local.file_path)?;
+    tokio::fs::write(&path, &bytes).await?;
+    sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
+        .bind(local.id)
+        .execute(&db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,original_file_name,mime_type,
+                           file_size,content_hash,created_at)
+         VALUES ($1,'Track','track',$1,16,$2,$2,'audio/flac',$3,$4,now())",
+    ).bind(local.id).bind(&local.file_path).bind(bytes.len() as i64).bind(&local.content_hash).execute(&db).await?;
+
+    // No prior analysis is required for an upgrade.
+    assert!(local.same_audio(&uploads, &candidate).await?);
+    let print = media::analysis::fingerprint_only(&candidate)?.unwrap();
+    let stored: Vec<_> = print.iter().map(|item| i32::from_ne_bytes(item.to_ne_bytes())).collect();
+    sqlx::query(
+        "INSERT INTO track_cues(track_id,source_hash,version,succeeded,analyzed_at) VALUES ($1,$2,$3,true,now())",
+    )
+    .bind(local.id)
+    .bind(&local.content_hash)
+    .bind(media::cues::VERSION)
+    .execute(&db)
+    .await?;
+    sqlx::query("INSERT INTO track_fingerprints(track_id,fingerprint) VALUES ($1,$2)")
+        .bind(local.id)
+        .bind(&stored)
+        .execute(&db)
+        .await?;
+    assert!(local.same_audio(&uploads, &candidate).await?);
+
+    // An unscanned edit must not be approved using the cached match.
+    tokio::fs::write(&path, b"changed").await?;
+    assert!(!local.same_audio(&uploads, &candidate).await?);
+    tokio::fs::write(&path, bytes).await?;
+
+    // A conflicting fingerprint proves that a current cache hit skips decoding.
+    let different: Vec<_> = stored.iter().map(|item| !item).collect();
+    sqlx::query("UPDATE track_fingerprints SET fingerprint=$1").bind(&different).execute(&db).await?;
+    assert!(!local.same_audio(&uploads, &candidate).await?);
+    sqlx::query("UPDATE track_cues SET source_hash='old'").execute(&db).await?;
+    assert!(local.same_audio(&uploads, &candidate).await?);
+    sqlx::query("UPDATE tracks SET content_hash='replacement'").execute(&db).await?;
+    assert!(!local.same_audio(&uploads, &candidate).await?);
+    Ok(())
+}

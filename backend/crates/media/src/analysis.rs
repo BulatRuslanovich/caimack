@@ -62,12 +62,43 @@ pub fn analyze_cancelable(
     analyze_file(file, path, emit, cancelled)
 }
 
+/// Use the same decoder, downmix and resampler as the library analysis.
+/// Chromaprint only consumes the first two minutes of audio.
+pub fn fingerprint_only(path: &Path) -> anyhow::Result<Option<Vec<u32>>> {
+    let file = File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
+    decode(file, path, None, None, || false)
+}
+
+#[derive(Default)]
+struct Detectors {
+    cues: CueDetector,
+    key: KeyDetector,
+    loudness: LoudnessMeter,
+}
+
 pub fn analyze_file(
     file: File,
     path: &Path,
     emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
     cancelled: impl Fn() -> bool,
 ) -> anyhow::Result<Analysis> {
+    let mut detectors = Detectors::default();
+    let fingerprint = decode(file, path, Some(&mut detectors), emit, cancelled)?;
+    Ok(Analysis {
+        cues: detectors.cues.complete(),
+        loudness: detectors.loudness.complete(),
+        key: detectors.key.complete(),
+        fingerprint,
+    })
+}
+
+fn decode(
+    file: File,
+    path: &Path,
+    mut detectors: Option<&mut Detectors>,
+    emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
+    cancelled: impl Fn() -> bool,
+) -> anyhow::Result<Option<Vec<u32>>> {
     const _: () = assert!(key::SAMPLE_RATE == cues::SAMPLE_RATE && fingerprint::SAMPLE_RATE == cues::SAMPLE_RATE);
 
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
@@ -88,10 +119,7 @@ pub fn analyze_file(
 
     let mut windows = emit.map(|emit| WindowSink { emit, samples: Vec::with_capacity(mert::WINDOW_SAMPLES) });
 
-    let mut detector = CueDetector::default();
-    let mut key = KeyDetector::default();
     let mut fingerprint = FingerprintBuilder::default();
-    let mut loudness = LoudnessMeter::default();
     let mut streams: Option<(Resampler, Option<Resampler>)> = None;
     let mut interleaved: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
@@ -118,7 +146,9 @@ pub fn analyze_file(
         let channels = decoded.spec().channels().count().max(1);
         let rate = decoded.spec().rate();
         decoded.copy_to_vec_interleaved(&mut interleaved);
-        loudness.feed(&interleaved, channels, rate);
+        if let Some(full) = &mut detectors {
+            full.loudness.feed(&interleaved, channels, rate);
+        }
 
         mono.clear();
         mono.extend(interleaved.chunks_exact(channels).map(downmix));
@@ -129,9 +159,13 @@ pub fn analyze_file(
         });
         for_cues.clear();
         to_cues.process(&mono, &mut for_cues);
-        detector.feed(&for_cues);
-        key.feed(&for_cues);
         fingerprint.feed(&for_cues);
+        if let Some(full) = &mut detectors {
+            full.cues.feed(&for_cues);
+            full.key.feed(&for_cues);
+        } else if fingerprint.is_full() {
+            return Ok(fingerprint.complete());
+        }
 
         if let (Some(to_mert), Some(sink)) = (to_mert, windows.as_mut()) {
             for_mert.clear();
@@ -147,8 +181,10 @@ pub fn analyze_file(
     };
     for_cues.clear();
     to_cues.finish(&mut for_cues);
-    detector.feed(&for_cues);
-    key.feed(&for_cues);
+    if let Some(full) = detectors {
+        full.cues.feed(&for_cues);
+        full.key.feed(&for_cues);
+    }
     fingerprint.feed(&for_cues);
 
     if let (Some(mut to_mert), Some(mut sink)) = (to_mert, windows) {
@@ -159,12 +195,7 @@ pub fn analyze_file(
         }
     }
 
-    Ok(Analysis {
-        cues: detector.complete(),
-        loudness: loudness.complete(),
-        key: key.complete(),
-        fingerprint: fingerprint.complete(),
-    })
+    Ok(fingerprint.complete())
 }
 
 fn downmix(frame: &[f32]) -> f32 {

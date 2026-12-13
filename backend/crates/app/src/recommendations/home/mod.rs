@@ -100,8 +100,6 @@ impl Recommendations {
         section_size: i64,
     ) -> AppResult<HomeFeedDto> {
         let size = section_size.clamp(1, 50);
-        let shelf_size = usize::try_from(size).unwrap_or(reco::shelves::SHELF_SIZE).min(reco::shelves::SHELF_SIZE);
-        let listener = self.listeners.get(&self.db, user).await?;
 
         let (stats, recently_added, recently_played, (favorites, favorite_count), new_albums, own_playlists) = tokio::try_join!(
             overview::stats(&self.db, storage, stats, user),
@@ -117,11 +115,15 @@ impl Recommendations {
 
         let quick_places = quick_places(&recently_played);
         let quick_album_ids: Vec<Uuid> = quick_places.iter().filter_map(|track| track.album_id).collect();
-        let (personal, mix, mut quick_albums) = tokio::try_join!(
-            async { if self.enabled { self.personal_shelves(user, &listener, shelf_size).await } else { Ok(vec![]) } },
-            async { if self.enabled { self.daily_mix_for(user, &listener).await } else { Ok(vec![]) } },
-            self.albums_by_ids(&quick_album_ids),
-        )?;
+        let personalized = async {
+            if !self.enabled {
+                return Ok((vec![], vec![]));
+            }
+            let listener = self.listeners.get(&self.db, user).await?;
+            let shelf_size = usize::try_from(size).unwrap_or(reco::shelves::SHELF_SIZE).min(reco::shelves::SHELF_SIZE);
+            tokio::try_join!(self.personal_shelves(user, &listener, shelf_size), self.daily_mix_for(user, &listener))
+        };
+        let ((personal, mix), mut quick_albums) = tokio::try_join!(personalized, self.albums_by_ids(&quick_album_ids))?;
 
         let (artist_shelf, track_shelves) = arrange(personal);
         let mut track_shelves = track_shelves.into_iter();
@@ -226,4 +228,34 @@ fn arrange(personal: Vec<Hydrated>) -> (Option<Hydrated>, Vec<Hydrated>) {
     track_shelves.sort_by_key(|shelf| SHELF_PRIORITY.iter().position(|key| *key == shelf.shelf.base_key()));
     track_shelves.truncate(MAX_TRACK_SHELVES);
     (artist_shelf, track_shelves)
+}
+
+#[cfg(all(test, feature = "integration-tests"))]
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn feed_without_personal_shelves_skips_the_listener(db: sqlx::PgPool) -> anyhow::Result<()> {
+    let user = Uuid::now_v7();
+    sqlx::query("INSERT INTO users(id,username,password_hash,created_at) VALUES ($1,'listener','unused',now())")
+        .bind(user)
+        .execute(&db)
+        .await?;
+    let directory = tempfile::tempdir()?;
+    let storage = Storage::open(directory.path())?;
+    let mut recommendations = Recommendations::new(db.clone());
+    // Make any listener load fail, even if it would otherwise return an empty profile.
+    sqlx::query("ALTER TABLE taste_rules RENAME TO unavailable_rules").execute(&db).await?;
+    let empty = recommendations.feed(&storage, &StatsCache::default(), user, 20).await?;
+    assert!(empty.blocks.is_empty());
+
+    sqlx::raw_sql(
+        "INSERT INTO artists(id,name,normalized_name,created_at) VALUES (md5('artist')::uuid,'Artist','artist',now());
+         INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,
+                            original_file_name,mime_type,file_size,content_hash,created_at)
+         SELECT md5(i::text)::uuid,'Song','song',md5('artist')::uuid,180,i||'.mp3',i||'.mp3','audio/mpeg',1,md5(i::text),now()
+         FROM generate_series(1,8) i;"
+    ).execute(&db).await?;
+    recommendations.enabled = false;
+    let feed = recommendations.feed(&storage, &StatsCache::default(), user, 20).await?;
+    assert_eq!(feed.blocks.iter().map(|block| block.key.as_str()).collect::<Vec<_>>(), ["newArrivals"]);
+    assert_eq!(feed.stats.track_count, 8);
+    Ok(())
 }
