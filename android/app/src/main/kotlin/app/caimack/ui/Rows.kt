@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -153,6 +155,7 @@ fun TrackRow(
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
+    val haptic = LocalUiHaptics.current
     val container = LocalContainer.current
     val playback = container.player.state.collectAsState().value
     val synchronization by container.syncStore.status.collectAsState()
@@ -186,9 +189,17 @@ fun TrackRow(
             )
             .then(if (checked == null) {
                 Modifier.alpha(if (available) 1f else 0.38f)
-                    .combinedClickable(enabled = available, onLongClick = { actions = true }, onClick = onClick)
+                    .combinedClickable(
+                        enabled = available,
+                        hapticFeedbackEnabled = false,
+                        onLongClick = { haptic(PlayerHaptic.LongPress); actions = true },
+                        onClick = hapticClick(PlayerHaptic.Button, onClick),
+                    )
             } else {
-                Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox) { onClick() }
+                Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox) {
+                    haptic(PlayerHaptic.Selection)
+                    onClick()
+                }
             })
             .heightIn(min = 48.dp)
             .padding(start = inset, top = density.rowPadding, bottom = density.rowPadding, end = 4.dp),
@@ -233,7 +244,7 @@ fun TrackRow(
                 Lucide.EllipsisVertical,
                 stringResource(R.string.menu_more),
                 tint = palette.faint,
-                modifier = Modifier.clip(CircleShape).clickable(enabled = available) { actions = true }.padding(15.dp).size(18.dp),
+                modifier = Modifier.clip(CircleShape).clickable(enabled = available) { haptic(PlayerHaptic.Button); actions = true }.padding(15.dp).size(18.dp),
             )
         }
     }

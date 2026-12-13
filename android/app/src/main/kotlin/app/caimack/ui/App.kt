@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -165,6 +167,7 @@ fun App(user: User, dark: Boolean, colorway: Colorway) {
     CompositionLocalProvider(
         LocalArtworkRevision provides (artworkRevision + syncArtworkRevision),
         LocalArtworkResolver provides resolveArtwork,
+        LocalUiHaptics provides rememberPlayerHaptics(),
     ) {
         val adaptive = colorway == Colorway.Cover
         val cover = if (toneEnabled || adaptive) {
@@ -214,7 +217,10 @@ private fun AppContent(
     val snackbar = remember { SnackbarHostState() }
     var account by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val openAccount: () -> Unit = { focus.clearFocus(); account = true }
+    val openAccount = hapticClick(PlayerHaptic.Button) {
+        focus.clearFocus()
+        account = true
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
@@ -514,7 +520,8 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(label: String, i
     val feedback = remember { InsetRipple() }
     Column(
         Modifier.weight(1f).fillMaxSize().then(feedback.targetModifier)
-            .selectable(selected = active, interactionSource = feedback.interactions, indication = null, role = Role.Tab, onClick = onClick),
+            .selectable(selected = active, interactionSource = feedback.interactions, indication = null, role = Role.Tab,
+                onClick = if (active) onClick else hapticClick(PlayerHaptic.Selection, onClick)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {

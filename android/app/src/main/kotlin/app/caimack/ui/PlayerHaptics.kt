@@ -9,14 +9,26 @@ import androidx.compose.ui.platform.LocalView
 import app.caimack.haptics.PlayerHaptic
 import app.caimack.haptics.TactileFeedback
 
+internal val LocalUiHaptics = staticCompositionLocalOf<(PlayerHaptic) -> Unit> { {} }
+
+@Composable
+internal fun hapticClick(event: PlayerHaptic, onClick: () -> Unit): () -> Unit {
+    val haptic = LocalUiHaptics.current
+    return {
+        haptic(event)
+        onClick()
+    }
+}
+
 @Composable
 internal fun rememberPlayerHaptics(): (PlayerHaptic) -> Unit {
-    val enabled by LocalContainer.current.haptics.touchEnabled.collectAsState()
-    val currentEnabled by rememberUpdatedState(enabled)
+    val preferences = LocalContainer.current.haptics
     val view = LocalView.current
-    val feedback = remember(view) {
-        TactileFeedback({ currentEnabled }, SystemClock::uptimeMillis) { event ->
+    val feedback = remember(view, preferences) {
+        TactileFeedback({ preferences.touchEnabled.value }, SystemClock::uptimeMillis) { event ->
             val type = when (event) {
+                PlayerHaptic.Selection -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+                PlayerHaptic.LongPress -> HapticFeedbackConstants.LONG_PRESS
                 PlayerHaptic.Button -> HapticFeedbackConstants.CONTEXT_CLICK
                 PlayerHaptic.Skip, PlayerHaptic.Favorite, PlayerHaptic.Confirm -> HapticFeedbackConstants.CONFIRM
                 PlayerHaptic.Boundary -> HapticFeedbackConstants.REJECT

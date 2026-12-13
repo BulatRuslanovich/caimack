@@ -3,7 +3,6 @@ package app.caimack.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -13,7 +12,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import app.caimack.R
 import app.caimack.haptics.MusicHapticsStatus
-import app.caimack.haptics.PlayerHaptic
 
 @Composable
 internal fun HapticsSettings(touch: Boolean, music: Boolean) {
@@ -21,20 +19,16 @@ internal fun HapticsSettings(touch: Boolean, music: Boolean) {
     val touchEnabled by preferences.touchEnabled.collectAsState()
     val musicEnabled by preferences.musicEnabled.collectAsState()
     val status by preferences.musicStatus.collectAsState()
-    val feedback = rememberPlayerHaptics()
     if (touch) {
         val label = stringResource(R.string.settings_touch_haptics)
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                SettingLabel(label,
-                    stringResource(if (preferences.tactileAvailable) R.string.settings_touch_haptics_hint else R.string.settings_touch_haptics_unavailable),
-                    modifier = Modifier.weight(1f).padding(end = 12.dp))
-                Toggle(modifier = Modifier.semantics { contentDescription = label }, checked = touchEnabled && preferences.tactileAvailable, enabled = preferences.tactileAvailable,
-                    onCheckedChange = preferences::setTouchEnabled)
-            }
-            if (preferences.tactileAvailable) TextButton(onClick = { feedback(PlayerHaptic.Confirm) }, enabled = touchEnabled) {
-                Text(stringResource(R.string.settings_haptics_preview))
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.weight(1f).padding(end = 12.dp), style = Type.body)
+            Toggle(
+                modifier = Modifier.semantics { contentDescription = label },
+                checked = touchEnabled && preferences.tactileAvailable,
+                enabled = preferences.tactileAvailable,
+                onCheckedChange = preferences::setTouchEnabled,
+            )
         }
     }
     if (music) {

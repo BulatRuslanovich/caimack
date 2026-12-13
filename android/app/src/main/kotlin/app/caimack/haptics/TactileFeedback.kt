@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.haptics
 
-internal enum class PlayerHaptic { Button, Skip, Favorite, Tick, Boundary, SwipeArmed, SwipeCancelled, Confirm }
+internal enum class PlayerHaptic { Button, Selection, LongPress, Skip, Favorite, Tick, Boundary, SwipeArmed, SwipeCancelled, Confirm }
 
 internal class TactileFeedback(
     private val enabled: () -> Boolean,

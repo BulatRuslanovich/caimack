@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -54,7 +56,7 @@ internal fun CategoryFilterRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showClear) item(key = "clear") {
-            IconButton(onClick = onClear, modifier = categoryAnimation()) {
+            IconButton(onClick = hapticClick(PlayerHaptic.Selection, onClear), modifier = categoryAnimation()) {
                 Icon(Lucide.X, stringResource(R.string.collection_clear_filter), tint = LocalPalette.current.muted)
             }
         }
@@ -73,7 +75,7 @@ internal fun LazyItemScope.CategoryFilter(
     FilterChip(
         modifier = modifier,
         selected = active,
-        onClick = onClick,
+        onClick = hapticClick(PlayerHaptic.Selection, onClick),
         label = { Text(stringResource(label)) },
         shape = CircleShape,
         border = null,
@@ -135,7 +137,7 @@ internal fun LazyItemScope.HomeCategory(
 private fun HomeSegment(label: Int, selected: Boolean, color: Color, onClick: () -> Unit) {
     FilterChip(
         selected = selected,
-        onClick = onClick,
+        onClick = hapticClick(PlayerHaptic.Selection, onClick),
         label = { Text(stringResource(label), maxLines = 1) },
         shape = CircleShape,
         border = null,

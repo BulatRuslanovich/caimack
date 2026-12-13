@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,12 +22,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -59,7 +59,7 @@ internal fun LibraryDragGrid(
     val state = rememberLazyGridState()
     val density = LocalLibraryDensity.current
     val pixels = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val haptic = LocalUiHaptics.current
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     val latestKeys by rememberUpdatedState(keys)
@@ -130,7 +130,7 @@ internal fun LibraryDragGrid(
     LaunchedEffect(destination == "up") { latestParentDropActive(destination == "up") }
     LaunchedEffect(scopeKey) { state.scrollToItem(0) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { gridOrigin = it.positionInRoot() }
-        .testTag("library-drag-grid").pointerInput(enabled, scopeKey, pendingKeys != null) {
+        .testTag("library-drag-grid").pointerInput(enabled, scopeKey, pendingKeys != null, haptic) {
         if (!enabled || pendingKeys != null) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -144,7 +144,7 @@ internal fun LibraryDragGrid(
             if (hit == null || key !in latestKeys) return@awaitEachGesture
             landed = null; active = key; pointer = at; dragSize = hit.size
             grab = at - Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat())
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptic(PlayerHaptic.LongPress)
             try {
                 while (true) {
                     // Once held, own the gesture before the child grid can scroll.

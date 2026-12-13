@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
+import app.caimack.haptics.PlayerHaptic
 import app.caimack.api.LibraryItem
 import app.caimack.api.LibraryFolder
 import app.caimack.api.LibraryChange
@@ -477,7 +478,7 @@ private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, 
     val saved = library.any { it.kind == kind && it.id == id }
     val failure = stringResource(R.string.collection_failed)
     val label = stringResource(if (saved) R.string.collection_remove else R.string.collection_add)
-    val toggle = {
+    val toggle = hapticClick(PlayerHaptic.Button) {
         scope.launch {
             pending = true
             try {

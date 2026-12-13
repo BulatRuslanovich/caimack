@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -65,9 +67,13 @@ fun Toggle(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val haptic = LocalUiHaptics.current
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = { value ->
+            onCheckedChange(value)
+            haptic(PlayerHaptic.Selection)
+        },
         modifier = modifier,
         enabled = enabled,
         colors = SwitchDefaults.colors(
@@ -150,7 +156,7 @@ fun Tab(label: String, active: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .selectable(selected = active, role = Role.Tab, onClick = onClick)
+            .selectable(selected = active, role = Role.Tab, onClick = if (active) onClick else hapticClick(PlayerHaptic.Selection, onClick))
             .drawBehind {
                 if (!active) return@drawBehind
                 val line = 2.dp.toPx()

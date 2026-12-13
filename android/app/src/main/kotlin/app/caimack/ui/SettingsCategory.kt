@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import app.caimack.R
+import app.caimack.haptics.PlayerHaptic
 
 enum class SettingsCategory(val key: String, val title: Int, val hint: Int) {
     Playback("playback", R.string.settings_playback, R.string.settings_playback_intro),
@@ -23,6 +24,7 @@ enum class SettingsCategory(val key: String, val title: Int, val hint: Int) {
 @Composable
 internal fun SettingsOverview(query: String = "") {
     val navigate = LocalNavigate.current
+    val haptic = LocalUiHaptics.current
     val resources = LocalResources.current
     // Observe locale changes as well as the query (Resources itself can be reused).
     LocalConfiguration.current
@@ -44,6 +46,7 @@ internal fun SettingsOverview(query: String = "") {
                 SettingsCategory.Updates -> Lucide.Download
             }
             LibraryEntry(stringResource(category.title), stringResource(category.hint), icon) {
+                haptic(PlayerHaptic.Selection)
                 navigate(if (category == SettingsCategory.Listening) ListeningRoute() else SettingsSectionRoute(category.key))
             }
         }

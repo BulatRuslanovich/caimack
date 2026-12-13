@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import app.caimack.haptics.PlayerHaptic
 import app.caimack.R
 import app.caimack.api.HomeBlock
 import app.caimack.api.SearchResults
@@ -433,7 +434,7 @@ internal fun CollectionTransportButton(
 ) {
     val palette = LocalPalette.current
     Box(
-        Modifier.size(size).clip(CircleShape).background(palette.action).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        Modifier.size(size).clip(CircleShape).background(palette.action).clickable(enabled = enabled, role = Role.Button, onClick = hapticClick(PlayerHaptic.Button, onClick)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(if (playing) Lucide.Pause else Lucide.Play,
