@@ -528,8 +528,8 @@ internal fun LibraryFilters(filter: String, downloadedOnly: Boolean, audiobooksE
     CategoryFilterRow(filter to downloadedOnly, filter != "all" || downloadedOnly, { onFilter("all"); onDownloaded(false) }) {
         if (downloadedOnly) downloadedChip()
         val categories = listOf(
-            "audiobook" to R.string.nav_audiobooks, "playlist" to R.string.nav_playlists,
-            "album" to R.string.nav_albums, "artist" to R.string.nav_artists,
+            "playlist" to R.string.nav_playlists, "album" to R.string.nav_albums,
+            "artist" to R.string.nav_artists, "audiobook" to R.string.nav_audiobooks,
         )
         items(categories.filter { (filter == "all" || it.first == filter) && (audiobooksEnabled || it.first != "audiobook") }, key = { it.first }) { (kind, label) ->
             CategoryFilter(label, filter == kind) { onFilter(if (filter == kind) "all" else kind) }

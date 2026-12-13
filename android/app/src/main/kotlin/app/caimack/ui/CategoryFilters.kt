@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -50,6 +51,7 @@ internal fun CategoryFilterRow(
 ) {
     if (autoReset) LaunchedEffect(selection, showClear) { scroll.animateScrollToItem(0) }
     LazyRow(
+        modifier = Modifier.fillMaxWidth(),
         state = scroll,
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
