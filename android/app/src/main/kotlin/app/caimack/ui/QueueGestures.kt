@@ -7,7 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,11 +28,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import app.caimack.haptics.PlayerHaptic
 import kotlin.math.abs
+import kotlin.math.sign
 
 @Composable
 internal fun QueueGestures(
@@ -77,35 +81,32 @@ internal fun QueueGestures(
 
     val swipe = Modifier.pointerInput(enabled, revision) {
         if (!enabled) return@pointerInput
+        fun updateOffset(value: Float) {
+            val wasArmed = abs(offset) >= threshold
+            offset = value.coerceIn(-size.width.toFloat(), size.width.toFloat())
+            val armed = abs(offset) >= threshold
+            if (armed != wasArmed) {
+                feedback(if (armed) PlayerHaptic.SwipeArmed else PlayerHaptic.SwipeCancelled)
+            }
+        }
         try {
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    if (!reordering) {
-                        offset = 0f
-                        threshold = minOf(88.dp.toPx(), size.width * 0.30f)
-                        dragging = true
-                    }
-                },
-                onDragCancel = { settle() },
-                onDragEnd = {
-                    if (dragging) {
-                        val released = offset
-                        settle()
-                        if (abs(released) >= threshold) {
-                            feedback(PlayerHaptic.Confirm)
-                            if (released < 0f) remove() else playNext()
-                        }
-                    }
-                },
-            ) { _, amount ->
-                if (dragging) {
-                    val previous = offset
-                    offset = (offset + amount).coerceIn(-size.width.toFloat(), size.width.toFloat())
-                    val wasArmed = abs(previous) >= threshold
-                    val armed = abs(offset) >= threshold
-                    if (armed != wasArmed) {
-                        feedback(if (armed) PlayerHaptic.SwipeArmed else PlayerHaptic.SwipeCancelled)
-                    }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val initialOffset = awaitQueueSwipe(down) ?: return@awaitEachGesture
+                if (reordering) return@awaitEachGesture
+                threshold = minOf(88.dp.toPx(), size.width * 0.30f)
+                dragging = true
+                offset = 0f
+                updateOffset(initialOffset)
+                val completed = drag(down.id) { change ->
+                    updateOffset(offset + change.positionChange().x)
+                    change.consume()
+                }
+                val released = offset
+                settle()
+                if (completed && abs(released) >= threshold) {
+                    feedback(PlayerHaptic.Confirm)
+                    if (released < 0f) remove() else playNext()
                 }
             }
         } finally {
@@ -170,6 +171,23 @@ internal fun QueueGestures(
             if (offset == 0f) drawContent() else clipRect { this@drawWithContent.drawContent() }
         }.graphicsLayer { translationX = offset }
         content(slide, body)
+    }
+}
+
+// Give the list first chance at diagonal movement and ignore small sideways drift.
+private suspend fun AwaitPointerEventScope.awaitQueueSwipe(down: PointerInputChange): Float? {
+    val slop = viewConfiguration.touchSlop
+    val swipeSlop = 2f * slop
+    while (true) {
+        val change = awaitPointerEvent().changes.singleOrNull() ?: return null
+        if (change.id != down.id || !change.pressed || change.isConsumed) return null
+        val delta = change.position - down.position
+        if (abs(delta.x) >= swipeSlop && abs(delta.x) >= 2f * abs(delta.y)) {
+            change.consume()
+            return delta.x - sign(delta.x) * swipeSlop
+        }
+        if (abs(delta.y) >= slop) return null
+        if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) return null
     }
 }
 
