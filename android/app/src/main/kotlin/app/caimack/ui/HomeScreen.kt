@@ -127,13 +127,13 @@ private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: Bo
         if (fallback && tracks.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.home_downloaded), Modifier.weight(1f), style = Type.section)
-                CollectionPlayButton(tracks.map { it.id }) { container.player.play(tracks, 0, "home:downloads") }
+                CollectionPlayButton(tracks.map { it.id }, downloadedOnly = true) { container.player.play(tracks, 0, "home:downloads", downloadedOnly = true) }
             }
         }
         if (audiobooks != null) homeAudiobook(audiobooks)
         if (tracks.isEmpty()) item { Empty(stringResource(if (fallback) R.string.home_empty_downloads else R.string.downloads_empty_title)) }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
-            TrackRow(track, onClick = { container.player.play(tracks, index, "home:downloads") })
+            TrackRow(track, downloadedOnly = true, onClick = { container.player.play(tracks, index, "home:downloads", downloadedOnly = true) })
         }
     }
 }
@@ -415,13 +415,14 @@ private fun Collage(collage: List<Track>, lead: Track, modifier: Modifier) {
 }
 
 @Composable
-internal fun CollectionPlayButton(trackIds: List<String>, enabled: Boolean = true, size: Dp = 52.dp, iconSize: Dp = 22.dp, onPlay: () -> Unit) {
+internal fun CollectionPlayButton(trackIds: List<String>, enabled: Boolean = true, size: Dp = 52.dp, iconSize: Dp = 22.dp, downloadedOnly: Boolean = false, onPlay: () -> Unit) {
     val player = LocalContainer.current.player
     val state by player.state.collectAsStateWithLifecycle()
     val available = LocalAvailableTracks.current
     val collection = if (LocalOfflineLibrary.current) trackIds.filter { it in available } else trackIds
-    val automatic = displayedRadio().notes.keys
-    val active = matchesCollection(collection, state.queue.map { it.id }, state.current?.id, automatic)
+    val radio = displayedRadio()
+    val active = downloadedOnly == radio.downloadedOnly &&
+        matchesCollection(collection, state.queue.map { it.id }, state.current?.id, radio.notes.keys)
     CollectionTransportButton(active && state.playing, enabled, size, iconSize) {
         if (active) player.toggle() else onPlay()
     }
@@ -447,9 +448,9 @@ internal fun CollectionTransportButton(
 }
 
 @Composable
-fun PlayActions(modifier: Modifier = Modifier, enabled: Boolean = true, trackIds: List<String> = emptyList(), onPlay: () -> Unit) {
+fun PlayActions(modifier: Modifier = Modifier, enabled: Boolean = true, trackIds: List<String> = emptyList(), downloadedOnly: Boolean = false, onPlay: () -> Unit) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        CollectionPlayButton(trackIds, enabled = enabled, onPlay = onPlay)
+        CollectionPlayButton(trackIds, enabled = enabled, downloadedOnly = downloadedOnly, onPlay = onPlay)
         CollectionShuffleButton(enabled)
     }
 }
@@ -492,7 +493,7 @@ private fun QuickTiles(blocks: List<HomeBlock>, nav: NavController, play: (List<
         val tracks = block.tracks.orEmpty()
         if (block.layout == "Tile") {
             tiles += {
-                Tile(stringResource(R.string.home_liked_songs), pluralStringResource(R.plurals.count_tracks, block.totalCount ?: tracks.size, block.totalCount ?: tracks.size), { nav.navigate(FavoritesRoute) }, tracks.firstOrNull()?.let { trackCover(it) }) {
+                Tile(stringResource(R.string.home_liked_songs), pluralStringResource(R.plurals.count_tracks, block.totalCount ?: tracks.size, block.totalCount ?: tracks.size), { nav.navigate(FavoritesRoute()) }, tracks.firstOrNull()?.let { trackCover(it) }) {
                     Mosaic(tracks)
                 }
             }
@@ -596,8 +597,8 @@ private fun blockTitle(block: HomeBlock): String {
 
 private fun blockLink(block: HomeBlock): Any? = when (block.baseKey) {
     "dailyMix" -> MixRoute("daily")
-    "favorites" -> FavoritesRoute
-    "quickTiles" -> RecentRoute
+    "favorites" -> FavoritesRoute()
+    "quickTiles" -> RecentRoute()
     "newArrivals" -> MixRoute("new")
     "newAlbums" -> SearchRoute(SearchCategory.Albums)
     "yourPlaylists" -> SearchRoute(SearchCategory.Playlists)

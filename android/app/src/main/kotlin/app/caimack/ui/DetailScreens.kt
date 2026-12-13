@@ -48,23 +48,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AlbumScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Unit, account: @Composable () -> Unit) {
+internal fun AlbumScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Unit, downloadedOnly: Boolean = false, account: @Composable () -> Unit) {
     val container = LocalContainer.current
     val api = catalogApi()
     val onBack: () -> Unit = { nav.popBackStack() }
     LoadCollection("album:$id", { api.album(id) }, onBack, account) { album ->
+        val available = LocalAvailableTracks.current
+        val tracks = remember(album.tracks, available, downloadedOnly) {
+            if (downloadedOnly) album.tracks.filter { it.id in available } else album.tracks
+        }
         CollectionPage(
             kind = stringResource(R.string.albums_kind),
             title = album.title,
-            facts = listOfNotNull(album.artistName, album.year?.toString(), pluralStringResource(R.plurals.count_tracks, album.tracks.size, album.tracks.size)),
+            facts = listOfNotNull(album.artistName, album.year?.toString(), collectionTrackCount(tracks.size, album.tracks.size, downloadedOnly)),
             backdrop = container.media.cover(album.id, null, album.hasCover, small = true),
             onBack = onBack,
             account = account,
             cover = { Cover(container.media.cover(album.id, null, album.hasCover, small = false), album.title, it) },
-            actions = { Actions(album.tracks, play, libraryAction = { LibrarySaveButton("album", id) }, prominentPlay = true) },
+            actions = { Actions(tracks, play, downloadedOnly = downloadedOnly, downloadTracks = album.tracks, libraryAction = { LibrarySaveButton("album", id) }, prominentPlay = true) },
         ) {
-            itemsIndexed(album.tracks) { index, track -> TrackRow(track, { play(album.tracks, index) }, index = index + 1) }
-            item {
+            if (downloadedOnly && tracks.isEmpty()) item { Empty(stringResource(R.string.downloads_empty_title)) }
+            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                TrackRow(track, { play(tracks, index) }, downloadedOnly = downloadedOnly,
+                    index = if (downloadedOnly) track.trackNumber ?: index + 1 else index + 1)
+            }
+            if (!downloadedOnly) item {
                 Load("artist:${album.artistId}", { api.artist(album.artistId) }) { artist ->
                     val others = artist.albums.filter { it.id != album.id }
                     if (others.isNotEmpty()) {
@@ -77,7 +85,12 @@ internal fun AlbumScreen(id: String, nav: NavController, play: (List<Track>, Int
 }
 
 @Composable
-fun ArtistScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Unit) {
+internal fun collectionTrackCount(count: Int, total: Int, downloadedOnly: Boolean): String =
+    if (downloadedOnly) stringResource(R.string.downloads_count_of, count, total)
+    else pluralStringResource(R.plurals.count_tracks, total, total)
+
+@Composable
+fun ArtistScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Unit, downloadedOnly: Boolean = false) {
     val container = LocalContainer.current
     val api = catalogApi()
     val local = LocalOfflineLibrary.current
@@ -87,20 +100,41 @@ fun ArtistScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Uni
             if (artist.hasImage) container.scope.launch { container.downloadedCatalog.cacheArtwork(listOf("api/artists/${artist.id}/image"), container.http) }
         }
     } }) { artist ->
+        val albums = if (downloadedOnly) {
+            val available = LocalAvailableCollections.current
+            artist.albums.filter { ("album" to it.id) in available }
+        } else artist.albums
+        val downloaded = if (downloadedOnly) {
+            val library by container.localLibrary.collectAsStateWithLifecycle()
+            remember(id, library, container.accountKey) {
+                library.takeIf { it.account == container.accountKey }?.availableTracks.orEmpty().filter { track ->
+                    track.artistId == id || track.artists.orEmpty().any { it.id == id }
+                }
+            }
+        } else emptyList()
         LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 24.dp)) {
             item {
                 DetailHeader(
                     kind = stringResource(R.string.artists_kind),
                     title = artist.name,
                     facts = listOfNotNull(
-                        artist.albums.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.count_albums, it, it) },
-                        pluralStringResource(R.plurals.count_tracks, artist.tracks.total, artist.tracks.total),
+                        albums.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.count_albums, it, it) },
+                        collectionTrackCount(downloaded.size, artist.tracks.total, downloadedOnly),
                     ),
                     round = true,
                     backdrop = container.media.artistImage(artist.id, artist.hasImage, small = true),
                 ) { Cover(container.media.artistImage(artist.id, artist.hasImage, small = false), artist.name, it, round = true) }
             }
-            item {
+            if (downloadedOnly) {
+                item {
+                    Actions(downloaded, play, libraryAction = { LibrarySaveButton("artist", id) },
+                        downloadedOnly = true, downloadTracks = emptyList())
+                    SectionHeader(stringResource(R.string.nav_tracks))
+                }
+                itemsIndexed(downloaded, key = { _, track -> track.id }) { index, track ->
+                    TrackRow(track, { play(downloaded, index) }, index = index + 1, downloadedOnly = true)
+                }
+            } else item {
                 Load("artist-top:$id", { if (local) collectionTracks { api.artist(id, it, OfflineCatalog.MAX_PAGE_SIZE).tracks } else api.artistTopTracks(id) }) { top ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Actions(top, play, libraryAction = { LibrarySaveButton("artist", id) })
@@ -109,8 +143,8 @@ fun ArtistScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Uni
                     }
                 }
             }
-            if (artist.albums.isNotEmpty()) {
-                item { AlbumShelf(stringResource(R.string.artists_discography), artist.albums, nav) }
+            if (albums.isNotEmpty()) {
+                item { AlbumShelf(stringResource(R.string.artists_discography), albums, nav, downloadedOnly) }
             }
         }
     }
@@ -165,6 +199,7 @@ internal fun Actions(
     onMore: (() -> Unit)? = null,
     libraryAction: (@Composable () -> Unit)? = null,
     prominentPlay: Boolean = false,
+    downloadedOnly: Boolean = false,
     downloadTracks: List<Track> = tracks,
     beforeDownload: suspend () -> Unit = {},
 ) {
@@ -197,7 +232,7 @@ internal fun Actions(
         if (complete) container.downloads.remove(downloadTracks.map { it.id })
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!prominentPlay) PlayActions(Modifier.weight(1f), enabled, tracks.map { it.id }) { play(tracks, 0) }
+        if (!prominentPlay) PlayActions(Modifier.weight(1f), enabled, tracks.map { it.id }, downloadedOnly) { play(tracks, 0) }
         libraryAction?.invoke()
         if (downloadTracks.isNotEmpty() && !librarySync && (pending || !LocalOfflineLibrary.current)) Box(
             Modifier.size(48.dp).clip(CircleShape).clickable {
@@ -232,7 +267,7 @@ internal fun Actions(
         onMore?.let { MoreButton(it) }
         if (prominentPlay) {
             Spacer(Modifier.weight(1f))
-            CollectionPlayButton(tracks.map { it.id }, enabled, size = 56.dp, iconSize = 24.dp) { play(tracks, 0) }
+            CollectionPlayButton(tracks.map { it.id }, enabled, size = 56.dp, iconSize = 24.dp, downloadedOnly = downloadedOnly) { play(tracks, 0) }
         }
     }
 }
@@ -245,14 +280,14 @@ private fun MoreButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun AlbumShelf(title: String, albums: List<Album>, nav: NavController) {
+private fun AlbumShelf(title: String, albums: List<Album>, nav: NavController, downloadedOnly: Boolean = false) {
     val media = LocalContainer.current.media
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionHeader(title)
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(albums, key = { it.id }) { album ->
                 val cover = media.albumCover(album, small = true)
-                Card(album.title, album.year?.toString() ?: album.artistName, { nav.navigate(AlbumRoute(album.id)) }, Modifier.width(116.dp), toneUrl = cover) {
+                Card(album.title, album.year?.toString() ?: album.artistName, { nav.navigate(AlbumRoute(album.id, downloadedOnly)) }, Modifier.width(116.dp), toneUrl = cover) {
                     Cover(cover, album.title, it)
                 }
             }

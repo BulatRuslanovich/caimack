@@ -61,8 +61,8 @@ import kotlinx.coroutines.flow.first
 val LocalContainer = staticCompositionLocalOf<AppContainer> { error("No container") }
 val LocalOfflineLibrary = staticCompositionLocalOf { false }
 internal val LocalTabResults = compositionLocalOf<LruCache<String, Any>?> { null }
-val LocalAvailableTracks = staticCompositionLocalOf<Set<String>> { emptySet() }
-val LocalAvailableCollections = staticCompositionLocalOf<Set<Pair<String, String>>> { emptySet() }
+val LocalAvailableTracks = compositionLocalOf<Set<String>> { emptySet() }
+val LocalAvailableCollections = compositionLocalOf<Map<Pair<String, String>, Int>> { emptyMap() }
 @Composable
 internal fun catalogApi() = LocalContainer.current.api
 

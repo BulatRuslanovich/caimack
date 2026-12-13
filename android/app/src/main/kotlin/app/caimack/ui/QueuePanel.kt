@@ -189,7 +189,7 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
                 )
             }
         }
-        if (recommendationsEnabled()) Row(
+        if (recommendationsEnabled() && !radio.downloadedOnly) Row(
             Modifier.fillMaxWidth().clip(Radius.row).clickable { setAutoplay(!autoplay) }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

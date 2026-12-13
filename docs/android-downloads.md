@@ -34,6 +34,10 @@ as it was.
 
 ## Browse and play offline
 
+- In **Library**, select **Downloaded** to see music available on your phone.
+  A partially downloaded album shows how many tracks are ready. When you
+  open it through this filter, the queue includes only those tracks, even
+  while online. Autoplay stays off for this queue.
 - Saved albums, artists, playlists, and folders keep their structure after a
   restart. The app keeps metadata from pages opened online, separately for each
   server and account. Open an older playlist online once to retain its track

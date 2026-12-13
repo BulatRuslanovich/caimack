@@ -247,7 +247,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
         LibraryFilters(filter, downloadedOnly, audiobooksEnabled, { selectedFilter = it }, { downloadedOnly = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" } }, modifier = Modifier.weight(1f)) { Text(stringResource(when (sort) { "name" -> R.string.collection_name; "recent" -> R.string.collection_recent; else -> R.string.collection_manual }), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            TextButton(onClick = { nav.navigate(RecentRoute) }) {
+            TextButton(onClick = { nav.navigate(RecentRoute(downloadedOnly)) }) {
                 Icon(Lucide.History, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.nav_recently_played))
@@ -364,7 +364,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     "favorites" -> LibraryEntry(stringResource(R.string.nav_favorites), stringResource(R.string.playlists_kind), Lucide.Heart,
                         grid = grid, details = favoriteCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
                         reserveDetailsSpace = true,
-                    ) { nav.navigate(FavoritesRoute) }
+                    ) { nav.navigate(FavoritesRoute(downloadedOnly)) }
                     "downloads" -> {
                         val count = LocalAvailableTracks.current.size
                         LibraryEntry(downloadsTitle, pluralStringResource(R.plurals.count_tracks, count, count), Lucide.Download, grid = grid) { nav.navigate(DownloadsRoute) }
@@ -379,7 +379,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                         shownBooks.find { it.id == key.substringAfter(':') }?.let { book ->
                             LibraryAudiobookCard(book, audiobookCatalog, grid) { nav.navigate(AudiobookRoute(book.id)) }
                         }
-                    } else library.find { "${it.kind}:${it.id}" == key }?.let { item -> LibraryItemView(item, library, folders, nav, grid) }
+                    } else library.find { "${it.kind}:${it.id}" == key }?.let { item -> LibraryItemView(item, library, folders, nav, grid, downloadedOnly) }
                 }
             }
         }
@@ -408,10 +408,11 @@ private fun LibraryAudiobookCard(book: Audiobook, catalog: AudiobookCatalog, gri
 }
 
 @Composable
-private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folders: List<LibraryFolder>, nav: NavController, grid: Boolean, modifier: Modifier = Modifier) {
+private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folders: List<LibraryFolder>, nav: NavController, grid: Boolean, downloadedOnly: Boolean, modifier: Modifier = Modifier) {
     val local = LocalOfflineLibrary.current
     val container = LocalContainer.current
-    val hasAudio = (item.kind to item.id) in LocalAvailableCollections.current
+    val downloaded = LocalAvailableCollections.current[item.kind to item.id] ?: 0
+    val hasAudio = downloaded > 0
     val availability = Modifier.alpha(if (local && !hasAudio) 0.45f else 1f)
     val media = container.media
     val url = when (item.kind) {
@@ -420,11 +421,21 @@ private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folde
         else -> media.playlistCover(item.id, item.hasImage, item.coverTrackId, true)
     }
     val kind = stringResource(when (item.kind) { "album" -> R.string.albums_kind; "artist" -> R.string.artists_kind; else -> R.string.playlists_kind })
-    val open = { when (item.kind) { "album" -> nav.navigate(AlbumRoute(item.id)); "artist" -> nav.navigate(ArtistRoute(item.id)); else -> nav.navigate(PlaylistRoute(item.id)) } }
+    val open = {
+        when (item.kind) {
+            "album" -> nav.navigate(AlbumRoute(item.id, downloadedOnly))
+            "artist" -> nav.navigate(ArtistRoute(item.id, downloadedOnly))
+            else -> nav.navigate(PlaylistRoute(item.id, downloadedOnly))
+        }
+    }
     val details = listOfNotNull(
-        item.trackCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
+        item.trackCount?.let { total ->
+            if (hasAudio && total >= downloaded && (downloadedOnly || downloaded < total))
+                stringResource(R.string.downloads_count_of, downloaded, total)
+            else pluralStringResource(R.plurals.count_tracks, total, total)
+        },
         item.albumCount?.takeIf { item.kind == "artist" }?.let { pluralStringResource(R.plurals.count_albums, it, it) },
-        item.durationSeconds?.takeIf { item.kind != "artist" && it > 0 }?.let { durationOf(it) },
+        item.durationSeconds?.takeIf { item.kind != "artist" && it > 0 && !downloadedOnly }?.let { durationOf(it) },
     ).joinToString(" · ")
     Card(item.title, listOfNotNull(kind, item.subtitle.takeIf { it.isNotBlank() }, item.year?.toString()).joinToString(" · "), open,
         modifier = modifier.then(availability), round = item.kind == "artist", toneUrl = url,

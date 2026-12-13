@@ -333,6 +333,13 @@ class VisualReviewTest {
     private fun tab(id: Int) = compose.onNode(hasText(label(id)) and
         SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))
 
+    private fun selectDownloadedFilter() {
+        val filters = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        val downloaded = label(R.string.collection_downloaded)
+        compose.onNode(filters).performScrollToNode(hasText(downloaded))
+        compose.onNodeWithText(downloaded).assertIsDisplayed().performClick().assertIsSelected()
+    }
+
     private fun awaitLabel(value: String) {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
     }
@@ -462,6 +469,61 @@ class VisualReviewTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun downloadedAlbumQueuesOnlyLocalTracksAndCancellingKeepsExistingCopies() {
+        serveSilentTracks()
+        val previous = web.dispatcher
+        val release = CountDownLatch(1)
+        val blocked = CountDownLatch(1)
+        val songs = original.map { it.copy(id = "download-${it.id}", albumId = "album-0", albumTitle = "Ночной город") }
+        val saved = listOf(songs[0], songs[2])
+        val record = AlbumDetail("album-0", "Ночной город", "artist", "Artist", tracks = songs)
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath == "/api/albums/album-0") return MockResponse.Builder()
+                    .addHeader("Content-Type", "application/json").body(Json.encodeToString(record)).build()
+                if (request.url.encodedPath == "/api/tracks/${songs[1].id}/stream") {
+                    blocked.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                }
+                return previous.dispatch(request)
+            }
+        }
+        try {
+            container.appearance.setLanguage("ru")
+            compose.activityRule.scenario.recreate()
+            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings()) }
+            compose.waitUntil(15_000) { saved.all { it.id in container.localLibrary.value.trackIds } }
+            tab(R.string.nav_library).performClick()
+            awaitLabel("Ночной город")
+            selectDownloadedFilter()
+            compose.onNodeWithText("Скачано 2 из 3").assertIsDisplayed()
+            compose.onNodeWithText("Ночной город").performClick()
+            awaitLabel(songs[2].title)
+            compose.onNodeWithText(songs[1].title).assertDoesNotExist()
+            compose.onNodeWithText(songs[2].title).performClick()
+            compose.waitUntil(10_000) { container.player.state.value.current?.id == songs[2].id }
+            assertEquals(saved.map { it.id }, container.player.state.value.queue.map { it.id })
+            assertTrue(container.radio.state.value.downloadedOnly)
+            compose.runOnIdle { container.player.pause() }
+            tab(R.string.nav_home).performClick()
+            compose.onNodeWithContentDescription(label(R.string.player_open_full)).performClick()
+            compose.onNodeWithText(localized.getString(R.string.player_from_album, record.title)).performClick()
+            compose.onNodeWithText("Скачано 2 из 3", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(songs[1].title).assertDoesNotExist()
+            compose.onNodeWithContentDescription(label(R.string.downloads_add)).performClick()
+            assertTrue(blocked.await(10, TimeUnit.SECONDS))
+            compose.onNodeWithContentDescription(label(R.string.downloads_cancel)).performClick()
+            release.countDown()
+            compose.waitUntil(10_000) { songs[1].id !in container.downloads.state.value }
+            assertTrue(saved.all { container.downloads.completed(it.id) != null })
+        } finally {
+            release.countDown()
+            compose.runOnIdle { container.player.stop(); container.downloads.remove(songs.map { it.id }) }
+            compose.waitUntil(10_000) { songs.none { it.id in container.downloads.state.value } }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun playlistPreparationCanBeCancelledAfterChangingTabs() {
         serveSilentTracks()
         container.appearance.setLanguage("ru")
@@ -474,11 +536,17 @@ class VisualReviewTest {
         val ids = original.map { it.id }
         try {
             runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings()) }
-            compose.waitUntil(15_000) { downloads.completed(saved.id) != null }
+            compose.waitUntil(15_000) { container.localLibrary.value.collections["playlist" to playlist.id] == 1 }
             tab(R.string.nav_library).performClick()
             awaitLabel(playlist.name)
+            selectDownloadedFilter()
             compose.onNodeWithText(playlist.name).performClick()
             awaitLabel(saved.title)
+            compose.onNodeWithText(original[1].title).assertDoesNotExist()
+            compose.onNodeWithText(saved.title).performClick()
+            compose.waitUntil(10_000) { container.player.state.value.current?.id == saved.id }
+            compose.runOnIdle { container.player.pause() }
+            assertEquals(listOf(saved.id), container.player.state.value.queue.map { it.id })
             val adding = container.scope.launch {
                 downloads.add(original, app.caimack.api.UserSettings()) { release.await() }
             }

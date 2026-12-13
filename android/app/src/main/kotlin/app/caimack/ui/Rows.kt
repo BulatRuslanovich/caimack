@@ -153,6 +153,7 @@ fun TrackRow(
     selectionEnabled: Boolean = true,
     selectionNote: String? = null,
     showAlbum: Boolean = false,
+    downloadedOnly: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
@@ -167,7 +168,7 @@ fun TrackRow(
     val playing = current && playback.playing
     var actions by remember { mutableStateOf(false) }
 
-    if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist) { actions = false }
+    if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist, downloadedOnly = downloadedOnly) { actions = false }
 
     val tone = LocalNowPlayingTone.current
     val accent = palette.primary

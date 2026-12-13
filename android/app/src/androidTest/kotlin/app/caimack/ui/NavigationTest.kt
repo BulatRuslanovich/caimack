@@ -56,7 +56,7 @@ class NavigationTest {
                         composable<LibraryRoute> {
                             Column {
                                 LibraryEntry(stringResource(R.string.downloads_title), null, Lucide.Download) { nav.navigate(DownloadsRoute) }
-                                LibraryEntry(stringResource(R.string.nav_favorites), null, Lucide.Heart) { nav.navigate(FavoritesRoute) }
+                                LibraryEntry(stringResource(R.string.nav_favorites), null, Lucide.Heart) { nav.navigate(FavoritesRoute()) }
                                 Text("library-screen", Modifier.testTag("library"))
                             }
                         }

@@ -273,6 +273,31 @@ fun TracksScreen(query: String, play: (List<Track>, Int) -> Unit) {
 }
 
 @Composable
+internal fun DownloadedTrackPage(play: (List<Track>, Int) -> Unit, favorites: Boolean) {
+    val api = catalogApi()
+    val available = LocalAvailableTracks.current
+    val title = stringResource(if (favorites) R.string.nav_favorites else R.string.nav_recently_played)
+    Load(if (favorites) "favorites:all" else "recent:all", {
+        collectionTracks { page ->
+            if (favorites) api.favorites(page, TRACK_PAGE_SIZE) else api.recentlyPlayed(page, TRACK_PAGE_SIZE)
+        }
+    }) { all ->
+        val tracks = remember(all, available) { all.filter { it.id in available } }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 16.dp)) {
+            item { PageTitle(title, collectionTrackCount(tracks.size, all.size, true)) }
+            if (tracks.isEmpty()) item { Empty(stringResource(R.string.downloads_empty_title)) }
+            else item {
+                PlayActions(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = tracks.map { it.id },
+                    downloadedOnly = true) { play(tracks, 0) }
+            }
+            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                TrackRow(track, { play(tracks, index) }, downloadedOnly = true)
+            }
+        }
+    }
+}
+
+@Composable
 fun FavoritesScreen(play: (List<Track>, Int) -> Unit) {
     val api = catalogApi()
     TrackPage(

@@ -99,14 +99,17 @@ class PlayerConnection(
 
     fun connect() = withController { }
 
-    fun play(tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null) = withController(
+    fun play(
+        tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null,
+        downloadedOnly: Boolean = false,
+    ) = withController(
         ConnectCommand.Play(
             tracks.map { it.id }, index, 0.0, true, state.value.shuffle, repeatOf(state.value.repeat),
             source, collection = collection,
         ),
     ) {
         PlaySources.tag(tracks.map { track -> track.id }, source)
-        radio.reset()
+        radio.reset(downloadedOnly)
         load(it, tracks, index, collection = collection)
     }
 

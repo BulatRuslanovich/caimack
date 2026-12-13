@@ -101,8 +101,8 @@ internal fun DownloadsContent(
         }
         if(library.isNotEmpty()) {
             item { Text(stringResource(R.string.sync_progress,synchronized.completed,synchronized.total),Modifier.padding(16.dp),style=Type.small) }
-            item { PlayActions(Modifier.padding(horizontal=16.dp,vertical=8.dp),trackIds=library.map { it.id },onPlay={play(library,0)}) }
-            itemsIndexed(library,key={_,track -> "sync-${track.id}"}) { index,track -> TrackRow(track,{play(library,index)}) }
+            item { PlayActions(downloadedOnly = true, modifier = Modifier.padding(horizontal=16.dp,vertical=8.dp),trackIds=library.map { it.id },onPlay={play(library,0)}) }
+            itemsIndexed(library,key={_,track -> "sync-${track.id}"}) { index,track -> TrackRow(track, { play(library, index) }, downloadedOnly = true) }
         }
 
         if (entries.isEmpty() && library.isEmpty()) {
@@ -125,7 +125,7 @@ internal fun DownloadsContent(
 
         if (ready.isNotEmpty()) {
             item {
-                PlayActions(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = ready.map { it.id }, onPlay = { play(ready, 0) })
+                PlayActions(downloadedOnly = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = ready.map { it.id }, onPlay = { play(ready, 0) })
             }
         }
 
@@ -133,7 +133,7 @@ internal fun DownloadsContent(
             val track = entry.track!!
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    TrackRow(track, { if (entry.done) play(ready, ready.indexOf(track)) })
+                    TrackRow(track, { if (entry.done) play(ready, ready.indexOf(track)) }, downloadedOnly = true)
                 }
                 Box(
                     Modifier.padding(end = 8.dp).size(48.dp).clip(Radius.row).clickable { remove(listOf(track.id)) },

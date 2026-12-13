@@ -100,7 +100,7 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
     private fun playlists(key: String? = identity()): List<PlaylistDetail> = key?.let { metadata(it)["playlists"] }
         ?.let { runCatching { json.decodeFromJsonElement<List<PlaylistDetail>>(it) }.getOrNull() }.orEmpty()
 
-    fun availableCollections(available: List<Track>): Set<Pair<String, String>> =
+    fun availableCollections(available: List<Track>): Map<Pair<String, String>, Int> =
         collectionAvailability(available, playlists(), synchronized()?.get("playlistTracks") as? JsonObject)
 
     fun localSnapshot(): JsonObject {

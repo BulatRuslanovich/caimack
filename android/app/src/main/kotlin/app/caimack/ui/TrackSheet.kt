@@ -58,7 +58,7 @@ private val trackSheetScrollConnection = object : NestedScrollConnection {
 }
 
 @Composable
-fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positionMs: Long = 0, onDismiss: () -> Unit) {
+fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positionMs: Long = 0, downloadedOnly: Boolean = false, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
     val container = LocalContainer.current
     val navigate = LocalNavigate.current
@@ -115,7 +115,7 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
             onDismiss()
         }
         TrackDownloadAction(track, onDismiss)
-        if (recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
+        if (!downloadedOnly && recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
             onDismiss()
             container.scope.launch {
                 val radio = runCatching { container.radio(RadioRequest(track.id, emptyList())) }.getOrNull()
@@ -156,12 +156,12 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
         track.albumId?.let { albumId ->
             SheetRow(stringResource(R.string.menu_go_to_album), Lucide.Disc3) {
                 onDismiss()
-                navigate(AlbumRoute(albumId))
+                navigate(AlbumRoute(albumId, downloadedOnly))
             }
         }
         SheetRow(stringResource(R.string.menu_go_to_artist), Lucide.UsersRound) {
             onDismiss()
-            navigate(ArtistRoute(track.artistId))
+            navigate(ArtistRoute(track.artistId, downloadedOnly))
         }
     }
 }

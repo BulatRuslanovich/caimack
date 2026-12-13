@@ -43,7 +43,7 @@ class LibraryDownloadedFilterUiTest {
         for (category in listOf(R.string.nav_playlists, R.string.nav_audiobooks)) {
             val chip = compose.onNodeWithText(context.getString(category))
             compose.runOnIdle { events.clear() }
-            chip.performScrollTo()
+            row.performScrollToNode(hasText(context.getString(category)))
             compose.runOnIdle { assertTrue(events.isEmpty()) }
             compose.mainClock.autoAdvance = false
             try {
@@ -70,7 +70,11 @@ class LibraryDownloadedFilterUiTest {
             }
         }
         val label = context.getString(R.string.collection_downloaded)
-        compose.onNodeWithText(label).performScrollTo().performClick().assertIsSelected()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        val artist = compose.onNodeWithText(context.getString(R.string.nav_artists)).assertIsDisplayed()
+        assertTrue("Downloaded follows the last category before selection",
+            artist.fetchSemanticsNode().boundsInRoot.right < compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.left)
+        compose.onNodeWithText(label).assertIsDisplayed().performClick().assertIsSelected()
         compose.onNodeWithText(context.getString(R.string.nav_albums)).performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText(label).assertIsSelected()
         val downloadedBounds = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot

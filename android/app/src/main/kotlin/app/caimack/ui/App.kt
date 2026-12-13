@@ -99,8 +99,8 @@ data class SearchRoute(val category: String = "") {
 
     fun initialCategory(): SearchCategory? = SearchCategory.entries.firstOrNull { it.name == category }
 }
-@Serializable data object FavoritesRoute
-@Serializable data object RecentRoute
+@Serializable data class FavoritesRoute(val downloadedOnly: Boolean = false)
+@Serializable data class RecentRoute(val downloadedOnly: Boolean = false)
 @Serializable data object SettingsRoute
 @Serializable data class ListeningRoute(val week: String = "", val view: String = "overview")
 @Serializable data object DownloadsRoute
@@ -108,9 +108,9 @@ data class SearchRoute(val category: String = "") {
 @Serializable data object SavedAudiobooksRoute
 @Serializable data class AudiobookRoute(val id: String)
 @Serializable data class SettingsSectionRoute(val section: String)
-@Serializable data class AlbumRoute(val id: String)
-@Serializable data class ArtistRoute(val id: String)
-@Serializable data class PlaylistRoute(val id: String)
+@Serializable data class AlbumRoute(val id: String, val downloadedOnly: Boolean = false)
+@Serializable data class ArtistRoute(val id: String, val downloadedOnly: Boolean = false)
+@Serializable data class PlaylistRoute(val id: String, val downloadedOnly: Boolean = false)
 @Serializable data class GenreRoute(val id: String, val name: String)
 @Serializable data class MixRoute(val kind: String)
 
@@ -249,10 +249,12 @@ private fun AppContent(
     }
     val appUpdate by container.updates.state.collectAsStateWithLifecycle()
     var updateDetails by rememberSaveable { mutableStateOf(false) }
-    val play: (List<Track>, Int) -> Unit = { tracks, index ->
-        val playable = container.playable(tracks)
+    fun playTracks(tracks: List<Track>, index: Int, downloadedOnly: Boolean) {
+        val selected = tracks.getOrNull(index)?.id ?: return
+        val playable = if (downloadedOnly) tracks.filter { container.locallyAvailable(it.id) } else container.playable(tracks)
+        val start = playable.indexOfFirst { it.id == selected }
+        if (downloadedOnly && start < 0) return
         if (playable.isNotEmpty()) {
-            val selected = tracks.getOrNull(index)?.id
             val entry = nav.currentBackStackEntry
             val source = sourceOf(entry)
             val collection = when (source) {
@@ -260,9 +262,12 @@ private fun AppContent(
                 "playlist" -> entry?.toRoute<PlaylistRoute>()?.let { PlaybackCollection("playlist", it.id) }
                 else -> null
             }
-            container.player.play(playable, playable.indexOfFirst { it.id == selected }.coerceAtLeast(0), source, collection)
+            container.player.play(playable, start.coerceAtLeast(0), source, collection,
+                downloadedOnly = downloadedOnly)
         }
     }
+    val play: (List<Track>, Int) -> Unit = { tracks, index -> playTracks(tracks, index, false) }
+    val playDownloads: (List<Track>, Int) -> Unit = { tracks, index -> playTracks(tracks, index, true) }
 
     val hasPlayback = bookPlayback != null || playback.current != null
     val full = expanded && hasPlayback
@@ -389,20 +394,32 @@ private fun AppContent(
                 if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
                 else LaunchedEffect(nav) { nav.popBackStack() }
             }
-            composable<FavoritesRoute> { FavoritesScreen(play) }
-            composable<RecentRoute> { RecentScreen(play) }
+            composable<FavoritesRoute> {
+                if (it.toRoute<FavoritesRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = true)
+                else FavoritesScreen(play)
+            }
+            composable<RecentRoute> {
+                if (it.toRoute<RecentRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = false)
+                else RecentScreen(play)
+            }
             composable<ListeningRoute> { entry ->
                 val route = entry.toRoute<ListeningRoute>()
                 ListeningScreen(route.week, route.view) { week, view -> nav.navigate(ListeningRoute(week, view)) }
             }
-            composable<DownloadsRoute> { DownloadsScreen(play) }
+            composable<DownloadsRoute> { DownloadsScreen(playDownloads) }
             composable<SettingsSectionRoute> { SettingsScreen(SettingsCategory.of(it.toRoute<SettingsSectionRoute>().section)) }
             composable<AlbumRoute> {
-                AlbumScreen(it.toRoute<AlbumRoute>().id, nav, play) { AccountButton(user, openAccount) }
+                val album = it.toRoute<AlbumRoute>()
+                AlbumScreen(album.id, nav, if (album.downloadedOnly) playDownloads else play, album.downloadedOnly) { AccountButton(user, openAccount) }
             }
-            composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, nav, play) }
+            composable<ArtistRoute> {
+                val artist = it.toRoute<ArtistRoute>()
+                ArtistScreen(artist.id, nav, if (artist.downloadedOnly) playDownloads else play, artist.downloadedOnly)
+            }
             composable<PlaylistRoute> {
-                PlaylistScreen(it.toRoute<PlaylistRoute>().id, play, onBack = { nav.popBackStack() }) { AccountButton(user, openAccount) }
+                val playlist = it.toRoute<PlaylistRoute>()
+                PlaylistScreen(playlist.id, if (playlist.downloadedOnly) playDownloads else play,
+                    onBack = { nav.popBackStack() }, downloadedOnly = playlist.downloadedOnly) { AccountButton(user, openAccount) }
             }
             composable<GenreRoute> { it.toRoute<GenreRoute>().let { route -> GenreScreen(route.id, route.name, play) } }
             composable<MixRoute> { MixScreen(it.toRoute<MixRoute>().kind, play) }

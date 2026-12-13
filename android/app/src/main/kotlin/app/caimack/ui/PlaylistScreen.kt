@@ -84,7 +84,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit) {
+internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, downloadedOnly: Boolean = false, account: @Composable () -> Unit) {
     val container = LocalContainer.current
     val api = catalogApi()
     val local = LocalOfflineLibrary.current
@@ -93,14 +93,14 @@ internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack
             if (!local) kotlinx.coroutines.withContext(Dispatchers.IO) { container.downloadedCatalog.remember(playlist) }
         }
     }, onBack, account) { loaded ->
-        PlaylistContent(loaded, play, onBack, account)
+        PlaylistContent(loaded, play, onBack, account, downloadedOnly)
     }
 }
 
 private enum class Editing { None, Manage, Details, Delete, Order, Sort, Catalog, CopySelected, CopyAll }
 
 @Composable
-private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit) {
+private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit, downloadedOnly: Boolean) {
     val container = LocalContainer.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -116,14 +116,19 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
     var selection by remember(loaded.id) { mutableStateOf<Set<String>?>(null) }
     var busy by remember(loaded.id) { mutableStateOf(false) }
     var radioLoading by remember(loaded.id) { mutableStateOf(false) }
-    val displayed = remember(playlist, sort) { sort.tracks(playlist) }
-    val selected = displayed.filter { it.id in selection.orEmpty() }
     val local = LocalOfflineLibrary.current
     val available = LocalAvailableTracks.current
+    val displayed = remember(playlist, sort, downloadedOnly, available) {
+        val sorted = sort.tracks(playlist)
+        if (downloadedOnly) sorted.filter { it.id in available } else sorted
+    }
+    val selected = remember(displayed, selection) {
+        selection?.let { ids -> displayed.filter { it.id in ids } }.orEmpty()
+    }
     val owner = me != null && playlist.ownerId == me
     val canEditTracks = owner && (!local || container.syncStore.active && container.syncStore.snapshot != null)
     val canManage = owner && !local
-    val canRecommend = recommendationsEnabled() && !local
+    val canRecommend = recommendationsEnabled() && !local && !downloadedOnly
     val say = { message: String -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
 
     BackHandler(selection != null && editing == Editing.None && !busy) { selection = null }
@@ -377,7 +382,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         description = playlist.description,
         facts = listOf(
             stringResource(R.string.playlists_by, playlist.ownerName),
-            pluralStringResource(R.plurals.count_tracks, playlist.tracks.size, playlist.tracks.size),
+            collectionTrackCount(displayed.size, playlist.tracks.size, downloadedOnly),
         ),
         backdrop = backdrop,
         onBack = onBack,
@@ -407,7 +412,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         cover = { PlaylistArtwork(cover, coverTracks, playlist.name, it) },
         actions = {
             Actions(
-                displayed, play,
+                displayed, play, downloadedOnly = downloadedOnly, downloadTracks = playlist.tracks,
                 onMore = if (!busy && (canManage || displayed.isNotEmpty() || canRecommend && !radioLoading)) {
                     { editing = Editing.Manage }
                 } else null,
@@ -445,7 +450,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
             }
         }
         if (displayed.isEmpty()) {
-            item { Empty(stringResource(R.string.playlists_empty_playlist_title)) }
+            item { Empty(stringResource(if (downloadedOnly) R.string.downloads_empty_title else R.string.playlists_empty_playlist_title)) }
         } else {
             itemsIndexed(displayed, key = { _, track -> track.id }) { index, track ->
                 TrackRow(
@@ -458,6 +463,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
                     onRemoveFromPlaylist = if (canManage) ({ removeTrack(track) }) else null,
                     checked = selection?.let { track.id in it },
                     selectionEnabled = !busy,
+                    downloadedOnly = downloadedOnly,
                 )
             }
         }

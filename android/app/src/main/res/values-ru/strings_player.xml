@@ -25,6 +25,7 @@
     <string name="player_playing_elsewhere">Пауза — воспроизведение продолжено на другом устройстве.</string>
     <string name="player_playing_on">Пауза — теперь играет на %1$s.</string>
     <string name="downloads_title">Загрузки</string>
+    <string name="downloads_count_of">Скачано %1$d из %2$d</string>
     <string name="downloads_confirm_remove">Удалить эти загрузки?</string>
     <string name="downloads_confirm_hint">Треки останутся на сервере. Чтобы слушать их без сети, придётся скачать их заново.</string>
     <string name="downloads_add">Скачать</string>

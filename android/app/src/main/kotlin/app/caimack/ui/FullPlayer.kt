@@ -142,7 +142,8 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
     val sleepTimer = displayedSleepTimer()
     container.favorites.state.collectAsState().value
     val liked = container.favorites.isFavorite(track)
-    val note = displayedRadio().notes[track.id]
+    val radio = displayedRadio()
+    val note = radio.notes[track.id]
     val peaks by produceState<List<Int>?>(null, track.id) {
         value = null
         while (true) {
@@ -171,7 +172,7 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
         }
     }
 
-    if (actions) TrackSheet(track, positionMs = player.position) { actions = false }
+    if (actions) TrackSheet(track, positionMs = player.position, downloadedOnly = radio.downloadedOnly) { actions = false }
     playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
     if (sleeping) SleepSheet { sleeping = false }
     var scrub by remember { mutableStateOf<Long?>(null) }
@@ -287,7 +288,7 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
         panelOpen = panel != Panel.None,
         onBack = { if (panel != Panel.None) panel = Panel.None else onClose() },
         header = {
-            MusicPlayerHeader(state.collection, track, onClose) {
+            MusicPlayerHeader(state.collection, track, radio.downloadedOnly, onClose) {
                 Box {
                     IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { options = true }
                     DropdownMenu(options, onDismissRequest = { options = false }) {
@@ -313,6 +314,7 @@ private fun FullPlayerContent(state: PlayerState, savedColor: Color, onClose: ()
 private fun MusicPlayerHeader(
     collection: PlaybackCollection?,
     track: Track,
+    downloadedOnly: Boolean,
     onClose: () -> Unit,
     options: @Composable () -> Unit,
 ) {
@@ -343,8 +345,8 @@ private fun MusicPlayerHeader(
     }
     val title = (name ?: fallback)?.takeIf { it.isNotBlank() }
     val route = when (collection?.kind) {
-        "album" -> AlbumRoute(collection.id)
-        "playlist" -> PlaylistRoute(collection.id)
+        "album" -> AlbumRoute(collection.id, downloadedOnly)
+        "playlist" -> PlaylistRoute(collection.id, downloadedOnly)
         else -> null
     }
     PlayerHeader(
