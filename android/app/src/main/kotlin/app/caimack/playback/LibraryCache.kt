@@ -135,6 +135,15 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         }
     }
 
+    private val networkEpoch = AtomicLong()
+    private val attempts = AtomicLong()
+    private var published = 0L
+
+    @Synchronized fun networkChanged() {
+        networkEpoch.incrementAndGet()
+        retryAt.set(0)
+    }
+
     private fun disconnected() {
         retryAt.set(clock() + limits.retryAfterMs)
         offline.value = true
@@ -149,6 +158,14 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         val request = chain.request()
         val path = request.url.encodedPath.substringAfter("/api/", "")
         val key = identity()
+        val epoch = networkEpoch.get()
+        val attempt = attempts.incrementAndGet()
+        fun publish(available: Boolean) = synchronized(this@LibraryCache) {
+            if (!chain.call().isCanceled() && epoch == networkEpoch.get() && key == identity() && attempt > published) {
+                published = attempt
+                if (available) offline.value = false else disconnected()
+            }
+        }
         val readable = request.method == "GET" && cacheable(path) && key != null
         fun fallback(): Response? {
             if (!readable || identity() != key || request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly) return null
@@ -168,7 +185,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
             val sent = if (readable) confirmed(key) else emptyList()
             val response = chain.proceed(request)
             if (response.code >= 500 && readable) {
-                disconnected()
+                publish(false)
                 fallback()?.let { response.close(); return@Interceptor it }
             }
             if (response.isSuccessful) {
@@ -188,11 +205,12 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                         }
                     }
                 }
-                if (path == "auth/me" || path == "auth/login" || readable) offline.value = false
+                if (path == "auth/me" || path == "auth/login" || readable) publish(true)
             }
             response
         } catch (error: IOException) {
-            if (readable || path == "auth/me") disconnected()
+            if (chain.call().isCanceled() || epoch != networkEpoch.get()) throw error
+            if (readable || path == "auth/me") publish(false)
             fallback() ?: throw error
         }
     }

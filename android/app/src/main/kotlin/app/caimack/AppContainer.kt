@@ -369,6 +369,7 @@ class AppContainer(context: Context) {
     }
 
     private val connectionProbe = kotlinx.coroutines.sync.Mutex()
+    private val probeGeneration = java.util.concurrent.atomic.AtomicLong()
     fun refreshLibraryConnection() {
         playbackSync.request()
         audiobookExperimentRefresh.trySend(Unit)
@@ -377,9 +378,13 @@ class AppContainer(context: Context) {
     }
 
     private fun probeLibraryConnection() {
+        val generation = probeGeneration.incrementAndGet()
         scope.launch {
-            if (session.state.value !is SessionState.SignedIn || !connectionProbe.tryLock()) return@launch
-            try { withTimeoutOrNull(5_000) { runCatching { api.me() } } }
+            connectionProbe.lock()
+            try {
+                if (session.state.value is SessionState.SignedIn && generation == probeGeneration.get())
+                    withTimeoutOrNull(5_000) { runCatching { api.me() } }
+            }
             finally { connectionProbe.unlock() }
         }
     }

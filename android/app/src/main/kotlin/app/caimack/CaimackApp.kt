@@ -19,12 +19,15 @@ class CaimackApp : Application(), SingletonImageLoader.Factory {
         container.scope.launch { container.session.restore() }
         container.connect.start()
         app.caimack.widget.observeWidgetPlayback(this, container)
-        getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
-            android.net.NetworkRequest.Builder().build(),
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : android.net.ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: android.net.Network) { container.refreshDownloadMetadata(); container.refreshLibraryConnection() }
+                override fun onAvailable(network: android.net.Network) {
+                    container.libraryCache.networkChanged()
+                    container.refreshDownloadMetadata()
+                    container.refreshLibraryConnection()
+                }
                 override fun onLost(network: android.net.Network) {
-                    container.libraryCache.offline.value = true
+                    container.libraryCache.networkChanged()
                     container.refreshLibraryConnection()
                 }
             },
