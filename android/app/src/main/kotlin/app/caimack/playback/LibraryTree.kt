@@ -37,6 +37,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -53,6 +54,11 @@ class LibraryTree(
     private val onExplicitNext: () -> Unit,
     private val resolve: (MediaItem) -> MediaItem,
 ) : MediaLibrarySession.Callback {
+    private val lifetime = kotlinx.coroutines.SupervisorJob(container.scope.coroutineContext[kotlinx.coroutines.Job])
+    private val commands = java.util.concurrent.atomic.AtomicLong()
+
+    fun release() { lifetime.cancel() }
+
     private val strings = Appearance.localized(context)
     private val lists = ConcurrentHashMap<String, List<Track>>()
     private val searches = LruCache<String, SearchResult>(SEARCH_CACHE_SIZE)
@@ -132,7 +138,13 @@ class LibraryTree(
         browser: MediaSession.ControllerInfo,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<MediaItem>> {
-        container.scope.launch { if (signedIn()) runCatching { container.settings.value = container.api.settings() } }
+        container.scope.launch(lifetime) {
+            if (!signedIn()) return@launch
+            val owner = container.accountKey
+            val settings = runCatching { container.api.settings() }.getOrNull() ?: return@launch
+            coroutineContext.ensureActive()
+            if (owner == container.accountKey) container.settings.value = settings
+        }
         val limit = params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, ROOT_TAB_COUNT)
             ?: ROOT_TAB_COUNT
         // Legacy child requests need not repeat the connection hints.
@@ -252,6 +264,7 @@ class LibraryTree(
         startIndex: Int,
         startPositionMs: Long,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        val generation = commands.incrementAndGet()
         val single = mediaItems.singleOrNull()
         val query = single?.requestMetadata?.searchQuery
         val browsed = single?.mediaId?.takeIf { SEPARATOR in it }?.split(SEPARATOR, limit = 2)
@@ -266,6 +279,7 @@ class LibraryTree(
 
         return future {
             check(signedIn()) { "Signed out" }
+            val owner = container.accountKey
             val batch = if (radio) container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) else null
             val tracks = when {
                 batch != null -> batch.tracks.map { it.track }
@@ -285,7 +299,11 @@ class LibraryTree(
             require(tracks.isNotEmpty()) { "No matching tracks" }
             val start = browsed?.let { (_, id) -> tracks.indexOfFirst { it.id == id } } ?: 0
             require(start >= 0) { "Selected track is unavailable" }
-            if (batch == null) container.radio.reset() else container.radio.start(null, batch)
+            withContext(Dispatchers.Main) {
+                ensureActive()
+                if (commands.get() != generation || owner != container.accountKey) throw CancellationException("Stale queue")
+                if (batch == null) container.radio.reset() else container.radio.start(null, batch)
+            }
             tracks.forEach { container.tracks[it.id] = it }
             val entries = batch?.radioEntries().orEmpty()
             MediaSession.MediaItemsWithStartPosition(
@@ -300,14 +318,18 @@ class LibraryTree(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo,
         isForPlayback: Boolean,
-    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        val generation = commands.incrementAndGet()
+        return future {
         check(signedIn()) { "Signed out" }
+        val owner = container.accountKey
         savedQueue()?.let { (items, radio, modes) ->
             withContext(Dispatchers.Main) {
+                if (commands.get() != generation || owner != container.accountKey) throw CancellationException("Stale resumption")
+                radio?.let { container.radio.restore(it.restoredRadioState()) }
                 mediaSession.player.shuffleModeEnabled = modes.shuffle
                 mediaSession.player.repeatMode = modes.repeat.coerceIn(0, 2)
             }
-            radio?.let { container.radio.restore(it.restoredRadioState()) }
             items
         } ?: if (isForPlayback &&
             (mediaSession.isAutomotiveController(controller) || mediaSession.isAutoCompanionController(controller))) {
@@ -316,6 +338,7 @@ class LibraryTree(
             MediaSession.MediaItemsWithStartPosition(tracks.map { resolve(it.toMediaItem(container.media)) }, 0, 0)
         } else {
             throw NoSuchElementException("No saved queue")
+        }
         }
     }
 
@@ -381,12 +404,16 @@ class LibraryTree(
     }
 
     private suspend fun search(query: String): List<Track> {
+        val owner = container.accountKey
         val tracks = if (query.isBlank()) container.api.homeMix(DAILY).tracks else container.api.search(query, SEARCH_LIMIT).tracks
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (owner != container.accountKey) throw CancellationException("Account changed")
         tracks.forEach { container.tracks[it.id] = it }
         return tracks
     }
 
     private suspend fun tracksOf(parentId: String): List<Track> {
+        val owner = container.accountKey
         val tracks = when {
             parentId.startsWith(PICK_MIX) -> container.api.homeMix(parentId.removePrefix(PICK_MIX)).tracks
             parentId.startsWith(PICK_SHELF) -> container.api.homeFeed().blocks
@@ -398,6 +425,8 @@ class LibraryTree(
             parentId.startsWith(ALBUM) -> container.api.album(parentId.removePrefix(ALBUM)).tracks
             else -> emptyList()
         }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (owner != container.accountKey) throw CancellationException("Account changed")
         tracks.forEach { container.tracks[it.id] = it }
         lists[parentId] = tracks
         return tracks
@@ -525,13 +554,20 @@ class LibraryTree(
 
     private fun <T> future(block: suspend () -> T): ListenableFuture<T> {
         val result = SettableFuture.create<T>()
-        container.scope.launch {
+        val job = container.scope.launch(lifetime) {
             try {
-                result.set(block())
+                val value = block()
+                ensureActive()
+                result.set(value)
+            } catch (cancelled: CancellationException) {
+                result.cancel(false)
+                throw cancelled
             } catch (failure: Throwable) {
                 result.setException(failure)
             }
         }
+        result.addListener({ if (result.isCancelled) job.cancel() }, com.google.common.util.concurrent.MoreExecutors.directExecutor())
+        job.invokeOnCompletion { if (it is CancellationException) result.cancel(false) }
         return result
     }
 

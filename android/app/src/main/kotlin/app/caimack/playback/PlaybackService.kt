@@ -81,6 +81,7 @@ data class SavedQueue(
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
+    private var libraryTree: LibraryTree? = null
     private var session: MediaLibrarySession? = null
     private var checkpoint: SavedQueue? = null
     private var queueRestore: Job? = null
@@ -415,6 +416,7 @@ class PlaybackService : MediaLibraryService() {
         }, onExplicitNext = {
             if (!container.connect.isRemote && player.hasNextMediaItem()) signals.tracker.finish(ListeningTracker.SKIPPED)
         }) { resolve(container, it) }
+        libraryTree = tree
         session = MediaLibrarySession.Builder(this, player, tree)
             .setBitmapLoader(
                 CacheBitmapLoader(
@@ -559,6 +561,7 @@ class PlaybackService : MediaLibraryService() {
             }
             player.release()
         }
+        libraryTree?.release()
         session?.release()
         outputPlayer = null
         session = null
