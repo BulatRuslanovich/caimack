@@ -2,7 +2,6 @@
 
 package app.caimack.sync
 
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,16 +46,11 @@ fun SyncSettings() {
     val catalogRevision by container.syncStore.catalogRevision.collectAsStateWithLifecycle()
     val user = (session as? SessionState.SignedIn)?.user
     val active = remember(user, address, state.enabled, catalogRevision) { container.syncStore.active }
-    val permissions =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            if (container.syncStore.active) SyncScheduler.start(context)
-        }
-    fun requestPermissionsAndStart() {
-        val required = buildList {
-            add(android.Manifest.permission.POST_NOTIFICATIONS)
-            if (Build.VERSION.SDK_INT >= 37) add("android.permission.ACCESS_LOCAL_NETWORK")
-        }
-        permissions.launch(required.toTypedArray())
+    val requestLan = app.caimack.ui.rememberLocalNetworkPermission {
+        Toast.makeText(context, R.string.auth_local_network_denied, Toast.LENGTH_LONG).show()
+    }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (container.syncStore.active && app.caimack.ui.localNetworkGranted(context)) SyncScheduler.start(context)
     }
     val label = stringResource(R.string.sync_enable)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -67,14 +61,15 @@ fun SyncSettings() {
             modifier = Modifier.semantics { contentDescription = label },
             onCheckedChange = { value ->
                 val account = user ?: return@Toggle
-                updating = true
-                scope.launch {
+                val update: () -> Unit = {
+                    updating = true
+                    scope.launch {
                     try {
                         withContext(Dispatchers.IO) {
                             if (value) container.syncStore.configure(account) else container.sync.pause()
                             container.syncStore.enable(value)
                         }
-                        if (value) requestPermissionsAndStart() else SyncScheduler.schedule(context)
+                        if (value) notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) else SyncScheduler.schedule(context)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -82,7 +77,9 @@ fun SyncSettings() {
                     } finally {
                         updating = false
                     }
+                    }
                 }
+                if (value) requestLan(update) else update()
             },
         )
     }

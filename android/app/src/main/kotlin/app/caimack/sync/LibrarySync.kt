@@ -64,6 +64,10 @@ class LibrarySync(
 
     suspend fun run(includeVectors: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
         if (store.paused) return@withContext SyncOutcome.PAUSED
+        if (!app.caimack.ui.localNetworkGranted(context)) {
+            store.status.update { it.copy(message = context.getString(R.string.auth_local_network_denied)) }
+            return@withContext SyncOutcome.UNAUTHORIZED
+        }
         if (!store.active) return@withContext SyncOutcome.INACTIVE
         if (!running.tryLock()) return@withContext SyncOutcome.BUSY
         work = currentCoroutineContext().job

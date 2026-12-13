@@ -86,7 +86,7 @@ fun LoginScreen(session: Session, lastAddress: String, expired: Boolean) {
                     busy = false
                 }
             }
-            if (container.connectionPreferences.allowLocalHttp.value && localServerAddress(address)) localNetwork(connect) else connect()
+            if (localServerAddress(address)) localNetwork(connect) else connect()
         }
     }
 

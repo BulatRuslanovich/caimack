@@ -35,7 +35,6 @@ import app.caimack.ui.LoginScreen
 import app.caimack.ui.Remote
 
 class MainActivity : ComponentActivity() {
-    private val localNetworkPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
     override fun onResume() {
         super.onResume()
@@ -52,9 +51,6 @@ class MainActivity : ComponentActivity() {
         val container = (application as CaimackApp).container
         val initialDark = container.appearance.palette().dark
         applySystemBars(initialDark, initialDark)
-        if(android.os.Build.VERSION.SDK_INT>=37 && androidx.core.content.ContextCompat.checkSelfPermission(this,"android.permission.ACCESS_LOCAL_NETWORK") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            localNetworkPermission.launch("android.permission.ACCESS_LOCAL_NETWORK")
-        }
 
         if (savedInstanceState == null) {
             playFromSearch(intent)
