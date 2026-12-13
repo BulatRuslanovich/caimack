@@ -80,6 +80,21 @@ internal class QueuePlayback(private val player: ExoPlayer, private val random: 
         reorder(order)
     }
 
+    fun replaceSources(start: Int, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val before = windowIds()
+        editing = true
+        try {
+            player.replaceMediaItems(start, start + items.size, items)
+            windows = windowIds()
+            val relocated = before.zip(windows).toMap()
+            original = original.mapNotNull(relocated::get)
+            useVisibleOrder()
+        } finally {
+            editing = false
+        }
+    }
+
     fun jumpTo(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
         val current = player.currentMediaItemIndex

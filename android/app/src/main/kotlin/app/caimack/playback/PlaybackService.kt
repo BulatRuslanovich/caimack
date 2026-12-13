@@ -100,6 +100,7 @@ class PlaybackService : MediaLibraryService() {
     private var tone: Job? = null
     private var sleep: Job? = null
     private var leveling: Job? = null
+    private var availability: Job? = null
     private var qualityChanges: Job? = null
     private var equalizer: DynamicsProcessing? = null
     private var musicHaptics: app.caimack.haptics.AudioHaptics? = null
@@ -337,6 +338,7 @@ class PlaybackService : MediaLibraryService() {
                 val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                if (refreshCurrent(container, player)) return
                 if (statusOf(error.cause) == UNAUTHORIZED) return
                 if (offline || (statusOf(error.cause) ?: 0) >= 500 || statusOf(error.cause) in listOf(408, 429)) {
                     networkRecovery?.cancel()
@@ -347,7 +349,7 @@ class PlaybackService : MediaLibraryService() {
                         delay((1000L shl networkAttempts.coerceAtMost(5)).coerceAtMost(30_000L))
                         networkAttempts++
                         if (player.currentMediaItem?.mediaId != item.mediaId || !player.playWhenReady) return@launch
-                        if (!tryLighterStream(container, player)) player.prepare()
+                        if (!refreshCurrent(container, player) && !tryLighterStream(container, player)) player.prepare()
                     }
                     return
                 }
@@ -379,7 +381,7 @@ class PlaybackService : MediaLibraryService() {
                     if (player.playWhenReady && player.playerError != null) {
                         networkRecovery?.cancel()
                         networkAttempts = 0
-                        player.prepare()
+                        if (!refreshCurrent(container, player)) player.prepare()
                     }
                 }
             }
@@ -457,6 +459,22 @@ class PlaybackService : MediaLibraryService() {
         }
         sleep = container.scope.launch(Dispatchers.Main) { container.sleepTimer.state.collectLatest { fallAsleep(container, player, it) } }
         leveling = container.scope.launch(Dispatchers.Main) { container.playbackPrefs.normalizeVolume.collect { normalize(container, player) } }
+        availability = container.scope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.flow.combine(
+                container.downloads.state, container.downloads.library.revision, container.syncStore.catalogRevision
+            ) { manual, _, _ ->
+                buildMap {
+                    manual.forEach { (id, entry) -> if (entry.done) put(id, entry.download.request.id) }
+                    container.downloads.libraryEntries().forEach { entry ->
+                        if (entry.done) put(entry.track!!.id, entry.download.request.id)
+                    }
+                    if (container.syncStore.active) container.syncStore.index.files.forEach { (id, file) -> put(id, file.fileHash) }
+                }
+            }.distinctUntilChanged().collect {
+                refreshSources(container, player, quality = false)
+                if (player.playerError != null && player.playWhenReady) refreshCurrent(container, player)
+            }
+        }
         qualityChanges = container.scope.launch(Dispatchers.Main) {
             container.settings.map { it.quality }.distinctUntilChanged().drop(1).collect {
                 nextTrackPreload.stop()
@@ -495,6 +513,7 @@ class PlaybackService : MediaLibraryService() {
         musicHaptics = null
         sleep?.cancel()
         leveling?.cancel()
+        availability?.cancel()
         qualityChanges?.cancel()
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         networkCallback = null
@@ -519,6 +538,40 @@ class PlaybackService : MediaLibraryService() {
         outputPlayer = null
         session = null
         super.onDestroy()
+    }
+
+    private fun refreshCurrent(container: AppContainer, player: ExoPlayer): Boolean {
+        val old = player.currentMediaItem ?: return false
+        val next = resolve(container, old)
+        if (old.localConfiguration == next.localConfiguration) return false
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        nextTrackPreload.stop()
+        queuePlayback.replaceSources(index, listOf(next))
+        player.seekTo(index, position)
+        player.prepare()
+        return true
+    }
+
+    private fun refreshSources(container: AppContainer, player: ExoPlayer, quality: Boolean) {
+        val changes = mutableListOf<MediaItem>()
+        fun commit(end: Int) {
+            if (changes.isEmpty()) return
+            nextTrackPreload.stop()
+            queuePlayback.replaceSources(end - changes.size, changes.toList())
+            changes.clear()
+        }
+        for (index in 0 until player.mediaItemCount) {
+            if (index == player.currentMediaItemIndex) {
+                commit(index)
+                continue
+            }
+            val old = player.getMediaItemAt(index)
+            val next = resolve(container, old)
+            if (next.localConfiguration != old.localConfiguration) changes.add(next) else commit(index)
+        }
+        commit(player.mediaItemCount)
+        if (quality) refreshCurrent(container, player)
     }
 
     private fun resolve(container: AppContainer, item: MediaItem): MediaItem = trimSilence(container, source(container, item))
