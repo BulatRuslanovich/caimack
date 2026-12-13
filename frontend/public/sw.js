@@ -13,7 +13,14 @@ const CACHE_STORE = "entries";
 const CACHE_DATABASE_VERSION = 1;
 const CACHE_BUDGET = 250 * 1024 * 1024;
 
-const IMAGE_ENTRY_BUDGET = 600;
+const ENTRY_BUDGET = {
+  [IMAGE_CACHE]: 600,
+  [ASSET_CACHE]: 1024,
+  [SHELL_CACHE]: 64,
+  [DATA_CACHE]: 160,
+};
+// Keep hashed chunks used by live tabs, including tabs running an older build.
+const clientAssets = new Map();
 
 const OWN_CACHES = [SHELL_CACHE, ASSET_CACHE, IMAGE_CACHE, HLS_CACHE, DATA_CACHE, AUDIOBOOK_CACHE];
 const DEV = self.location.search === "?dev";
@@ -101,7 +108,12 @@ self.addEventListener("fetch", (event) => {
   if (DEV && url.pathname.startsWith("/_next/")) return;
 
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
-    event.respondWith(cacheFirst(event, request, ASSET_CACHE));
+    if (event.clientId) {
+      const assets = clientAssets.get(event.clientId) ?? new Set();
+      assets.add(request.url);
+      clientAssets.set(event.clientId, assets);
+    }
+    event.respondWith(cacheFirst(event, request));
     return;
   }
 
@@ -138,7 +150,8 @@ async function downloadedChapter(request) {
 }
 
 async function playlist(event, request, trackId) {
-  const cache = await caches.open(HLS_CACHE);
+  const cache = await openCache(HLS_CACHE);
+  if (!cache) return fetch(request);
   // Only indexes inside a versioned directory are immutable.
   const immutable = VERSIONED_HLS.test(new URL(request.url).pathname);
   const saved = await cache.match(request, { ignoreVary: true });
@@ -147,7 +160,7 @@ async function playlist(event, request, trackId) {
       ? null
       : await fetch(request, immutable ? {} : { cache: "no-cache" }).catch(() => null);
   if (!response) {
-    if (saved) event.waitUntil(touch(request.url));
+    if (saved) event.waitUntil(touch(request.url).catch(() => {}));
     return saved ?? Response.error();
   }
   if (response.status === 200) {
@@ -157,7 +170,8 @@ async function playlist(event, request, trackId) {
 }
 
 async function segment(event, request, trackId) {
-  const cache = await caches.open(HLS_CACHE);
+  const cache = await openCache(HLS_CACHE);
+  if (!cache) return fetch(request);
   const range = request.headers.get("Range");
   const key = new URL(request.url);
   if (range) key.searchParams.set("range", range);
@@ -173,7 +187,7 @@ async function segment(event, request, trackId) {
   }
   if (!response) {
     if (!usable) return Response.error();
-    event.waitUntil(touch(key.href));
+    event.waitUntil(touch(key.href).catch(() => {}));
     return range ? new Response(cached.body, { status: 206, headers: cached.headers }) : cached;
   }
 
@@ -267,58 +281,65 @@ async function evict() {
   return total;
 }
 
-async function data(event, request) {
-  const cache = await caches.open(DATA_CACHE);
+async function openCache(name) {
   try {
-    const response = await fetch(request);
-    if (response.ok) event.waitUntil(cache.put(request, response.clone()));
-    return response;
+    return await caches.open(name);
   } catch {
-    return (await cache.match(request, { ignoreVary: true })) ?? Response.error();
+    return null;
   }
 }
 
-async function cacheFirst(event, request, cacheName) {
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-  if (cached) return cached;
+function save(event, cache, name, request, response) {
+  if (!cache || !response.ok) return;
+  event.waitUntil(
+    (async () => {
+      await cache.put(request, response.clone());
+      await trimEntries(cache, name);
+    })().catch(() => {}),
+  );
+}
 
-  const response = await fetch(request);
-  if (response.ok) {
-    await cache.put(request, response.clone());
-    if (cacheName === IMAGE_CACHE) event.waitUntil(trimEntries(cache, IMAGE_ENTRY_BUDGET));
+async function data(event, request) {
+  const cache = await openCache(DATA_CACHE);
+  try {
+    const response = await fetch(request);
+    save(event, cache, DATA_CACHE, request, response);
+    return response;
+  } catch {
+    return (await cache?.match(request, { ignoreVary: true })) ?? Response.error();
   }
+}
+
+async function cacheFirst(event, request) {
+  const cache = await openCache(ASSET_CACHE);
+  const cached = await cache?.match(request).catch(() => null);
+  if (cached) return cached;
+  const response = await fetch(request);
+  save(event, cache, ASSET_CACHE, request, response);
   return response;
 }
 
 async function image(event, request) {
-  const cache = await caches.open(IMAGE_CACHE);
+  const cache = await openCache(IMAGE_CACHE);
   try {
     const response = await fetch(new Request(request, { cache: "no-cache" }));
-    if (response.ok) {
-      const saved = response.clone();
-      event.waitUntil(
-        cache
-          .put(request, saved)
-          .then(() => trimEntries(cache, IMAGE_ENTRY_BUDGET))
-          .catch(() => {}),
-      );
-    }
+    save(event, cache, IMAGE_CACHE, request, response);
     return response;
   } catch {
-    return (await cache.match(request)) ?? Response.error();
+    return (await cache?.match(request)) ?? Response.error();
   }
 }
 
 async function shell(event, request) {
   const url = new URL(request.url);
   const catalog = url.pathname === "/audiobooks";
-  const cache = await caches.open(SHELL_CACHE);
+  const cache = await openCache(SHELL_CACHE);
+  if (!cache) return fetch(request);
   const match = (key) => cache.match(key, { ignoreVary: true });
   try {
     const response = await fetch(request);
     if (response.ok && (!catalog || !response.redirected)) {
-      event.waitUntil(cache.put(request, response.clone()));
+      save(event, cache, SHELL_CACHE, request, response);
     }
     return response;
   } catch {
@@ -333,11 +354,50 @@ async function shell(event, request) {
   }
 }
 
-async function trimEntries(cache, budget) {
+async function pinnedPages() {
+  const paths = new Set(["/", "/audiobooks", "/audiobooks?view=catalog"]);
+  const books = await caches.open(AUDIOBOOK_CACHE);
+  for (const key of await books.keys()) {
+    const match = /^\/__caimack\/audiobooks\/[^/]+\/([^/]+)\/book$/.exec(new URL(key.url).pathname);
+    if (match) paths.add("/audiobooks/" + match[1]);
+  }
+  return new Set([...paths].map((path) => new URL(path, self.location.origin).href));
+}
+
+async function protectedAssets() {
+  const live = new Set(
+    (await self.clients.matchAll({ includeUncontrolled: true })).map((client) => client.id),
+  );
+  const keep = new Set();
+  for (const [id, assets] of clientAssets) {
+    if (!live.has(id)) clientAssets.delete(id);
+    else for (const url of assets) keep.add(url);
+  }
+  // Downloaded book pages can outlive a deployment and reference older hashes.
+  const shell = await caches.open(SHELL_CACHE);
+  const pages = await pinnedPages();
+  for (const key of (await shell.keys()).filter((key) => pages.has(key.url))) {
+    const page = await shell.match(key, { ignoreVary: true });
+    if (!page) continue;
+    const html = await page.text();
+    for (const [, path] of html.matchAll(/(?:src|href)=["'](\/_next\/static\/[^"']+)["']/g))
+      keep.add(new URL(path, self.location.origin).href);
+  }
+  return keep;
+}
+
+async function trimEntries(cache, name) {
+  const budget = ENTRY_BUDGET[name];
   const keys = await cache.keys();
   if (keys.length <= budget) return;
-
-  for (const key of keys.slice(0, keys.length - budget)) {
+  const keep =
+    name === ASSET_CACHE
+      ? await protectedAssets()
+      : name === SHELL_CACHE
+        ? await pinnedPages()
+        : null;
+  const disposable = keys.filter((key) => !keep?.has(key.url));
+  for (const key of disposable.slice(0, Math.max(0, disposable.length - budget))) {
     await cache.delete(key);
   }
 }
