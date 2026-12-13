@@ -10,6 +10,7 @@ import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "r
 import { flushSync } from "react-dom";
 import type { ConnectCommand, ConnectEnvelope, ConnectSnapshot } from "./connect";
 import { applyConnectCommand } from "./connectCommands";
+import { ConnectRetry } from "./connectRetry";
 import { deviceName } from "./deviceName";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
 import type { RemoteView } from "./useRemotePlaybackView";
@@ -63,22 +64,24 @@ export function useConnectTransport({
     let stopped = false;
     let source: EventSource | null = null;
     let retry: number | null = null;
+    const backoff = new ConnectRetry();
     const executed = new Set<string>();
     const executing = new Set<AbortController>();
     const open = () => {
       if (stopped) return;
-      source = new EventSource(
+      const stream = (source = new EventSource(
         `${API_BASE}/playback/connect/events${qs({
           deviceId: ownRef.current ?? undefined,
           deviceName: deviceName(),
           audiobooks: true,
           audiobookExperiment: true,
         })}`,
-      );
+      ));
       source.addEventListener("snapshot", (event) => {
         if (stopped) return;
         try {
           receive(JSON.parse(event.data) as ConnectSnapshot);
+          backoff.connected();
           setConnected(true);
         } catch {
           /* Ignore malformed events; reconnect supplies a complete snapshot. */
@@ -177,18 +180,29 @@ export function useConnectTransport({
           });
       });
       source.addEventListener("error", () => {
-        if (stopped) return;
+        if (stopped || source !== stream) return;
         for (const command of executing) command.abort();
         setConnected(false);
-        source?.close();
+        stream.close();
+        source = null;
         connectionRef.current = null;
         retry = window.setTimeout(() => {
-          void refreshSession().finally(open);
-        }, 1500);
+          retry = null;
+          if (backoff.shouldRefresh(Date.now())) void refreshSession().finally(open);
+          else open();
+        }, backoff.delay());
       });
     };
+    const online = () => {
+      if (retry === null) return;
+      clearTimeout(retry);
+      retry = null;
+      open();
+    };
+    window.addEventListener("online", online);
     open();
     return () => {
+      window.removeEventListener("online", online);
       stopped = true;
       for (const command of executing) command.abort();
       source?.close();

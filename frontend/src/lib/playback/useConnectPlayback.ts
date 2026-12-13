@@ -20,7 +20,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { CommandQueue } from "./commandQueue";
 import type {
@@ -93,16 +93,7 @@ export function useConnectPlayback(
   receiveAudiobookExperiment: (enabled: boolean) => void,
 ) {
   const t = useT();
-  const transferSettings = useQuery({
-    ...queries.settings(),
-    enabled: userId !== null,
-    refetchInterval: 5000,
-  });
-  const disableAutoTransfer = transferSettings.data?.disableAutoTransfer ?? true;
-  const disableAutoTransferRef = useRef(disableAutoTransfer);
-  useLayoutEffect(() => {
-    disableAutoTransferRef.current = disableAutoTransfer;
-  }, [disableAutoTransfer]);
+  const client = useQueryClient();
   const { notifyError } = useToast();
   const [snapshot, setSnapshot] = useState<ConnectSnapshot>({
     epoch: "",
@@ -112,6 +103,18 @@ export function useConnectPlayback(
   });
   const [connected, setConnected] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const trackTransfers = selectedId !== null || (connected && snapshot.devices.length > 1);
+  const transferSettings = useQuery({
+    ...queries.settings(),
+    enabled: userId !== null && trackTransfers,
+    refetchInterval: trackTransfers ? 5000 : false,
+    staleTime: 0,
+  });
+  const disableAutoTransfer = transferSettings.data?.disableAutoTransfer ?? true;
+  const disableAutoTransferRef = useRef(disableAutoTransfer);
+  useLayoutEffect(() => {
+    disableAutoTransferRef.current = disableAutoTransfer;
+  }, [disableAutoTransfer]);
   const [selectedName, setSelectedName] = useState("");
   const [remote, setRemote] = useState<RemoteView | null>(null);
   const [pending, setPending] = useState(0);
@@ -334,16 +337,31 @@ export function useConnectPlayback(
   useEffect(() => {
     if (!userId || !selectedId || available || disableAutoTransfer) return;
     const epoch = selectionEpoch.current;
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    let timer: number;
+    const confirmTransfer = async () => {
+      const settings = await client
+        .fetchQuery({ ...queries.settings(), staleTime: 0 })
+        .catch(() => null);
+      if (cancelled) return;
+      if (!settings) {
+        timer = window.setTimeout(confirmTransfer, 5000);
+        return;
+      }
+      if (settings.disableAutoTransfer !== false) return;
       if (epoch !== selectionEpoch.current || latest.current.selectedId !== selectedId) return;
       if (
         !latest.current.connected ||
         !currentSnapshot.current.devices.some((device) => device.id === selectedId)
       )
         takeLocal(true);
-    }, DEVICE_FALLBACK_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [userId, selectedId, available, disableAutoTransfer, takeLocal]);
+    };
+    timer = window.setTimeout(confirmTransfer, DEVICE_FALLBACK_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, userId, selectedId, available, disableAutoTransfer, takeLocal]);
 
   const send = useCallback(
     (
@@ -435,6 +453,7 @@ export function useConnectPlayback(
         notifyError(error);
         throw error;
       }
+      void client.fetchQuery({ ...queries.settings(), staleTime: 0 }).catch(() => {});
       selectionEpoch.current += 1;
       const value = latest.current;
       const visible =
@@ -488,7 +507,7 @@ export function useConnectPlayback(
         await send(transfer, undefined, true, false);
       }
     },
-    [notifyError, receive, send, t, takeLocal],
+    [client, notifyError, receive, send, t, takeLocal],
   );
 
   const continueHere = useCallback(async () => {
