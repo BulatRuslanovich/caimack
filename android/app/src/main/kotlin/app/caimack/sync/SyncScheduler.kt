@@ -32,14 +32,16 @@ import kotlinx.coroutines.launch
 object SyncScheduler {
     private const val PERIODIC = 3
     internal const val SOON = 4
+    internal const val ACTIVITY = 5
 
-    fun schedule(context: Context, soon: Boolean = false) {
+    fun schedule(context: Context, soon: Boolean = false, activity: Boolean = false) {
         val app = context.applicationContext as CaimackApp
         val store = app.container.syncStore
         val jobs = app.getSystemService(JobScheduler::class.java)
         if (!store.enabled || store.paused) {
             jobs.cancel(PERIODIC)
             jobs.cancel(SOON)
+            jobs.cancel(ACTIVITY)
             return
         }
         val network =
@@ -56,11 +58,12 @@ object SyncScheduler {
                     .setPersisted(true)
                     .build()
             )
-        if (soon && jobs.getPendingJob(SOON) == null)
+        val jobId = if (activity) ACTIVITY else SOON
+        if ((soon || activity) && jobs.getPendingJob(jobId) == null)
             jobs.schedule(
-                JobInfo.Builder(SOON, ComponentName(app, SyncJob::class.java))
+                JobInfo.Builder(jobId, ComponentName(app, SyncJob::class.java))
                     .setRequiredNetwork(network)
-                    .setMinimumLatency(2_000)
+                    .setMinimumLatency(if (activity) 30_000 else 2_000)
                     .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .build()
             )
@@ -104,12 +107,12 @@ class SyncJob : JobService() {
                     val state = app.session.state.first { it !is SessionState.Restoring }
                     if (state is SessionState.SignedIn) {
                         app.syncStore.session(state.user)
-                        retry = app.sync.run() in setOf(SyncOutcome.RETRY, SyncOutcome.BUSY)
+                        retry = app.sync.run(activityOnly = params.jobId == SyncScheduler.ACTIVITY) in setOf(SyncOutcome.RETRY, SyncOutcome.BUSY)
                     }
                 } finally {
                     android.os.Handler(mainLooper).post {
                         if (work.remove(params) != null)
-                            jobFinished(params, retry && params.jobId == SyncScheduler.SOON && !app.syncStore.paused)
+                            jobFinished(params, retry && params.jobId in listOf(SyncScheduler.SOON, SyncScheduler.ACTIVITY) && !app.syncStore.paused)
                     }
                 }
             }
@@ -120,7 +123,7 @@ class SyncJob : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean {
         work.remove(params)?.cancel() ?: return false
-        return params.jobId == SyncScheduler.SOON && !(application as CaimackApp).container.syncStore.paused
+        return params.jobId in listOf(SyncScheduler.SOON, SyncScheduler.ACTIVITY) && !(application as CaimackApp).container.syncStore.paused
     }
 }
 

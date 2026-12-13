@@ -241,7 +241,7 @@ class AppContainer(context: Context) {
 
     private val activityWriter = app.caimack.sync.ActivityWriter(scope) { owner, batch ->
         val key = app.caimack.sync.sha256((owner.address.toString() + "\n" + owner.userId).encodeToByteArray())
-        if (syncStore.append(batch, key)) SyncScheduler.schedule(context, soon = true)
+        if (syncStore.append(batch, key)) SyncScheduler.schedule(context, activity = true)
         else playbackSync.append(owner, batch)
     }
 

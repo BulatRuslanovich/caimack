@@ -62,7 +62,7 @@ class LibrarySync(
         store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
     }
 
-    suspend fun run(includeVectors: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
+    suspend fun run(includeVectors: Boolean = false, activityOnly: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
         if (store.paused) return@withContext SyncOutcome.PAUSED
         if (!app.caimack.ui.localNetworkGranted(context)) {
             store.status.update { it.copy(message = context.getString(R.string.auth_local_network_denied)) }
@@ -78,10 +78,13 @@ class LibrarySync(
             val owner = checkNotNull(store.downloadOwner)
             client = network.client(baseClient())
             uploadActions(client)
+            if (activityOnly) return@withContext SyncOutcome.SUCCESS
             var incomplete = syncSnapshot(client, owner, includeVectors)
-            if (store.pending().isNotEmpty()) {
+            val pending = store.pending()
+            if (pending.isNotEmpty()) {
                 uploadActions(client)
-                incomplete = syncSnapshot(client, owner, includeVectors)
+                if (pending.any { it.kind != "signal" && it.kind != "history" })
+                    incomplete = syncSnapshot(client, owner, includeVectors)
             }
             checkActive()
             store.finish()

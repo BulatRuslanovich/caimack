@@ -282,7 +282,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             updated,
         ) // persist before acknowledging optimistic UI
         actions = updated
-        catalogChanged(metadata = true)
+        if (batch.any { it.kind != "signal" }) catalogChanged(metadata = true)
         status.value = status.value.copy(pending = actions.size)
         return true
     }
@@ -317,7 +317,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         confirmed =
             (confirmed +
                     actions.filter { action ->
-                        results.any {
+                        action.kind != "signal" && results.any {
                             it.string("id") == action.id && it.string("status") == "applied"
                         }
                     })
@@ -326,7 +326,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         val updated = actions.filter { it.id !in accepted }
         write(actionsFile, updated)
         actions = updated
-        catalogChanged(metadata = true)
+        if (batch.any { it.kind != "signal" }) catalogChanged(metadata = true)
         status.value = status.value.copy(pending = actions.size, rejected = rejected.size)
     }
 
