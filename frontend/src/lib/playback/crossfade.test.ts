@@ -1,28 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import {
-  CROSSFADE_PRELOAD_LEAD_SECONDS,
-  Crossfade,
-  crossfadeSeconds,
-  crossfadeStage,
-  fadeGains,
-} from "@/lib/playback/crossfade";
-
-function track(id: string, durationSeconds = 240) {
-  return { id, durationSeconds };
-}
-
-function planned(overrides: Partial<Parameters<typeof crossfadeSeconds>[0]> = {}) {
-  return crossfadeSeconds({
-    setting: 5,
-    repeat: "off",
-    current: track("a"),
-    currentDuration: 240,
-    next: track("b"),
-    ...overrides,
-  });
-}
+import { Crossfade, fadeGains } from "@/lib/playback/crossfade";
 
 class FakeAudio {
   volume = 1;
@@ -41,58 +20,6 @@ class FakeAudio {
     this.paused = true;
   }
 }
-
-describe("crossfadeSeconds", () => {
-  it("is zero when crossfade is off", () => {
-    expect(planned({ setting: 0 })).toBe(0);
-  });
-
-  it("uses the chosen length for ordinary tracks", () => {
-    expect(planned()).toBe(5);
-    expect(planned({ setting: 8 })).toBe(8);
-  });
-
-  it("is zero on repeat-one, which replays the same track", () => {
-    expect(planned({ repeat: "one" })).toBe(0);
-  });
-
-  it("still fades on repeat-all into the wrapped-around track", () => {
-    expect(planned({ repeat: "all", next: track("first") })).toBe(5);
-  });
-
-  it("is zero when nothing follows: last track or an empty queue", () => {
-    expect(planned({ next: null })).toBe(0);
-  });
-
-  it("is zero when the next entry is the same track, as in a one-track repeat-all queue", () => {
-    expect(planned({ next: track("a") })).toBe(0);
-  });
-
-  it("shrinks to half of a short track so the fade never covers it whole", () => {
-    expect(planned({ currentDuration: 6 })).toBe(3);
-    expect(planned({ next: track("b", 4) })).toBe(2);
-  });
-
-  it("gives up on tracks too short to blend", () => {
-    expect(planned({ currentDuration: 1.5 })).toBe(0);
-    expect(planned({ next: track("b", 0) })).toBe(0);
-  });
-});
-
-describe("crossfadeStage", () => {
-  it("starts preloading the lead time before the fade and fading exactly at its window", () => {
-    expect(crossfadeStage(5 + CROSSFADE_PRELOAD_LEAD_SECONDS + 0.1, 5)).toBe("wait");
-    expect(crossfadeStage(5 + CROSSFADE_PRELOAD_LEAD_SECONDS, 5)).toBe("preload");
-    expect(crossfadeStage(5.1, 5)).toBe("preload");
-    expect(crossfadeStage(5, 5)).toBe("fade");
-    expect(crossfadeStage(0.2, 5)).toBe("fade");
-  });
-
-  it("waits when crossfade is off or the track is already over", () => {
-    expect(crossfadeStage(3, 0)).toBe("wait");
-    expect(crossfadeStage(0, 5)).toBe("wait");
-  });
-});
 
 describe("fadeGains", () => {
   it("moves from the outgoing track to the incoming one", () => {

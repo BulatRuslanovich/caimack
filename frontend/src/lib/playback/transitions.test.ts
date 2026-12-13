@@ -42,7 +42,30 @@ describe("planTransition", () => {
     expect(plan({ repeat: "one" })).toBeNull();
   });
 
-  it("splices without crossfade off at the very end of the file", () => {
+  it.each([5, 8])("fades for %i seconds on repeat-all wraparound", (crossfade) => {
+    const result = plan({ repeat: "all", next: track("first"), crossfade });
+    expect(result).toEqual({
+      kind: "crossfade",
+      at: 240 - crossfade,
+      fade: crossfade,
+      nextStartAt: 0,
+    });
+    expect(transitionStage(240 - crossfade - TRANSITION_PRELOAD_LEAD_SECONDS, result)).toBe(
+      "preload",
+    );
+    expect(transitionStage(240 - crossfade, result)).toBe("due");
+    expect(plan({ repeat: "all", next: track("a"), crossfade })).toBeNull();
+  });
+
+  it("cuts when either track is too short to blend", () => {
+    expect(plan({ currentDuration: 1.5, crossfade: 5 })).toMatchObject({ kind: "cut", fade: 0 });
+    expect(plan({ next: track("b", { durationSeconds: 0 }), crossfade: 5 })).toMatchObject({
+      kind: "cut",
+      fade: 0,
+    });
+  });
+
+  it("splices at the end of the file when crossfade is off", () => {
     expect(plan()).toEqual({
       kind: "cut",
       at: 240 - SPLICE_LEAD_SECONDS,
@@ -51,17 +74,25 @@ describe("planTransition", () => {
     });
   });
 
-  it("joins an album played in order gaplessly even with crossfade on", () => {
-    const current = track("a", { albumId: "x", trackNumber: 3, cues: cues(2, 230) });
-    const next = track("b", { albumId: "x", trackNumber: 4, cues: cues(1.5, 238) });
+  it.each(["off", "all", "one"] as const)(
+    "handles adjacent album tracks with repeat %s",
+    (repeat) => {
+      const current = track("a", { albumId: "x", trackNumber: 3, cues: cues(2, 230) });
+      const next = track("b", { albumId: "x", trackNumber: 4, cues: cues(1.5, 238) });
 
-    expect(plan({ crossfade: 8, current, next })).toEqual({
-      kind: "gapless",
-      at: 240 - SPLICE_LEAD_SECONDS,
-      fade: 0,
-      nextStartAt: 0,
-    });
-  });
+      const result = plan({ crossfade: 8, current, next, repeat });
+      if (repeat === "one") {
+        expect(result).toBeNull();
+        return;
+      }
+      expect(result).toEqual({
+        kind: "gapless",
+        at: 240 - SPLICE_LEAD_SECONDS,
+        fade: 0,
+        nextStartAt: 0,
+      });
+    },
+  );
 
   it("trims the silence between unrelated tracks", () => {
     const result = plan({

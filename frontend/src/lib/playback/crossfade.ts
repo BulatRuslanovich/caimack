@@ -1,41 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { RepeatMode } from "@/lib/playback/playerTypes";
-
 export const CROSSFADE_CHOICES = [0, 3, 5, 8] as const;
 
-export const CROSSFADE_PRELOAD_LEAD_SECONDS = 20;
-
-const MIN_CROSSFADE_SECONDS = 1;
-
 const TICK_MS = 50;
-
-interface Timed {
-  id: string;
-  durationSeconds: number;
-}
-
-export function crossfadeSeconds(input: {
-  setting: number;
-  repeat: RepeatMode;
-  current: Timed;
-  currentDuration: number;
-  next: Timed | null;
-}): number {
-  const { setting, repeat, current, currentDuration, next } = input;
-  if (setting <= 0 || repeat === "one" || !next || next.id === current.id) return 0;
-
-  const seconds = Math.min(setting, currentDuration / 2, next.durationSeconds / 2);
-  return seconds >= MIN_CROSSFADE_SECONDS ? seconds : 0;
-}
-
-export function crossfadeStage(remaining: number, seconds: number): "wait" | "preload" | "fade" {
-  if (seconds <= 0 || remaining <= 0 || remaining > seconds + CROSSFADE_PRELOAD_LEAD_SECONDS) {
-    return "wait";
-  }
-
-  return remaining > seconds ? "preload" : "fade";
-}
 
 export function fadeGains(progress: number): { outgoing: number; incoming: number } {
   const angle = (Math.min(Math.max(progress, 0), 1) * Math.PI) / 2;
