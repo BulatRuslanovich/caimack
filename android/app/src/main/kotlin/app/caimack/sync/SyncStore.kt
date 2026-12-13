@@ -102,11 +102,33 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private val actionsFile = AtomicFile(File(directory, "actions.json"))
     private val confirmedFile = AtomicFile(File(directory, "confirmed.json"))
     private val rejectedFile = AtomicFile(File(directory, "rejected.json"))
+    private val unreadable = mutableSetOf<AtomicFile>()
+    private fun checkJournals() {
+        if (unreadable.any { it == actionsFile || it == confirmedFile || it == rejectedFile })
+            throw IOException("Cannot modify damaged sync journal")
+    }
+
+    private inline fun <T> recover(file: AtomicFile, decode: () -> T): T? {
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
+        return try {
+            decode()
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            unreadable.add(file)
+            preserveDamaged(file.baseFile)
+            null
+        }
+    }
+
     @Volatile
     var snapshot: JsonObject? =
-        if (snapshotFile.baseFile.exists() || File(snapshotFile.baseFile.path + ".bak").exists())
-            snapshotFile.openRead().use { SnapshotJson(json).read(it) }
-        else null
+        recover(snapshotFile) {
+            snapshotFile.openRead().use { SnapshotJson(json).read(it) }.also {
+                validate(it)
+                json.decodeFromJsonElement<User>(it.getValue("user"))
+                json.decodeFromJsonElement<List<Track>>(it.getValue("tracks"))
+            }
+        }
         private set
 
     @Volatile
@@ -128,6 +150,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         MutableStateFlow(
             SyncStatus(
                 enabled = enabled,
+                message = unreadable.takeIf { it.isNotEmpty() }?.joinToString { it.baseFile.name },
                 pending = actions.size,
                 rejected = rejected.size,
                 completed = index.files.size,
@@ -194,6 +217,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     @Synchronized
     fun configure(user: User) {
+        checkJournals()
         val address = server.url.value?.toString() ?: throw IOException("No server address")
         if (boundUser != user.id || boundAddress != address) {
             check(!status.value.running) { context.getString(R.string.sync_change_while_running) }
@@ -249,6 +273,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     @Synchronized
     fun enqueue(action: SyncAction): Boolean {
+        checkJournals()
         if (!active || snapshot == null) return false
         val updated = actions + action
         write(
@@ -271,6 +296,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     @Synchronized
     fun acknowledge(results: List<JsonObject>) {
+        checkJournals()
         val accepted = results.map { it.string("id") }.toSet()
         val failures =
             results
@@ -305,6 +331,17 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     @Synchronized
     fun accept(value: JsonObject) {
+        checkJournals()
+        validate(value)
+        write(snapshotFile, value)
+        snapshot = value
+        confirmedFile.delete()
+        confirmed = emptyList()
+        catalogChanged(metadata = true)
+        status.value = status.value.copy(total = value.objects("tracks").size)
+    }
+
+    private fun validate(value: JsonObject) {
         require(value["protocol"]?.jsonPrimitive?.int == 1) { "Unsupported sync protocol" }
         require(value["user"]?.jsonObject?.string("id") == boundUser) { "Different sync account" }
         val prior = snapshot?.string("serverId")
@@ -328,12 +365,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
         ) {
             "Incomplete library manifest"
         }
-        write(snapshotFile, value)
-        snapshot = value
-        confirmedFile.delete()
-        confirmed = emptyList()
-        catalogChanged(metadata = true)
-        status.value = status.value.copy(total = tracks.size)
     }
 
     @Synchronized
@@ -416,8 +447,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private fun owner(address: String, user: String) = sha256("$address\n$user".toByteArray())
 
     private inline fun <reified T> read(file: AtomicFile): T? =
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) null
-        else file.openRead().use { json.decodeFromStream<T>(it) }
+        recover(file) { file.openRead().use { json.decodeFromStream<T>(it) } }
 
     private inline fun <reified T> write(file: AtomicFile, value: T) {
         val stream = file.startWrite()

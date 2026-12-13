@@ -30,6 +30,24 @@ class PlaybackSyncTest {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build().create(CaimackApi::class.java)
 
+    @Test fun damagedJournalCannotBeOverwrittenOrUploaded() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val owner = PlaybackSync.Owner(server.url("/"), "alice")
+            val directory = temporary.newFolder()
+            val file = directory.resolve(sha256(owner.key.encodeToByteArray()) + ".json")
+            file.writeText("{")
+            val sync = PlaybackSync(directory, json, api(server)) { owner }
+            assertNull(sync.favorite(owner.key, "track"))
+            assertTrue(sync.flush())
+            assertEquals(0, server.requestCount)
+            assertThrows(java.io.IOException::class.java) {
+                sync.enqueue(owner, SyncAction(kind = "signal", payload = buildJsonObject {}))
+            }
+            assertEquals("{", file.readText())
+        }
+    }
+
     @Test fun playingSignalsKeepTheirPlaylistSessionAfterTheTrackIsRetagged() = runBlocking {
         MockWebServer().use { server ->
             server.start()

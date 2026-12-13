@@ -21,6 +21,14 @@ import okhttp3.Interceptor
 import okio.Buffer
 import retrofit2.HttpException
 
+internal fun preserveDamaged(file: File) {
+    // Never move the original. A restart must still detect a blocked journal.
+    try {
+        val copy = File(file.path + ".damaged")
+        if (file.isFile && !copy.exists()) file.copyTo(copy)
+    } catch (_: IOException) { /* Original retained even on a full disk. */ }
+}
+
 /** Activity from individual downloads uses the sync protocol without a library snapshot. */
 internal class PlaybackSync(
     private val directory: File,
@@ -43,6 +51,7 @@ internal class PlaybackSync(
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val sending = Mutex()
+    private val blocked = mutableSetOf<String>()
     private var loadedFor: String? = null
     private var journal = Journal()
     private var favorites = emptyMap<String, Boolean>()
@@ -61,12 +70,20 @@ internal class PlaybackSync(
     private fun read(key: String): Journal {
         if (key != loadedFor) {
             val path = file(key)
-            install(key, if (path.isFile) json.decodeFromString<Journal>(path.readText()) else Journal())
+            try {
+                install(key, if (path.exists()) json.decodeFromString<Journal>(path.readText()) else Journal())
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                preserveDamaged(path)
+                blocked.add(key)
+                install(key, Journal())
+            }
         }
         return journal
     }
 
     private fun save(key: String, value: Journal) {
+        if (key in blocked) throw IOException("Cannot replace damaged playback journal")
         val target = file(key)
         directory.mkdirs()
         val temporary = File.createTempFile("activity-", ".part", directory)
@@ -126,6 +143,7 @@ internal class PlaybackSync(
         val account = owner() ?: return@withLock true
         try {
             val current = synchronized(this) { read(account.key) }
+            if (synchronized(this) { account.key in blocked }) return@withLock true
             val serverId = current.serverId ?: run {
                 val identity = api.syncIdentity(account.url("api/sync/identity"))
                 if (identity.string("userId") != account.userId || owner() != account) return@withLock true

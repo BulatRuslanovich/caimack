@@ -23,8 +23,14 @@ class PersistentCookieJar(
     private val cookies = ConcurrentHashMap<String, Cookie>()
 
     suspend fun restore() {
-        val stored = preferences.data.first()[KEY] ?: return
-        Json.decodeFromString<List<StoredCookie>>(stored).map(StoredCookie::toCookie).forEach { cookies[it.key] = it }
+        try {
+            val stored = preferences.data.first()[KEY] ?: return
+            Json.decodeFromString<List<StoredCookie>>(stored).map(StoredCookie::toCookie).forEach { cookies[it.key] = it }
+        } catch (_: IllegalArgumentException) {
+            cookies.clear()
+        } catch (_: java.io.IOException) {
+            cookies.clear()
+        }
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> =
@@ -52,7 +58,11 @@ class PersistentCookieJar(
 
     private fun persist() {
         scope.launch {
-            preferences.edit { it[KEY] = Json.encodeToString(cookies.values.map(::StoredCookie)) }
+            try {
+                preferences.edit { it[KEY] = Json.encodeToString(cookies.values.map(::StoredCookie)) }
+            } catch (_: java.io.IOException) {
+                android.util.Log.w("Caimack", "Could not persist session")
+            }
         }
     }
 
