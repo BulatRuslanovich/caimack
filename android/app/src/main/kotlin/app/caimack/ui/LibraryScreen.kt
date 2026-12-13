@@ -71,8 +71,8 @@ private data class CachedFavoriteCount(val total: Int, val downloadedTracks: Set
 @Composable
 fun LibraryScreen(nav: NavController, initialFilter: String = "all") {
     val api = LocalContainer.current.api
-    Load(LIBRARY_FOLDERS, { api.libraryFolders() }) { folders ->
-        Load(LIBRARY_ORDER, { api.libraryOrder() }) { order -> LibraryBrowser(nav, folders, order, initialFilter) }
+    Load(LIBRARY_FOLDERS, { api.libraryFolders() }, tabContent = true) { folders ->
+        Load(LIBRARY_ORDER, { api.libraryOrder() }, tabContent = true) { order -> LibraryBrowser(nav, folders, order, initialFilter) }
     }
 }
 
@@ -87,7 +87,9 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val audiobookCatalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
     val filter = if (!audiobooksEnabled && selectedFilter == "audiobook") "all" else selectedFilter
-    val savedBooks = if (audiobooksEnabled) audiobookCatalog.books.filter { it.saved } else emptyList()
+    val savedBooks = remember(audiobooksEnabled, audiobookCatalog.books) {
+        if (audiobooksEnabled) audiobookCatalog.books.filter { it.saved } else emptyList()
+    }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     val available = LocalAvailableCollections.current
     val availableTracks = LocalAvailableTracks.current
@@ -156,8 +158,10 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val query = search.trim()
     val downloadsTitle = stringResource(R.string.downloads_title)
     val showFavorites = (!downloadedOnly || (favoriteCount ?: 0) > 0) && folderId == null && (filter == "all" || filter == "playlist") && stringResource(R.string.nav_favorites).contains(query, ignoreCase = true)
+    var refreshOnResume by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { refreshOnResume = true }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (!local) scope.launch {
+        if (!local && refreshOnResume) scope.launch {
             libraryMutation.withLock {
                 try {
                     refreshLibrary(container.api)
@@ -167,6 +171,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 }
             }
         }
+        refreshOnResume = false
     }
     if (creating) PlaylistDialog(stringResource(R.string.playlist_new), onDismiss = { creating = false }) { changes ->
         val created = container.api.createPlaylist(changes)
@@ -249,7 +254,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             }
             IconButton(onClick = { grid = !grid }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
         }
-        Load(SAVED_LIBRARY, { api.savedLibrary() }) { library ->
+        Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true) { library ->
             val eligible = if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
             val availableFolders = remember(eligible, folders) { libraryFolderAncestors(eligible, folders) }
             val shown = eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) && "${it.title} ${it.subtitle}".contains(query, ignoreCase = true) }
@@ -258,20 +263,31 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             } else emptyList()
             val shownFolders = folders.filter { filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) }.filter { if (query.isEmpty()) it.parentId == folderId else it.name.contains(query, ignoreCase = true) }
                 .let { if (alphabetical) it.sortedBy { folder -> folder.name.lowercase() } else it.sortedByDescending { folder -> folder.createdAt } }
-            val defaultKeys = buildList {
-                if (folderId == null) add("favorites")
-                addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
-                addAll(libraryItemKeys(library.filter { it.folderId == folderId }, savedBooks.takeIf { folderId == null }.orEmpty(), false))
-                if (folderId == null) add("downloads")
+            val defaultKeys = remember(folderId, folders, library, savedBooks) {
+                buildList {
+                    if (folderId == null) add("favorites")
+                    addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
+                    addAll(libraryItemKeys(library.filter { it.folderId == folderId }, savedBooks.takeIf { folderId == null }.orEmpty(), false))
+                    if (folderId == null) add("downloads")
+                }
             }
-            val fullOrder = orderedLibraryKeys(defaultKeys, order[folderId ?: "root"].orEmpty())
-            val ranks = fullOrder.withIndex().associate { it.value to it.index }
-            val visibleKeys = buildList {
-                if (showFavorites) add("favorites")
-                addAll(shownFolders.map { "folder:${it.id}" })
-                addAll(libraryItemKeys(shown, shownBooks, alphabetical))
-                if (folderId == null && filter != "audiobook" && downloadsTitle.contains(query, ignoreCase = true)) add("downloads")
-            }.let { keys -> if (sort == "manual" && query.isEmpty()) keys.sortedBy { ranks[it] ?: Int.MAX_VALUE } else keys }
+            val fullOrder = remember(defaultKeys, order, folderId) {
+                orderedLibraryKeys(defaultKeys, order[folderId ?: "root"].orEmpty())
+            }
+            val showDownloads = folderId == null && filter != "audiobook" && downloadsTitle.contains(query, ignoreCase = true)
+            val manualOrder = sort == "manual" && query.isEmpty()
+            val visibleKeys = remember(showFavorites, showDownloads, shownFolders, shown, shownBooks, alphabetical, manualOrder, fullOrder) {
+                val keys = buildList {
+                    if (showFavorites) add("favorites")
+                    addAll(shownFolders.map { "folder:${it.id}" })
+                    if (manualOrder) {
+                        shown.forEach { add("${it.kind}:${it.id}") }
+                        shownBooks.forEach { add("audiobook:${it.id}") }
+                    } else addAll(libraryItemKeys(shown, shownBooks, alphabetical))
+                    if (showDownloads) add("downloads")
+                }
+                if (manualOrder) fullOrder.filter(keys.toHashSet()::contains) else keys
+            }
             suspend fun change(request: LibraryChange) {
                 if (organizing) return
                 organizing = true

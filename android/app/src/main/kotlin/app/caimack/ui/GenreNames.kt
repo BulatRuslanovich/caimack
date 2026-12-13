@@ -7,7 +7,8 @@ import app.caimack.R
 import app.caimack.api.Genre
 import java.util.Locale
 
-private fun normalizedGenre(name: String) = name.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"), "")
+private val genreSeparators = Regex("[^\\p{L}\\p{N}]")
+private fun normalizedGenre(name: String) = name.lowercase(Locale.ROOT).replace(genreSeparators, "")
 private val genreNames = mapOf(
     "allrock" to "Rock", "bassgenre" to "Bass music", "bestofjazz" to "Jazz essentials",
     "bigbands" to "Big bands", "classicalmasterpieces" to "Classical masterpieces",

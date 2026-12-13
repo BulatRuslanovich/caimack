@@ -6,6 +6,7 @@ import android.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
@@ -149,7 +150,11 @@ class OfflineHomeDeviceTest {
                 }
             }
             web.start()
+            val manager = container.downloads.manager
+            val requirements = compose.runOnUiThread { manager.requirements }
             try {
+                // The fixture streams over loopback, including on phones with no active network.
+                compose.runOnUiThread { manager.requirements = Requirements(0) }
                 container.connectionPreferences.setAllowLocalHttp(true)
                 runBlocking {
                     check(container.session.login(web.url("/").toString(), user.username, "fixture") == null)
@@ -203,6 +208,7 @@ class OfflineHomeDeviceTest {
                 runBlocking { container.api.me() }
                 awaitText(missing.title)
             } finally {
+                compose.runOnUiThread { manager.requirements = requirements }
                 online.set(true)
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(originalHttp)

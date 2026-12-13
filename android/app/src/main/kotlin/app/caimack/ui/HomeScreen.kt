@@ -145,6 +145,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
     val library by container.localLibrary.collectAsStateWithLifecycle()
     Load(
         key = "home",
+        tabContent = true,
         load = {
             if (!offline) {
                 container.flushSignals()
@@ -176,7 +177,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
         },
         loading = {
             HomeFeed(emptyList(), nav, audiobooks, filters) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
+                Loading()
             }
         },
     ) { blocks ->

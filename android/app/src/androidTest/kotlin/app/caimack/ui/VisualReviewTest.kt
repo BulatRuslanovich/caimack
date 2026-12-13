@@ -711,6 +711,35 @@ class VisualReviewTest {
         assertEquals(0, requests.get())
     }
 
+    @Test
+    fun allPrimaryTabPairsOpenOnlineAndAfterLosingTheServer() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val search = R.string.nav_search
+        val library = R.string.nav_library
+        val home = R.string.nav_home
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)
+        for (offline in listOf(false, true)) {
+            if (offline) {
+                web.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(503).build()
+                }
+                runBlocking { container.api.homeFeed() }
+            }
+            compose.waitUntil(5_000) { container.libraryCache.offline.value == offline }
+            for (page in listOf(search, library, home, library, search, home)) {
+                val button = compose.onNode(tab and hasText(label(page)))
+                button.performClick().assertIsSelected()
+                val expected = when (page) {
+                    search -> label(R.string.search_browse_empty)
+                    library -> label(R.string.nav_favorites)
+                    else -> label(if (offline) R.string.home_empty_downloads else R.string.home_empty_title)
+                }
+                compose.waitUntil(5_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+            }
+        }
+    }
+
     private fun serveSilentTracks() {
         val previous = web.dispatcher
         val samples = 8000 * 30

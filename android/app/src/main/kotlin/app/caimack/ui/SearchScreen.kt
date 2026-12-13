@@ -59,7 +59,9 @@ import app.caimack.api.Track
 import app.caimack.audiobooks.Audiobook
 import app.caimack.audiobooks.AudiobookCatalog
 import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val MIN_LENGTH = 3
 private const val LIMIT = 25
@@ -175,7 +177,7 @@ fun SearchScreen(nav: NavController, play: (List<Track>, Int) -> Unit, initialCa
             isEmpty = { it.isEmpty() && previewBooks.isEmpty() },
             empty = { Empty(stringResource(R.string.search_nothing_found)) },
             loading = {
-                if (previewBooks.isEmpty()) SearchLoading()
+                if (previewBooks.isEmpty()) Loading()
                 else AllResults(SearchResults(), previewBooks, catalog, open, playFound)
             },
             error = { retry ->
@@ -277,7 +279,7 @@ private fun AudiobookSearchResults(
     open: (Any) -> Unit,
 ) {
     if (books.isEmpty()) {
-        if (!catalog.ready) SearchLoading()
+        if (!catalog.ready) Loading()
         else Empty(stringResource(if (query.isBlank()) R.string.audiobook_empty else R.string.search_nothing_found))
         return
     }
@@ -286,11 +288,6 @@ private fun AudiobookSearchResults(
             BookRow(book, catalog) { open(AudiobookRoute(book.id)) }
         }
     }
-}
-
-@Composable
-private fun SearchLoading() {
-    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
 }
 
 private val SEARCH_WORD = Regex("[\\p{L}\\p{N}]+")
@@ -313,12 +310,15 @@ private data class TopRow(val title: String, val subtitle: String, val url: Stri
 @Composable
 private fun BrowseGenres(open: (Any) -> Unit, openAll: () -> Unit) {
     val container = LocalContainer.current
-    Load("genres", { container.api.genres() }, isEmpty = { it.isEmpty() }, empty = { Empty(stringResource(R.string.search_browse_empty), stringResource(R.string.search_browse_empty_hint)) }) { genres ->
+    Load("search:genre-preview", {
+        val genres = container.api.genres()
+        withContext(Dispatchers.Default) { previewGenres(genres) }
+    }, tabContent = true, isEmpty = { it.isEmpty() }, empty = { Empty(stringResource(R.string.search_browse_empty), stringResource(R.string.search_browse_empty_hint)) }) { genres ->
         val palette = LocalPalette.current
         val columns = if (LocalDensity.current.fontScale >= 1.6f) 1 else 2
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.search_browse_genres), style = Type.section)
-            previewGenres(genres).chunked(columns).forEach { row ->
+            genres.chunked(columns).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { genre ->
                         Column(Modifier.weight(1f).heightIn(min = 112.dp).clip(Radius.row).background(palette.card)

@@ -3,6 +3,7 @@
 package app.caimack.ui
 
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.caimack.AppContainer
 import app.caimack.R
 import java.util.concurrent.ConcurrentHashMap
@@ -52,9 +56,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 
 val LocalContainer = staticCompositionLocalOf<AppContainer> { error("No container") }
 val LocalOfflineLibrary = staticCompositionLocalOf { false }
+internal val LocalTabResults = compositionLocalOf<LruCache<String, Any>?> { null }
 val LocalAvailableTracks = staticCompositionLocalOf<Set<String>> { emptySet() }
 val LocalAvailableCollections = staticCompositionLocalOf<Set<Pair<String, String>>> { emptySet() }
 @Composable
@@ -86,12 +92,16 @@ fun <T : Any> Load(
     loading: @Composable () -> Unit = { Loading() },
     staleContentModifier: Modifier = Modifier,
     revision: Long = 0,
+    tabContent: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
     val local = LocalOfflineLibrary.current
+    val tabResults = if (local && tabContent) LocalTabResults.current else null
     val artworkRevision = if (local) LocalArtworkRevision.current else 0L
     @Suppress("UNCHECKED_CAST")
-    var value by remember(key, local) { mutableStateOf(if (local) null else Remote.cache[key] as T?) }
+    var value by remember(key, local, tabResults) {
+        mutableStateOf((if (local) tabResults?.get(key) else Remote.cache[key]) as T?)
+    }
     var failed by remember(key) { mutableStateOf(false) }
     var attempt by remember(key) { mutableIntStateOf(0) }
 
@@ -109,8 +119,13 @@ fun <T : Any> Load(
         }
     }
 
-    LaunchedEffect(key, attempt, artworkRevision, local, revision) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, attempt, artworkRevision, local, revision, tabResults, lifecycle) {
         failed = false
+        // A tab with content can finish sliding into view before refreshing its catalog.
+        if (tabContent && value != null) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        }
         val cachedBeforeRequest = Remote.cache[key]
         runCatching { withNetworkRetries(load) }
             .onSuccess {
@@ -120,7 +135,7 @@ fun <T : Any> Load(
                     @Suppress("UNCHECKED_CAST")
                     value = edited as T
                 } else {
-                    if (!local) Remote.cache[key] = it
+                    if (local) tabResults?.put(key, it) else Remote.cache[key] = it
                     value = it
                 }
             }
@@ -144,7 +159,11 @@ fun <T : Any> Load(
 
 @Composable
 internal fun Loading() {
-    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(180); show = true }
+    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp).height(44.dp), contentAlignment = Alignment.Center) {
+        if (show) RecordLoading(44.dp)
+    }
 }
 
 @Composable

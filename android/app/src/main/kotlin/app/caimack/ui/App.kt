@@ -230,6 +230,9 @@ private fun AppContent(
     val catalog by container.localLibrary.collectAsStateWithLifecycle()
     val localLibrary = catalog.takeIf { it.account == container.accountKey } ?: app.caimack.playback.LocalLibrary()
     val availableTracks = localLibrary.trackIds
+    val tabResults = remember(container.accountKey, offlineLibrary, localLibrary) {
+        if (offlineLibrary) android.util.LruCache<String, Any>(5) else null
+    }
     val appUpdate by container.updates.state.collectAsStateWithLifecycle()
     var updateDetails by rememberSaveable { mutableStateOf(false) }
     val play: (List<Track>, Int) -> Unit = { tracks, index ->
@@ -285,10 +288,11 @@ private fun AppContent(
 
     SharedTransitionLayout {
     CompositionLocalProvider(
-        LocalNowPlayingTransition provides NowPlayingTransition(this, full),
+        LocalNowPlayingTransition provides remember(this, full) { NowPlayingTransition(this, full) },
         LocalLibraryDensity provides libraryDensity,
         LocalNavigate provides navigate,
         LocalOfflineLibrary provides offlineLibrary,
+        LocalTabResults provides tabResults,
         LocalAvailableTracks provides availableTracks,
         LocalAvailableCollections provides localLibrary.collections,
         LocalNowPlayingTone provides nowPlayingTone,
