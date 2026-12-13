@@ -12,4 +12,6 @@
     <string name="sync_space_low">Not enough space. Free storage and retry synchronization.</string>
     <string name="sync_space_reserve">Free space needed for the next batch: %1$s</string>
     <string name="sync_space_clear">Clear old snapshots and artwork (%1$s)</string>
+    <string name="sync_archived_audio">Remove synchronized music from previous accounts (%1$s)</string>
+    <string name="sync_archived_confirm">Remove local copies from previous sync accounts? Manual downloads, the current library and exported files will be kept.</string>
 </resources>

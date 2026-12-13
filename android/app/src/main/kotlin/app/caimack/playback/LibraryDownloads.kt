@@ -163,6 +163,22 @@ internal class LibraryDownloads(
     fun completed(owner: String, trackId: String): Offline? = byTrack[trackId].orEmpty()
         .filter { it.done && it.belongsTo(owner) }.maxByOrNull { it.download.updateTimeMs }
 
+    fun archivedBytes(owners: Set<String>): Long = byTrack.values.sumOf { entries ->
+        entries.filter { it.download.request.id.substringBefore(':') in owners }
+            .sumOf { it.download.bytesDownloaded.coerceAtLeast(0) }
+    }
+
+    fun clearArchives(owners: Set<String>, current: () -> String?) {
+        for (owner in owners) {
+            if (owner == current()) continue
+            entries(owner).forEach {
+                val request = it.download.request
+                if (request.customCacheKey == "library:${request.id}" && owner != current())
+                    manager.removeDownload(request.id)
+            }
+        }
+    }
+
     fun remove(owner: String, trackIds: Collection<String>) {
         trackIds.forEach { trackId ->
             byTrack[trackId].orEmpty().filter { it.belongsTo(owner) }.forEach { manager.removeDownload(it.download.request.id) }

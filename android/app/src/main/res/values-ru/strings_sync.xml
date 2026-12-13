@@ -12,4 +12,6 @@
     <string name="sync_space_low">Недостаточно места. Освободите память и повторите синхронизацию.</string>
     <string name="sync_space_reserve">Для следующей партии нужно свободного места: %1$s</string>
     <string name="sync_space_clear">Очистить старые снимки и обложки (%1$s)</string>
+    <string name="sync_archived_audio">Удалить музыку прошлых аккаунтов синхронизации (%1$s)</string>
+    <string name="sync_archived_confirm">Удалить локальные копии прошлых аккаунтов синхронизации? Ручные загрузки, текущая медиатека и экспортированные файлы сохранятся.</string>
 </resources>

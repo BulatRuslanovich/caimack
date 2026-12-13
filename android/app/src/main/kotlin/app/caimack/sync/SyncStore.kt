@@ -270,6 +270,12 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private fun archiveOwner(folder: File): String? =
         runCatching { File(folder, "owner").readText() }.getOrNull()?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
 
+    @Synchronized internal fun archivedOwners(): Set<String> {
+        val current = downloadOwner ?: return emptySet()
+        if (snapshot == null || status.value.running || unreadable.isNotEmpty()) return emptySet()
+        return archives().mapNotNullTo(hashSetOf(), ::archiveOwner) - current
+    }
+
     /** Only replaceable snapshots and artwork are candidates. Keep export indexes and every journal. */
     @Synchronized internal fun reclaimable(): List<File> {
         if (snapshot == null || downloadOwner == null || status.value.running || unreadable.isNotEmpty()) return emptyList()
@@ -382,6 +388,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         validate(value)
         write(snapshotFile, value)
         snapshot = value
+        unreadable.remove(snapshotFile)
         confirmedFile.delete()
         confirmed = emptyList()
         catalogChanged(metadata = true)
