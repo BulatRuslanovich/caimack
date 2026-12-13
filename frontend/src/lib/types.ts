@@ -506,9 +506,10 @@ export interface UploadProbeFile {
   contentHash?: string;
   title?: string;
   artist?: string;
+  durationSeconds?: number;
 }
 
-export type UploadProbeVerdict = "New" | "Duplicate" | "Upgrade";
+export type UploadProbeVerdict = "New" | "Duplicate" | "PossibleMatch";
 
 export type UploadProbeBasis = "None" | "Tags" | "Hash" | "HashAndTags";
 

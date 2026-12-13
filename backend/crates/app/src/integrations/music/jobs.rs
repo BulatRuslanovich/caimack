@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::audio::Audio;
 use super::model::{query, rank, same_recording};
 use super::{Candidate, ImportItem, ImportRequest, ImportSummary, Music, PlaylistSnapshot, Recording};
-use crate::upload::{UploadMode, Uploads};
+use crate::upload::{UploadMode, Uploads, durations_match};
 use crate::{AppError, AppResult};
 
 const ACTIVE_PER_USER: i64 = 20;
@@ -561,7 +561,7 @@ impl Music {
             let known_length = (target.track.duration > 0 && candidate.track.duration > 0)
                 || (candidate.track.duration > 0
                     && corroborated.iter().any(|(source, duration)| {
-                        source != &candidate.source && duration.abs_diff(candidate.track.duration) <= 3
+                        source != &candidate.source && durations_match(*duration, candidate.track.duration)
                     }));
             (!playlist || exact || known_length) && seen.insert((candidate.source.clone(), candidate.id.clone()))
         });
@@ -841,7 +841,7 @@ fn reason(error: &AppError) -> String {
 fn validate_duration(expected: &Recording, candidate: &Recording, metadata: &AudioMetadata) -> AppResult<()> {
     if [expected.duration, candidate.duration]
         .into_iter()
-        .any(|duration| duration > 0 && duration.abs_diff(metadata.duration_seconds) > 3)
+        .any(|duration| duration > 0 && !durations_match(duration, metadata.duration_seconds))
     {
         return Err(AppError::validation("The downloaded audio has the wrong duration."));
     }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use chrono::Utc;
@@ -9,20 +8,14 @@ use media::tags::AudioMetadata;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::decision::{DURATION_TOLERANCE_SECONDS, ImportDecision, UploadMode, artist_keys};
 use crate::catalog::lyrics::{self, LyricsSource};
-use crate::catalog::tags::{self, TagResolver, split_artist_names};
+use crate::catalog::tags::{self, TagResolver};
 use crate::storage::StoredFile;
 use crate::text::normalize_key;
 use crate::{AppError, AppResult};
 
-const SAME_RECORDING_TOLERANCE_SECONDS: i32 = 3;
 const MAX_ORIGINAL_NAME_LENGTH: usize = 260;
-
-pub(crate) enum UploadMode {
-    Default,
-    KeepExisting,
-    Replace { id: Uuid, hash: String },
-}
 
 pub(super) struct Saved {
     pub(super) id: Uuid,
@@ -86,23 +79,13 @@ pub(super) async fn assemble(
     let duplicate = sqlx::query_scalar!("SELECT id FROM tracks WHERE content_hash = $1", stored.content_hash)
         .fetch_optional(&mut *conn)
         .await?;
-    if duplicate.is_some() {
-        return Err(AppError::conflict("This file is already in the library."));
-    }
 
     // Tags and duration can match unrelated recordings. Only an explicit replacement
     // may change the audio behind an existing track ID.
-    let candidates = if matches!(mode, UploadMode::Default) {
+    let candidates = if duplicate.is_some() || matches!(mode, UploadMode::Default) {
         Vec::new()
     } else {
-        let artist_keys: Vec<String> = names
-            .iter()
-            .cloned()
-            .chain(names.iter().flat_map(|name| split_artist_names(name)))
-            .map(|name| normalize_key(&name))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
+        let artist_keys: Vec<_> = artist_keys(names).into_iter().collect();
         sqlx::query!(
             r#"SELECT t.id, t.codec, t.file_path, t.content_hash, COALESCE(t.media_cache_hash,t.content_hash) AS "cache_hash!" FROM tracks t
          WHERE t.normalized_title = $1 AND t.duration_seconds BETWEEN $2 AND $3
@@ -110,50 +93,55 @@ pub(super) async fn assemble(
                        WHERE ta.track_id = t.id AND a.normalized_name = ANY($4))
          ORDER BY t.id FOR UPDATE OF t"#,
             title_key,
-            metadata.duration_seconds - SAME_RECORDING_TOLERANCE_SECONDS,
-            metadata.duration_seconds + SAME_RECORDING_TOLERANCE_SECONDS,
+            metadata.duration_seconds.saturating_sub(DURATION_TOLERANCE_SECONDS),
+            metadata.duration_seconds.saturating_add(DURATION_TOLERANCE_SECONDS),
             &artist_keys
         )
         .fetch_all(&mut *conn)
         .await?
     };
-    if matches!(mode, UploadMode::KeepExisting) && !candidates.is_empty() {
-        return Err(AppError::conflict("This recording is already in the library."));
-    }
-    if let UploadMode::Replace { id, hash } = mode {
-        let lossy = candidates.into_iter().find(|track| {
-            track.id == id && track.content_hash == hash && !formats::is_lossless(track.codec.as_deref())
-        });
-        let Some(lossy) = lossy.filter(|_| formats::is_lossless(Some(codec))) else {
-            return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
-        };
-        sqlx::query!(
-            "UPDATE tracks SET file_path = $2, original_file_name = $3, mime_type = $4, file_size = $5, content_hash = $6,
+    let keep_existing = matches!(mode, UploadMode::KeepExisting);
+    match mode.decide(duplicate.is_some(), !candidates.is_empty()) {
+        ImportDecision::Duplicate => return Err(AppError::conflict("This file is already in the library.")),
+        ImportDecision::PossibleMatch if keep_existing => {
+            return Err(AppError::conflict("This recording is already in the library."));
+        }
+        ImportDecision::New | ImportDecision::PossibleMatch => {}
+        ImportDecision::ConfirmedReplacement { id, hash } => {
+            let lossy = candidates.into_iter().find(|track| {
+                track.id == id && track.content_hash == hash && !formats::is_lossless(track.codec.as_deref())
+            });
+            let Some(lossy) = lossy.filter(|_| formats::is_lossless(Some(codec))) else {
+                return Err(AppError::conflict("The library copy changed. Look for an upgrade again."));
+            };
+            sqlx::query!(
+                "UPDATE tracks SET file_path = $2, original_file_name = $3, mime_type = $4, file_size = $5, content_hash = $6,
                                duration_seconds = $7, codec = $8, bitrate_kbps = $9, sample_rate_hz = $10, bits_per_sample = $11, media_cache_hash = NULL
              WHERE id = $1",
-            lossy.id,
-            stored.relative_path,
-            original_name,
-            format.mime_type,
-            stored.size_bytes,
-            stored.content_hash,
-            metadata.duration_seconds,
-            codec,
-            metadata.bitrate_kbps,
-            metadata.sample_rate_hz,
-            metadata.bits_per_sample
-        )
-        .execute(&mut *conn)
-        .await?;
-        tracing::info!("Track {} ({title}) upgraded to {codec} from {file_name}", lossy.id);
-        return Ok(Saved {
-            id: lossy.id,
-            codec,
-            bitrate_kbps: metadata.bitrate_kbps,
-            replaced: Some((lossy.file_path, lossy.cache_hash)),
-            new_artists: vec![],
-            album_without_cover: None,
-        });
+                lossy.id,
+                stored.relative_path,
+                original_name,
+                format.mime_type,
+                stored.size_bytes,
+                stored.content_hash,
+                metadata.duration_seconds,
+                codec,
+                metadata.bitrate_kbps,
+                metadata.sample_rate_hz,
+                metadata.bits_per_sample
+            )
+            .execute(&mut *conn)
+            .await?;
+            tracing::info!("Track {} ({title}) upgraded to {codec} from {file_name}", lossy.id);
+            return Ok(Saved {
+                id: lossy.id,
+                codec,
+                bitrate_kbps: metadata.bitrate_kbps,
+                replaced: Some((lossy.file_path, lossy.cache_hash)),
+                new_artists: vec![],
+                album_without_cover: None,
+            });
+        }
     }
 
     let mut resolver = TagResolver::default();

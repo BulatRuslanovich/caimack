@@ -668,7 +668,7 @@ export const ru: Dictionary = {
   },
   "upload.checking": "Сверяем с библиотекой…",
   "upload.duplicate": "Уже в библиотеке",
-  "upload.upgrade": "Добавится как отдельный трек",
+  "upload.possibleMatch": "Похожие теги. При загрузке сохранятся оба файла.",
   "upload.notChecked": "Не проверен",
   "upload.notCompared": "Не с чем сравнить",
   "upload.tagsOnly": "Сверен только по тегам",

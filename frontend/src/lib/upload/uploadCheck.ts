@@ -61,12 +61,44 @@ function describeAll(files: File[]): Promise<UploadProbeFile[]> {
 async function describe(file: File): Promise<UploadProbeFile> {
   const tags = await readAudioTags(file);
 
+  const [contentHash, durationSeconds] = await Promise.all([
+    sha256Hex(file),
+    tags.title && tags.artist ? readDuration(file).catch(() => undefined) : undefined,
+  ]);
+
   return {
     fileName: file.name,
-    contentHash: await sha256Hex(file),
+    contentHash,
     title: tags.title,
     artist: tags.artist,
+    durationSeconds,
   };
+}
+
+async function readDuration(file: File): Promise<number | undefined> {
+  if (typeof Audio === "undefined") return undefined;
+  const audio = new Audio();
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise<number | undefined>((resolve) => {
+      const timeout = setTimeout(() => resolve(undefined), 3000);
+      audio.onloadedmetadata = () => {
+        clearTimeout(timeout);
+        const seconds = Math.round(audio.duration);
+        resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
+      };
+      audio.onerror = () => {
+        clearTimeout(timeout);
+        resolve(undefined);
+      };
+      audio.preload = "metadata";
+      audio.src = url;
+    });
+  } finally {
+    audio.onloadedmetadata = audio.onerror = null;
+    audio.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function sha256Hex(file: File): Promise<string | undefined> {

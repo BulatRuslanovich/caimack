@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.normalized_title, t.codec,\n                  ARRAY(SELECT a.normalized_name FROM track_artists ta JOIN artists a ON a.id = ta.artist_id\n                        WHERE ta.track_id = t.id) AS \"artist_keys!\"\n           FROM tracks t WHERE t.normalized_title = ANY($1)",
+  "query": "SELECT t.id, t.normalized_title, t.duration_seconds,\n                  ARRAY(SELECT a.normalized_name FROM track_artists ta JOIN artists a ON a.id = ta.artist_id\n                        WHERE ta.track_id = t.id) AS \"artist_keys!\"\n           FROM tracks t WHERE t.normalized_title = ANY($1) ORDER BY t.id",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       },
       {
         "ordinal": 2,
-        "name": "codec",
-        "type_info": "Varchar",
+        "name": "duration_seconds",
+        "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "tracks",
-            "name": "codec"
+            "name": "duration_seconds"
           }
         }
       },
@@ -51,9 +51,9 @@
     "nullable": [
       false,
       false,
-      true,
+      false,
       null
     ]
   },
-  "hash": "99cc16b647910bc83661681277eab914eb5a513613cd99227fbff2092253e977"
+  "hash": "bd00d6f7c66d28bdf0d6fffafe19b0f7a1e40ddb028197fd17b5120786c45430"
 }

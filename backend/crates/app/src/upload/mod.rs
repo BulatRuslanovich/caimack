@@ -2,6 +2,7 @@
 
 mod assemble;
 pub(crate) mod cover;
+mod decision;
 mod probe;
 
 use media::formats::{self, AudioFormat};
@@ -20,11 +21,12 @@ use crate::streaming::HashCache;
 use crate::transcode::{self, TranscodeQueue};
 use crate::{AppError, AppResult};
 
-pub(crate) use self::assemble::UploadMode;
 use self::assemble::{Saved, assemble};
 use self::cover::PreparedCover;
+pub use self::decision::ImportDecision;
+pub(crate) use self::decision::{UploadMode, durations_match};
 
-pub use self::probe::{ProbeBasis, ProbeFile, ProbeMatch, ProbeResult, ProbeVerdict, probe};
+pub use self::probe::{ProbeBasis, ProbeFile, ProbeMatch, ProbeResult, probe};
 
 pub const MAX_AUDIO_BYTES: i64 = 200 * 1024 * 1024;
 

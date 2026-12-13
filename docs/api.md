@@ -55,8 +55,19 @@ quality request skips the bitrate check. Older servers can omit the header.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
 body and a percent-encoded filename in `X-File-Name`. The separate
-`/api/tracks/upload/check` route can probe files before uploading. The server
-accepts MP3 and FLAC for music. Audiobook uploads use separate handlers and
+`POST /api/tracks/upload/check` route accepts a `files` array. Each entry
+requires `fileName` and can include `contentHash` (SHA-256 in hexadecimal),
+`title`, `artist` and `durationSeconds` (whole seconds).
+
+| Verdict | Meaning |
+| --- | --- |
+| `Duplicate` | The file hash matches a library file. Skip this upload. |
+| `PossibleMatch` | The title and an artist match. If a positive duration is supplied, the difference must be at most three seconds. A different file is saved separately. |
+| `New` | The supplied information produced no match. |
+
+The check never authorizes a replacement. Upload and library scan compute
+the file hash independently. The server accepts MP3 and FLAC for music.
+Audiobook uploads use separate handlers and
 limits. See [upload routes](../backend/crates/api/src/routes/media/upload.rs)
 and [request size settings](configuration.md).
 

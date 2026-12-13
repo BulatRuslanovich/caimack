@@ -842,6 +842,93 @@ mod tests {
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn probe_upload_and_scan_distinguish_similar_recordings_from_identical_files(
+        db: PgPool,
+    ) -> anyhow::Result<()> {
+        use crate::upload::{ImportDecision, ProbeBasis, ProbeFile, probe};
+
+        let root = tempfile::tempdir()?;
+        let storage = Storage::open(root.path())?;
+        let library = root.path().join("library");
+        std::fs::create_dir_all(&library)?;
+        let client = uploads(&db, &storage);
+        let user = Uuid::nil();
+        let mut ids = Vec::new();
+        // Each row is a new recording. The last column identifies the closest
+        // earlier recording, if any. An absent duration makes the check advisory.
+        let cases = [
+            ("original.mp3", Some("Band"), 8, Some(8), None),
+            ("other.flac", Some("Solo"), 8, Some(8), None),
+            ("long.flac", Some("Band"), 12, Some(12), None),
+            ("close.flac", Some("Band"), 9, Some(9), Some(0)),
+            ("boundary.mp3", Some("Band"), 15, Some(15), Some(2)),
+            ("untagged.mp3", None, 8, None, None),
+            ("unknown.mp3", Some("Band"), 25, None, Some(0)),
+        ];
+        for (index, (file_name, artist, seconds, duration_seconds, expected)) in cases.iter().copied().enumerate() {
+            let path = library.join(file_name);
+            let mut command = std::process::Command::new("ffmpeg");
+            command
+                .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("sine=frequency={}:duration={seconds}", 440 + 50 * index));
+            if let Some(name) = artist {
+                command.args(["-metadata", "title=Song", "-metadata"]).arg(format!("artist={name}"));
+            }
+            anyhow::ensure!(command.arg(&path).status()?.success());
+            let bytes = std::fs::read(&path)?;
+            let hash = storage::hash_file(&path)?.1;
+            let file = ProbeFile {
+                file_name: file_name.into(),
+                content_hash: Some(hash.clone()),
+                title: artist.map(|_| "Song".into()),
+                artist: artist.map(String::from),
+                duration_seconds,
+            };
+            let check = probe(&db, user, vec![file]).await?.files.remove(0);
+            let verdict = if expected.is_some() { ImportDecision::PossibleMatch } else { ImportDecision::New };
+            assert_eq!(check.verdict, verdict, "{file_name}");
+            if expected.is_some() {
+                assert_eq!(check.basis, ProbeBasis::Tags);
+                assert_eq!(serde_json::to_value(&check)?["verdict"], "PossibleMatch");
+            }
+            assert_eq!(check.matched.map(|track| track.id), expected.map(|i| ids[i]), "{file_name}");
+            let result = client.upload(user, file_name, None, &bytes[..], Lang::En).await;
+            assert!(result.failed.is_empty(), "{:?}", result.failed);
+            let id = result.uploaded[0].id;
+            assert!(!ids.contains(&id));
+            ids.push(id);
+
+            // A hash hit takes priority over missing or contradictory tags.
+            let exact = ProbeFile {
+                file_name: file_name.into(),
+                content_hash: Some(hash.to_ascii_uppercase()),
+                title: artist.map(|_| "Contradictory".into()),
+                artist: artist.map(|_| "Different".into()),
+                duration_seconds: Some(999),
+            };
+            let check = probe(&db, user, vec![exact]).await?.files.remove(0);
+            assert_eq!((check.verdict, check.basis), (ImportDecision::Duplicate, ProbeBasis::Hash));
+            assert_eq!(check.matched.map(|track| track.id), Some(id));
+            assert!(client.upload(user, file_name, None, &bytes[..], Lang::En).await.uploaded.is_empty());
+        }
+
+        // Scan the same files plus a new recording with the same tags and length.
+        tone(&library.join("another.flac"), 940, "Another")?;
+        let scanner = LibraryScanner::new(db.clone(), storage, client);
+        scanner.run(&library, &CancellationToken::new(), ScanTrigger::Automatic).await?;
+        let skipped: i64 = sqlx::query_scalar("SELECT count(*) FROM library_files WHERE status=$1")
+            .bind(Status::Skipped as i16)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(skipped, i64::try_from(cases.len())?);
+        let tracks: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tracks").fetch_all(&db).await?;
+        assert_eq!(tracks.len(), ids.len() + 1);
+        assert!(ids.iter().all(|id| tracks.contains(id)));
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
     async fn matching_tags_preserve_both_recordings_across_scans_and_uploads(db: PgPool) -> anyhow::Result<()> {
         let root = folder();
         let storage = Storage::open(&root)?;
