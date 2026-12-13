@@ -30,6 +30,17 @@ class PlaybackSyncTest {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build().create(CaimackApi::class.java)
 
+    @Test fun receiptsMustMatchTheWholeBatchExactly() {
+        val batch = listOf("a", "b").map { SyncAction(id = it, kind = "signal", payload = buildJsonObject {}) }
+        fun reply(id: String, status: String = "applied") = buildJsonObject { put("id", id); put("status", status) }
+        val a = reply("a")
+        val b = reply("b")
+        for (invalid in listOf(listOf(a), listOf(a, a, b), listOf(a, b, reply("c")), listOf(a, reply("b", "unknown")))) {
+            assertThrows(java.io.IOException::class.java) { checkedReplies(batch, invalid) }
+        }
+        assertEquals(2, checkedReplies(batch, listOf(reply("b", "rejected"), a)).size)
+    }
+
     @Test fun damagedJournalCannotBeOverwrittenOrUploaded() = runBlocking {
         MockWebServer().use { server ->
             server.start()

@@ -21,6 +21,20 @@ import okhttp3.Interceptor
 import okio.Buffer
 import retrofit2.HttpException
 
+internal fun checkedReplies(batch: List<SyncAction>, results: List<JsonObject>): Map<String, JsonObject> {
+    val ids = batch.mapTo(hashSetOf()) { it.id }
+    val replies = results.associateBy { it.string("id") }
+    if (ids.size != batch.size || results.size != ids.size || replies.keys != ids ||
+        results.any { it.string("status") !in setOf("applied", "rejected") }
+    ) throw IOException("Incomplete sync acknowledgement")
+    return replies
+}
+
+internal fun JsonObject.actionResults(): List<JsonObject> {
+    val rows = this["results"] as? JsonArray ?: throw IOException("Missing sync results")
+    return rows.map { it as? JsonObject ?: throw IOException("Malformed sync result") }
+}
+
 internal fun preserveDamaged(file: File) {
     // Never move the original. A restart must still detect a blocked journal.
     try {
@@ -165,7 +179,7 @@ internal class PlaybackSync(
                     put("userId", account.userId)
                     put("actions", json.encodeToJsonElement(batch))
                 }
-                val result = api.syncActions(account.url("api/sync/actions"), payload).objects("results")
+                val result = api.syncActions(account.url("api/sync/actions"), payload).actionResults()
                 acknowledge(account.key, batch, result)
             }
             true
@@ -184,11 +198,8 @@ internal class PlaybackSync(
 
     @Synchronized
     private fun acknowledge(key: String, batch: List<SyncAction>, results: List<JsonObject>) {
-        val ids = batch.mapTo(hashSetOf()) { it.id }
-        val replies = results.associateBy { it.string("id") }
-        if (results.size != ids.size || replies.keys != ids ||
-            replies.values.any { it.string("status") !in setOf("applied", "rejected") }
-        ) throw IOException("Incomplete sync acknowledgement")
+        val replies = checkedReplies(batch, results)
+        val ids = replies.keys
         val current = read(key)
         val acknowledged = batch.filter { it.kind in visibleKinds && replies.getValue(it.id).string("status") == "applied" }
         val rejected = batch.mapNotNull { action ->

@@ -296,9 +296,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
         rejected.takeLast(5).joinToString("\n") { it.string("message") }
 
     @Synchronized
-    fun acknowledge(results: List<JsonObject>) {
+    fun acknowledge(results: List<JsonObject>, batch: List<SyncAction> = actions.take(100)) {
         checkJournals()
-        val accepted = results.map { it.string("id") }.toSet()
+        val accepted = checkedReplies(batch, results).keys
         val failures =
             results
                 .filter { it.string("status") == "rejected" }

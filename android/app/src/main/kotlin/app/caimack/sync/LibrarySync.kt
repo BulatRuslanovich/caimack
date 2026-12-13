@@ -160,12 +160,10 @@ class LibrarySync(
             val request = Request.Builder().url(url("api/sync/actions"))
                 .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
             val result = execute(client, request).use {
-                store.json.decodeFromStream<JsonObject>(it.body.byteStream()).objects("results")
+                store.json.decodeFromStream<JsonObject>(it.body.byteStream()).actionResults()
             }
             checkActive()
-            if (result.map { it.string("id") }.toSet() != batch.map { it.id }.toSet())
-                throw IOException("Incomplete sync acknowledgement")
-            store.acknowledge(result)
+            store.acknowledge(result, batch)
         }
     }
 
