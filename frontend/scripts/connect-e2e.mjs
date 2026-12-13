@@ -25,6 +25,7 @@ const browserPath =
   ].find(existsSync);
 assert(browserPath, "Set CAIMACK_TEST_BROWSER to a Chromium browser executable");
 let disableAutoTransfer = false;
+let largePlaylist = false;
 const user = { id: randomUUID(), username: "connect-test", isAdmin: false };
 const albumId = randomUUID();
 const artistId = randomUUID();
@@ -272,6 +273,14 @@ const backend = createServer(async (request, response) => {
     if (path === `/api/albums/${albumId}`) return json(response, { ...album, tracks });
     if (path === "/api/albums")
       return json(response, { items: [album], total: 1, page: 1, pageSize: 50, totalPages: 1 });
+    if (path === `/api/playlists/${playlistId}` && largePlaylist) {
+      const items = Array.from({ length: 100_000 }, (_, i) => ({
+        ...tracks[0],
+        id: randomUUID(),
+        title: `Large queue ${i + 1}`,
+      }));
+      return json(response, { ...playlist, trackCount: items.length, tracks: items });
+    }
     if (path === `/api/playlists/${playlistId}`) return json(response, { ...playlist, tracks });
     if (path === "/api/playlists") return json(response, [playlist]);
     if (path === "/api/tracks/lookup")
@@ -524,10 +533,60 @@ try {
     );
     return { page, targetId, browserContextId };
   };
+  const cursor = (tab) =>
+    tab.eval(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('caimack-player');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('sessions').objectStore('sessions').get('${user.id}');
+      read.onsuccess = () => resolve(read.result);
+      read.onerror = () => reject(read.error);
+      db.close();
+    };
+  })`);
+  if (process.env.CAIMACK_TEST_LARGE_QUEUE) {
+    largePlaylist = true;
+    const profile = await page();
+    const tab = profile.page;
+    await tab.send("Page.bringToFront");
+    await tab.eval(`(() => {
+      window.chunkWrites = 0;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === "chunks") window.chunkWrites++;
+        return put.apply(this, args);
+      };
+      [...document.querySelectorAll('[aria-label="Result types"] button')]
+        .find(b => b.textContent.trim() === 'Playlists').click();
+    })()`);
+    await click(tab, "Play Test playlist");
+    await until(() => playing(tab), "large playlist playing");
+    await until(async () => (await cursor(tab))?.length === 100_000, "large queue committed");
+    const writes = await tab.eval("window.chunkWrites");
+    assert.ok(writes > 1);
+    await delay(31_000);
+    assert.equal(await tab.eval("window.chunkWrites"), writes, "no periodic queue writes");
+    await click(tab, "Pause");
+    await until(async () => !(await playing(tab)), "large queue paused");
+    await tab.send("Page.navigate", { url: "about:blank" });
+    await until(() => devices.size === 0, "large queue closed");
+    largePlaylist = false;
+    const reloaded = await page(undefined, profile);
+    await until(
+      async () => (await text(reloaded.page)).includes("Large queue 1"),
+      "large queue restored",
+    );
+    await browserSession.send("Target.disposeBrowserContext", {
+      browserContextId: profile.browserContextId,
+    });
+    for (const entry of [profile, reloaded]) sessions.splice(sessions.indexOf(entry.page), 1);
+    await until(() => devices.size === 0, "large queue disconnected");
+    console.log("100,000 tracks restored without periodic queue writes");
+  }
   {
     const first = await page();
     const second = await page(undefined, first);
-    const saved = `JSON.parse(localStorage.getItem("music-streaming.player:${user.id}"))`;
     const leave = async (tab) => {
       await tab.send("Page.navigate", { url: "about:blank" });
       await until(() => tab.eval("location.href === 'about:blank'"), "tab left the player");
@@ -538,12 +597,9 @@ try {
     await until(() => playing(first.page), "first tab playing");
     await click(first.page, "Pause");
     await until(async () => !(await playing(first.page)), "first tab paused");
-    await until(
-      () => second.page.eval(`${saved}?.queue.length === 3`),
-      "queue visible across tabs",
-    );
+    await until(async () => (await cursor(second.page))?.length === 3, "queue visible across tabs");
     await leave(second.page);
-    assert.equal(await first.page.eval(`${saved}.queue.length`), 3, "idle tab preserves the queue");
+    assert.equal((await cursor(first.page)).length, 3, "idle tab preserves the queue");
     await leave(first.page);
     await until(() => devices.size === 0, "both tabs disconnected");
     const restored = await page(undefined, first);
@@ -564,7 +620,7 @@ try {
     })()`),
       "explicitly clear restored queue",
     );
-    await until(() => restored.page.eval(`${saved}.queue.length === 0`), "clear persisted");
+    await until(async () => (await cursor(restored.page)).length === 0, "clear persisted");
     // Leave the owner first. Returning through history may resume a cached, stale player.
     await leave(restored.page);
     const history = await first.page.send("Page.getNavigationHistory");
@@ -577,7 +633,7 @@ try {
     );
     await leave(first.page);
     const reopened = await page(undefined, first);
-    assert.equal(await reopened.page.eval(`${saved}.queue.length`), 0, "clear survives both tabs");
+    assert.equal((await cursor(reopened.page)).length, 0, "clear survives both tabs");
     await browserSession.send("Target.disposeBrowserContext", {
       browserContextId: first.browserContextId,
     });
@@ -599,7 +655,6 @@ try {
     await player.send("Page.bringToFront");
     await click(player, "Open the full player");
     const active = "[...document.querySelectorAll('audio')].filter(a => !a.paused)";
-    const saved = `JSON.parse(localStorage.getItem("music-streaming.player:${user.id}"))`;
     const play = async () => {
       await player.eval(`document.querySelector('[role=dialog] button[aria-label=Play]').click()`);
       await until(() => playing(player), "full player resumes");
@@ -632,11 +687,16 @@ try {
       );
     const stopped = (repeat, index) =>
       until(
-        () =>
-          player.eval(`
+        async () => {
+          const saved = await cursor(player);
+          return (
+            saved?.repeat === repeat &&
+            saved.index === index &&
+            player.eval(`
       ${active}.length === 0 && !!document.querySelector('[role=dialog] button[aria-label=Play]') &&
-      !!document.querySelector('[role=dialog] button[aria-label="Sleep timer"]') &&
-      ${saved}.repeat === "${repeat}" && ${saved}.index === ${index}`),
+      !!document.querySelector('[role=dialog] button[aria-label="Sleep timer"]')`)
+          );
+        },
         `stopped with repeat ${repeat}`,
         5000,
       );
@@ -698,12 +758,12 @@ try {
     const audio = "[...document.querySelectorAll('audio')].find(a => !a.paused)";
     const restarted = async (index, action) => {
       await until(
-        () =>
+        async () =>
+          (await cursor(player))?.index === index &&
           player.eval(`(() => {
         const a = ${audio};
         return a && !a.ended && a.currentTime > 0.1 && a.currentTime < 1.5 &&
-          !!document.querySelector('footer.player-shell [aria-label=Pause]') &&
-          JSON.parse(localStorage.getItem("music-streaming.player:${user.id}")).index === ${index};
+          !!document.querySelector('footer.player-shell [aria-label=Pause]');
       })()`),
         action,
         5000,

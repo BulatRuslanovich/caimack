@@ -34,10 +34,14 @@ export function startPlaybackQueue(
 ): QueuePlayback {
   if (!queue.length) return { queue, order: [], index: -1 };
   const index = Math.max(0, Math.min(startIndex, queue.length - 1));
-  const order = shuffled
-    ? buildOrder(queue.length, true, index, random)
-    : [...queue.keys()].slice(index).concat([...queue.keys()].slice(0, index));
-  return materializeQueue(queue, order, index);
+  if (!shuffled) {
+    return {
+      queue: index ? queue.slice(index).concat(queue.slice(0, index)) : queue,
+      order: queue.map((_, position) => position),
+      index: 0,
+    };
+  }
+  return materializeQueue(queue, buildOrder(queue.length, true, index, random), index);
 }
 
 export function restorePlaybackOrder(

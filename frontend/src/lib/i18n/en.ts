@@ -486,6 +486,8 @@ export const en = {
     "How strongly the shapes respond to the music. Intensity controls their visibility.",
   "player.autoplayBlocked": "Press play to start audio — the browser blocked automatic playback.",
   "player.offlineWaiting": "You are offline — playback resumes when the connection is back.",
+  "player.storageFailed":
+    "Couldn’t access player storage. Your latest queue or position may be missing when you return.",
   "player.skippedUnplayable": "“{title}” can’t be played — skipping to the next track.",
   "player.buffering": "Loading…",
   "player.playingElsewhere": "Paused — playback moved to another device.",

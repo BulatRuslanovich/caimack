@@ -5,10 +5,13 @@
 import { CROSSFADE_CHOICES } from "@/lib/playback/crossfade";
 import type { PlaybackCollection, RadioSessionState, RepeatMode } from "@/lib/playback/playerTypes";
 import { validRadioSession } from "@/lib/playback/radioSession";
-import { readStoredJson, writeStored, writeStoredJson } from "@/lib/storage";
+import { readStored, readStoredJson, writeStored } from "@/lib/storage";
 import type { Track } from "@/lib/types";
 import { randomUuid } from "@/lib/randomUuid";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { loadSession, replaceQueue, updateSession, type Cursor } from "./playerDatabase";
+import { queueEntries } from "./queueEntries";
+import { radioEntry, type RadioEntry } from "./radioEntries";
 
 const STORAGE_KEY = "music-streaming.player";
 
@@ -30,10 +33,10 @@ export interface PersistedPlayer {
   collection?: PlaybackCollection | null;
 }
 
-export function readPersistedPlayer(userId: string | null): PersistedPlayer | null {
+function readLegacy(userId: string): PersistedPlayer | null {
   // The old shared queue has no owner and cannot safely be assigned to a signed-in user.
   writeStored(STORAGE_KEY, null);
-  if (!userId) return null;
+
   const stored = readStoredJson(`${STORAGE_KEY}:${userId}`);
   if (stored === null || typeof stored !== "object") return null;
 
@@ -48,7 +51,7 @@ export function readPersistedPlayer(userId: string | null): PersistedPlayer | nu
   const collection = saved.collection;
 
   return {
-    queue,
+    queue: queueEntries(queue),
     index: index >= 0 && index < queue.length ? index : -1,
     position: typeof position === "number" ? position : 0,
     volume: typeof saved.volume === "number" ? saved.volume : 1,
@@ -93,57 +96,149 @@ const preferenceKeys = [
 ] as const;
 type PreferenceKey = (typeof preferenceKeys)[number];
 
-export function createSessionWriter(userId: string) {
+interface Checkpoint extends Version {
+  position: number;
+  radio?: RadioEntry;
+}
+
+export function createSessionWriter(userId: string, onFailure: () => void = () => {}) {
   const key = `${STORAGE_KEY}:${userId}`;
   const owner = randomUuid();
-  let revision = 0;
-
-  const current = () => readStoredJson(key) as (PersistedPlayer & Partial<Version>) | null;
-  const owns = (saved: Partial<Version> | null) =>
-    saved?.owner === owner && saved.revision === revision;
-
-  function save(
-    snapshot: PersistedPlayer,
-    mode: "claim" | "update",
-    changed: PreferenceKey[] = [],
-  ) {
-    const commit = () => {
-      const saved = current();
-      if (mode === "update" && !owns(saved)) {
-        // A paused, restored tab may adjust preferences without publishing its old queue.
-        if (changed.length) {
-          const preferences = Object.fromEntries(changed.map((key) => [key, snapshot[key]]));
-          writeStoredJson(key, { ...saved, ...preferences });
-        }
-        return;
-      }
-      revision = (saved?.revision ?? 0) + 1;
-      writeStoredJson(key, { ...snapshot, owner, revision });
-    };
-
-    // Serialize the ownership check and the write across same-origin tabs.
-    if (navigator.locks) return navigator.locks.request(key, commit);
-    commit();
+  let committed: { cursor: Cursor; snapshot: PersistedPlayer } | undefined;
+  let warned = false;
+  function failed() {
+    if (!warned) onFailure();
+    warned = true;
   }
 
-  function checkpoint(position: number) {
-    // pagehide cannot wait for an asynchronous lock. A late position can never
-    // replace a queue and is ignored on restore unless both versions match.
-    if (revision && owns(current())) {
-      writeStoredJson(positionKey(userId), { owner, revision, position });
+  function publish(cursor: Cursor, snapshot: PersistedPlayer) {
+    committed = { cursor, snapshot };
+    writeStored(key, null);
+    writePosition(cursor, snapshot.position);
+  }
+
+  function writePosition(cursor: Cursor, position: number) {
+    const track = committed?.snapshot.queue[cursor.index];
+    const value: Checkpoint = {
+      owner,
+      revision: cursor.revision,
+      position,
+      radio: radioEntry(track),
+    };
+    try {
+      window.localStorage.setItem(positionKey(userId), JSON.stringify(value));
+    } catch {
+      failed();
     }
   }
 
-  return { save, checkpoint };
+  async function save(
+    snapshot: PersistedPlayer,
+    mode: "claim" | "update" | "migrate",
+    changed: PreferenceKey[] = [],
+  ) {
+    try {
+      const cursor = await updateSession(userId, async (tx, previous) => {
+        if (mode === "migrate" && previous) return;
+        const sessions = tx.objectStore("sessions");
+        const { queue, radioSession, ...settings } = snapshot;
+        const owns = previous?.owner === owner && previous.revision === committed?.cursor.revision;
+        if (mode === "update" && !owns) {
+          if (changed.length) {
+            // A settings-only record would hide the last good snapshot after a failed migration.
+            if (!previous && readStored(key) !== null) return;
+            const preferences = Object.fromEntries(changed.map((key) => [key, snapshot[key]]));
+            const initial = previous ?? {
+              ...settings,
+              index: -1,
+              position: 0,
+              collection: null,
+              owner: "",
+              revision: 0,
+              queueRevision: 0,
+              length: 0,
+            };
+            await sessions.put({ ...initial, ...preferences }, userId);
+          }
+          return;
+        }
+        const revision = (previous?.revision ?? 0) + 1;
+        const sameQueue =
+          previous &&
+          committed?.cursor.queueRevision === previous.queueRevision &&
+          committed.snapshot.queue === queue;
+        if (!sameQueue) {
+          await replaceQueue(tx, userId, queue);
+        } else if (committed && committed.cursor.index !== snapshot.index) {
+          // The tracker mutates the outgoing radio attempt in place.
+          const index = committed.cursor.index;
+          const entry = radioEntry(queue[index]);
+          if (entry) await tx.objectStore("progress").put(entry, [userId, index]);
+        }
+        if (!sameQueue || committed?.snapshot.radioSession !== radioSession)
+          await tx.objectStore("radio").put(radioSession ?? null, userId);
+        const next: Cursor = {
+          ...settings,
+          owner,
+          revision,
+          length: queue.length,
+          queueRevision: sameQueue ? previous.queueRevision : revision,
+        };
+        await sessions.put(next, userId);
+        return next;
+      });
+      if (cursor) publish(cursor, snapshot);
+    } catch {
+      failed();
+    }
+  }
+
+  async function restore(): Promise<PersistedPlayer | null> {
+    try {
+      const saved = await loadSession(userId);
+      if (saved) {
+        const { queue, radioSession, ...cursor } = saved;
+        const mark = readStoredJson(positionKey(userId)) as Checkpoint | null;
+        if (mark?.owner === cursor.owner && mark.revision === cursor.revision) {
+          if (Number.isFinite(mark.position)) cursor.position = mark.position;
+          const entry = radioEntry(queue[cursor.index]);
+          if (entry && mark.radio?.impressionId === entry.impressionId)
+            Object.assign(entry, mark.radio);
+        }
+        const snapshot = { ...cursor, queue, radioSession };
+        committed = { cursor, snapshot };
+        return snapshot;
+      }
+    } catch {
+      failed();
+      return readLegacy(userId);
+    }
+    const legacy = readLegacy(userId);
+    if (legacy) await save(legacy, "migrate");
+    return legacy;
+  }
+
+  function checkpoint(position: number, snapshot?: PersistedPlayer) {
+    if (!committed || committed.cursor.owner !== owner) return;
+    if (
+      snapshot &&
+      (snapshot.queue !== committed.snapshot.queue || snapshot.index !== committed.cursor.index)
+    )
+      return;
+    const mark = readStoredJson(positionKey(userId)) as Checkpoint | null;
+    if (mark?.owner === owner && mark.revision === committed.cursor.revision)
+      writePosition(committed.cursor, position);
+  }
+
+  return { save, checkpoint, restore };
 }
 
 export function usePersistedPlayer(
-  userId: string | null,
+  writer: ReturnType<typeof createSessionWriter> | null,
   snapshot: PersistedPlayer,
   ready: boolean,
   activity: SessionActivity,
 ) {
-  const [writer] = useState(() => (userId ? createSessionWriter(userId) : null));
   const latest = useRef(snapshot);
   const previous = useRef<{ snapshot: PersistedPlayer; activity: SessionActivity } | null>(null);
   const { isPlaying, localOutput } = activity;
@@ -153,7 +248,11 @@ export function usePersistedPlayer(
     if (!ready || !writer) return;
     const last = previous.current;
     previous.current = { snapshot, activity };
-    if (!localOutput || !last) return;
+    if (!localOutput) return;
+    if (!last) {
+      if (activity.editRevision || isPlaying) void writer.save(snapshot, "claim");
+      return;
+    }
 
     const claim =
       activity.editRevision !== last.activity.editRevision ||
@@ -175,7 +274,7 @@ export function usePersistedPlayer(
 
   useEffect(() => {
     if (!ready || !writer || !localOutput) return;
-    const save = () => writer.checkpoint(latest.current.position);
+    const save = () => writer.checkpoint(latest.current.position, latest.current);
     window.addEventListener("pagehide", save);
     const timer = isPlaying ? window.setInterval(save, POSITION_SAVE_INTERVAL_MS) : null;
     return () => {
