@@ -17,6 +17,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
@@ -33,12 +34,14 @@ internal fun JsonObject.with(vararg values: Pair<String, JsonElement>): JsonObje
 internal fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SyncAction(
-    val id: String = UUID.randomUUID().toString(),
+    // Re-evaluating clock/random defaults when serializing can change a retry's payload.
+    @EncodeDefault val id: String = UUID.randomUUID().toString(),
     val kind: String,
     val entityId: String? = null,
-    val occurredAt: String = Instant.now().toString(),
+    @EncodeDefault val occurredAt: String = Instant.now().toString(),
     val payload: JsonObject,
 )
 
