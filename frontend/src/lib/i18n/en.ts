@@ -37,6 +37,7 @@ export const en = {
   "connect.thisDevice": "This device",
   "connect.playingOn": "Playing on {device}",
   "connect.unavailable": "{device} is unavailable",
+  "connect.queueLimit": "Remote playback supports up to 10,000 tracks. Shorten the queue or play on this device.",
   "connect.offline": "The playback device is offline. Open Caimack there or choose another device.",
   "connect.changed": "The playback device changed. Try again.",
   "connect.selected": "Selected",

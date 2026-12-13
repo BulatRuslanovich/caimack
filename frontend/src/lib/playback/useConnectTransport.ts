@@ -36,7 +36,7 @@ interface TransportInput {
   executionChainRef: RefObject<Promise<void>>;
   receive: (snapshot: ConnectSnapshot) => void;
   receiveAudiobookExperiment: (enabled: boolean) => void;
-  report: (signal?: AbortSignal) => Promise<void>;
+  report: (signal?: AbortSignal, checkQueue?: boolean) => Promise<void>;
   setConnected: Dispatch<SetStateAction<boolean>>;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   setLease: Dispatch<SetStateAction<boolean>>;
@@ -114,7 +114,7 @@ export function useConnectTransport({
               if (Date.parse(envelope.expiresAt) < Date.now())
                 throw new Error("Playback command expired.");
               if (!executed.has(envelope.id)) {
-                if (envelope.queueRevision !== null) await report(cancellation.signal);
+                if (envelope.queueRevision !== null) await report(cancellation.signal, true);
                 if (
                   envelope.queueRevision !== null &&
                   currentSnapshotRef.current.playback?.queueRevision !== envelope.queueRevision

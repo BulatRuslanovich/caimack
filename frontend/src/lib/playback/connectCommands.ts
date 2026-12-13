@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { api } from "@/lib/api";
+import { withinConnectLimit } from "./connectReports";
 import { tagSource } from "./playSource";
 import type { ConnectCommand } from "./connect";
 import type { PlayerActions, PlayerState } from "./playerTypes";
@@ -66,6 +67,7 @@ export async function applyConnectCommand(
       break;
     }
     case "enqueue": {
+      if (!withinConnectLimit(state.queue.length + 1)) throw new Error("Remote queue is full.");
       const [track] = await lookupQueue([command.trackId], signal);
       signal?.throwIfAborted();
       if (command.next) actions.playNext(track);

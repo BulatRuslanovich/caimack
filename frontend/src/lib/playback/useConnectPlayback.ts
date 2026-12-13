@@ -22,6 +22,7 @@ import {
 import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
+import { ConnectReports, withinConnectLimit, sameQueue } from "./connectReports";
 import { CommandQueue } from "./commandQueue";
 import type {
   ActiveBook,
@@ -136,7 +137,16 @@ export function useConnectPlayback(
   const wantsLocal = useRef(false);
   const [commandQueue] = useState(() => new CommandQueue<ConnectCommand>());
   const executionChain = useRef(Promise.resolve());
-  const reportChain = useRef(Promise.resolve());
+  const [reports] = useState(() => new ConnectReports());
+  const overLimit = !withinConnectLimit(local.queue.length);
+  useEffect(() => {
+    if (connected && snapshot.devices.length > 1 && !selectedId && overLimit)
+      notifyError(new Error(t("connect.queueLimit")));
+  }, [connected, snapshot.devices.length, selectedId, overLimit, notifyError, t]);
+  useEffect(() => {
+    if (!connected || selectedId || overLimit) reports.cancelBackground();
+    return () => reports.cancelBackground();
+  }, [connected, selectedId, overLimit, reports, userId]);
   const lastReport = useRef<{ connectionId: string; state: ReturnType<typeof playbackState> }>(
     null,
   );
@@ -233,40 +243,44 @@ export function useConnectPlayback(
   }, []);
 
   const report = useCallback(
-    (signal?: AbortSignal) => {
+    (signal?: AbortSignal, checkQueue = false) => {
       const requestedConnection = connection.current;
-      const task = reportChain.current
-        .catch(() => {})
-        .then(async () => {
-          const value = latest.current;
-          const id = connection.current;
-          if (
-            !id ||
-            id !== requestedConnection ||
-            currentSnapshot.current.devices.length < 2 ||
-            value.selectedId ||
-            (!value.local.queue.length &&
-              currentSnapshot.current.playback?.deviceId !== own.current)
-          )
-            return;
-          const state = playbackState(value.local, value.localProgress);
-          const previous = lastReport.current;
-          if (
-            !state.isPlaying &&
-            currentSnapshot.current.playback?.deviceId === own.current &&
-            previous?.connectionId === id &&
-            replaceEqualDeep(previous.state, state) === previous.state
-          ) {
-            return;
-          }
-          const next = await api.connectReport(own.current!, id, state, signal);
-          lastReport.current = { connectionId: id, state };
-          if (id === connection.current && !latest.current.selectedId) receive(next);
-        });
-      reportChain.current = task.catch(() => {});
-      return task;
+      return reports.request(async (requestSignal) => {
+        const value = latest.current;
+        const id = connection.current;
+        if (
+          !id ||
+          id !== requestedConnection ||
+          currentSnapshot.current.devices.length < 2 ||
+          value.selectedId ||
+          (!value.local.queue.length && currentSnapshot.current.playback?.deviceId !== own.current)
+        )
+          return;
+        if (!withinConnectLimit(value.local.queue.length)) {
+          if (signal) throw new Error(t("connect.queueLimit"));
+          return;
+        }
+        const state = playbackState(value.local, value.localProgress);
+        if (checkQueue && sameQueue(currentSnapshot.current.playback, own.current, state)) return;
+        const previous = lastReport.current;
+        if (
+          !signal &&
+          !state.isPlaying &&
+          currentSnapshot.current.playback?.deviceId === own.current &&
+          previous?.connectionId === id &&
+          replaceEqualDeep(previous.state, state) === previous.state
+        ) {
+          return;
+        }
+        const next = await api.connectReport(own.current!, id, state, requestSignal);
+        requestSignal.throwIfAborted();
+        if (signal && (id !== connection.current || !sameQueue(next.playback, own.current, state)))
+          throw new Error(t("connect.changed"));
+        lastReport.current = { connectionId: id, state };
+        if (id === connection.current && !latest.current.selectedId) receive(next);
+      }, signal);
     },
-    [receive],
+    [receive, reports, t],
   );
 
   useConnectTransport({
@@ -404,6 +418,12 @@ export function useConnectPlayback(
               if (reportError) throw new Error(t("connect.offline"));
               return;
             }
+            if (
+              (command.type === "play" && !withinConnectLimit(command.trackIds.length)) ||
+              (command.type === "enqueue" &&
+                !withinConnectLimit((currentSnapshot.current.playback?.trackIds.length ?? 0) + 1))
+            )
+              throw new Error(t("connect.queueLimit"));
             try {
               const next = await api.connectCommand(randomUuid(), target, command, queueRevision);
               if (epoch === selectionEpoch.current) receive(next);
@@ -454,7 +474,6 @@ export function useConnectPlayback(
         throw error;
       }
       void client.fetchQuery({ ...queries.settings(), staleTime: 0 }).catch(() => {});
-      selectionEpoch.current += 1;
       const value = latest.current;
       const visible =
         value.selectedId && value.remote
@@ -470,6 +489,12 @@ export function useConnectPlayback(
             }
           : { state: value.local, position: value.localProgress.getPosition() };
       const active = currentSnapshot.current.playback;
+      if (active?.deviceId !== target && !withinConnectLimit(visible.state.queue.length)) {
+        const error = new Error(t("connect.queueLimit"));
+        notifyError(error);
+        throw error;
+      }
+      selectionEpoch.current += 1;
       const transfer: ConnectCommand = {
         type: "play",
         trackIds: visible.state.queue.map((track) => track.id),
