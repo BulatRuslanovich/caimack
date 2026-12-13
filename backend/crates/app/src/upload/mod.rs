@@ -30,9 +30,24 @@ pub use self::probe::{ProbeBasis, ProbeFile, ProbeMatch, ProbeResult, probe};
 
 pub const MAX_AUDIO_BYTES: i64 = 200 * 1024 * 1024;
 
+#[derive(Debug, thiserror::Error)]
+#[error("The upload transaction did not confirm its outcome")]
+struct UnconfirmedCommit(#[source] sqlx::Error);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UploadFailureCode {
+    InvalidFile,
+    Conflict,
+    TooLarge,
+    Internal,
+    OutcomeUnknown,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadFailure {
+    pub code: UploadFailureCode,
     pub file_name: String,
     pub reason: String,
 }
@@ -43,11 +58,42 @@ pub struct Imported {
     pub codec: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadResult {
     pub uploaded: Vec<TrackDto>,
     pub failed: Vec<UploadFailure>,
+    /// Confirmed writes whose catalog details could not be fetched.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accepted_track_ids: Vec<Uuid>,
+}
+
+impl UploadResult {
+    fn rejected(user: Uuid, file_name: &str, error: AppError, lang: Lang) -> Self {
+        let code = match &error {
+            AppError::Validation(_) => UploadFailureCode::InvalidFile,
+            AppError::PayloadTooLarge(_) => UploadFailureCode::TooLarge,
+            AppError::Conflict(_) => UploadFailureCode::Conflict,
+            AppError::Internal(cause) if cause.is::<UnconfirmedCommit>() => UploadFailureCode::OutcomeUnknown,
+            _ => UploadFailureCode::Internal,
+        };
+        let reason = match error.message() {
+            Some(message) => {
+                tracing::info!(file = file_name, user_id = %user, %error, "Audio upload rejected");
+                message.localized(lang)
+            }
+            None => {
+                tracing::error!(file = file_name, user_id = %user, error = ?error, "Audio upload failed");
+                let message = if code == UploadFailureCode::OutcomeUnknown {
+                    "The server could not confirm whether the file was saved."
+                } else {
+                    "The file could not be processed."
+                };
+                crate::i18n::localize(message, &[], lang)
+            }
+        };
+        Self { failed: vec![UploadFailure { file_name: file_name.into(), reason, code }], ..Self::default() }
+    }
 }
 
 #[derive(Clone)]
@@ -68,23 +114,16 @@ impl Uploads {
         body: impl AsyncRead + Unpin,
         lang: Lang,
     ) -> UploadResult {
-        match self.upload_single(user, file_name, content_length, body, UploadMode::Default).await {
-            Ok(track) => UploadResult { uploaded: vec![track], failed: vec![] },
+        let saved = match self.upload_single(user, file_name, content_length, body, UploadMode::Default).await {
+            Ok(saved) => saved,
+            Err(error) => return UploadResult::rejected(user, file_name, error, lang),
+        };
+        // COMMIT has succeeded. A failed catalog read must never trigger another upload.
+        match tracks::get(&self.db, user, saved.id).await {
+            Ok(track) => UploadResult { uploaded: vec![track], ..UploadResult::default() },
             Err(error) => {
-                let reason = match error.message() {
-                    Some(message) => {
-                        tracing::info!(file = file_name, user_id = %user, %error, "Audio upload rejected");
-                        message.localized(lang)
-                    }
-                    None => {
-                        tracing::error!(file = file_name, user_id = %user, error = ?error, "Audio upload failed");
-                        crate::i18n::localize("The file could not be processed.", &[], lang)
-                    }
-                };
-                UploadResult {
-                    uploaded: vec![],
-                    failed: vec![UploadFailure { file_name: file_name.to_owned(), reason }],
-                }
+                tracing::error!(track_id = %saved.id, user_id = %user, error = ?error, "Could not read the committed upload");
+                UploadResult { accepted_track_ids: vec![saved.id], ..UploadResult::default() }
             }
         }
     }
@@ -96,25 +135,25 @@ impl Uploads {
         content_length: Option<i64>,
         body: impl AsyncRead + Unpin,
         mode: UploadMode,
-    ) -> AppResult<TrackDto> {
+    ) -> AppResult<Imported> {
         let started = std::time::Instant::now();
         let format = formats::for_file_name(file_name)
             .ok_or_else(|| AppError::validation("Only {0} files are supported.").arg(formats::ACCEPTED))?;
         if content_length.is_some_and(|length| length > MAX_AUDIO_BYTES) {
-            return Err(AppError::validation("The file exceeds the {0} MB limit.").arg(MAX_AUDIO_BYTES / (1024 * 1024)));
+            return Err(AppError::payload_too_large("The file exceeds the {0} MB upload limit.")
+                .arg(MAX_AUDIO_BYTES / (1024 * 1024)));
         }
 
         let stored = self.storage.save_track(body, format.extension, MAX_AUDIO_BYTES).await?;
         let cleanup = PartialUpload::new(self.storage.resolve(&stored.relative_path)?);
         let saved = self.check_and_save(file_name, &stored, format, None, mode, Some(cleanup)).await?;
         let saved = self.finish_import(&stored, saved).await;
-        let track = tracks::get(&self.db, user, saved.id).await?;
         tracing::info!(
             file = file_name, track_id = %saved.id, user_id = %user, codec = saved.codec,
             size_bytes = stored.size_bytes, elapsed_ms = started.elapsed().as_millis() as u64,
             "Audio upload completed"
         );
-        Ok(track)
+        Ok(saved)
     }
 
     pub async fn import(
@@ -166,7 +205,7 @@ impl Uploads {
             .storage
             .existing(&stored.relative_path)
             .await
-            .ok_or_else(|| AppError::validation("The uploaded file could not be read back."))?;
+            .ok_or_else(|| AppError::internal(anyhow::anyhow!("The uploaded file could not be read back.")))?;
 
         let mut metadata =
             tokio::task::spawn_blocking(move || read_metadata(&path, format)).await.map_err(AppError::internal)??;
@@ -192,7 +231,7 @@ impl Uploads {
         if let Some(mut cover) = cover {
             cover.persist();
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(|error| AppError::internal(UnconfirmedCommit(error)))?;
         Ok(saved)
     }
 }
@@ -207,4 +246,17 @@ pub(crate) fn read_metadata(path: &std::path::Path, format: AudioFormat) -> AppR
         return Err(AppError::validation("The file contains no audio stream."));
     }
     Ok(metadata)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_commit_acknowledgement_has_an_uncertain_outcome() {
+        let error = AppError::internal(UnconfirmedCommit(sqlx::Error::PoolClosed));
+        let result = UploadResult::rejected(Uuid::nil(), "song.mp3", error, Lang::En);
+        assert_eq!(result.failed[0].code, UploadFailureCode::OutcomeUnknown);
+        assert!(result.uploaded.is_empty() && result.accepted_track_ids.is_empty());
+    }
 }

@@ -173,7 +173,7 @@ fn russian(template: &str) -> Option<&'static str> {
         "Only {0} files are supported." => "Подходят только файлы {0}.",
         "The file is not a readable {0} file." => "Файл {0} не читается.",
         "The file is not a {0} file despite its name." => "Это не {0}, хотя так назван.",
-        "The uploaded file could not be read back." => "Загруженный файл не читается.",
+        "The server could not confirm whether the file was saved." => "Сервер не смог подтвердить сохранение файла.",
         "The file could not be read." => "Не удалось прочитать файл.",
         "The file changed while it was being read." => "Файл изменился во время чтения.",
         "The file is waiting for another scan." => "После ошибки файл ожидает повторной проверки.",

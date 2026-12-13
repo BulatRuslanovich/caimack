@@ -440,3 +440,23 @@ test("offline waveforms stay with the audio version they describe", async (t) =>
   catalog.cache(path + "?mediaVersion=new", { peaks: [78], version: 4 });
   assert.deepEqual(read("new").peaks, [78]);
 });
+
+test("forwards the upload filename and returns structured failures", async (t) => {
+  const { client } = await context(t);
+  const url = new URL("/api/tracks/upload", origin);
+  const fileName = "Песня - Song.mp3";
+  const request = new Request(url, {
+    method: "POST",
+    headers: {
+      "content-type": "audio/mpeg",
+      "x-file-name": encodeURIComponent(fileName),
+    },
+    body: new Uint8Array([1, 2, 3]),
+  });
+  const response = await client().handle(request, url);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), {
+    uploaded: [],
+    failed: [{ fileName, code: "conflict", reason: "Already in library" }],
+  });
+});

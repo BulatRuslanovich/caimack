@@ -480,6 +480,7 @@ export class Client {
       "if-range",
       "if-none-match",
       "if-modified-since",
+      "x-file-name",
       "x-yandex-music-token",
     ]) {
       const value = request.headers.get(name);

@@ -219,12 +219,15 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           Object.fromEntries(Object.entries(later).filter(([key]) => !taken.has(key))),
         );
 
-        if (result.uploaded.length > 0) {
-          notify(t("upload.added", { count: result.uploaded.length }), "success");
+        const added = result.uploaded.length + (result.acceptedTrackIds?.length ?? 0);
+        if (added > 0) {
+          notify(t("upload.added", { count: added }), "success");
           invalidate("library");
         }
 
-        if (result.failed.length > 0) {
+        if (result.failed.some((item) => item.code === "outcomeUnknown")) {
+          notify(t("upload.review"), "error");
+        } else if (result.failed.length > 0) {
           notify(t("upload.rejected", { count: result.failed.length }), "error");
         }
       } catch (reason) {

@@ -486,7 +486,13 @@ export interface UserSettings {
 
 export interface UploadResult {
   uploaded: Track[];
-  failed: { fileName: string; reason: string }[];
+  failed: {
+    fileName: string;
+    reason: string;
+    code?: "invalidFile" | "tooLarge" | "conflict" | "internal" | "outcomeUnknown";
+  }[];
+  /** Committed tracks whose details could not be loaded. */
+  acceptedTrackIds?: string[];
 }
 
 export interface UploadProgress {

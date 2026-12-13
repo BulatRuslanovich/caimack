@@ -985,6 +985,38 @@ mod tests {
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn upload_distinguishes_rejection_from_an_unreadable_committed_track(db: PgPool) -> anyhow::Result<()> {
+        use crate::upload::{MAX_AUDIO_BYTES, UploadFailureCode};
+
+        let root = tempfile::tempdir()?;
+        let storage = Storage::open(root.path())?;
+        let client = uploads(&db, &storage);
+        let mp3 = tone(&root.path().join("song.mp3"), 440, "One")?;
+        let upload = |name, size| client.upload(Uuid::nil(), name, size, &mp3[..], Lang::En);
+        let invalid = upload("song.txt", None).await;
+        assert_eq!(invalid.failed[0].code, UploadFailureCode::InvalidFile);
+        let large = upload("song.mp3", Some(MAX_AUDIO_BYTES + 1)).await;
+        assert_eq!(large.failed[0].code, UploadFailureCode::TooLarge);
+
+        // Only the catalog read needs favorites. The write can still commit.
+        sqlx::query("ALTER TABLE favorites RENAME TO unavailable_favorites").execute(&db).await?;
+        let accepted = upload("song.mp3", None).await;
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM tracks").fetch_one(&db).await?;
+        assert!(accepted.failed.is_empty() && accepted.uploaded.is_empty());
+        assert_eq!(accepted.accepted_track_ids, [id]);
+
+        let duplicate = upload("song.mp3", None).await;
+        assert_eq!(duplicate.failed[0].code, UploadFailureCode::Conflict);
+        db.close().await;
+        let unavailable = upload("song.mp3", None).await;
+        assert_eq!(unavailable.failed[0].code, UploadFailureCode::Internal);
+        assert_eq!(unavailable.failed[0].reason, "The file could not be processed.");
+        assert!(unavailable.accepted_track_ids.is_empty());
+        Ok(())
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
     async fn only_a_confirmed_replacement_archives_the_original(db: PgPool) -> anyhow::Result<()> {
         use crate::upload::UploadMode;
 
@@ -1009,7 +1041,7 @@ mod tests {
 
         let upgraded = replace(UploadMode::Replace { id, hash }).await?;
         assert_eq!(upgraded.id, id);
-        assert_eq!(upgraded.codec.as_deref(), Some("flac"));
+        assert_eq!(upgraded.codec, "flac");
         assert!(!original.exists());
         let backups = root.join(".track-backups").join(id.to_string());
         let backup = std::fs::read_dir(backups)?.next().ok_or_else(|| anyhow::anyhow!("missing backup"))??;

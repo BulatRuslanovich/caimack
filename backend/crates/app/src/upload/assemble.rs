@@ -197,7 +197,15 @@ pub(super) async fn assemble(
         verified
     )
     .execute(&mut *conn)
-    .await?;
+    .await
+    .map_err(|error| {
+        // Identical audio can be uploaded concurrently under different file-derived titles.
+        if error.as_database_error().and_then(|db| db.constraint()) == Some("ix_tracks_content_hash") {
+            AppError::conflict("This file is already in the library.")
+        } else {
+            AppError::from(error)
+        }
+    })?;
 
     sqlx::query!(
         "INSERT INTO track_artists (track_id, artist_id, position)

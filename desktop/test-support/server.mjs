@@ -290,6 +290,17 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (path === "/api/playlists") return json([playlist]);
     if (path === "/api/playlists/public")
       return json([{ ...playlist, name: "Public Playlist", isPublic: true }]);
+    if (path === "/api/tracks/upload") {
+      request.resume();
+      const fileName = decodeURIComponent(request.headers["x-file-name"] ?? "");
+      return json(
+        {
+          uploaded: [],
+          failed: [{ fileName, code: "conflict", reason: "Already in library" }],
+        },
+        409,
+      );
+    }
     if (path === "/api/music/imports") return json([]);
     if (path === "/api/music/sources")
       return json([

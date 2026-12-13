@@ -691,6 +691,8 @@ export const ru: Dictionary = {
   "upload.uploadingFile": "Загружаем {index} из {count}… {progress}%",
   "upload.readingTags": "Читаем теги…",
   "upload.notAdded": "Не добавлены",
+  "upload.review": "Проверьте результаты загрузки",
+  "upload.unconfirmed": "Загрузка не подтверждена. Перед повторной отправкой проверьте библиотеку.",
   "invite.title": "Добро пожаловать в Caimack",
   "invite.hint": "Придумайте имя пользователя и пароль.",
   "invite.submit": "Создать учётную запись",

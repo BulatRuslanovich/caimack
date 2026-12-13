@@ -10,7 +10,8 @@ vi.mock("../api", () => ({
 }));
 const readTags = vi.fn<() => Promise<{ title?: string; artist?: string }>>();
 vi.mock("./audioTags", () => ({ readAudioTags: () => readTags() }));
-vi.mock("./fileHash", () => ({ sha256File: () => Promise.resolve("a".repeat(64)) }));
+const hash = vi.fn(async () => "a".repeat(64));
+vi.mock("./fileHash", () => ({ sha256File: () => hash() }));
 
 const { checkAgainstLibrary, fileKey, isDuplicate, findInLibrary } = await import("./uploadCheck");
 
@@ -21,6 +22,7 @@ function audio(name: string): File {
 describe("checkAgainstLibrary", () => {
   beforeEach(() => {
     checkUpload.mockReset();
+    hash.mockClear();
     readTags.mockResolvedValue({});
   });
 
@@ -104,6 +106,24 @@ describe("checkAgainstLibrary", () => {
     ]);
     expect(revoke).toHaveBeenCalledOnce();
     expect(isDuplicate(checks[fileKey(file)])).toBe(false);
+    await expect(findInLibrary(file)).rejects.toThrow("inconclusive");
+  });
+
+  it("only retries on a confirmed hash miss and recovers exact duplicates", async () => {
+    const file = audio("song.mp3");
+    const match = { id: "stored" } as Track;
+    checkUpload
+      .mockResolvedValueOnce({ files: [{ fileName: file.name, verdict: "New", basis: "Hash" }] })
+      .mockResolvedValueOnce({
+        files: [{ fileName: file.name, verdict: "Duplicate", basis: "Hash", match }],
+      })
+      .mockRejectedValueOnce(new Error("offline"));
     expect(await findInLibrary(file)).toBeNull();
+    expect(checkUpload).toHaveBeenCalledWith([
+      { fileName: file.name, contentHash: "a".repeat(64) },
+    ]);
+    expect(await findInLibrary(file)).toEqual(match);
+    await expect(findInLibrary(file)).rejects.toThrow("offline");
+    expect(hash).toHaveBeenCalledOnce();
   });
 });

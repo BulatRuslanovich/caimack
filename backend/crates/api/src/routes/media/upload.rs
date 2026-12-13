@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use app::upload::{self, ProbeFile};
+use app::upload::{self, ProbeFile, UploadFailureCode, UploadResult};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -61,7 +61,18 @@ pub(super) async fn upload(
 
     let reader = StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
     let result = state.uploads.upload(user.user_id, &file_name, length, reader, lang).await;
-    let status = if result.uploaded.is_empty() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    upload_response(result)
+}
+
+fn upload_response(result: UploadResult) -> Response {
+    let status = match result.failed.first().map(|failure| failure.code) {
+        Some(UploadFailureCode::InvalidFile) => StatusCode::BAD_REQUEST,
+        Some(UploadFailureCode::Conflict) => StatusCode::CONFLICT,
+        Some(UploadFailureCode::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
+        Some(UploadFailureCode::Internal | UploadFailureCode::OutcomeUnknown) => StatusCode::INTERNAL_SERVER_ERROR,
+        None if !result.accepted_track_ids.is_empty() => StatusCode::CREATED,
+        None => StatusCode::OK,
+    };
     (status, Json(result)).into_response()
 }
 
@@ -88,6 +99,43 @@ fn percent_decode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn upload_status_preserves_the_failure_code_and_reason() -> anyhow::Result<()> {
+        use UploadFailureCode::*;
+        for (code, status, wire_code) in [
+            (InvalidFile, 400, "invalidFile"),
+            (Conflict, 409, "conflict"),
+            (TooLarge, 413, "tooLarge"),
+            (Internal, 500, "internal"),
+            (OutcomeUnknown, 500, "outcomeUnknown"),
+        ] {
+            let response = upload_response(UploadResult {
+                failed: vec![app::upload::UploadFailure { code, file_name: "a.mp3".into(), reason: "message".into() }],
+                ..Default::default()
+            });
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), 8192).await?;
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body)?,
+                serde_json::json!({"uploaded": [], "failed": [{"code": wire_code, "fileName": "a.mp3", "reason": "message"}]})
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_committed_upload_without_details_returns_its_id() -> anyhow::Result<()> {
+        let id = uuid::Uuid::now_v7();
+        let response = upload_response(UploadResult { accepted_track_ids: vec![id], ..Default::default() });
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 8192).await?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body)?,
+            serde_json::json!({"uploaded": [], "failed": [], "acceptedTrackIds": [id]})
+        );
+        Ok(())
+    }
 
     #[test]
     fn file_names_are_percent_decoded() {

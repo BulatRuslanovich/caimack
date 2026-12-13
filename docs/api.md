@@ -54,8 +54,26 @@ to twice, then fall back to the original for automatic playback. A fixed
 quality request skips the bitrate check. Older servers can omit the header.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
-body and a percent-encoded filename in `X-File-Name`. The separate
-`POST /api/tracks/upload/check` route accepts a `files` array. Each entry
+body and a percent-encoded filename in `X-File-Name`. The upload handler
+returns `uploaded` and `failed` arrays. Each failure has a `fileName`, a
+localized `reason` and a stable `code`. Read the body even on error statuses.
+
+| HTTP | Result | Client action |
+| --- | --- | --- |
+| 200 | One track in `uploaded` | Show the saved track. |
+| 201 | One ID in `acceptedTrackIds`, both other arrays empty | The write committed but the catalog read failed. Refresh the library without resending the file. |
+| 400 | `invalidFile` | Check the file format and contents. |
+| 409 | `conflict` | The file already exists. |
+| 413 | `tooLarge` | Choose a file of at most 200 MiB. |
+| 500 | `internal` | Processing failed before commit. Report the error. |
+| 500 | `outcomeUnknown` | Check the file hash before retrying. |
+
+A proxy or an earlier request check can return a different body. After a
+lost response or an uncertain commit, send only `fileName` and `contentHash`
+to `POST /api/tracks/upload/check`. Resend the file only after a `New`
+verdict with `basis` set to `Hash`. If verification fails, retry the check.
+
+The check route accepts a `files` array. Each entry
 requires `fileName` and can include `contentHash` (SHA-256 in hexadecimal),
 `title`, `artist` and `durationSeconds` (whole seconds).
 

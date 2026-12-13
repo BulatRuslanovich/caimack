@@ -11,6 +11,7 @@ export type FileCheck =
   | { state: "failed" };
 
 const HASH_CONCURRENCY = 2;
+const fileHashes = new WeakMap<File, string>();
 
 let hashWorker: Worker | null = null;
 let nextHashId = 0;
@@ -24,10 +25,18 @@ export function isDuplicate(check: FileCheck | undefined): boolean {
   return check?.state === "checked" && check.verdict === "Duplicate";
 }
 
+// A retry needs a definite hash miss. Missing metadata, a failed lookup or a
+// duplicate without a readable track cannot establish that the upload failed.
 export async function findInLibrary(file: File): Promise<Track | null> {
-  const check = (await checkAgainstLibrary([file]))[fileKey(file)];
-
-  return check?.state === "checked" && check.verdict === "Duplicate" ? check.match : null;
+  const contentHash = await sha256Hex(file);
+  if (!contentHash) throw new Error("Cannot verify upload without a file hash");
+  const { files } = await api.checkUpload([{ fileName: file.name, contentHash }]);
+  const check = files[0];
+  if (check?.basis === "Hash" && check.fileName === file.name) {
+    if (check.verdict === "New") return null;
+    if (check.verdict === "Duplicate" && check.match?.id) return check.match;
+  }
+  throw new Error("Upload verification was inconclusive");
 }
 
 export async function checkAgainstLibrary(files: File[]): Promise<Record<string, FileCheck>> {
@@ -102,6 +111,14 @@ async function readDuration(file: File): Promise<number | undefined> {
 }
 
 async function sha256Hex(file: File): Promise<string | undefined> {
+  const cached = fileHashes.get(file);
+  if (cached) return cached;
+  const hash = await computeHash(file);
+  if (hash) fileHashes.set(file, hash);
+  return hash;
+}
+
+async function computeHash(file: File): Promise<string | undefined> {
   try {
     if (typeof Worker === "undefined") {
       const { sha256File } = await import("./fileHash");

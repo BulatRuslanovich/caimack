@@ -659,6 +659,8 @@ export const en = {
   "upload.uploadingFile": "Uploading {index} of {count}… {progress}%",
   "upload.readingTags": "Reading tags…",
   "upload.notAdded": "Not added",
+  "upload.review": "Check the upload results",
+  "upload.unconfirmed": "Upload unconfirmed. Check the library before trying again.",
   "invite.title": "Join Caimack",
   "invite.hint": "Choose a username and a password for your account.",
   "invite.submit": "Create account",
