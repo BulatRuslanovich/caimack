@@ -592,6 +592,10 @@ class PlaybackService : MediaLibraryService() {
         val old = player.currentMediaItem ?: return false
         val next = resolve(container, old)
         if (old.localConfiguration == next.localConfiguration) return false
+        // A retry can pick up a download, but must not undo the automatic
+        // switch to a lighter online stream and restart the retry loop.
+        if (old.mediaId in reduced && old.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 &&
+            container.streamCache.canPreload(old) && container.streamCache.canPreload(next)) return false
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         nextTrackPreload.stop()
