@@ -55,6 +55,7 @@ class ListeningTracker(
         record(ListeningEvent("trackStarted", id, durationSeconds, source = source,
             impressionId = entry?.impressionId, attemptId = entry?.attemptId, eventId = entry?.attemptId))
         // A song returned by radio must not manufacture its own positive feedback.
+        if (heard.size >= 2048) heard.remove(heard.first())
         if (!heard.add(id) && source?.startsWith("radio") != true) {
             record(ListeningEvent("trackReplayed", id, durationSeconds, source = source))
         }
@@ -102,6 +103,8 @@ class ListeningTracker(
         if (active != null) return active.copy(listenedSeconds = listened)
         return metadata.copy(finished = metadata.finished || metadata.impressionId in finishedImpressions)
     }
+
+    internal fun retainImpressions(active: Set<String>) { finishedImpressions.retainAll(active) }
 
     fun checkpoint() {
         if (trackId.isNotEmpty() && listened > 0) progress("trackPlayed")

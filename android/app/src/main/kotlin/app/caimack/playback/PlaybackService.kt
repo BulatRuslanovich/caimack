@@ -162,7 +162,13 @@ class PlaybackService : MediaLibraryService() {
         outputPlayer = player
         radioReactions = container.scope.launch(Dispatchers.Main) {
             val progressed = mutableSetOf<String>()
+            var generation = -1L
             signals.reactions.collect { event ->
+                val current = container.radio.state.value.generation
+                if (generation != current) {
+                    generation = current
+                    progressed.clear()
+                }
                 if (container.connect.isRemote) return@collect
                 if (event.endReason == "interrupted" || !RadioPolicy.reactsTo(event.type, event.listenedSeconds)) return@collect
                 if (event.type == "trackPlayed" && !progressed.add(event.trackId.orEmpty())) return@collect
@@ -305,6 +311,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(ignored: Player, events: Player.Events) {
                 nextTrackPreload.update(player)
                 if (queueEdited && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                    signals.retainImpressions(player.radioEntries(signals).values.mapTo(hashSetOf()) { it.impressionId })
                     for (index in 0 until player.mediaItemCount) player.getMediaItemAt(index).radioEntry()?.let(signals::accept)
                 }
                 if (queueEdited || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -851,6 +858,7 @@ class PlaybackService : MediaLibraryService() {
             val ids = idsOf(player)
             val tracks = ids.mapNotNull { container.tracks[it] }
             if (tracks.size != ids.size) return
+            container.tracks.commit(tracks)
             SavedQueue(tracks, player.currentMediaItemIndex, player.currentPosition, player.playbackCollection(),
                 radioState(container, player), owner, java.util.UUID.randomUUID().toString(),
                 player.shuffleModeEnabled, player.repeatMode, queuePlayback.originalOrder(), player.currentMediaItem?.offlineQueue == true).also { checkpoint = it }
@@ -945,6 +953,7 @@ class PlaybackService : MediaLibraryService() {
             is ConnectCommand.SetRepeat -> player.repeatMode = repeatModeOf(command.repeat)
             is ConnectCommand.Play -> {
                 val tracks = container.connect.lookup(command.trackIds)
+                container.tracks.stage(tracks)
                 signals.tracker.checkpoint()
                 signals.tracker.discard()
                 listening = null

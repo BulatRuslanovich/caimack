@@ -335,7 +335,8 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         }
         if (current.value.selectedId != device.id) return
         val selectedAtLookup = selection
-        val tracks = lookup(active.trackIds)
+        val tracks = if (current.value.playback?.queueRevision == active.queueRevision &&
+            remoteTracks.map { it.id } == active.trackIds) remoteTracks else lookup(active.trackIds, refresh = true)
         if (selection != selectedAtLookup || !current.value.available || snapshot.playback != active) return
         if (current.value.playback?.reportedAt != active.reportedAt) receivedAt = SystemClock.elapsedRealtime()
         remoteTracks = tracks
@@ -367,12 +368,19 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         return ((active.positionSeconds * 1000).toLong() + elapsed).coerceIn(0, duration.coerceAtLeast(0))
     }
 
-    suspend fun lookup(ids: List<String>): List<Track> {
-        val missing = ids.distinct().filter { it !in container.tracks }
+    suspend fun lookup(ids: List<String>, refresh: Boolean = false): List<Track> {
+        val owner = container.accountKey
+        val found = ids.distinct().mapNotNull { container.tracks[it] }.associateBy { it.id }.toMutableMap()
+        val missing = ids.distinct().filter { it !in found || (refresh && !container.libraryCache.offline.value) }
         for (part in missing.chunked(200)) {
-            for (track in container.api.lookupTracks(TrackLookup(part))) container.tracks[track.id] = track
+            val result = container.api.lookupTracks(TrackLookup(part))
+            if (owner != container.accountKey) throw CancellationException("Account changed")
+            for (track in result) {
+                found[track.id] = track
+                container.tracks[track.id] = track
+            }
         }
-        return ids.map { container.tracks[it] ?: error("A track is no longer available") }
+        return ids.map { found[it] ?: error("A track is no longer available") }
     }
 
     fun route(command: ConnectCommand): Boolean {

@@ -34,7 +34,6 @@ import com.google.common.util.concurrent.SettableFuture
 import java.io.FileNotFoundException
 import java.net.HttpURLConnection.HTTP_UNAUTHORIZED
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -60,7 +59,9 @@ class LibraryTree(
     fun release() { lifetime.cancel() }
 
     private val strings = Appearance.localized(context)
-    private val lists = ConcurrentHashMap<String, List<Track>>()
+    private val browserScope = kotlinx.coroutines.CoroutineScope(container.scope.coroutineContext + lifetime)
+    private val lists = LruCache<Pair<String?, String>, List<Track>>(24)
+    private fun cached(id: String) = lists[container.accountKey to id]
     private val searches = LruCache<String, SearchResult>(SEARCH_CACHE_SIZE)
 
     private data class SearchResult(
@@ -138,7 +139,7 @@ class LibraryTree(
         browser: MediaSession.ControllerInfo,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<MediaItem>> {
-        container.scope.launch(lifetime) {
+        browserScope.launch {
             if (!signedIn()) return@launch
             val owner = container.accountKey
             val settings = runCatching { container.api.settings() }.getOrNull() ?: return@launch
@@ -188,11 +189,11 @@ class LibraryTree(
                     }
                     if (owner != container.accountKey) throw CancellationException("Account changed")
                     val context = "$parentId:$page:$pageSize"
-                    lists[context] = tracks
+                    lists.put(container.accountKey to context, tracks)
                     tracks.forEach { container.tracks[it.id] = it }
                     tracks.map { playable(context, it) }
                 }
-                else -> (lists[parentId]?.takeIf { page > 0 } ?: tracksOf(parentId))
+                else -> (cached(parentId)?.takeIf { page > 0 } ?: tracksOf(parentId))
                     .browserSlice(page, pageSize).map { playable(parentId, it) }
             }
         } catch (failure: Exception) {
@@ -293,14 +294,14 @@ class LibraryTree(
             val batch = if (radio) container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) else null
             val tracks = when {
                 batch != null -> batch.tracks.map { it.track }
-                picked != null -> lists[picked] ?: tracksOf(picked)
+                picked != null -> cached(picked) ?: tracksOf(picked)
                 query != null -> search(query)
                 else -> {
                     val (parent, id) = checkNotNull(browsed)
                     if (parent.startsWith(SEARCH)) {
                         searchTracks(parent).orEmpty()
                     } else {
-                        val current = lists[parent] ?: tracksOf(parent)
+                        val current = cached(parent) ?: tracksOf(parent)
                         // A refresh may remove a previously visible item before the user taps it.
                         if (current.any { it.id == id }) current else listOfNotNull(container.tracks[id])
                     }
@@ -314,7 +315,7 @@ class LibraryTree(
                 if (commands.get() != generation || owner != container.accountKey) throw CancellationException("Stale queue")
                 if (batch == null) container.radio.reset() else container.radio.start(null, batch)
             }
-            tracks.forEach { container.tracks[it.id] = it }
+            container.tracks.stage(tracks)
             val entries = batch?.radioEntries().orEmpty()
             MediaSession.MediaItemsWithStartPosition(
                 tracks.map { resolve(it.toMediaItem(container.media).withRadioEntry(entries[it.id]).withOfflineQueue(batch?.offline == true)) },
@@ -331,24 +332,24 @@ class LibraryTree(
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
         val generation = commands.incrementAndGet()
         return future {
-        check(signedIn()) { "Signed out" }
-        val owner = container.accountKey
-        savedQueue()?.let { (items, radio, modes) ->
-            withContext(Dispatchers.Main) {
-                if (commands.get() != generation || owner != container.accountKey) throw CancellationException("Stale resumption")
-                radio?.let { container.radio.restore(it.restoredRadioState()) }
-                mediaSession.player.shuffleModeEnabled = modes.shuffle
-                mediaSession.player.repeatMode = modes.repeat.coerceIn(0, 2)
+            check(signedIn()) { "Signed out" }
+            val owner = container.accountKey
+            savedQueue()?.let { (items, radio, modes) ->
+                withContext(Dispatchers.Main) {
+                    if (commands.get() != generation || owner != container.accountKey) throw CancellationException("Stale resumption")
+                    radio?.let { container.radio.restore(it.restoredRadioState()) }
+                    mediaSession.player.shuffleModeEnabled = modes.shuffle
+                    mediaSession.player.repeatMode = modes.repeat.coerceIn(0, 2)
+                }
+                items
+            } ?: if (isForPlayback &&
+                (mediaSession.isAutomotiveController(controller) || mediaSession.isAutoCompanionController(controller))) {
+                val tracks = search("")
+                check(tracks.isNotEmpty()) { "No default tracks" }
+                MediaSession.MediaItemsWithStartPosition(tracks.map { resolve(it.toMediaItem(container.media)) }, 0, 0)
+            } else {
+                throw NoSuchElementException("No saved queue")
             }
-            items
-        } ?: if (isForPlayback &&
-            (mediaSession.isAutomotiveController(controller) || mediaSession.isAutoCompanionController(controller))) {
-            val tracks = search("")
-            check(tracks.isNotEmpty()) { "No default tracks" }
-            MediaSession.MediaItemsWithStartPosition(tracks.map { resolve(it.toMediaItem(container.media)) }, 0, 0)
-        } else {
-            throw NoSuchElementException("No saved queue")
-        }
         }
     }
 
@@ -376,7 +377,7 @@ class LibraryTree(
             return null
         }
         if (saved.tracks.isEmpty() || (saved.owner != null && saved.owner != owner) || container.accountKey != owner) return null
-        saved.tracks.forEach { container.tracks[it.id] = it }
+        container.tracks.stage(saved.tracks)
         return Triple(MediaSession.MediaItemsWithStartPosition(
             preserveQueue(saved.tracks.mapIndexed { index, track ->
                 resolve(track.toMediaItem(container.media).withPlaybackCollection(saved.collection).withOfflineQueue(saved.offline)
@@ -444,7 +445,7 @@ class LibraryTree(
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (owner != container.accountKey) throw CancellationException("Account changed")
         tracks.forEach { container.tracks[it.id] = it }
-        lists[parentId] = tracks
+        lists.put(container.accountKey to parentId, tracks)
         return tracks
     }
 
@@ -458,7 +459,7 @@ class LibraryTree(
     }
 
     private fun browsedTrack(parent: String, id: String): Track? =
-        if (parent.startsWith(SEARCH)) searchTracks(parent)?.firstOrNull { it.id == id } else container.tracks[id]
+        if (parent.startsWith(SEARCH)) searchTracks(parent)?.firstOrNull { it.id == id } else cached(parent)?.firstOrNull { it.id == id } ?: container.tracks[id]
 
     private suspend fun signedIn() = container.session.state.first { it !is SessionState.Restoring } is SessionState.SignedIn
 
@@ -510,7 +511,7 @@ class LibraryTree(
     private fun pick(id: String, title: String, tracks: List<Track>): MediaItem? {
         if (tracks.size < MIN_PICK) return null
         tracks.forEach { container.tracks[it.id] = it }
-        lists[id] = tracks
+        lists.put(container.accountKey to id, tracks)
 
         val artists = tracks.map { it.artistName }.distinct()
         val cover = tracks.firstOrNull { it.hasCover }?.let { container.media.cover(it.albumId, it.id, it.hasCover, small = true) }
@@ -570,7 +571,7 @@ class LibraryTree(
 
     private fun <T> future(block: suspend () -> T): ListenableFuture<T> {
         val result = SettableFuture.create<T>()
-        val job = container.scope.launch(lifetime) {
+        val job = browserScope.launch {
             try {
                 val value = block()
                 ensureActive()

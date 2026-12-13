@@ -56,7 +56,7 @@ data class QueueSnapshot(
 class PlayerConnection(
     private val context: Context,
     private val media: Media,
-    private val known: MutableMap<String, Track>,
+    private val known: TrackIndex,
     private val radio: RadioSession,
     private val signals: Signals,
 ) {
@@ -124,7 +124,7 @@ class PlayerConnection(
             return@withController
         }
 
-        tracks.forEach { track -> known[track.id] = track }
+        known.stage(tracks)
         val current = it.currentMediaItemIndex
         it.currentMediaItem?.let { item ->
             if (item.playbackCollection() != null) it.replaceMediaItem(current, item.withPlaybackCollection(null))
@@ -166,6 +166,7 @@ class PlayerConnection(
 
     private fun enqueue(player: MediaController, tracks: List<Track>, next: Boolean) {
         if (tracks.isEmpty()) return
+        known.stage(tracks)
         PlaySources.tag(tracks.map { it.id }, "queue")
         tracks.forEach { track ->
             known[track.id] = track
@@ -262,7 +263,7 @@ class PlayerConnection(
         collection = snapshot.collection,
     )) {
         if (snapshot.tracks.isEmpty()) return@withController
-        snapshot.tracks.forEach { track -> known[track.id] = track }
+        known.stage(snapshot.tracks)
         val items = snapshot.tracks.map { track -> track.toMediaItem(media).withPlaybackCollection(snapshot.collection) }
         it.setMediaItems(preserveQueue(items), snapshot.index, snapshot.positionMs)
         it.prepare()
@@ -289,7 +290,7 @@ class PlayerConnection(
 
     fun loadRemote(tracks: List<Track>, command: ConnectCommand.Play) = withController {
         radio.reset()
-        tracks.forEach { track -> known[track.id] = track }
+        known.stage(tracks)
         PlaySources.tag(tracks.map { track -> track.id }, command.source)
         it.shuffleModeEnabled = command.shuffle
         it.repeatMode = repeatModeOf(command.repeat)
@@ -324,7 +325,7 @@ class PlayerConnection(
         radioEntries: Map<String, app.caimack.api.RadioEntry> = emptyMap(),
         offline: Boolean = false,
     ) {
-        tracks.forEach { track -> known[track.id] = track }
+        known.stage(tracks)
         val items = tracks.map { it.toMediaItem(media).withPlaybackCollection(collection).withRadioEntry(radioEntries[it.id]).withOfflineQueue(offline) }
         player.setMediaItems(if (preserveOrder) preserveQueue(items) else items, index, 0)
         player.prepare()

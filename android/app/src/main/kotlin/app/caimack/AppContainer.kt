@@ -11,7 +11,6 @@ import java.io.File
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -240,7 +239,7 @@ class AppContainer(context: Context) {
 
     val recentSearches = RecentSearches(context)
 
-    val tracks: MutableMap<String, Track> = ConcurrentHashMap()
+    val tracks = app.caimack.playback.TrackIndex { accountKey }
 
     val deviceId: String = context.getSharedPreferences("device", Context.MODE_PRIVATE).let { stored ->
         stored.getString("id", null) ?: UUID.randomUUID().toString().also { stored.edit().putString("id", it).apply() }
@@ -517,6 +516,7 @@ class AppContainer(context: Context) {
         scope.launch {
             session.state.collect { state ->
                 indexesReady.await()
+                tracks.refreshOwner()
                 favorites.refreshAccount()
                 downloads.refreshOwner()
                 syncStore.session((state as? SessionState.SignedIn)?.user)
@@ -525,9 +525,6 @@ class AppContainer(context: Context) {
                     refreshLibraryConnection()
                 }
                 if(syncStore.active) {
-                    syncStore.snapshot?.get("tracks")?.let { rows ->
-                        json.decodeFromJsonElement<List<Track>>(rows).forEach { tracks[it.id]=it }
-                    }
                     recommendationsEnabled.value=syncStore.snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
                     SyncScheduler.schedule(context,soon=true)
                 }

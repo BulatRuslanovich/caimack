@@ -70,6 +70,11 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
             sessionId = entry.sessionId ?: sessionId, source = radioSource(entry.mode), impressionId = entry.impressionId))
     }
 
+    internal fun retainImpressions(active: Set<String>) {
+        acceptedImpressions.retainAll(active)
+        tracker.retainImpressions(active)
+    }
+
     fun accepted(entry: RadioEntry) = entry.accepted || entry.impressionId in acceptedImpressions
 
     fun progress(trackId: String, durationSeconds: Int, positionSeconds: Double) {
