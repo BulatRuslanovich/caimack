@@ -37,11 +37,11 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 
-internal val LocalArtworkRevision = androidx.compose.runtime.staticCompositionLocalOf { 0L }
+internal val LocalArtworkRevision = androidx.compose.runtime.compositionLocalOf { 0L }
 internal val LocalArtworkResolver = androidx.compose.runtime.staticCompositionLocalOf<(String) -> String?> { { null } }
 
 @Composable
-fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Boolean = false, fadeIn: Boolean = true, book: Boolean = false, square: Boolean = false) {
+fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Boolean = false, fadeIn: Boolean = true, book: Boolean = false, square: Boolean = false, thumbnail: Boolean = false) {
     val revision = LocalArtworkRevision.current
     val resolve = LocalArtworkResolver.current
     val resolvedUrl = remember(url, revision, resolve) { url?.let { resolve(it) ?: it } }
@@ -62,6 +62,8 @@ fun Cover(url: String?, name: String, modifier: Modifier = Modifier, round: Bool
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(initialsOf(name), style = Type.section, color = palette.faint)
                 }
+            } else if (thumbnail) {
+                TrackSleeve(name, Modifier.fillMaxSize())
             } else {
                 Sleeve(name, Modifier.fillMaxSize())
             }

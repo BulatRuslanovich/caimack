@@ -165,7 +165,10 @@ internal fun NavController.openSection(route: Any) {
 @Composable
 fun App(user: User, dark: Boolean, colorway: Colorway) {
     val container = LocalContainer.current
-    val playback by container.player.state.collectAsStateWithLifecycle()
+    val playbackState = container.player.state.collectAsStateWithLifecycle()
+    val playback by playbackState
+    val sync by container.syncStore.status.collectAsStateWithLifecycle()
+    val librarySync by remember(container) { derivedStateOf { sync.enabled && container.syncStore.active } }
     val audiobookPlayback by container.audiobookPlayback.state.collectAsStateWithLifecycle()
     val audiobookCatalog by container.audiobookStore.state.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
@@ -178,6 +181,8 @@ fun App(user: User, dark: Boolean, colorway: Colorway) {
     val syncArtworkRevision by container.syncStore.artworkRevision.collectAsStateWithLifecycle()
     val resolveArtwork = remember(container, user.id) { container::cachedArtwork }
     CompositionLocalProvider(
+        LocalRowPlayback provides playbackState,
+        LocalLibrarySync provides librarySync,
         LocalArtworkRevision provides (artworkRevision + syncArtworkRevision),
         LocalArtworkResolver provides resolveArtwork,
         LocalUiHaptics provides rememberPlayerHaptics(),

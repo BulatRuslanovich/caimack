@@ -255,12 +255,22 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
         }
         Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true) { library ->
-            val eligible = if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
-            val availableFolders = remember(eligible, folders) { libraryFolderAncestors(eligible, folders) }
-            val shown = eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) && "${it.title} ${it.subtitle}".contains(query, ignoreCase = true) }
-            val shownBooks = if ((filter == "all" || filter == "audiobook") && (folderId == null || query.isNotEmpty())) {
-                savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
-            } else emptyList()
+            val libraryByKey = remember(library) { library.associateBy { "${it.kind}:${it.id}" } }
+            val eligible = remember(library, downloadedOnly, available) {
+                if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
+            }
+            val availableFolders = remember(eligible, folders, downloadedOnly) {
+                if (downloadedOnly) libraryFolderAncestors(eligible, folders) else emptySet()
+            }
+            val shown = remember(eligible, folderId, filter, query) {
+                eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) &&
+                    (query.isEmpty() || "${it.title} ${it.subtitle}".contains(query, ignoreCase = true)) }
+            }
+            val shownBooks = remember(savedBooks, filter, folderId, query, downloadedOnly, audiobookCatalog.downloaded) {
+                if ((filter == "all" || filter == "audiobook") && (folderId == null || query.isNotEmpty())) {
+                    savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
+                } else emptyList()
+            }
             val shownFolders = folders.filter { filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) }.filter { if (query.isEmpty()) it.parentId == folderId else it.name.contains(query, ignoreCase = true) }
                 .let { if (alphabetical) it.sortedBy { folder -> folder.name.lowercase() } else it.sortedByDescending { folder -> folder.createdAt } }
             val defaultKeys = remember(folderId, folders, library, savedBooks) {
@@ -379,7 +389,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                         shownBooks.find { it.id == key.substringAfter(':') }?.let { book ->
                             LibraryAudiobookCard(book, audiobookCatalog, grid) { nav.navigate(AudiobookRoute(book.id)) }
                         }
-                    } else library.find { "${it.kind}:${it.id}" == key }?.let { item -> LibraryItemView(item, library, folders, nav, grid, downloadedOnly) }
+                    } else libraryByKey[key]?.let { item -> LibraryItemView(item, library, folders, nav, grid, downloadedOnly) }
                 }
             }
         }

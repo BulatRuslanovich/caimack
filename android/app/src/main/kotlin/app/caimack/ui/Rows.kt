@@ -28,6 +28,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.em
 import app.caimack.R
 import app.caimack.api.RecommendationReason
 import app.caimack.api.Track
+import app.caimack.playback.PlayerState
 
 @Composable
 fun reasonLabel(reason: RecommendationReason): String? = reasonText(reason, LocalResources.current)
@@ -142,6 +146,10 @@ fun Card(
         }
     }
 }
+// Rows share the screen's subscriptions. Only the old and new active rows need to update.
+internal val LocalRowPlayback = compositionLocalOf<State<PlayerState>?> { null }
+internal val LocalLibrarySync = compositionLocalOf<Boolean?> { null }
+
 @Composable
 fun TrackRow(
     track: Track,
@@ -159,18 +167,17 @@ fun TrackRow(
     val density = LocalLibraryDensity.current
     val haptic = LocalUiHaptics.current
     val container = LocalContainer.current
-    val playback = container.player.state.collectAsState().value
-    val synchronization by container.syncStore.status.collectAsState()
-    val librarySync = synchronization.enabled && container.syncStore.active
+    val playback = LocalRowPlayback.current ?: container.player.state.collectAsState()
+    val librarySync = LocalLibrarySync.current ?: (container.syncStore.status.collectAsState().value.enabled && container.syncStore.active)
     val showDownloadBadge = !librarySync && track.id in LocalAvailableTracks.current
     val available = !LocalOfflineLibrary.current || track.id in LocalAvailableTracks.current
-    val current = playback.current?.id == track.id
-    val playing = current && playback.playing
+    val current by remember(playback, track.id) { derivedStateOf { playback.value.current?.id == track.id } }
+    val playing = current && playback.value.playing
     var actions by remember { mutableStateOf(false) }
 
     if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist, downloadedOnly = downloadedOnly) { actions = false }
 
-    val tone = LocalNowPlayingTone.current
+    val tone = if (current) LocalNowPlayingTone.current else Color.Transparent
     val accent = palette.primary
     Row(
         Modifier
@@ -215,7 +222,7 @@ fun TrackRow(
             }
         }
         Box(Modifier.size(density.coverSize)) {
-            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize())
+            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true)
             if (playing && index == null) {
                 Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     NowPlayingBars(Color.White)
@@ -236,7 +243,7 @@ fun TrackRow(
             }
             selectionNote?.let { Text(it, style = Type.tiny, color = palette.muted) }
         }
-        Text(durationOf(track.durationSeconds), style = Type.tiny, color = palette.faint)
+        Text(remember(track.durationSeconds) { durationOf(track.durationSeconds) }, style = Type.tiny, color = palette.faint)
         if (checked != null) {
             Checkbox(checked, onCheckedChange = null, enabled = selectionEnabled, modifier = Modifier.padding(horizontal = 12.dp))
         } else Row(verticalAlignment = Alignment.CenterVertically) {
