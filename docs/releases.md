@@ -13,8 +13,8 @@ Replace `X.Y.Z` with the next version. Preview the changes before creating the
 version commit and tag.
 
 ```bash
-node scripts/release.mjs X.Y.Z --check
-node scripts/release.mjs X.Y.Z
+node scripts/release/release.mjs X.Y.Z --check
+node scripts/release/release.mjs X.Y.Z
 ```
 
 The script synchronizes the frontend and desktop packages and their lockfiles
@@ -64,12 +64,12 @@ Preview the notes from a checkout with full history and tags. Pass `HEAD` for
 the upcoming release or an existing tag such as `v1.2.3`.
 
 ```bash
-python scripts/release_notes.py HEAD --repository BulatRuslanovich/caimack
+python scripts/release/release_notes.py HEAD --repository BulatRuslanovich/caimack
 ```
 
 ## When images rebuild
 
-The [image planner](../scripts/image-plan.mjs) compares inputs with the previous
+The [image planner](../scripts/release/image-plan.mjs) compares inputs with the previous
 stable release reachable from the tag. Backend inputs include migrations.
 MERT uses the Python service and its Dockerfile. Version-only changes made by
 the release script are ignored. Changes to image workflow or planner inputs can
@@ -80,10 +80,18 @@ workflow applies the new release tags to that digest, retaining its build
 version and source link. It builds fresh images on the first release, after image
 workflow changes, or when a previous image is unavailable.
 
+## Script locations
+
+When updating local automation, use `scripts/release/` for `release.mjs`,
+`image-plan.mjs` and the Python release helpers. The Pages builder and
+requirements are under `scripts/pages/`. Run commands from the repository
+root. The Node and Python tests share `tests/`.
+
 ## Validate release tooling
 
 ```bash
-node --test scripts/image-plan.test.mjs scripts/release.test.mjs
+node --test tests/*.test.mjs
+python -m unittest discover -s tests
 ```
 
 See [Android release automation](android-release.md) for signing and update

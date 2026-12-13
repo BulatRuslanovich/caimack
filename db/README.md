@@ -21,9 +21,13 @@ the migration command with the new binary.
 DATABASE_URL=postgres://music:password@127.0.0.1:5432/music caimack migrate
 ```
 
-For local development, `make migrate` runs the same migration files with
-`sqlx-cli` so the schema can be prepared before changed backend queries
-compile. `make backend` includes this step.
+For local development, `make migrate` runs the application's migrator with
+the checked-in SQL metadata, just like CI. `make backend` includes this step.
+When developing new SQL queries that cannot compile yet, prepare a current
+development database with `(cd backend && cargo sqlx migrate run --source ../db/migrations)`
+and then run `make sqlx`. This target sets `SQLX_OFFLINE=false` to override
+the Cargo default for compilation. Only this workflow
+requires `sqlx-cli` with PostgreSQL support.
 
 ## Upgrade an older fork database
 
@@ -59,7 +63,6 @@ instance used below.
 
 ```bash
 cd backend
-export SQLX_OFFLINE=true
 export DATABASE_URL=postgres://music:dev@127.0.0.1:55433/postgres
 cargo test -p app --features integration-tests --test fork_upgrade
 cargo test -p app --features integration-tests --test saved_library --test library_folders

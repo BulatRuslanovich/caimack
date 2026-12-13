@@ -1,11 +1,46 @@
 # Configuration
 
-The root [`.env.example`](../.env.example) is for Compose and the server
-manager. Native development uses [`backend/.env.example`](../backend/.env.example).
-Compose passes only explicitly mapped settings to containers. Use an override
-with `services.backend.environment` to change a native setting that Compose
-does not map. Apply deployment changes with `./caimack.sh start` or `up -d`
-using the same Compose files. Keep environment files and their backups private.
+## Which settings apply?
+
+| How you start Caimack | Configuration and precedence |
+| --- | --- |
+| `make backend` or `cd backend && cargo run` | Process variables win over `backend/.env`. The API reads only `.env` in the working directory. Missing values use native defaults. |
+| `docker compose` in the project root | The shell overrides the root `.env` for interpolation. Use `--env-file PATH` to select another file. Only keys mapped by the Compose files reach each service. |
+| `./caimack.sh` | The manager reads the root `.env` for its own choices, including `COMPOSE_FILE`, and passes that file to Compose. Unset conflicting exported variables before deployment. |
+| Backend CI | The workflow supplies `DATABASE_URL` for disposable PostgreSQL. Cargo uses checked-in SQL metadata. Neither local file is required. |
+
+For a deployment, use [the root template](../.env.example) or run the
+[installer](server-manager.md). For native development, copy only the
+[backend template](../backend/.env.example). Keep the two sets of credentials
+independent. Compose constructs `DATABASE_URL` from `POSTGRES_*` and sets
+`LISTEN_ADDR` and `STORAGE_ROOT` inside the container. A native process takes
+these values directly. Relative paths in native settings start at the working
+directory.
+
+## Upgrade notes
+
+- Keep existing files, JWT secrets, PostgreSQL volumes and storage paths.
+  If a native command previously found a parent `.env`, run it from the
+  directory containing its intended configuration or copy its native settings
+  to `backend/.env`. A malformed local file now stops startup.
+- New development setups store media under `backend/storage`. Existing
+  `STORAGE_ROOT=../storage` still works. Avoid pointing two databases at the
+  same writable storage.
+- The optional Spotify browser was removed. `MUSIC_SPOTIFY_BROWSER_ENABLED`
+  and `MUSIC_CHROMIUM` are ignored and can be deleted. Public embeds still
+  work. Large playlists can be partial even if the old browser could complete
+  them. Existing imports are unchanged.
+- Production Compose filenames and saved `COMPOSE_FILE` lists stay valid.
+  See [development](development.md) for the relocated MERT helpers.
+- Docker builds exclude local `.env*` files in both application directories.
+  If a custom frontend build relied on one, pass its build settings explicitly.
+  Compose provides `CAIMACK_SOURCE_URL` at build time and `BACKEND_INTERNAL_URL`
+  at runtime.
+
+To pass an unmapped native setting to a container, add it to
+`services.backend.environment` in an override. Apply changes with
+`./caimack.sh start` or `up -d` using the same Compose files. Keep environment
+files and backups private.
 
 ## Compose and manager
 
@@ -37,7 +72,6 @@ directory.
 | `RENAME_MUSIC_FILES`, `EXPORT_MUSIC_METADATA` | `false` | Independently enable [changes to music files](library-files.md). |
 | `MAX_UPLOAD_BODY_BYTES` | `268435456` | Caddy request size limit in bytes. Audiobook upload routes use a separate fixed 2 GiB proxy limit. |
 | `BETTER_LYRICS_API_KEY` | Unset | Optional key for uncached Better Lyrics requests. |
-| `MUSIC_SPOTIFY_BROWSER_ENABLED` | `false` | Allow sandboxed Chromium to read Spotify playlists when the embedded track list is incomplete or unavailable. Also applies to native deployments. |
 | `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
 | `HLS_WARMUP` | `false` | Prepare eligible AAC variants at startup and after imports. Leave off to generate them only on playback requests. |
 | `HLS_MIN_FREE_MIB` | `1024` | Free space to preserve on the filesystem containing `STORAGE_ROOT/hls`. Use a nonnegative integer in MiB. |
@@ -112,7 +146,7 @@ parameters keep the meanings above.
 | `MERT_URL` | `http://127.0.0.1:8090` | HTTP(S) URL for an enabled native API. Compose sets `http://mert:8090`. |
 | `LRCLIB_BASE_URL`, `DEEZER_BASE_URL` | `https://lrclib.net`, `https://api.deezer.com` | Optional nonempty provider URL overrides. |
 | `YANDEX_MUSIC_BASE_URL`, `YANDEX_MUSIC_CLIENT`, `YANDEX_MUSIC_SIGN_KEY` | Built-in Yandex endpoint, client identifier and protocol signing value | Optional nonempty provider overrides. Normal setup uses the provider defaults and connects a user token in the app. |
-| `MUSIC_EXTRACTOR`, `MUSIC_CHROMIUM` | `yt-dlp`, `chromium-headless-shell` | Executable paths for supported provider imports. |
+| `MUSIC_EXTRACTOR` | `yt-dlp` | Executable path for provider imports. |
 | `NO_COLOR` | Unset | If present, disables colour in backend text logs. |
 | `BACKEND_INTERNAL_URL` | `http://127.0.0.1:5199` | Backend target for the Next.js development proxy. The base Compose frontend container sets its internal backend address. |
 | `NEXT_DISABLE_API_PROXY` | Unset | Set to `1` to disable Next.js development rewrites to the backend. |

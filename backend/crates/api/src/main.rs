@@ -37,10 +37,16 @@ use tokio_util::sync::CancellationToken;
 use crate::state::AppState;
 
 fn main() -> std::process::ExitCode {
+    // A native checkout and its parent Compose project can use different databases and owners.
+    if let Err(error) = dotenvy::from_path(".env")
+        && !error.not_found()
+    {
+        eprintln!("Could not read .env in the current directory. Check its permissions and syntax.");
+        return std::process::ExitCode::FAILURE;
+    }
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         return if healthcheck::healthy() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
     }
-    let _ = dotenvy::dotenv();
     logging::init();
     let result = (|| -> anyhow::Result<()> {
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -164,7 +170,7 @@ async fn run() -> anyhow::Result<()> {
 
     let music = app::integrations::music::Music::new(
         uploads.clone(),
-        config.music_sources.clone(),
+        config.music_extractor.clone(),
         config.yandex_music.clone(),
     )?;
     workers.push(music.clone().spawn(background.clone()));

@@ -77,8 +77,7 @@ services:
   mert:
     profiles: [recommendations]
     build:
-      context: ./backend/scripts
-      dockerfile: Dockerfile.mert
+      context: ./mert
       target: runtime
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -168,7 +167,6 @@ services:
       HLS_MIN_FREE_MIB: ${HLS_MIN_FREE_MIB:-1024}
       BACKGROUND_HEAVY_JOBS: ${BACKGROUND_HEAVY_JOBS:-}
       BETTER_LYRICS_API_KEY: ${BETTER_LYRICS_API_KEY:-}
-      MUSIC_SPOTIFY_BROWSER_ENABLED: ${MUSIC_SPOTIFY_BROWSER_ENABLED:-false}
       RECOMMENDATIONS_ENABLED: "false"
       MERT_URL: http://mert:8090
       RUST_LOG: ${RUST_LOG:-info}

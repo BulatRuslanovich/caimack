@@ -16,9 +16,7 @@ vi.mock("@/desktop/runtime", () => ({
     return state.desktop;
   },
 }));
-vi.mock("./generated", () => ({
-  integrations: [{ id: "one" }, { id: "two", webOnly: true }],
-}));
+vi.mock("./vk/MusicBrowserRuntime", () => ({ MusicBrowserRuntime: () => null }));
 
 function List() {
   const available = useAvailableIntegrations();
@@ -33,16 +31,16 @@ beforeEach(() => {
 
 it("exposes only compiled integrations advertised by the server to administrators", () => {
   expect(renderToStaticMarkup(<List />)).toBe("<div></div>");
-  state.supportedIntegrations = ["one", "two", "server-only"];
-  expect(renderToStaticMarkup(<List />)).toBe("<div>one,two</div>");
-  state.supportedIntegrations = ["two"];
-  expect(renderToStaticMarkup(<List />)).toBe("<div>two</div>");
+  state.supportedIntegrations = ["yandex", "vk", "server-only"];
+  expect(renderToStaticMarkup(<List />)).toBe("<div>yandex,vk</div>");
+  state.supportedIntegrations = ["vk"];
+  expect(renderToStaticMarkup(<List />)).toBe("<div>vk</div>");
   state.isAdmin = false;
   expect(renderToStaticMarkup(<List />)).toBe("<div></div>");
 });
 
 it("hides web-only integration settings in the desktop app", () => {
   state.desktop = true;
-  state.supportedIntegrations = ["one", "two"];
-  expect(renderToStaticMarkup(<List />)).toBe("<div>one</div>");
+  state.supportedIntegrations = ["yandex", "vk"];
+  expect(renderToStaticMarkup(<List />)).toBe("<div>yandex</div>");
 });

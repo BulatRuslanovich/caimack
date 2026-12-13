@@ -13,22 +13,24 @@ BASH = os.environ.get("TEST_BASH") or (
     "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash")
 )
 
+DEPLOY_FILES = (
+    "caimack.sh",
+    ".env.example",
+    "docker-compose.yml",
+    "docker-compose.images.yml",
+    "docker-compose.recommendations.yml",
+    "docker-compose.mert-amd.yml",
+    "deploy/Caddyfile",
+    "deploy/monitoring/exporter.compose.yml",
+)
+
 
 class ServerCliTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="caimack-cli-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in [
-            "caimack.sh",
-            ".env.example",
-            "docker-compose.yml",
-            "docker-compose.images.yml",
-            "docker-compose.recommendations.yml",
-            "docker-compose.mert-amd.yml",
-            "deploy/Caddyfile",
-            "deploy/monitoring/exporter.compose.yml",
-        ]:
+        for name in DEPLOY_FILES:
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, target)
@@ -114,16 +116,7 @@ esac
     def mock_downloads(self):
         release = self.root / "release"
         release.mkdir()
-        for name in [
-            ".env.example",
-            "docker-compose.yml",
-            "docker-compose.images.yml",
-            "docker-compose.recommendations.yml",
-            "docker-compose.mert-amd.yml",
-            "deploy/Caddyfile",
-            "deploy/monitoring/exporter.compose.yml",
-            "caimack.sh",
-        ]:
+        for name in DEPLOY_FILES:
             target = release / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(self.root / name, target)
@@ -339,14 +332,58 @@ fi
         self.assertIn("MERT_RENDER_GID='202'", self.configuration())
         self.assertTrue(any("\tpull\tmert\t" in call for call in self.calls()))
 
-    def test_amd_source_install_builds_instead_of_pulling_gpu_image(self):
-        (self.root / "backend").mkdir()
-        (self.root / "frontend").mkdir()
+    def install_from_sources(self):
+        for name in ("backend", "frontend"):
+            (self.root / name).mkdir()
+            (self.root / name / "Dockerfile").touch()
+        (self.root / "db/migrations").mkdir(parents=True)
         self.install("--build")
+
+    def test_incomplete_checkout_does_not_leave_a_partial_installation(self):
+        result = self.run_cli("install", "--build", "--yes", success=False)
+        self.assertIn("db/migrations", result.stderr)
+        self.assertFalse((self.root / ".env").exists())
+
+    def test_missing_mert_sources_preserve_cpu_installation(self):
+        self.install_from_sources()
+        before = self.configuration()
+        result = self.run_cli("recommendations", "on", "--yes", success=False)
+        self.assertIn("mert/", result.stderr)
+        self.assertEqual(self.configuration(), before)
+
+    def test_amd_source_install_builds_instead_of_pulling_gpu_image(self):
+        self.install_from_sources()
+        (self.root / "mert").mkdir()
+        (self.root / "mert/Dockerfile").touch()
         self.set_gpu_preference("amd")
         self.run_cli("recommendations", "on", "--yes")
         self.assertTrue(any("mert-amd.yml\tbuild\t" in call for call in self.calls()))
         self.assertFalse(any("\tpull\t" in call for call in self.calls()))
+
+    @unittest.skipUnless(os.environ.get("TEST_REAL_COMPOSE"), "opt-in Docker Compose validation")
+    def test_compose_uses_root_environment_and_allows_shell_overrides(self):
+        self.install()
+        native = self.root / "backend"
+        native.mkdir()
+        (native / ".env").write_text("OWNER_USERNAME=native\nLISTEN_ADDR=127.0.0.1:5199\n")
+        with (self.root / ".env").open("a", encoding="utf-8") as file:
+            file.write("\nBETTER_LYRICS_API_KEY=fixture\nMUSIC_SPOTIFY_BROWSER_ENABLED=true\n")
+
+        env = os.environ.copy()
+        for key in ["COMPOSE_FILE", "COMPOSE_PROFILES", "OWNER_USERNAME", "BETTER_LYRICS_API_KEY"]:
+            env.pop(key, None)
+        for expected in ["admin", "override"]:
+            if expected == "override":
+                env["OWNER_USERNAME"] = expected
+            config = subprocess.check_output(
+                ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],
+                cwd=self.root, env=env, timeout=20,
+            )
+            backend = json.loads(config)["services"]["backend"]["environment"]
+            self.assertEqual(backend["OWNER_USERNAME"], expected)
+            self.assertEqual(backend["LISTEN_ADDR"], "0.0.0.0:8080")
+            self.assertEqual(backend["BETTER_LYRICS_API_KEY"], "fixture")
+            self.assertNotIn("MUSIC_SPOTIFY_BROWSER_ENABLED", backend)
 
     @unittest.skipUnless(os.environ.get("TEST_REAL_COMPOSE"), "opt-in Docker Compose validation")
     def test_real_compose_gpu_variants(self):

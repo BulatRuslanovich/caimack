@@ -4,8 +4,7 @@ services:
   mert:
     image: music-streaming-mert:latest
     build:
-      context: ./backend/scripts
-      dockerfile: Dockerfile.mert
+      context: ./mert
       target: runtime
     container_name: caimack-rust-dev-mert
     restart: unless-stopped
@@ -18,8 +17,8 @@ services:
       MERT_IDLE_TIMEOUT_SECONDS: "300"
     volumes:
       - ./storage/models/mert:/models
-      - ./backend/scripts/serve_mert.py:/app/serve_mert.py:ro
-      - ./backend/scripts/benchmark_mert.py:/app/benchmark_mert.py:ro
+      - ./mert/serve_mert.py:/app/serve_mert.py:ro
+      - ./mert/benchmark_mert.py:/app/benchmark_mert.py:ro
     healthcheck:
       test:
         [

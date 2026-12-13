@@ -358,10 +358,18 @@ apply() {
     info 'MERT wakes on the first embedding task and releases the GPU after idle time. Logs: ./caimack.sh logs mert -f'
   else compose up -d --wait --wait-timeout 180 "$@"; fi
 }
+require_sources() {
+  [[ -f backend/Dockerfile && -f frontend/Dockerfile && -d db/migrations ]] ||
+    die 'Source builds require a Caimack checkout with backend/, frontend/ and db/migrations/.'
+  if [[ -f $ENV_FILE ]] && module_enabled && [[ ! -f mert/Dockerfile ]]; then
+    die 'Building recommendations requires mert/. Update the full Caimack checkout before enabling them.'
+  fi
+}
 acquire_images() {
   info 'Acquiring container images...'
   if [[ $BUILD == true || $(cfg_get COMPOSE_FILE) != *docker-compose.images.yml* ]]; then
-    [[ -d backend && -d frontend ]] || die 'Source builds require backend/ and frontend/ directories.'; compose build
+    require_sources
+    compose build
   else
     compose pull --ignore-buildable || return
     # AMD restores build metadata after images.yml for optional source builds.
@@ -376,6 +384,7 @@ credentials() {
 }
 install() {
   [[ ! -e $ENV_FILE ]] || die '.env already exists. Use start or update; existing secrets will not be overwritten.'
+  if [[ $BUILD == true ]]; then require_sources; fi
   heading; section bootstrap
   info 'CPU deployment by default. Recommendations can be enabled later.'
   require_docker

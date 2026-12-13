@@ -4,7 +4,8 @@ import "server-only";
 import { QueryClient, dehydrate, type DehydratedState } from "@tanstack/react-query";
 import { cookies, headers } from "next/headers";
 import { ApiError } from "@/lib/http";
-import { backendOrigin, requestContext } from "@/lib/server/requestContext";
+import { backendOrigin } from "./backend";
+import { requestContext } from "./requestContext";
 
 export const prefetchInitialPage = (prefetch: (client: QueryClient) => Promise<unknown>) =>
   prefetchOnServer(prefetch, { initialOnly: true });

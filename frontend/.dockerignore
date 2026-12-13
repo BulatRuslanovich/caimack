@@ -5,4 +5,5 @@ out
 Dockerfile
 .dockerignore
 npm-debug.log*
-.env*.local
+.env*
+src/integrations/generated.ts

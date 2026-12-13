@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { NextResponse, type NextRequest } from "next/server";
+import { backendOrigin } from "@/lib/server/backend";
 import { SESSION_HINT_COOKIE } from "@/lib/earlyFetch";
 import { sessionGate } from "@/lib/session/sessionGate";
 import { decodeBase64Url } from "@/lib/session/sessionHint";
@@ -12,10 +13,6 @@ const LOGIN_PATH = "/login";
 const INVITE_PATH = "/invite/";
 
 const RENEW_WINDOW_MS = 30_000;
-
-function backendUrl(): string {
-  return process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:5199";
-}
 
 function expiresAt(token: string): number | null {
   const payload = token.split(".")[1];
@@ -46,7 +43,7 @@ type Renewal =
 
 async function renew(request: NextRequest): Promise<Renewal> {
   try {
-    const response = await fetch(`${backendUrl()}/api/auth/refresh`, {
+    const response = await fetch(`${backendOrigin()}/api/auth/refresh`, {
       method: "POST",
       headers: { cookie: request.headers.get("cookie") ?? "" },
       cache: "no-store",

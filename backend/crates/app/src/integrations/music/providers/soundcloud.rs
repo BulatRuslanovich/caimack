@@ -172,10 +172,7 @@ mod tests {
 
     #[test]
     fn search_stays_ready_when_audio_extractor_is_missing() -> AppResult<()> {
-        let source = SoundCloud::new(Transport::new(crate::config::MusicSourcesConfig {
-            extractor: "test-missing-yt-dlp".into(),
-            ..Default::default()
-        })?);
+        let source = SoundCloud::new(Transport::new("test-missing-yt-dlp".into())?);
         let user = Uuid::nil();
         assert!(source.status(user) == super::super::SourceStatus::Ready);
         assert!(source.audio_status(user) == super::super::SourceStatus::MissingExtractor);

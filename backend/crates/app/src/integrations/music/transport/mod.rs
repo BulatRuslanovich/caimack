@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 
 use super::audio::{Audio, Scratch, stream_to};
 use super::{Candidate, Recording, SearchResults};
-use crate::config::MusicSourcesConfig;
 use crate::integrations::read_limited;
 use crate::{AppError, AppResult};
 
@@ -69,7 +68,7 @@ impl Hit {
 
 #[derive(Clone)]
 pub(super) struct Transport {
-    pub(super) config: MusicSourcesConfig,
+    extractor: PathBuf,
     pub(super) http: Client,
     downloads: Client,
     deliveries: Cache<(String, String), Delivery>,
@@ -78,7 +77,7 @@ pub(super) struct Transport {
 }
 
 impl Transport {
-    pub fn new(config: MusicSourcesConfig) -> AppResult<Self> {
+    pub fn new(extractor: PathBuf) -> AppResult<Self> {
         let client = |timeout| {
             Client::builder()
                 .timeout(Duration::from_secs(timeout))
@@ -88,7 +87,7 @@ impl Transport {
                 .map_err(AppError::internal)
         };
         Ok(Self {
-            config,
+            extractor,
             http: client(18)?,
             downloads: client(100)?,
             deliveries: Cache::builder().max_capacity(8000).time_to_live(Duration::from_secs(180)).build(),
@@ -106,7 +105,7 @@ impl Transport {
     }
 
     fn extractor_path(&self) -> Option<PathBuf> {
-        resolve_executable(&self.config.extractor)
+        resolve_executable(&self.extractor)
     }
 
     pub(super) async fn search(
@@ -229,7 +228,7 @@ impl Transport {
     }
 }
 
-pub(super) fn resolve_executable(path: &Path) -> Option<PathBuf> {
+fn resolve_executable(path: &Path) -> Option<PathBuf> {
     let candidate = |path: &Path| {
         let path =
             if cfg!(windows) && path.extension().is_none() { path.with_extension("exe") } else { path.to_path_buf() };

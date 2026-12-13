@@ -1,4 +1,4 @@
-# Optional experiment; run explicitly with -f docker-compose.mert.yml.
+# Optional experiment; run from the repository root with --project-directory . -f deploy/compose.benchmark.yml.
 services:
   mert-init:
     image: busybox:1.37.0
@@ -12,8 +12,7 @@ services:
 
   mert-check:
     build:
-      context: ./backend/scripts
-      dockerfile: Dockerfile.mert
+      context: ./mert
       target: runtime
     user: "${PUID:-1000}:${PGID:-1000}"
     depends_on:

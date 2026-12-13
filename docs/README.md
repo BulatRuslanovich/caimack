@@ -51,18 +51,15 @@ and creates a private playlist in source order. For Spotify it obtains audio
 from the selected sources. Expand the status beside the track or playlist
 link to retry missing tracks or choose a match manually.
 
-The backend Docker image includes FFmpeg, the standalone yt-dlp executable
-for YouTube and SoundCloud, and headless Chromium. Spotify imports read
-the embedded playlist by default. To let Chromium try to complete the list,
-set `MUSIC_SPOTIFY_BROWSER_ENABLED=true` and reapply your Compose configuration
-or restart the native backend. The browser
-requires a working sandbox, which some container runtimes restrict. If it
-cannot start, the preview marks any available tracks as a partial playlist.
-The old `MUSIC_CHROMIUM_NO_SANDBOX` setting has no effect.
+Spotify imports use the public embedded playlist. Spotify can limit the
+number of tracks it returns. Review the partial playlist warning and
+unavailable count before importing. If no tracks can be read, try a
+smaller public playlist.
 
+The backend image includes FFmpeg and yt-dlp for YouTube and SoundCloud.
 A local backend looks for yt-dlp on PATH and next to the server executable.
-Use `MUSIC_EXTRACTOR` or `MUSIC_CHROMIUM` to set a custom executable path.
-SoundCloud search is available without yt-dlp. Its audio downloads need it.
+Set `MUSIC_EXTRACTOR` for a custom path. SoundCloud search also works
+without yt-dlp. Audio downloads need it.
 
 See [adding a music provider](development.md#music-integration-modules) for
 the source layout and registration contract.

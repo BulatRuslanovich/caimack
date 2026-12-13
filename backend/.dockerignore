@@ -1,5 +1,5 @@
 target/
-scripts/
-.env
+.env*
+storage/
 Dockerfile
 .dockerignore

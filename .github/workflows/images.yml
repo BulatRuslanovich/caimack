@@ -21,23 +21,15 @@ jobs:
         include:
           - name: backend
             context: backend
-            file: backend/Dockerfile
-            target: runtime
             contexts: db=db
           - name: frontend
             context: frontend
-            file: frontend/Dockerfile
-            target: runtime
             contexts: ""
           - name: mert
-            context: backend/scripts
-            file: backend/scripts/Dockerfile.mert
-            target: runtime
+            context: mert
             contexts: ""
           - name: mert-rocm
-            context: backend/scripts
-            file: backend/scripts/Dockerfile.mert
-            target: runtime
+            context: mert
             contexts: ""
             build_args: TORCH_INDEX_URL=https://download.pytorch.org/whl/rocm6.4
     steps:
@@ -53,7 +45,7 @@ jobs:
         id: plan
         env:
           COMPONENT: ${{ matrix.name }}
-        run: node scripts/image-plan.mjs "$COMPONENT"
+        run: node scripts/release/image-plan.mjs "$COMPONENT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -108,8 +100,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          target: ${{ matrix.target }}
+          target: runtime
           build-contexts: ${{ matrix.contexts }}
           build-args: |
             CAIMACK_SOURCE_URL=https://github.com/${{ github.repository }}/tree/${{ github.sha }}

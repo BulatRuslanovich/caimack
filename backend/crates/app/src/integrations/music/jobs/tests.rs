@@ -193,7 +193,7 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
     let yandex =
         crate::config::YandexMusicConfig { base_url: url.to_string(), client: "test".into(), sign_key: "test".into() };
     let make_service = || -> AppResult<Music> {
-        let music = Music::new(uploads.clone(), Default::default(), yandex.clone())?;
+        let music = Music::new(uploads.clone(), "yt-dlp".into(), yandex.clone())?;
         music.transport.use_test_endpoint(url.clone());
         Ok(music)
     };
@@ -343,7 +343,7 @@ fn service(db: PgPool, storage: Storage, base_url: String) -> AppResult<Music> {
             enrichment: EnrichmentQueue::new().0,
             hashes: Default::default(),
         },
-        Default::default(),
+        "yt-dlp".into(),
         crate::config::YandexMusicConfig { base_url, client: "test".into(), sign_key: "test".into() },
     )
 }

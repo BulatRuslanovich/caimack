@@ -10,7 +10,7 @@ Bash-compatible shell to run the development, check, and build targets.
 
 | Tool | Used for |
 | --- | --- |
-| Rust 1.94 or later, rustfmt, Clippy, and `sqlx-cli` with PostgreSQL support | Backend, migrations, and Rust checks |
+| Rust 1.94 or later, rustfmt and Clippy | Backend, migrations, and Rust checks |
 | ffmpeg on `PATH` | Local audio processing and Rust tests that use fixtures |
 | Node.js 24 and npm | Web and desktop tools, matching CI |
 | Docker with Compose v2 and GNU Make | Local PostgreSQL, development services, and shortcut targets |
@@ -21,21 +21,21 @@ the Java and Android SDK setup used by CI.
 
 ## Run the web app and API
 
-Create the backend environment and set `JWT_SIGNING_KEY` and `OWNER_PASSWORD`
-in `backend/.env`.
+On a fresh checkout, create only `backend/.env` for local development.
+The [root file](configuration.md#which-settings-apply) belongs to Compose.
+Keep an existing `backend/.env` when updating.
 
 ```bash
 cp backend/.env.example backend/.env
 ```
 
-Use a signing key of at least 32 bytes and a new owner password. Install
-`sqlx-cli` with PostgreSQL support before running Make targets that migrate.
-These commands use checked-in SQL metadata for compilation.
-
-Then start the API.
+Set `JWT_SIGNING_KEY` to an independent signing key of at least 32 bytes
+and set `OWNER_PASSWORD` for the first start. Place test MP3 or FLAC files
+in `backend/storage/library/` with the new template, or in the `library`
+subdirectory of your existing `STORAGE_ROOT`.
 
 ```bash
-SQLX_OFFLINE=true make backend
+make backend
 ```
 
 `make backend` starts local PostgreSQL, waits for TCP readiness, applies
@@ -46,14 +46,26 @@ npm ci --prefix frontend
 make frontend
 ```
 
-Open `http://localhost:3000`. To use MERT locally, set
-`RECOMMENDATIONS_ENABLED=true` and `MERT_URL=http://127.0.0.1:8090` in
-`backend/.env`, run `make mert`, and restart the API. The development MERT
-service uses NVIDIA, builds the image on first use, and caches weights in
-`storage/models/mert`. To rebuild its dependencies, run
-`docker compose -f docker-compose.dev.yml build mert`. In Git Bash on Windows,
-use `make SHELL=sh mert` and `make SHELL=sh backend`. See [MERT](mert.md) for the
-download and idle worker lifecycle.
+Open `http://localhost:3000`. For native MERT development, run `make mert`
+and set `RECOMMENDATIONS_ENABLED=true` in `backend/.env`. Restart the API.
+The default `MERT_URL` is `http://127.0.0.1:8090`. The development service
+uses NVIDIA and caches weights in `storage/models/mert`. `make model`
+preloads them using the same Compose file. In Git Bash on Windows, use
+`make SHELL=sh mert` and `make SHELL=sh backend`.
+
+The Python service, benchmark and tests moved from `backend/scripts/` to
+[mert/](../mert/). The standalone development and benchmark files moved
+from `docker-compose.dev.yml` and `docker-compose.mert.yml` into `deploy/`.
+Use the repository root as the project directory to keep paths relative
+to it. The benchmark writes to `storage/experiments/mert` by default.
+
+```bash
+docker compose --project-directory . -f deploy/compose.dev.yml build mert
+docker compose --project-directory . -f deploy/compose.benchmark.yml run --rm mert-check
+python -m unittest discover -s mert
+```
+
+See [MERT](mert.md) for the download and idle worker lifecycle.
 
 ### Use an existing backend
 
@@ -82,13 +94,13 @@ and playback history are saved to that account.
 ## Run checks
 
 Install the web dependencies before running Make checks. Run web tests from a
-full checkout because palette tests also read Android source files. For SQLx queries
-covered by checked-in metadata, export `SQLX_OFFLINE=true` when running checks
-without a compile-time database. For `make sqlx`, use the migrated database and
-unset that flag. If `make db` times out, inspect
-`docker logs caimack-rust-dev-db` and rerun the command after resolving the
-startup error.
-
+full checkout because palette tests also read Android source files.
+Run Cargo from `backend/` so it uses [the workspace defaults](../backend/.cargo/config.toml).
+Builds use the checked-in query metadata even when the database is offline.
+`make sqlx` overrides this setting to refresh the metadata. It requires a
+migrated development database and `sqlx-cli` with PostgreSQL support.
+If `make db` times out, inspect `docker logs caimack-rust-dev-db` and retry
+after resolving the startup error.
 
 | Command | Checks |
 | --- | --- |
@@ -99,8 +111,7 @@ startup error.
 
 Initialize the local services and install dependencies before running checks
 that use them. The [backend CI workflow](../.github/workflows/backend-ci.yml)
-uses disposable PostgreSQL and `SQLX_OFFLINE=true` for compilation. That flag
-uses checked-in SQL metadata and still allows database-backed tests to connect.
+uses the same Cargo configuration with disposable PostgreSQL for runtime tests.
 The Deezer and LRCLIB live tests are opt-in.
 [Database migration and test procedures](../db/README.md)
 
@@ -110,8 +121,8 @@ Build the landing page and documentation with Python 3.14, then open the local
 preview on port 8000.
 
 ```sh
-python -m pip install -r scripts/pages-requirements.txt
-python scripts/build_pages.py
+python -m pip install -r scripts/pages/requirements.txt
+python scripts/pages/build.py
 python -m http.server --directory out/pages 8000
 ```
 
@@ -135,10 +146,18 @@ pub(super) fn register(context: &ProviderContext) -> Arc<dyn MusicProvider> {
 
 Return the provider ID, display name and capabilities from the trait. Implement
 the operations the provider supports. For a source with different connection
-requirements for search and audio, return separate statuses. Cargo discovers
-each provider file when it builds the app. Search and settings use the server
-catalog. The browser and token adapters still supply credentials when needed.
+requirements for search and audio, return separate statuses. Declare
+the module and add its factory to `registry` in `providers.rs`.
+Search and settings use the server catalog. Register any client-side settings
+or runtime in [the web registry](../frontend/src/integrations/registry.tsx),
+shared with desktop. Array order controls the settings order.
+The browser and token adapters still supply credentials when needed.
 Shared HTTP, extraction, and HTML parsing code lives under `music/transport/`.
+
+Older checkouts can have `frontend/src/integrations/generated.ts` from a
+previous build. TypeScript ignores that generated file and it can be removed.
+If you maintain a custom integration, register it in the source files above
+when upgrading. The old manifest and filename discovery steps are gone.
 
 ## Build and test the clients
 
@@ -165,7 +184,7 @@ lists focused device tests for the offline pipeline.
 
 Build the web standalone output with `npm run build --prefix frontend`. It
 expects a same-origin API proxy in production. Build the Rust binary with
-`(cd backend && SQLX_OFFLINE=true cargo build --release --locked --bin caimack)`.
+`(cd backend && cargo build --release --locked --bin caimack)`.
 The server's [Compose source build](server-manager.md#configure-compose-by-hand)
 packages both components and the runtime media tools.
 

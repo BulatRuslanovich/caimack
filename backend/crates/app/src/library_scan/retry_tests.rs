@@ -32,7 +32,7 @@ async fn failed_import_retries_without_a_timestamp_change(db: PgPool) -> anyhow:
     assert!(retry > Utc::now());
 
     fs::write(&path, audio)?;
-    fs::File::open(&path)?.set_modified(modified)?;
+    fs::File::options().write(true).open(&path)?.set_modified(modified)?;
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tracks").fetch_one(&db).await?, 0);
     scanner.run(&library, &cancel, ScanTrigger::Manual).await?;
@@ -84,7 +84,7 @@ async fn changed_audio_refreshes_technical_fields_after_retry_and_preserves_edit
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
     assert!(matches!(streaming::open_track(&db, &scanner.storage, id).await, Err(AppError::NotFound(_))));
     fs::write(&path, &bytes)?;
-    fs::File::open(&path)?.set_modified(modified)?;
+    fs::File::options().write(true).open(&path)?.set_modified(modified)?;
     sqlx::query("UPDATE library_files SET next_attempt_at=now()").execute(&db).await?;
     scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
 

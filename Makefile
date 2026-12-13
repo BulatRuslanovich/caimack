@@ -42,10 +42,10 @@ help:
 # Local development
 
 backend: migrate
-	cd backend && cargo run
+	cd backend && cargo run --locked
 
 frontend:
-	cd frontend && (test -d node_modules || npm install) && npm run dev
+	cd frontend && (test -d node_modules || npm ci) && npm run dev
 
 db:
 	@docker start caimack-rust-dev-db >/dev/null 2>&1 || MSYS_NO_PATHCONV=1 docker run -d --name caimack-rust-dev-db \
@@ -65,16 +65,18 @@ db:
 	done
 
 migrate: db
-	cd backend && cargo sqlx migrate run --source ../db/migrations
+	cd backend && cargo run --locked -- migrate
+
+DEV_COMPOSE = docker compose --project-directory . -f deploy/compose.dev.yml
 
 mert:
-	docker compose -f docker-compose.dev.yml up -d mert
+	$(DEV_COMPOSE) up -d mert
 
 model:
-	docker compose run --rm mert --download-only
+	$(DEV_COMPOSE) run --rm mert --download-only
 
 sqlx:
-	cd backend && cargo sqlx prepare --workspace
+	cd backend && SQLX_OFFLINE=false cargo sqlx prepare --workspace -- --all-features --all-targets --locked
 
 # Code quality
 

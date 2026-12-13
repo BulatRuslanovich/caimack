@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "release_notes.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "release" / "release_notes.py"
 
 
 class ReleaseNotesTests(unittest.TestCase):

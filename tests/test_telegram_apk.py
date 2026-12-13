@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 import zipfile
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/send_telegram_apk.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/release/send_telegram_apk.py"
 spec = importlib.util.spec_from_file_location("send_telegram_apk", SCRIPT)
 sender = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sender)

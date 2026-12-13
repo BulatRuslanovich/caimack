@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "publish_android_release.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "release" / "publish_android_release.py"
 SPEC = importlib.util.spec_from_file_location("publish_android_release", SCRIPT)
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)

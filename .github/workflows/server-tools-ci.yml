@@ -3,39 +3,23 @@ name: Server tools CI
 on:
   push:
     branches: [master]
-    paths:
-      [
-        "caimack.sh",
-        "tests/test_caimack_cli.py",
-        "tests/test_release_notes.py",
-        "tests/test_telegram_apk.py",
-        "scripts/release_notes.py",
-        "scripts/send_telegram_apk.py",
-        "scripts/image-plan*.mjs",
-        "scripts/release*.mjs",
-        ".github/workflows/images.yml",
-        ".github/workflows/android-release.yml",
-        "docker-compose*.yml",
-        ".env.example",
-        ".github/workflows/server-tools-ci.yml",
-      ]
+    paths: &tool-paths
+      - "caimack.sh"
+      - "Makefile"
+      - "mert/**"
+      - "tests/**"
+      - "scripts/release/**"
+      - "extensions/vk-music/**"
+      - "frontend/src/integrations/vk/**"
+      - ".github/workflows/images.yml"
+      - ".github/workflows/android-release.yml"
+      - ".github/workflows/server-tools-ci.yml"
+      - "*compose*.yml"
+      - "deploy/compose*.yml"
+      - ".env.example"
+      - "backend/.env.example"
   pull_request:
-    paths:
-      [
-        "caimack.sh",
-        "tests/test_caimack_cli.py",
-        "tests/test_release_notes.py",
-        "tests/test_telegram_apk.py",
-        "scripts/release_notes.py",
-        "scripts/send_telegram_apk.py",
-        "scripts/image-plan*.mjs",
-        "scripts/release*.mjs",
-        ".github/workflows/images.yml",
-        ".github/workflows/android-release.yml",
-        "docker-compose*.yml",
-        ".env.example",
-        ".github/workflows/server-tools-ci.yml",
-      ]
+    paths: *tool-paths
 
 permissions:
   contents: read
@@ -48,8 +32,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Test image selection and release tooling
-        run: node --test scripts/image-plan.test.mjs scripts/release.test.mjs
+      - name: Test image selection, release tooling and VK integration
+        run: node --test tests/*.test.mjs
       - name: Check Bash syntax and ShellCheck
         run: |
           bash -n caimack.sh
@@ -58,5 +42,13 @@ jobs:
             sudo apt-get install -y --no-install-recommends shellcheck
           fi
           shellcheck caimack.sh
-      - name: Test server manager and Telegram release delivery
+      - name: Check standalone MERT build contexts
+        run: |
+          docker compose --project-directory . -f deploy/compose.dev.yml config --quiet
+          docker compose --project-directory . -f deploy/compose.benchmark.yml config --quiet
+      - name: Test MERT protocol and benchmark helpers
+        run: python3 -m unittest discover -s mert
+      - name: Test server manager and release tooling
+        env:
+          TEST_REAL_COMPOSE: "1"
         run: python3 -m unittest discover -s tests -p 'test_*.py'

@@ -12,7 +12,6 @@ RUN cargo chef cook --release --recipe-path recipe.json
 
 COPY . .
 COPY --from=db migrations /db/migrations
-ENV SQLX_OFFLINE=true
 RUN cargo build --release --locked --bin caimack
 
 FROM debian:trixie-slim AS ffmpeg
@@ -59,7 +58,7 @@ RUN case "$TARGETARCH" in \
 
 FROM debian:trixie-slim AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates chromium-headless-shell libmp3lame0 \
+    && apt-get install -y --no-install-recommends ca-certificates libmp3lame0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ffmpeg --chown=65532:65532 /out/storage /storage

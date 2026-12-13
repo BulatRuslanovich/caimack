@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { NextRequest } from "next/server";
-import { backendOrigin } from "@/lib/server/requestContext";
+import { backendOrigin, proxyApiInDev } from "@/lib/server/backend";
 
 const requestHeaders = [
   "accept-language",
@@ -25,7 +25,7 @@ function pickHeaders(from: Headers, names: string[]): Headers {
 
 // The development rewrite clones the request body and truncates large uploads.
 export async function PUT(request: NextRequest) {
-  if (process.env.NODE_ENV !== "development" || process.env.NEXT_DISABLE_API_PROXY === "1") {
+  if (!proxyApiInDev()) {
     return new Response(null, { status: 404 });
   }
 

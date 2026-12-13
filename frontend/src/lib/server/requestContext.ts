@@ -15,7 +15,3 @@ type ContextHolder = Record<string, AsyncLocalStorage<ServerRequestContext> | un
 export const requestContext: AsyncLocalStorage<ServerRequestContext> = ((
   globalThis as unknown as ContextHolder
 )[GLOBAL_KEY] ??= new AsyncLocalStorage<ServerRequestContext>());
-
-export function backendOrigin(): string {
-  return process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:5199";
-}

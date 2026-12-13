@@ -4,8 +4,7 @@ services:
   mert:
     image: ghcr.io/bulatruslanovich/caimack-mert-rocm:${CAIMACK_VERSION:-latest}
     build:
-      context: ./backend/scripts
-      dockerfile: Dockerfile.mert
+      context: ./mert
       target: runtime
       args:
         TORCH_INDEX_URL: https://download.pytorch.org/whl/rocm6.4

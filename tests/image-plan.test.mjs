@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fingerprint, planImage } from "./image-plan.mjs";
+import { fingerprint, planImage } from "../scripts/release/image-plan.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "caimack-images-"));
@@ -26,10 +26,10 @@ function fixture(t) {
   for (const path of ["frontend/package.json", "frontend/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
     write(path, readFileSync(new URL(`../${path}`, import.meta.url)));
   }
-  for (const path of ["frontend/Dockerfile", "frontend/src/app.ts", "backend/Dockerfile", "backend/crates/app/src/main.rs", "db/migrations/001.sql", "backend/scripts/Dockerfile.mert", "backend/scripts/serve_mert.py", "backend/scripts/.dockerignore", ".github/workflows/images.yml"]) {
+  for (const path of ["frontend/Dockerfile", "frontend/src/app.ts", "backend/Dockerfile", "backend/crates/app/src/main.rs", "db/migrations/001.sql", "mert/Dockerfile", "mert/serve_mert.py", "mert/.dockerignore", ".github/workflows/images.yml"]) {
     write(path, "initial\n");
   }
-  write("backend/.dockerignore", "target/\nscripts/\n");
+  write("backend/.dockerignore", "target/\n");
   commit();
   return { root, git, write, commit };
 }
@@ -77,11 +77,11 @@ for (const [path, expected] of [
   ["backend/crates/app/src/main.rs", [false, true, true]],
   ["backend/Dockerfile", [false, true, true]],
   ["db/migrations/001.sql", [false, true, true]],
-  ["backend/scripts/serve_mert.py", [true, true, false]],
-  ["backend/scripts/Dockerfile.mert", [true, true, false]],
-  ["backend/scripts/.dockerignore", [true, true, false]],
+  ["mert/serve_mert.py", [true, true, false]],
+  ["mert/Dockerfile", [true, true, false]],
+  ["mert/.dockerignore", [true, true, false]],
   [".github/workflows/images.yml", [false, false, false]],
-  ["scripts/image-plan.mjs", [false, false, false]],
+  ["scripts/release/image-plan.mjs", [false, false, false]],
 ]) {
   test(`${path} rebuilds its dependent images`, (t) => {
     const { root, git, write, commit } = fixture(t);
@@ -110,19 +110,9 @@ test("added and deleted inputs invalidate the image", (t) => {
   const { root, git, write, commit } = fixture(t);
   git("tag", "v1.0.5");
   write("frontend/public/new.svg", "new asset");
-  rmSync(join(root, "backend/scripts/serve_mert.py"));
+  rmSync(join(root, "mert/serve_mert.py"));
   commit();
   assert.deepEqual(decisions(root), [true, false, false]);
-});
-
-test("backend script inputs follow changes to Docker ignore rules", (t) => {
-  const { root, git, write, commit } = fixture(t);
-  write("backend/.dockerignore", "target/\n");
-  commit();
-  git("tag", "v1.0.5");
-  write("backend/scripts/serve_mert.py", "now included by backend COPY\n");
-  commit();
-  assert.deepEqual(decisions(root), [false, true, false]);
 });
 
 test("the baseline excludes newer, prerelease and unrelated tags", (t) => {

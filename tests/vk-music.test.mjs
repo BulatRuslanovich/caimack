@@ -2,7 +2,6 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { vkMusicRequest } from "../extensions/vk-music/vk-page.mjs";
@@ -52,9 +51,7 @@ function vkFixture(t, tracks, media = new Map(), userId = 123, reloaded) {
 
 const frontendModule = new URL("../frontend/src/integrations/vk/", import.meta.url);
 
-test("the Caimack web client and unpacked extension use the same ID", {
-  skip: !existsSync(new URL("manifest.json", frontendModule)),
-}, async () => {
+test("the Caimack web client and unpacked extension use the same ID", async () => {
   const manifestUrl = new URL(
     "../extensions/vk-music/manifest.json",
     import.meta.url,

@@ -103,10 +103,26 @@ pub(super) struct ProviderContext {
     pub yandex: YandexMusicConfig,
 }
 
-include!(concat!(env!("OUT_DIR"), "/music_providers.rs"));
+mod freemp3cloud;
+mod jiosaavn;
+mod soundcloud;
+mod spotify;
+mod vk;
+mod yandex;
+mod youtube;
+mod zvu4no;
 
 pub(super) fn registry(context: &ProviderContext) -> AppResult<Arc<[Arc<dyn MusicProvider>]>> {
-    let mut providers = discover(context);
+    let mut providers = vec![
+        freemp3cloud::register(context),
+        jiosaavn::register(context),
+        soundcloud::register(context),
+        spotify::register(context),
+        vk::register(context),
+        yandex::register(context),
+        youtube::register(context),
+        zvu4no::register(context),
+    ];
     providers.sort_unstable_by_key(|provider| provider.id());
     if let Some(duplicate) = providers.windows(2).find(|pair| pair[0].id() == pair[1].id()) {
         return Err(AppError::internal(anyhow::anyhow!("Duplicate music provider ID: {}", duplicate[0].id())));

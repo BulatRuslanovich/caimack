@@ -75,8 +75,11 @@ animation. The editor keeps the original rich source text when available.
 
 ## Provider configuration and attribution
 
-See [configuration](configuration.md) for the LRCLIB URL and Better Lyrics
-key. The public TTML endpoint may serve only cached requests without a key. Better Lyrics TTML
+Most servers can leave `BETTER_LYRICS_API_KEY` unset. Cached TTML and the
+other providers still work. Operators with a key can enable uncached requests
+when Better Lyrics requires authorization. Set it only on the server in the
+[appropriate environment file](configuration.md#which-settings-apply).
+Better Lyrics TTML
 must contain explicit song/artist identity metadata; an ambiguous response is
 discarded even if the API returns HTTP 200.
 

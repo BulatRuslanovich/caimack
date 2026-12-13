@@ -43,5 +43,5 @@ whose response format can change.
 From the repository root:
 
 ```sh
-node --test scripts/vk-music.test.mjs
+node --test tests/vk-music.test.mjs
 ```

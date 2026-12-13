@@ -22,7 +22,7 @@ impl Volume {
         let file = self.0.join(relative);
         fs::create_dir_all(file.parent().context("Missing test directory")?)?;
         fs::write(&file, data)?;
-        File::open(&file)?.set_modified(SystemTime::now() - MIN_AGE - Duration::from_secs(60))?;
+        File::options().write(true).open(&file)?.set_modified(SystemTime::now() - MIN_AGE - Duration::from_secs(60))?;
         Ok(hash_file(&file)?.1)
     }
 }

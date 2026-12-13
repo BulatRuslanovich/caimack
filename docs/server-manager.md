@@ -82,6 +82,9 @@ To update a manual image deployment, run `docker compose pull` and
 `docker compose up -d` with the same files and overrides. For a source build,
 omit the image override and use `docker compose up -d --build`. The manager
 offers the same source-build option through `./caimack.sh install --build`.
+Update the full checkout before rebuilding. Source builds use `backend/`,
+`frontend/` and `db/migrations/`. Enabling recommendations from source also
+requires the new `mert/` directory. Image deployments need no source directories.
 
 ### Library scans
 

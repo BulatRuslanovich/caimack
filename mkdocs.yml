@@ -7,7 +7,7 @@ theme: readthedocs
 extra_css:
   - styles/reading.css
 hooks:
-  - scripts/build_pages.py
+  - scripts/pages/build.py
 validation:
   links:
     anchors: warn

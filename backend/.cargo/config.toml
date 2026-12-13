@@ -1,0 +1,4 @@
+[env]
+# Use checked-in query metadata before PostgreSQL is running or migrated.
+# SQLX_OFFLINE=false opts in to checking against the development database.
+SQLX_OFFLINE = "true"

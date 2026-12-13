@@ -8,12 +8,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 test("release synchronizes manifests, commits, tags, and rejects unsafe inputs", () => {
   const dir = mkdtempSync(join(tmpdir(), "caimack-release-"));
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-  const run = (...args) => spawnSync(process.execPath, ["scripts/release.mjs", ...args], { cwd: dir, encoding: "utf8" });
-  
-  try {
-    for (const folder of ["scripts", "frontend", "desktop", "backend"]) mkdirSync(join(dir, folder));
+  const run = (...args) => spawnSync(process.execPath, ["scripts/release/release.mjs", ...args], { cwd: dir, encoding: "utf8" });
 
-    for (const path of ["scripts/release.mjs", "frontend/package.json", "frontend/package-lock.json", "desktop/package.json", "desktop/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
+  try {
+    for (const folder of ["scripts/release", "frontend", "desktop", "backend"]) mkdirSync(join(dir, folder), { recursive: true });
+
+    for (const path of ["scripts/release/release.mjs", "frontend/package.json", "frontend/package-lock.json", "desktop/package.json", "desktop/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
       copyFileSync(new URL(`../${path}`, import.meta.url), join(dir, path));
     }
 

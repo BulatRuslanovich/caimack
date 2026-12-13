@@ -14,7 +14,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** Matches the stable versions and versionCode scheme used by scripts/release.mjs. */
+/** Matches the stable versions and versionCode scheme used by scripts/release/release.mjs. */
 internal fun releaseVersion(value: String): Int? {
     val match = Regex("v?(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)").matchEntire(value) ?: return null
     return match.groupValues.drop(1).map(String::toInt).fold(0) { code, part -> code * 100 + part }

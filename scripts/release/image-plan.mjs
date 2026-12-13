@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 const inputs = {
   backend: ["backend", "db/migrations"],
   frontend: ["frontend"],
-  mert: ["backend/scripts"],
-  "mert-rocm": ["backend/scripts"],
+  mert: ["mert"],
+  "mert-rocm": ["mert"],
 };
 
 function git(root, ...args) {
@@ -42,18 +42,10 @@ function normalize(path, data) {
 export function fingerprint(root, component, ref) {
   if (!Object.hasOwn(inputs, component)) throw new Error(`Unknown image: ${component}`);
   const hash = createHash("sha256");
-  const files = git(root, "ls-tree", "-r", "-z", ref, "--", ...inputs[component], ".github/workflows/images.yml", "scripts/image-plan.mjs")
+  const files = git(root, "ls-tree", "-r", "-z", ref, "--", ...inputs[component], ".github/workflows/images.yml", "scripts/release/image-plan.mjs")
     .toString().split("\0").filter(Boolean);
-  const ignoresScripts = component === "backend"
-    && files.some((entry) => entry.endsWith("\tbackend/.dockerignore"))
-    && (() => {
-      const ignore = git(root, "show", `${ref}:backend/.dockerignore`).toString();
-      return /^scripts\/?\r?$/m.test(ignore) && !/^!/m.test(ignore);
-    })();
   for (const entry of files) {
     const [metadata, path] = entry.split("\t");
-    // backend/.dockerignore excludes the separately built MERT context.
-    if (ignoresScripts && path.startsWith("backend/scripts/")) continue;
     const [mode, type, oid] = metadata.split(" ");
     const normalized = /^(frontend\/package(-lock)?\.json|backend\/Cargo\.(toml|lock))$/.test(path);
     const content = normalized ? normalize(path, git(root, "show", `${ref}:${path}`)) : oid;

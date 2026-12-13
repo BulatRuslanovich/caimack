@@ -2,10 +2,33 @@
 
 "use client";
 
-import { type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import type { ComponentType, ReactNode } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { isDesktop } from "@/desktop/runtime";
-import { integrations } from "./generated";
+import { MusicBrowserRuntime } from "./vk/MusicBrowserRuntime";
+
+interface Integration {
+  id: string;
+  webOnly?: boolean;
+  Settings: ComponentType;
+  Runtime?: ComponentType<{ children: ReactNode; available: boolean }>;
+}
+
+const integrations: readonly Integration[] = [
+  {
+    id: "yandex",
+    Settings: dynamic(() =>
+      import("./yandex/Settings").then((module) => module.YandexMusicSettings),
+    ),
+  },
+  {
+    id: "vk",
+    webOnly: true,
+    Settings: dynamic(() => import("./vk/Settings").then((module) => module.VkMusicSettings)),
+    Runtime: MusicBrowserRuntime,
+  },
+];
 
 export function useAvailableIntegrations() {
   const { isAdmin, supportedIntegrations } = useAuth();

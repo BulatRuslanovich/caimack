@@ -2,14 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
-import { generateIntegrations } from "./scripts/generate-integrations.mjs";
+import { backendOrigin, proxyApiInDev } from "./src/lib/server/backend";
 import { catalogRedirects } from "./src/lib/searchNavigation";
 
-generateIntegrations();
-
-const backendUrl = process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:5199";
-const proxyApiInDev =
-  process.env.NODE_ENV !== "production" && process.env.NEXT_DISABLE_API_PROXY !== "1";
 const sourceUrl = new URL(
   process.env.CAIMACK_SOURCE_URL || "https://github.com/BulatRuslanovich/caimack",
 );
@@ -51,7 +46,7 @@ const nextConfig: NextConfig = {
 
   typescript: { ignoreBuildErrors: true },
 
-  experimental: proxyApiInDev
+  experimental: proxyApiInDev()
     ? {
         // The development API rewrite would otherwise truncate large track uploads.
         proxyClientMaxBodySize: "1gb",
@@ -79,7 +74,7 @@ const nextConfig: NextConfig = {
   },
 
   async rewrites() {
-    if (!proxyApiInDev) {
+    if (!proxyApiInDev()) {
       return [];
     }
 
@@ -87,7 +82,7 @@ const nextConfig: NextConfig = {
       fallback: [
         {
           source: "/api/:path*",
-          destination: `${backendUrl}/api/:path*`,
+          destination: `${backendOrigin()}/api/:path*`,
         },
       ],
     };

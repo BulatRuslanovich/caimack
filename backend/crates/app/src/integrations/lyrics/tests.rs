@@ -52,7 +52,7 @@ async fn server(responses: Vec<(u16, Value)>) -> (LyricsProviders, tokio::task::
     let client = LyricsProviders {
         endpoints: Arc::new(Endpoints {
             unison: base.clone(),
-            better: base.clone(),
+            better: format!("{base}/better"),
             simp: base.clone(),
             netease: base.clone(),
             qq: base.clone(),
@@ -122,6 +122,18 @@ async fn a_retired_provider_is_a_miss_and_is_not_requested_again() {
 }
 
 #[tokio::test]
+async fn configured_key_only_accompanies_better_lyrics_requests() {
+    let (mut client, server) = server(vec![(200, json!({})), (200, json!({"lyrics":"Hello world"}))]).await;
+    client.better_key = Some("fixture".into());
+    client.fetch(Provider::Better, &query()).await.unwrap();
+    client.fetch(Provider::Ovh, &query()).await.unwrap();
+    let requests = server.await.unwrap();
+    assert!(requests[0].starts_with("GET /better/getLyrics?"));
+    assert!(requests[0].to_ascii_lowercase().contains("x-api-key: fixture"));
+    assert!(!requests[1].to_ascii_lowercase().contains("x-api-key:"));
+}
+
+#[tokio::test]
 async fn better_lyrics_requires_identity_from_ttml() {
     let (client, server) =
         server(vec![(200, json!({"ttml":"<tt><body><p begin='1s' end='2s'>Wrong</p></body></tt>"}))]).await;
@@ -138,7 +150,9 @@ async fn better_ttml_and_qq_qrc_are_decoded_without_losing_fragments() {
         assert_eq!(found.parsed.lines[0].words[1].at, 1700);
         assert_eq!(found.parsed.quality(), 200);
     }
-    server.await.unwrap();
+    for request in server.await.unwrap() {
+        assert!(!request.to_ascii_lowercase().contains("x-api-key:"));
+    }
 }
 
 #[tokio::test]

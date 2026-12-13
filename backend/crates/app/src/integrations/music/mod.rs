@@ -8,13 +8,14 @@ mod providers;
 mod transport;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use uuid::Uuid;
 
 use crate::AppResult;
-use crate::config::{MusicSourcesConfig, YandexMusicConfig};
+use crate::config::YandexMusicConfig;
 use crate::upload::Uploads;
 
 pub use browser::Ticket;
@@ -43,8 +44,8 @@ pub struct Music {
 }
 
 impl Music {
-    pub fn new(uploads: Uploads, config: MusicSourcesConfig, yandex: YandexMusicConfig) -> AppResult<Self> {
-        let transport = transport::Transport::new(config)?;
+    pub fn new(uploads: Uploads, extractor: PathBuf, yandex: YandexMusicConfig) -> AppResult<Self> {
+        let transport = transport::Transport::new(extractor)?;
         let browser = Arc::new(browser::Browser::default());
         let context = providers::ProviderContext { transport, browser: Arc::clone(&browser), yandex };
         let providers = providers::registry(&context)?;

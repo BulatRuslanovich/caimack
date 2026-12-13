@@ -3,15 +3,16 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
-const read = (path) => readFileSync(new URL(path, new URL("../", import.meta.url)), "utf8");
+const rootUrl = new URL("../../", import.meta.url);
+const root = fileURLToPath(rootUrl);
+const read = (path) => readFileSync(new URL(path, rootUrl), "utf8");
 const git = (...args) => execFileSync("git", ["-c", `safe.directory=${root.replaceAll("\\", "/").replace(/\/$/, "")}`, ...args], { cwd: root, encoding: "utf8" }).trim();
 
 try {
   const [version, flag, ...extra] = process.argv.slice(2);
 
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? "") || extra.length || (flag && flag !== "--check")) {
-    throw new Error("Usage: node scripts/release.mjs X.Y.Z [--check]");
+    throw new Error("Usage: node scripts/release/release.mjs X.Y.Z [--check]");
   }
 
   const parts = version.split(".").map(Number);
@@ -62,13 +63,13 @@ try {
     process.exit(0);
   }
 
-  for (const [path, contents] of changed) writeFileSync(new URL(path, new URL("../", import.meta.url)), contents);
+  for (const [path, contents] of changed) writeFileSync(new URL(path, rootUrl), contents);
 
   if (changed.length) {
     git("add", "--", ...changed.map(([path]) => path));
     git("commit", "-m", `chore(release): ${tag}`);
   }
-  
+
   git("tag", "-a", tag, "-m", `Caimack ${version}`);
   console.log(`Created ${tag} at ${git("rev-parse", "--short", "HEAD")}.`);
   console.log(`Publish when ready: git push origin HEAD && git push origin ${tag}`);

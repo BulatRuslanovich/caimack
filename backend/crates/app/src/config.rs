@@ -27,7 +27,7 @@ pub struct Config {
     pub library_scan_interval: Option<Duration>,
     pub rename_music_files: bool,
     pub export_music_metadata: bool,
-    pub music_sources: MusicSourcesConfig,
+    pub music_extractor: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -103,19 +103,6 @@ pub struct YandexMusicConfig {
     pub sign_key: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct MusicSourcesConfig {
-    pub extractor: PathBuf,
-    pub chromium: PathBuf,
-    pub spotify_browser_enabled: bool,
-}
-
-impl Default for MusicSourcesConfig {
-    fn default() -> Self {
-        Self { extractor: "yt-dlp".into(), chromium: "chromium-headless-shell".into(), spotify_browser_enabled: false }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct HlsConfig {
     pub warmup: bool,
@@ -157,7 +144,6 @@ struct Env {
     owner_reset_password: bool,
     #[serde(default = "default_lrclib_base_url")]
     lrclib_base_url: String,
-    #[serde(default)]
     better_lyrics_api_key: Option<String>,
     #[serde(default = "default_deezer_base_url")]
     deezer_base_url: String,
@@ -175,9 +161,6 @@ struct Env {
     #[serde(default)]
     export_music_metadata: bool,
     music_extractor: Option<PathBuf>,
-    music_chromium: Option<PathBuf>,
-    #[serde(default)]
-    music_spotify_browser_enabled: bool,
 }
 
 impl Config {
@@ -256,13 +239,8 @@ impl Config {
             bail!("Invalid configuration:\n  {}", problems.join("\n  "));
         }
 
-        let music_sources = MusicSourcesConfig {
-            extractor: env.music_extractor.unwrap_or_else(|| "yt-dlp".into()),
-            chromium: env.music_chromium.unwrap_or_else(|| "chromium-headless-shell".into()),
-            spotify_browser_enabled: env.music_spotify_browser_enabled,
-        };
         Ok(Self {
-            music_sources,
+            music_extractor: env.music_extractor.unwrap_or_else(|| "yt-dlp".into()),
             app_env: env.app_env,
             lan_http_host: env.lan_http_host,
             listen_addr,
@@ -289,7 +267,7 @@ impl Config {
                 reset_password: env.owner_reset_password,
             },
             lrclib_base_url: env.lrclib_base_url,
-            better_lyrics_api_key: env.better_lyrics_api_key.filter(|key| !key.trim().is_empty()),
+            better_lyrics_api_key: nonempty(env.better_lyrics_api_key),
             deezer_base_url: env.deezer_base_url,
             yandex_music: YandexMusicConfig {
                 base_url: env.yandex_music_base_url,
@@ -392,28 +370,39 @@ mod tests {
         assert_eq!(config.database.max_connections, 40);
         assert_eq!(config.app_env, AppEnv::Production);
         assert_eq!(config.lan_http_host, None);
-        assert!(!config.music_sources.spotify_browser_enabled);
+        assert_eq!(config.music_extractor, PathBuf::from("yt-dlp"));
+        assert_eq!(config.better_lyrics_api_key, None);
         assert_eq!(config.trusted_proxies.len(), 5);
         assert_eq!(config.library_scan_interval, Some(Duration::from_secs(3600)));
         Ok(())
     }
 
     #[test]
-    fn local_http_and_spotify_browser_are_independent_opt_ins() -> anyhow::Result<()> {
+    fn local_http_requires_a_local_address() -> anyhow::Result<()> {
         let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
         vars.push(("LAN_HTTP_HOST", "192.168.10.5"));
         let lan = env(&vars)?;
         assert_eq!(lan.app_env, AppEnv::Production);
         assert_eq!(lan.lan_http_host, Some(Ipv4Addr::new(192, 168, 10, 5)));
-        assert!(!lan.music_sources.spotify_browser_enabled);
         vars.pop();
         vars.push(("LAN_HTTP_HOST", "0.0.0.0"));
         assert!(env(&vars).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn better_lyrics_key_is_optional_in_existing_installations() -> anyhow::Result<()> {
+        let mut vars = vec![
+            ("DATABASE_URL", "postgres://localhost/music"),
+            ("JWT_SIGNING_KEY", KEY),
+            ("MUSIC_SPOTIFY_BROWSER_ENABLED", "true"),
+            ("MUSIC_CHROMIUM", "old-path"),
+        ];
+        vars.push(("BETTER_LYRICS_API_KEY", "   "));
+        assert!(env(&vars)?.better_lyrics_api_key.is_none());
         vars.pop();
-        vars.push(("MUSIC_SPOTIFY_BROWSER_ENABLED", "true"));
-        let browser = env(&vars)?;
-        assert!(browser.music_sources.spotify_browser_enabled);
-        assert_eq!(browser.lan_http_host, None);
+        vars.push(("BETTER_LYRICS_API_KEY", " fixture "));
+        assert_eq!(env(&vars)?.better_lyrics_api_key.as_deref(), Some("fixture"));
         Ok(())
     }
 

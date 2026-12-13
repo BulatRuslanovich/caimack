@@ -59,7 +59,6 @@ android {
         minSdk = 33
         targetSdk = 37
         versionName = appVersion
-        buildConfigField("String", "SOURCE_URL", JsonOutput.toJson(appSourceUrl))
         buildConfigField("String", "UPDATE_REPOSITORY", JsonOutput.toJson(updateRepository))
         // Keep 1.0.0 installable over the pre-release 2.4.0 (20400).
         versionCode = 1000000 + appVersion.split('.').map(String::toInt).fold(0) { code, part -> code * 100 + part }
@@ -155,8 +154,6 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
-    implementation(libs.compose.ui.tooling.preview)
-    debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
