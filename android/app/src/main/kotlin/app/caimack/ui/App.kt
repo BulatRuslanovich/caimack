@@ -558,7 +558,7 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(label: String, i
     Column(
         Modifier.weight(1f).fillMaxSize().then(feedback.targetModifier)
             .selectable(selected = active, interactionSource = feedback.interactions, indication = null, role = Role.Tab,
-                onClick = if (active) onClick else hapticClick(PlayerHaptic.Selection, onClick)),
+                onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {

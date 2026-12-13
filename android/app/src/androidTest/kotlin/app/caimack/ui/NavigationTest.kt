@@ -5,6 +5,7 @@ package app.caimack.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.R
+import app.caimack.haptics.PlayerHaptic
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,7 +41,7 @@ class NavigationTest {
 
     private lateinit var nav: NavHostController
 
-    private fun start() {
+    private fun start(onHaptic: (PlayerHaptic) -> Unit = {}) {
         compose.setContent {
             CaimackTheme(dark = true) {
                 nav = rememberNavController()
@@ -67,7 +69,7 @@ class NavigationTest {
                         composable<ListeningRoute> { Text("listening-detail", Modifier.testTag("listening-detail")) }
                         composable<AlbumRoute> { Text("album-screen", Modifier.testTag("album")) }
                     }
-                    BottomBar(nav)
+                    CompositionLocalProvider(LocalUiHaptics provides onHaptic) { BottomBar(nav) }
                 }
             }
         }
@@ -76,6 +78,19 @@ class NavigationTest {
     private fun tapTab(label: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.onNodeWithText(context.getString(label)).performClick()
+    }
+
+    @Test
+    fun switchingAndReselectingBottomTabsDoesNotTriggerHaptics() {
+        val events = mutableListOf<PlayerHaptic>()
+        start { events.add(it) }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (label in listOf(R.string.nav_search, R.string.nav_library, R.string.nav_home)) {
+            val tab = compose.onNodeWithText(context.getString(label))
+            tab.performClick().assertIsSelected()
+            tab.performClick().assertIsSelected()
+        }
+        compose.runOnIdle { assertTrue("Unexpected bottom tab haptics: $events", events.isEmpty()) }
     }
 
     @Test
