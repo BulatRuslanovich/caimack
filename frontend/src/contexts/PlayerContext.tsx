@@ -179,6 +179,7 @@ function PlayerSessionProvider({
     getDuration,
     recoverSource,
     startQueue,
+    playEntry,
     skipCurrent,
     interruptCurrent,
     resetProgress,
@@ -334,11 +335,10 @@ function PlayerSessionProvider({
         case "play":
           if (!auto && direction === 1) skipCurrent();
           setCurrentIndex(step.index);
-          resetProgress();
-          setIsPlaying(true);
+          playEntry(queueRef.current[step.index]);
       }
     },
-    [orderRef, queueRef, resetProgress, seek, setCurrentIndex, skipCurrent],
+    [orderRef, playEntry, queueRef, seek, setCurrentIndex, skipCurrent],
   );
 
   const { choose: chooseSleepTimer } = sleep;
@@ -536,10 +536,9 @@ function PlayerSessionProvider({
       const next = selectQueueEntry(queueRef.current, live.current.currentIndex, index);
       applyQueue(next.queue, next.order);
       setCurrentIndex(next.index);
-      resetProgress();
-      setIsPlaying(true);
+      playEntry(next.queue[next.index]);
     },
-    [applyQueue, queueRef, resetProgress, setCurrentIndex],
+    [applyQueue, playEntry, queueRef, setCurrentIndex],
   );
 
   const takeOver = useCallback(

@@ -475,7 +475,7 @@ try {
   const browserInfo = await (await fetch(`http://127.0.0.1:${debugging}/json/version`)).json();
   const browserSession = await Cdp.open(browserInfo.webSocketDebuggerUrl);
   sessions.push(browserSession);
-  const page = async () => {
+  const page = async (savedPlayer) => {
     const { browserContextId } = await browserSession.send("Target.createBrowserContext");
     const { targetId } = await browserSession.send("Target.createTarget", {
       url: "about:blank",
@@ -508,6 +508,10 @@ try {
       ["ms_locale", "en"],
     ])
       await page.send("Network.setCookie", { name, value, url: frontendUrl });
+    if (savedPlayer)
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `localStorage.setItem("music-streaming.player:${user.id}", JSON.stringify(${JSON.stringify(savedPlayer)}));`,
+      });
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
       () => page.eval("Boolean(document.querySelector('[aria-label=\"Play First tone\"]'))"),
@@ -515,6 +519,64 @@ try {
     );
     return { page, targetId };
   };
+  for (const queue of [[tracks[0]], [tracks[0], tracks[0]]]) {
+    const { page: player, targetId } = await page({
+      queue,
+      index: 0,
+      repeat: "all",
+      autoplay: false,
+    });
+    await player.send("Page.bringToFront");
+    await until(
+      () => player.eval("!!document.querySelector('footer.player-shell [aria-label=Play]')"),
+      "restored player",
+    );
+    await player.eval("document.querySelector('footer.player-shell [aria-label=Play]').click()");
+    await until(() => playing(player), "restored queue playing");
+    const audio = "[...document.querySelectorAll('audio')].find(a => !a.paused)";
+    const restarted = async (index, action) => {
+      await until(
+        () =>
+          player.eval(`(() => {
+        const a = ${audio};
+        return a && !a.ended && a.currentTime > 0.1 && a.currentTime < 1.5 &&
+          !!document.querySelector('footer.player-shell [aria-label=Pause]') &&
+          JSON.parse(localStorage.getItem("music-streaming.player:${user.id}")).index === ${index};
+      })()`),
+        action,
+        5000,
+      );
+    };
+    if (queue.length === 2) {
+      await player.eval(`${audio}.currentTime = 5`);
+      await player.eval(
+        `document.querySelector('footer.player-shell [aria-label="Add to favourites"]').click()`,
+      );
+      await until(
+        () =>
+          player.eval(
+            `!!document.querySelector('footer.player-shell [aria-label="Remove from favourites"]')`,
+          ),
+        "current track marked as favourite",
+      );
+      assert.ok(await player.eval(`${audio}.currentTime >= 5`), "metadata preserves playback");
+      await click(player, "Next track");
+      await restarted(1, "next restarts the duplicate");
+      await player.eval(`${audio}.currentTime = 2`);
+      await click(player, "Previous track");
+      await restarted(0, "previous restarts the first copy");
+    }
+    const completed = () => playbackSignals.filter((e) => e.type === "trackCompleted").length;
+    const before = completed();
+    await player.eval(`${audio}.currentTime = 239.6`);
+    await restarted(queue.length - 1, "natural end restarts the same source");
+    await until(() => completed() > before, "completion reported once");
+    assert.equal(completed(), before + 1);
+    await browserSession.send("Target.closeTarget", { targetId });
+    sessions.splice(sessions.indexOf(player), 1);
+    await until(() => devices.size === 0, "repeat test disconnected");
+  }
+  console.log("Repeat all and duplicate queue entries passed");
   const renderer = await page();
   await until(() => devices.size === 1, "renderer online on its own");
   await renderer.page.send("Page.bringToFront");

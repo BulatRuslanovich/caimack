@@ -295,6 +295,22 @@ export function usePlaybackEngine({
 
   const resetProgress = useCallback(() => setPosition(0), []);
 
+  const playEntry = useCallback(
+    (track: Track) => {
+      // A repeat can leave both the active entry and the play intent unchanged.
+      // Let the source effect handle other tracks, including preloaded transitions.
+      const audio = audioRef.current;
+      if (audio?.dataset.trackId === track.id) {
+        startQueue(track);
+        if (audio.paused) adaptiveRef.current?.setPlaying(true);
+      } else {
+        resetProgress();
+      }
+      setIsPlaying(true);
+    },
+    [resetProgress, setIsPlaying, startQueue],
+  );
+
   const resumeAt = useCallback((trackId: string | undefined, seconds: number) => {
     if (trackId && audioRef.current?.dataset.trackId !== trackId) {
       pendingSeekRef.current = seconds;
@@ -754,6 +770,7 @@ export function usePlaybackEngine({
     commitScrub,
     recoverSource,
     startQueue,
+    playEntry,
     skipCurrent,
     interruptCurrent,
     resetProgress,
