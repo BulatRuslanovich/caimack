@@ -34,43 +34,11 @@ jobs:
       release_tag: ${{ inputs.release_tag || github.ref_name }}
 
   media3:
-    # Dedicated Linux runner with one attached test device. These tests use
-    # generated audio and MockWebServer, never a production server or account.
-    runs-on: [self-hosted, linux, caimack-android-device]
     permissions:
       contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
-          persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "25"
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0"
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Verify the test device and run Media3 acceptance tests
-        working-directory: android
-        run: |
-          set -euo pipefail
-          adb get-state | grep -qx device
-          adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
-          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33
-          ./gradlew -PcaimackIsolatedUiTests=true \
-            -Pandroid.testInstrumentationRunnerArguments.class=app.caimack.playback.QueuePlaybackDeviceTest,app.caimack.playback.CarMediaSessionDeviceTest,app.caimack.playback.StreamResilienceDeviceTest \
-            :app:connectedDebugAndroidTest --rerun-tasks
-          python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          suites = [ET.parse(p) for p in pathlib.Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml")]
-          ran = {case.get("classname", "").split(".")[-1] for suite in suites for case in suite.iter("testcase") if case.find("skipped") is None}
-          required = {"QueuePlaybackDeviceTest", "CarMediaSessionDeviceTest", "StreamResilienceDeviceTest"}
-          if required - ran:
-              raise SystemExit(f"Missing Media3 suites: {required - ran}")
-          PY
+    uses: ./.github/workflows/android-media3.yml
+    with:
+      source_ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
 
   apk:
     needs: media3

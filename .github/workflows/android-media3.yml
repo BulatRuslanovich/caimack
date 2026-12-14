@@ -1,0 +1,60 @@
+name: Android Media3
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: Tagged application source for release verification
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      # On manual retries the tagged app may predate the current test driver.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: scripts/release/check_media3.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 emulator"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build isolated test APKs
+        working-directory: android
+        run: ./gradlew -PcaimackIsolatedUiTests=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Run playback, car and streaming tests on Android 37
+        env:
+          ANDROID_SERIAL: emulator-5554
+          IMAGE: system-images;android-37.0;google_apis_playstore;x86_64
+        run: |
+          set -euo pipefail
+          sudo chown "$USER" /dev/kvm
+          sdkmanager "$IMAGE"
+          echo no | avdmanager create avd --name media3 --package "$IMAGE" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd media3 -port 5554 -accel on \
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 300 bash -c 'adb wait-for-device && until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
+          adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          python3 .release-tools/scripts/release/check_media3.py

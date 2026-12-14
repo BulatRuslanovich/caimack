@@ -9,6 +9,7 @@ VERSION = re.compile(r"v(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)")
 COMMIT_HEADER = re.compile(r"([a-z]+)(?:\(([^()]+)\))?(!)?:\s+(.+)")
 BREAKING = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
 REVERT = re.compile(r"^This reverts commit ([0-9a-f]+)\.$", re.MULTILINE)
+PULL_REQUEST = re.compile(r"Merge pull request #\d+ from .+")
 SECTIONS = {
     "breaking": "Breaking changes",
     "feat": "New features",
@@ -34,6 +35,31 @@ def markdown(text):
     return re.sub(r"([\\`*_\[\]])", r"\\\1", escape(text, quote=False))
 
 
+def release_commits(history, revision):
+    log = git("log", "--topo-order", "--no-show-signature", "--encoding=UTF-8",
+              "-z", "--format=%H%x00%P%x00%s%x00%b", history, "--")
+    fields = iter(log.split("\0")[:-1])
+    # Topological order visits every child before its parents. Follow only the
+    # first parent of a summarized PR: conflict resolution may have discarded
+    # changes from the other branch. Shared ancestors still appear on mainline.
+    pending = {revision}
+    for oid, parents, subject, body in zip(fields, fields, fields, fields, strict=True):
+        if oid not in pending:
+            continue
+        pending.remove(oid)
+        parents = parents.split()
+        if len(parents) > 1:
+            title = body.partition("\n")[0].strip()
+            if PULL_REQUEST.fullmatch(subject) and COMMIT_HEADER.fullmatch(title):
+                subject = title
+                parents = parents[:1]
+            elif not COMMIT_HEADER.fullmatch(subject):
+                pending.update(parents)
+                continue
+        pending.update(parents)
+        yield oid, (subject, body)
+
+
 def release_notes(ref, repository):
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
         raise ValueError("Release notes require the full Git history and tags.")
@@ -48,14 +74,7 @@ def release_notes(ref, repository):
     ), None)
     history = f"refs/tags/{base}..{revision}" if base else revision
 
-    log = git("log", "--topo-order", "--no-show-signature", "--encoding=UTF-8",
-              "-z", "--format=%H%x00%P%x00%s%x00%b", history, "--")
-    fields = iter(log.split("\0")[:-1])
-    commits = {
-        oid: (subject, body)
-        for oid, parents, subject, body in zip(fields, fields, fields, fields, strict=True)
-        if " " not in parents or COMMIT_HEADER.fullmatch(subject)
-    }
+    commits = dict(release_commits(history, revision))
     reverted = set()
     sections = {key: [] for key in SECTIONS}
 

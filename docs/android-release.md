@@ -10,6 +10,26 @@ and verifies a signed ARM64 APK. It keeps the APK as a workflow artifact for
 GitHub Releases, then sends the APK to the configured Telegram group.
 Manual runs can include desktop packages with `include_desktop`.
 
+## Check playback before tagging
+
+Run **Actions → Android Media3 → Run workflow** on the branch you plan to release.
+This only runs tests. It uses a GitHub-hosted Ubuntu runner with an API 37
+emulator and the isolated `app.caimack.uitest` package. The release workflow
+repeats this check on the tagged app before building the signed APK.
+
+The [test driver](../scripts/release/check_media3.py) runs the queue, Android
+Auto and streaming suites through AndroidJUnitRunner. A missing suite, skipped
+test, failure or incomplete run blocks the release. To repeat the check on a
+local ARM64-compatible device or emulator, set `ANDROID_SERIAL` to its adb
+serial and run from the repository root in Bash:
+
+```bash
+(cd android && ./gradlew -PcaimackIsolatedUiTests=true :app:assembleDebug :app:assembleDebugAndroidTest)
+adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+python3 scripts/release/check_media3.py
+```
+
 ## GitHub Releases
 
 The workflow uses the built-in GitHub token with `contents: write`; no additional

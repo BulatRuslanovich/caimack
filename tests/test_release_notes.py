@@ -85,6 +85,38 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("## New features\n\n- start Caimack", notes)
         self.assertIn("[Commit history](https://github.com/owner/caimack/commits/v1.0.0)", notes)
 
+    def test_partial_pr_uses_the_merge_summary_and_keeps_mainline_commits(self):
+        self.commit("feat: start")
+        self.git("tag", "v1.0.0")
+        self.commit("fix: shared ancestor")
+        self.git("switch", "-c", "contributor")
+        self.commit("feat(android): discard earlier tracks")
+        self.commit("feat(android): add queue actions")
+        self.git("switch", "main")
+        self.commit("fix: preserve queue order")
+        self.git("merge", "--no-ff", "contributor", "-m", "Merge pull request #54 from user/contributor",
+                 "-m", "feat(android): improve queue controls", "-m", "Keep playback history.")
+        preview = self.notes("HEAD")
+        self.git("tag", "v1.1.0")
+        for notes in (preview, self.notes("v1.1.0")):
+            self.assertEqual(1, notes.count("**android** · improve queue controls"))
+            self.assertNotIn("discard earlier tracks", notes)
+            self.assertNotIn("add queue actions", notes)
+            self.assertIn("preserve queue order", notes)
+            self.assertEqual(1, notes.count("shared ancestor"))
+
+    def test_pr_without_conventional_summary_keeps_individual_changes(self):
+        self.commit("feat: start")
+        self.git("switch", "-c", "contributor")
+        self.commit("feat(api)!: change the protocol")
+        self.git("switch", "main")
+        self.git("merge", "--no-ff", "contributor", "-m", "Merge pull request #1 from user/contributor",
+                 "-m", "Protocol changes")
+
+        notes = self.notes("HEAD")
+        self.assertIn("## Breaking changes\n\n- **api** · change the protocol", notes)
+        self.assertNotIn("Merge pull request", notes)
+
 
 if __name__ == "__main__":
     unittest.main()

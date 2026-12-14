@@ -155,18 +155,22 @@ class CarMediaSessionDeviceTest {
         val browser = legacyBrowser()
         try {
             val controller = legacyController(browser)
+            // Media3 can publish the original list before QueuePlayback moves
+            // the selected track to the front. Both callbacks have the same size.
+            val initial = (songs.drop(1) + songs.first()).map { it.id }
             onMain { container.player.play(songs, 1) }
-            await { controller.playbackState?.state == PlaybackState.STATE_PLAYING && controller.queue?.size == songs.size }
+            await { controller.playbackState?.state == PlaybackState.STATE_PLAYING && queueIds(controller) == initial }
             controller.transportControls.pause()
-            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED && controller.queue?.size == songs.size }
+            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED && queueIds(controller) == initial }
             val added = voice.first()
-            val expected = queueIds(controller) + added.id
+            val expected = initial + added.id
             onMain { container.player.enqueue(added, next = false) }
             await {
                 val saved = runBlocking(container.queueIo) {
                     runCatching { container.json.decodeFromString<SavedQueue>(container.queue.readText()) }.getOrNull()
                 }
-                saved != null && saved.tracks.map { it.id } == expected && saved.owner == container.accountKey
+                saved != null && saved.tracks.map { it.id } == expected && saved.owner == container.accountKey &&
+                    queueIds(controller) == expected
             }
             assertEquals(expected, queueIds(controller))
             assertEquals(songs[1].id, controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
