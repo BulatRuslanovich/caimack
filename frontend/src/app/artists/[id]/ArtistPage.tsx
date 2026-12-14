@@ -36,6 +36,7 @@ const EditArtistDialog = dynamic(() =>
 );
 
 const GRID_THRESHOLD = 6;
+const TOP_TRACKS = 10;
 
 export function ArtistPage() {
   const t = useT();
@@ -48,12 +49,11 @@ export function ArtistPage() {
 
   useEntityOpened("artistOpened", id);
 
-  const artist = useQuery(queries.artist(id, page));
-  const top = useQuery(queries.artistTopTracks(id));
-
-  const topTracks = top.data ?? [];
-
-  const showTop = topTracks.length > 0 && (artist.data?.tracks.total ?? 0) > topTracks.length;
+  const firstPage = useQuery(queries.artist(id));
+  const otherPage = useQuery({ ...queries.artist(id, page), enabled: page > 1 });
+  const artist = page === 1 ? firstPage : otherPage;
+  const playbackTracks = firstPage.data?.tracks.items ?? [];
+  const showTop = (firstPage.data?.tracks.total ?? 0) > TOP_TRACKS;
 
   return (
     <Query result={artist}>
@@ -82,11 +82,9 @@ export function ArtistPage() {
             ]}
             actions={
               <>
-                <PlayAllButton tracks={detail.tracks.items} name={detail.name} />
-                {detail.tracks.items.length > 1 && <ShuffleButton tracks={detail.tracks.items} />}
-                {detail.tracks.items.length > 0 && (
-                  <RadioButton seed={topTracks[0] ?? detail.tracks.items[0]} />
-                )}
+                <PlayAllButton tracks={playbackTracks} name={detail.name} />
+                {playbackTracks.length > 1 && <ShuffleButton tracks={playbackTracks} />}
+                {playbackTracks.length > 0 && <RadioButton seed={playbackTracks[0]} />}
               </>
             }
             trailingActions={
@@ -116,7 +114,7 @@ export function ArtistPage() {
 
           {showTop && (
             <Section title={t("artists.topTracks")}>
-              <RankedList tracks={topTracks} showArtist={false} />
+              <RankedList tracks={playbackTracks.slice(0, TOP_TRACKS)} showArtist={false} />
             </Section>
           )}
 
