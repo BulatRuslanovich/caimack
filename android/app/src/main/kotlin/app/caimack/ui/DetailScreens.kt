@@ -94,24 +94,24 @@ fun ArtistScreen(id: String, nav: NavController, play: (List<Track>, Int) -> Uni
     val container = LocalContainer.current
     val api = catalogApi()
     val local = LocalOfflineLibrary.current
-    Load("artist:$id", { api.artist(id).also { artist ->
-        if (!local) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    Load(if (downloadedOnly) "artist-downloads:$id" else "artist:$id", {
+        val artist = if (downloadedOnly) {
+            artistForDownloads { page -> api.artist(id, page, if (local) OfflineCatalog.MAX_PAGE_SIZE else 200) }
+        } else api.artist(id)
+        if (!local && !container.libraryCache.offline.value) kotlinx.coroutines.withContext(Dispatchers.IO) {
             container.downloadedCatalog.remember(artist)
             if (artist.hasImage) container.scope.launch { container.downloadedCatalog.cacheArtwork(listOf("api/artists/${artist.id}/image"), container.http) }
         }
-    } }) { artist ->
+        artist
+    }) { artist ->
         val albums = if (downloadedOnly) {
             val available = LocalAvailableCollections.current
             artist.albums.filter { ("album" to it.id) in available }
         } else artist.albums
-        val downloaded = if (downloadedOnly) {
-            val library by container.localLibrary.collectAsStateWithLifecycle()
-            remember(id, library, container.accountKey) {
-                library.takeIf { it.account == container.accountKey }?.availableTracks.orEmpty().filter { track ->
-                    track.artistId == id || track.artists.orEmpty().any { it.id == id }
-                }
-            }
-        } else emptyList()
+        val available = LocalAvailableTracks.current
+        val downloaded = remember(artist.tracks, available, downloadedOnly) {
+            if (downloadedOnly) artist.tracks.items.filter { it.id in available } else emptyList()
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 24.dp)) {
             item {
                 DetailHeader(

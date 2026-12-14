@@ -80,6 +80,26 @@ class OfflineCatalogTest {
             .jsonObject
 
     @Test
+    fun artistPagesAndTopKeepSnapshotOrderAcrossGuestCredits() {
+        val data = OfflineCatalog.view(Json.parseToJsonElement("""{
+            "artists":[{"id":"ar"}],
+            "tracks":[
+                {"id":"hit","title":"Zulu","artistId":"other","artists":[{"id":"ar"}],"trackNumber":9},
+                {"id":"unrelated","artistId":"other"},
+                {"id":"second","title":"Alpha","artistId":"ar","trackNumber":1}
+            ]
+        }""").jsonObject, emptyList())
+        val path = "artists/ar"
+        fun page(number: Int) = read(path, "?pageSize=1&page=$number", data)
+            .getValue("tracks").jsonObject.objects("items").single().string("id")
+        val top = OfflineCatalog.read("$path/top-tracks",
+            "http://192.168.1.2/api/$path/top-tracks?limit=1".toHttpUrl(), buildJsonObject {}, data)!!
+        assertEquals("hit", top.value.jsonArray.single().jsonObject.string("id"))
+        assertEquals("hit", page(1))
+        assertEquals("second", page(2))
+    }
+
+    @Test
     fun generalSearchIncludesMatchingPlaylists() {
         assertEquals("p", read("search", "?q=Se").objects("playlists").single().string("id"))
         assertTrue(read("search", "?q=zz").objects("playlists").isEmpty())

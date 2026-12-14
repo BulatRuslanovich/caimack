@@ -94,7 +94,16 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
         val key = identity() ?: return
         val data = metadata(key)
         val all = artists(key).filterNot { it.id == artist.id } + Artist(artist.id, artist.name, hasImage = artist.hasImage)
-        write(key, JsonObject(data + ("artists" to json.encodeToJsonElement(all))))
+        val orders = (data["artistTrackOrder"] as? JsonObject).orEmpty().toMutableMap()
+        if (artist.tracks.page == 1) {
+            val ids = artist.tracks.items.map { JsonPrimitive(it.id) }
+            val tail = if (ids.size < artist.tracks.total) (orders[artist.id] as? JsonArray).orEmpty() else emptyList()
+            orders[artist.id] = JsonArray((ids + tail).distinct().take(artist.tracks.total))
+        }
+        write(key, JsonObject(data + mapOf(
+            "artists" to json.encodeToJsonElement(all),
+            "artistTrackOrder" to JsonObject(orders),
+        )))
     }
 
     private fun artists(key: String? = identity()): List<Artist> = key?.let { metadata(it)["artists"] }
@@ -118,6 +127,7 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
         // Downloading is not a library-save operation. Membership comes only from
         // the account's saved library (or the cached server response).
         return JsonObject(data + mapOf(
+            "artistTrackOrder" to (account?.let { metadata(it)["artistTrackOrder"] } ?: buildJsonObject {}),
             "libraryOrder" to (synced?.get("libraryOrder") ?: buildJsonObject {}),
             "savedLibrary" to (synced?.get("savedLibrary") ?: JsonArray(emptyList())),
             "libraryFolders" to (synced?.get("libraryFolders") ?: JsonArray(emptyList())),

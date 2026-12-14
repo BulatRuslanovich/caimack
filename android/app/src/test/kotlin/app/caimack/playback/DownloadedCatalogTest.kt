@@ -47,6 +47,27 @@ class DownloadedCatalogTest {
         assertEquals(120, album.durationSeconds)
     }
 
+    @Test fun `remembered artist ranking survives response eviction and stays account specific`() {
+        val directory = java.nio.file.Files.createTempDirectory("downloaded-artist").toFile()
+        var owner = "server|alice"
+        val songs = listOf(track("a"), track("b"), track("c"))
+        fun catalog() = DownloadedCatalog(directory, json, { "http://downloads/" }, { songs }, { null }, { owner })
+        fun order(): List<String> {
+            val data = LibraryCache.merge(catalog().localSnapshot(), emptyMap())
+            return json.decodeFromJsonElement<ArtistDetail>(read("artists/artist", data)).tracks.items.map { it.id }
+        }
+        try {
+            val artist = ArtistDetail("artist", "Artist", albums = emptyList(),
+                tracks = Paged(listOf(track("gone"), track("c"), track("a"), track("b")), 4, 1, 4))
+            catalog().remember(artist)
+            assertEquals(listOf("c", "a", "b"), order())
+            catalog().remember(artist.copy(tracks = Paged(listOf(track("b")), 4, 1, 1)))
+            assertEquals(listOf("b", "c", "a"), order())
+            owner = "server|bob"
+            assertEquals(listOf("a", "b", "c"), order())
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun `playlist membership and order survive serialization and exclude unavailable tracks`() {
         val first = track("a")
         val last = track("b")
