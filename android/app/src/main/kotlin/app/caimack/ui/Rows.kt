@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import app.caimack.haptics.PlayerHaptic
+
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +63,7 @@ import androidx.compose.ui.unit.em
 import app.caimack.R
 import app.caimack.api.RecommendationReason
 import app.caimack.api.Track
+import app.caimack.playback.PlayerState
 
 @Composable
 fun reasonLabel(reason: RecommendationReason): String? = reasonText(reason, LocalResources.current)
@@ -165,6 +171,10 @@ fun Card(
         }
     }
 }
+// Rows share the screen's subscriptions. Only the old and new active rows need to update.
+internal val LocalRowPlayback = compositionLocalOf<State<PlayerState>?> { null }
+internal val LocalLibrarySync = compositionLocalOf<Boolean?> { null }
+
 @Composable
 fun TrackRow(
     track: Track,
@@ -175,23 +185,25 @@ fun TrackRow(
     checked: Boolean? = null,
     selectionEnabled: Boolean = true,
     selectionNote: String? = null,
+    showAlbum: Boolean = false,
+    downloadedOnly: Boolean = false,
     playbackInTitle: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
+    val haptic = LocalUiHaptics.current
     val container = LocalContainer.current
-    val playback = container.player.state.collectAsStateWithLifecycle().value
-    val synchronization by container.syncStore.enabledState.collectAsStateWithLifecycle()
-    val librarySync = synchronization && container.syncStore.active
+    val playback = LocalRowPlayback.current ?: container.player.state.collectAsStateWithLifecycle()
+    val librarySync = LocalLibrarySync.current ?: (container.syncStore.enabledState.collectAsStateWithLifecycle().value && container.syncStore.active)
     val showDownloadBadge = !librarySync && track.id in LocalAvailableTracks.current
     val available = !LocalOfflineLibrary.current || track.id in LocalAvailableTracks.current
-    val current = playback.current?.id == track.id
-    val playing = current && playback.playing
+    val current by remember(playback, track.id) { derivedStateOf { playback.value.current?.id == track.id } }
+    val playing = current && playback.value.playing
     var actions by remember { mutableStateOf(false) }
 
-    if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist) { actions = false }
+    if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist, downloadedOnly = downloadedOnly) { actions = false }
 
-    val tone = LocalNowPlayingTone.current
+    val tone = if (current) LocalNowPlayingTone.current else Color.Transparent
     val accent = palette.primary
     Row(
         Modifier
@@ -212,9 +224,17 @@ fun TrackRow(
             )
             .then(if (checked == null) {
                 Modifier.alpha(if (available) 1f else 0.38f)
-                    .combinedClickable(enabled = available, onLongClick = { actions = true }, onClick = onClick)
+                    .combinedClickable(
+                        enabled = available,
+                        hapticFeedbackEnabled = false,
+                        onLongClick = { haptic(PlayerHaptic.LongPress); actions = true },
+                        onClick = hapticClick(PlayerHaptic.Button, onClick),
+                    )
             } else {
-                Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox) { onClick() }
+                Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox) {
+                    haptic(PlayerHaptic.Selection)
+                    onClick()
+                }
             })
             .heightIn(min = 48.dp)
             .padding(start = inset, top = density.rowPadding, bottom = density.rowPadding, end = 4.dp),
@@ -228,7 +248,7 @@ fun TrackRow(
             }
         }
         Box(Modifier.size(density.coverSize)) {
-            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize())
+            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true)
             if (playing && index == null && !playbackInTitle) {
                 Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     NowPlayingBars(Color.White)
@@ -238,15 +258,18 @@ fun TrackRow(
         Column(Modifier.weight(1f)) {
             PlaybackTitle(
                 track.title,
-                playing = playbackInTitle && playback.soundingTrack?.id == track.id,
+                playing = playbackInTitle && playing && !playback.value.buffering,
                 style = Type.body.copy(fontWeight = FontWeight.Medium),
                 color = if (current) palette.primary else palette.foreground,
                 maxLines = 2,
             )
             Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (showAlbum) track.albumTitle?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             selectionNote?.let { Text(it, style = Type.tiny, color = palette.muted) }
         }
-        Text(durationOf(track.durationSeconds), style = Type.tiny, color = palette.faint)
+        Text(remember(track.durationSeconds) { durationOf(track.durationSeconds) }, style = Type.tiny, color = palette.faint)
         if (checked != null) {
             Checkbox(checked, onCheckedChange = null, enabled = selectionEnabled, modifier = Modifier.padding(horizontal = 12.dp))
         } else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -259,7 +282,7 @@ fun TrackRow(
                 Lucide.EllipsisVertical,
                 stringResource(R.string.menu_more),
                 tint = palette.faint,
-                modifier = Modifier.clip(CircleShape).clickable(enabled = available) { actions = true }.padding(15.dp).size(18.dp),
+                modifier = Modifier.clip(CircleShape).clickable(enabled = available) { haptic(PlayerHaptic.Button); actions = true }.padding(15.dp).size(18.dp),
             )
         }
     }

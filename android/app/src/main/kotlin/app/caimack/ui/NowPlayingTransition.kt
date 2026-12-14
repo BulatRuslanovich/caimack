@@ -9,6 +9,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 
@@ -19,7 +20,7 @@ internal const val NOW_PLAYING_TRANSITION_MS = 440
 @Immutable
 class NowPlayingTransition(val scope: SharedTransitionScope, val full: Boolean)
 
-val LocalNowPlayingTransition = staticCompositionLocalOf<NowPlayingTransition?> { null }
+val LocalNowPlayingTransition = compositionLocalOf<NowPlayingTransition?> { null }
 
 val LocalFullPlayerVisibility = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
 

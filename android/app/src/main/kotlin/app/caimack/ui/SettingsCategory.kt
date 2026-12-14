@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.caimack.R
+import app.caimack.haptics.PlayerHaptic
 
 enum class SettingsCategory(val key: String, val title: Int) {
     Playback("playback", R.string.settings_playback),
@@ -55,10 +56,12 @@ internal fun SettingsOverview(query: String = "") {
 internal fun SettingsCategoryRow(category: SettingsCategory) {
     val navigate = LocalNavigate.current
     val palette = LocalPalette.current
+    val haptic = LocalUiHaptics.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .clip(Radius.row)
             .clickable(role = Role.Button) {
+                haptic(PlayerHaptic.Selection)
                 navigate(if (category == SettingsCategory.Listening) ListeningRoute() else SettingsSectionRoute(category.key))
             }
             .heightIn(min = 48.dp)

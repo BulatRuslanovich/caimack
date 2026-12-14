@@ -24,6 +24,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -53,6 +55,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
+import app.caimack.api.SearchTopResult
 import app.caimack.api.Paged
 import app.caimack.api.Album
 import app.caimack.api.AlbumDetail
@@ -77,9 +80,14 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -143,7 +151,11 @@ class VisualReviewTest {
                     path == "/api/config" -> json("{\"recommendationsEnabled\":true}")
                     path == "/api/experiments/audiobooks" -> json("{\"enabled\":false}")
                     path == "/api/sync/identity" -> json("{\"serverId\":\"visual-fixture\",\"userId\":\"${user.id}\"}")
-                    path == "/api/sync/actions" -> json("""{"results":[]}""")
+                    path == "/api/sync/actions" -> {
+                        val actions = Json.parseToJsonElement(request.body!!.utf8()).jsonObject.getValue("actions").jsonArray
+                        val results = actions.map { mapOf("id" to it.jsonObject.getValue("id").jsonPrimitive.content, "status" to "applied") }
+                        json(Json.encodeToString(mapOf("results" to results)))
+                    }
                     path == "/api/tracks/lookup" -> json(Json.encodeToString(tracks))
                     path == "/api/me/settings" -> json("{\"quality\":\"Original\"}")
                     path == "/api/me/library" -> json("""[{"kind":"album","id":"album-0","title":"Ночной город","subtitle":"Электрические сны","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646},{"kind":"playlist","id":"review","title":"Вечерний маршрут","subtitle":"Визуальная проверка","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":3,"durationSeconds":646}]""")
@@ -327,6 +339,251 @@ class VisualReviewTest {
     @Test fun darkTheme() = review(dark = true, fontScale = 1f, prefix = "dark")
     @Test fun lightTheme() = review(dark = false, fontScale = 1f, prefix = "light")
     @Test fun largerText() = review(dark = true, fontScale = 1.3f, prefix = "large-text")
+
+    private fun tab(id: Int) = compose.onNode(hasText(label(id)) and
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))
+
+    private fun selectDownloadedFilter() {
+        val filters = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        val downloaded = label(R.string.collection_downloaded)
+        compose.onNode(filters).performScrollToNode(hasText(downloaded))
+        compose.onNodeWithText(downloaded).assertIsDisplayed().performClick().assertIsSelected()
+    }
+
+    private fun awaitLabel(value: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun libraryRestoresFolderFilterAndScrollAfterVisitingSearch() {
+        val oldGrid = container.appearance.libraryGrid.value
+        val previous = web.dispatcher
+        val songs = List(45) { original.first().copy(id = "s$it", title = "Song $it") }
+        val record = AlbumDetail("test-album", "Nested album", "artist", "Artist", tracks = songs)
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = when (request.url.encodedPath) {
+                    "/api/me/library" -> """[{"kind":"album","id":"test-album","title":"Nested album","folderId":"review-folder","subtitle":"Artist","hasImage":false,"savedAt":"2026-11-15T09:00:00Z","trackCount":45}]"""
+                    "/api/albums/test-album" -> Json.encodeToString(record)
+                    else -> return previous.dispatch(request)
+                }
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
+            }
+        }
+        try {
+            container.appearance.setLanguage("ru")
+            container.appearance.setLibraryGrid(false)
+            compose.activityRule.scenario.recreate()
+            tab(R.string.nav_library).performClick()
+            awaitLabel("На вечер")
+            compose.onNodeWithContentDescription(label(R.string.collection_grid)).performClick()
+            assertTrue(Appearance(context).libraryGrid.value)
+            compose.onNodeWithText("На вечер").performClick()
+            compose.onNodeWithText(label(R.string.nav_albums)).performClick()
+            compose.onNodeWithText("Nested album").performClick()
+            awaitLabel("Song 0")
+            val list = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            compose.onNode(list).performScrollToIndex(22)
+            val row = compose.onNodeWithText("Song 21").assertIsDisplayed()
+            val before = row.fetchSemanticsNode().boundsInRoot.top
+            tab(R.string.nav_search).performClick().assertIsSelected()
+            tab(R.string.nav_library).performClick().assertIsSelected()
+            row.assertIsDisplayed()
+            assertEquals(before, row.fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.onNodeWithContentDescription(label(R.string.nav_back)).performClick()
+            compose.onNodeWithText("Nested album").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.nav_albums)).assertIsSelected()
+            compose.onNodeWithContentDescription(label(R.string.collection_list)).assertIsDisplayed()
+            tab(R.string.nav_library).performClick()
+            compose.onNodeWithText("Nested album").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.nav_albums)).assertIsNotSelected()
+        } finally {
+            container.appearance.setLibraryGrid(oldGrid)
+        }
+    }
+
+    @Test fun pagedSearchRestoresScrollAndReselectionReturnsToTop() {
+        val previous = web.dispatcher
+        val songs = List(120) { original.first().copy(id = "s$it", title = "Song $it") }
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath != "/api/tracks") return previous.dispatch(request)
+                val page = request.url.queryParameter("page")!!.toInt()
+                val tracks = songs.drop((page - 1) * TRACK_PAGE_SIZE).take(TRACK_PAGE_SIZE)
+                val body = Json.encodeToString(Paged(tracks, songs.size, page, TRACK_PAGE_SIZE))
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()
+            }
+        }
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithText(label(R.string.nav_tracks)).performClick()
+        awaitLabel("Song 0")
+        val list = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        compose.onNode(list).performScrollToIndex(50)
+        awaitLabel("Song 50")
+        compose.onNode(list).performScrollToIndex(79)
+        compose.onNodeWithText("Song 76").assertIsDisplayed()
+        tab(R.string.nav_library).performClick()
+        tab(R.string.nav_search).performClick()
+        awaitLabel("Song 76")
+        compose.onNodeWithText("Song 76").assertIsDisplayed()
+        tab(R.string.nav_search).performClick()
+        awaitLabel("Song 0")
+    }
+
+    @Test fun typingKeepsThePublicPlaylistFilter() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        val filters = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        compose.onNode(filters).performScrollToNode(hasText(label(R.string.nav_playlists)))
+        compose.onNodeWithText(label(R.string.nav_playlists)).performClick()
+        val public = compose.onNodeWithText(label(R.string.playlists_public))
+        public.performClick().assertIsSelected()
+        val input = compose.onNodeWithContentDescription(label(R.string.search_placeholder))
+        input.performTextInput("В")
+        awaitLabel(label(R.string.search_one_more))
+        input.performTextInput("е")
+        awaitLabel("Вечерний маршрут")
+        public.assertIsSelected()
+    }
+
+    @Test fun shortSearchShowsPlaylistsAlbumsAndOnlyOneCopyOfTopTrack() {
+        val first = original[0].copy(title = "Nocturne", albumTitle = "First edition")
+        val second = original[1].copy(title = "Nocturne", albumTitle = "Live edition")
+        val previous = web.dispatcher
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath != "/api/search") return previous.dispatch(request)
+                val response = if (request.url.queryParameter("q") == "No") {
+                    SearchResults(tracks = listOf(first, second), top = SearchTopResult("Track", track = first),
+                        playlists = listOf(Playlist("review", "Northern lights", trackCount = 3)))
+                } else SearchResults(playlists = emptyList())
+                return MockResponse.Builder().addHeader("Content-Type", "application/json")
+                    .body(Json.encodeToString(response)).build()
+            }
+        }
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithContentDescription(label(R.string.search_placeholder)).performTextInput("No")
+        awaitLabel("Nocturne")
+        compose.onNodeWithContentDescription(label(R.string.search_placeholder)).performImeAction()
+        compose.onAllNodesWithText("Nocturne").assertCountEquals(2)
+        compose.onNodeWithText("First edition", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Live edition").assertIsDisplayed()
+        compose.onNodeWithText("Northern lights").performScrollTo().performClick()
+        awaitLabel("Вечерний маршрут")
+        tab(R.string.nav_search).performClick()
+        compose.onNodeWithText("Northern lights").assertIsDisplayed()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun downloadedAlbumQueuesOnlyLocalTracksAndCancellingKeepsExistingCopies() {
+        serveSilentTracks()
+        val previous = web.dispatcher
+        val release = CountDownLatch(1)
+        val blocked = CountDownLatch(1)
+        val songs = original.map { it.copy(id = "download-${it.id}", albumId = "album-0", albumTitle = "Ночной город") }
+        val saved = listOf(songs[0], songs[2])
+        val record = AlbumDetail("album-0", "Ночной город", "artist", "Artist", tracks = songs)
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.url.encodedPath == "/api/albums/album-0") return MockResponse.Builder()
+                    .addHeader("Content-Type", "application/json").body(Json.encodeToString(record)).build()
+                if (request.url.encodedPath == "/api/tracks/${songs[1].id}/stream") {
+                    blocked.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                }
+                return previous.dispatch(request)
+            }
+        }
+        try {
+            container.appearance.setLanguage("ru")
+            compose.activityRule.scenario.recreate()
+            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings(), active = { true }) }
+            compose.waitUntil(15_000) { saved.all { it.id in container.localLibrary.value.trackIds } }
+            tab(R.string.nav_library).performClick()
+            awaitLabel("Ночной город")
+            selectDownloadedFilter()
+            compose.onNodeWithText("Скачано 2 из 3").assertIsDisplayed()
+            compose.onNodeWithText("Ночной город").performClick()
+            awaitLabel(songs[2].title)
+            compose.onNodeWithText(songs[1].title).assertDoesNotExist()
+            compose.onNodeWithText(songs[2].title).performClick()
+            compose.waitUntil(10_000) { container.player.state.value.current?.id == songs[2].id }
+            assertEquals(saved.map { it.id }, container.player.state.value.queue.map { it.id })
+            assertTrue(container.radio.state.value.downloadedOnly)
+            compose.runOnIdle { container.player.pause() }
+            tab(R.string.nav_home).performClick()
+            compose.onNodeWithContentDescription(label(R.string.player_open_full)).performClick()
+            compose.onNodeWithText(localized.getString(R.string.player_from_album, record.title)).performClick()
+            compose.onNodeWithText("Скачано 2 из 3", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(songs[1].title).assertDoesNotExist()
+            compose.onNodeWithContentDescription(label(R.string.downloads_add)).performClick()
+            assertTrue(blocked.await(10, TimeUnit.SECONDS))
+            compose.onNodeWithContentDescription(label(R.string.downloads_cancel)).performClick()
+            release.countDown()
+            compose.waitUntil(10_000) { songs[1].id !in container.downloads.state.value }
+            assertTrue(saved.all { container.downloads.completed(it.id) != null })
+        } finally {
+            release.countDown()
+            compose.runOnIdle { container.player.stop(); container.downloads.remove(songs.map { it.id }) }
+            compose.waitUntil(10_000) { songs.none { it.id in container.downloads.state.value } }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun playlistPreparationCanBeCancelledAfterChangingTabs() {
+        serveSilentTracks()
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val playlist = PlaylistDetail("review", "Вечерний маршрут", tracks = original)
+        container.downloadedCatalog.remember(playlist)
+        val saved = original.last()
+        val release = CompletableDeferred<Unit>()
+        val downloads = container.downloads
+        val ids = original.map { it.id }
+        try {
+            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings(), active = { true }) }
+            compose.waitUntil(15_000) { container.localLibrary.value.collections["playlist" to playlist.id] == 1 }
+            tab(R.string.nav_library).performClick()
+            awaitLabel(playlist.name)
+            selectDownloadedFilter()
+            compose.onNodeWithText(playlist.name).performClick()
+            awaitLabel(saved.title)
+            compose.onNodeWithText(original[1].title).assertDoesNotExist()
+            compose.onNodeWithText(saved.title).performClick()
+            compose.waitUntil(10_000) { container.player.state.value.current?.id == saved.id }
+            compose.runOnIdle { container.player.pause() }
+            assertEquals(listOf(saved.id), container.player.state.value.queue.map { it.id })
+            val adding = container.scope.launch {
+                downloads.add(original, app.caimack.api.UserSettings(), active = { true }) { release.await() }
+            }
+            compose.waitUntil(10_000) { downloads.preparing.value.contains(original.first().id) }
+            tab(R.string.nav_search).performClick()
+            tab(R.string.nav_library).performClick()
+            compose.onNodeWithContentDescription(label(R.string.downloads_cancel)).performClick()
+            release.complete(Unit)
+            runBlocking { adding.join() }
+            assertTrue(downloads.preparing.value.none { it in ids })
+            assertEquals(listOf(saved.id), ids.filter { it in downloads.state.value })
+            compose.onNodeWithContentDescription(label(R.string.downloads_add)).performClick()
+            compose.waitUntil(15_000) { ids.all { downloads.completed(it) != null } }
+            compose.onNodeWithContentDescription(label(R.string.downloads_remove)).performClick()
+            compose.onNodeWithText(label(R.string.downloads_confirm_remove)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.action_cancel)).performClick()
+            assertTrue(ids.all { downloads.completed(it) != null })
+        } finally {
+            release.complete(Unit)
+            compose.runOnIdle {
+                container.player.stop()
+                downloads.cancelPending(ids)
+                downloads.remove(ids)
+            }
+            compose.waitUntil(10_000) { ids.none { it in downloads.state.value } }
+        }
+    }
 
     @Test
     fun monthlyRecapNavigatesFromHomeAndSavesPoster() {
@@ -891,21 +1148,36 @@ class VisualReviewTest {
     }
 
     @Test
-    fun swipingTheFullPlayerNeverFlashesAnotherSongsArtwork() {
+    fun allPrimaryTabPairsOpenOnlineAndAfterLosingTheServer() {
         container.appearance.setLanguage("ru")
-        container.appearance.setTheme(Appearance.DARK)
         compose.activityRule.scenario.recreate()
-        val previous = web.dispatcher
-        val colours = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE)
-        val pictured = original.map { it.copy(hasCover = true) }
-        val covers = colours.map { colour ->
-            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
-            java.io.ByteArrayOutputStream().use { output ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-                bitmap.recycle()
-                output.toByteArray()
+        val search = R.string.nav_search
+        val library = R.string.nav_library
+        val home = R.string.nav_home
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)
+        for (offline in listOf(false, true)) {
+            if (offline) {
+                web.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(503).build()
+                }
+                runBlocking { container.api.homeFeed() }
+            }
+            compose.waitUntil(5_000) { container.libraryCache.offline.value == offline }
+            for (page in listOf(search, library, home, library, search, home)) {
+                val button = compose.onNode(tab and hasText(label(page)))
+                button.performClick().assertIsSelected()
+                val expected = when (page) {
+                    search -> label(R.string.search_browse_empty)
+                    library -> label(R.string.nav_favorites)
+                    else -> label(if (offline) R.string.home_empty_downloads else R.string.home_empty_title)
+                }
+                compose.waitUntil(5_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
             }
         }
+    }
+
+    private fun serveSilentTracks() {
+        val previous = web.dispatcher
         val samples = 8000 * 30
         val audio = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()); putInt(36 + samples * 2); put("WAVEfmt ".toByteArray())
@@ -918,6 +1190,31 @@ class VisualReviewTest {
                 val path = request.url.encodedPath
                 if (path.endsWith("/stream")) return MockResponse.Builder().code(200)
                     .addHeader("Content-Type", "audio/wav").body(Buffer().write(audio)).build()
+                return previous.dispatch(request)
+            }
+        }
+    }
+
+    @Test
+    fun swipingTheFullPlayerNeverFlashesAnotherSongsArtwork() {
+        container.appearance.setLanguage("ru")
+        container.appearance.setTheme(Appearance.DARK)
+        compose.activityRule.scenario.recreate()
+        serveSilentTracks()
+        val previous = web.dispatcher
+        val colours = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE)
+        val pictured = original.map { it.copy(hasCover = true) }
+        val covers = colours.map { colour ->
+            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
+            java.io.ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                bitmap.recycle()
+                output.toByteArray()
+            }
+        }
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
                 if (path.endsWith("/cover")) {
                     val index = pictured.indexOfFirst { path.contains("/${it.id}/") }.coerceAtLeast(0)
                     return MockResponse.Builder().code(200).addHeader("Content-Type", "image/png")

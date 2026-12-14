@@ -46,6 +46,14 @@ class Appearance(private val context: Context) {
         chosenLibraryDensity.value = value
     }
 
+    private val grid = MutableStateFlow(preferences.getBoolean(LIBRARY_GRID, false))
+    val libraryGrid: StateFlow<Boolean> = grid
+
+    fun setLibraryGrid(enabled: Boolean) {
+        preferences.edit { putBoolean(LIBRARY_GRID, enabled) }
+        grid.value = enabled
+    }
+
     val language: String get() = preferences.getString(LANGUAGE, "").orEmpty()
 
     fun palette(): Palette {
@@ -91,6 +99,7 @@ class Appearance(private val context: Context) {
         private const val LANGUAGE = "language"
         private const val PLAYER_EFFECTS = "player_effects"
         private const val COVER_TONE = "cover_tone"
+        private const val LIBRARY_GRID = "library_grid"
         private const val LIBRARY_DENSITY = "library_density"
 
         fun localized(base: Context): Context {

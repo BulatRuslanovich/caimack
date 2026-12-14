@@ -103,15 +103,15 @@ class PlayerConnection(
 
     fun connect() = withController { }
 
-    fun play(tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null, offline: Boolean = false) = withController(
+    fun play(tracks: List<Track>, index: Int, source: String? = null, collection: PlaybackCollection? = null, offline: Boolean = false, downloadedOnly: Boolean = false) = withController(
         ConnectCommand.Play(
             tracks.map { it.id }, index, 0.0, true, state.value.shuffle, repeatOf(state.value.repeat),
             source, collection = collection,
         ),
     ) {
         PlaySources.tag(tracks.map { track -> track.id }, source)
-        radio.reset()
-        load(it, tracks, index, collection = collection, offline = offline)
+        radio.reset(downloadedOnly)
+        load(it, tracks, index, collection = collection, offline = offline || downloadedOnly)
     }
 
     fun startRadio(seed: Track, batch: RadioBatch) = withController(ConnectCommand.StartRadio(seed.id)) {

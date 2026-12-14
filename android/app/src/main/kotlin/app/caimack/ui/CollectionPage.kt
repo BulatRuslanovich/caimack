@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -54,17 +57,18 @@ internal fun <T : Any> LoadCollection(
     val background = LocalPalette.current.background
     Load(key, load, error = { retry ->
         Column {
-            CollectionToolbar(null, background, onBack, account)
+            CollectionToolbar(null, { background }, onBack, account)
             Failure(retry)
         }
     }, loading = {
         Column {
-            CollectionToolbar(null, background, onBack, account)
+            CollectionToolbar(null, { background }, onBack, account)
             Loading()
         }
     }, staleContentModifier = Modifier.statusBarsPadding(), content = content)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CollectionPage(
     kind: String,
@@ -87,7 +91,9 @@ internal fun CollectionPage(
             ?: palette.raised,
         tween(400), label = "collection backdrop",
     )
-    val listState = rememberLazyListState()
+    // Prefetch a few upcoming tracks and keep the last screen ready for a reverse scroll.
+    val window = remember { LazyLayoutCacheWindow(aheadFraction = 0.4f, behindFraction = 1f) }
+    val listState = rememberLazyListState(cacheWindow = window)
     val heroProgress by remember(listState) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f else {
@@ -98,6 +104,8 @@ internal fun CollectionPage(
         }
     }
 
+    // Only the toolbar's paint changes on every scroll frame.
+    val showTitle by remember(listState) { derivedStateOf { heroProgress >= 0.66f } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth >= 540.dp && maxHeight < 500.dp
         val coverSize = if (sideBySide) 156.dp else minOf(
@@ -118,8 +126,9 @@ internal fun CollectionPage(
         }
 
         Column(Modifier.fillMaxSize()) {
-            val toolbarColor = lerp(top, lerp(palette.background, top, 0.3f), (heroProgress * 1.6f).coerceAtMost(1f))
-            CollectionToolbar(title, toolbarColor, onBack, account, showTitle = heroProgress >= 0.66f)
+            CollectionToolbar(title, {
+                lerp(top, lerp(palette.background, top, 0.3f), (heroProgress * 1.6f).coerceAtMost(1f))
+            }, onBack, account, showTitle = showTitle)
             selectionBar()
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = playerContentPadding(bottom = 24.dp)) {
                 item {
@@ -151,14 +160,14 @@ internal fun CollectionPage(
 @Composable
 private fun CollectionToolbar(
     title: String?,
-    background: Color,
+    background: () -> Color,
     onBack: () -> Unit,
     account: @Composable () -> Unit,
     showTitle: Boolean = title != null,
 ) {
     val palette = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().background(background).statusBarsPadding()
+        Modifier.fillMaxWidth().drawBehind { drawRect(background()) }.statusBarsPadding()
             .padding(top = LocalNewYearOverlayInset.current)
             .heightIn(min = 52.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

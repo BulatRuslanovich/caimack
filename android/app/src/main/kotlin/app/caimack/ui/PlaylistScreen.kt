@@ -2,8 +2,7 @@
 
 package app.caimack.ui
 
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import app.caimack.haptics.PlayerHaptic
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,7 +84,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit) {
+internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, downloadedOnly: Boolean = false, account: @Composable () -> Unit) {
     val container = LocalContainer.current
     val api = catalogApi()
     val local = LocalOfflineLibrary.current
@@ -94,14 +93,14 @@ internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack
             if (!local) kotlinx.coroutines.withContext(Dispatchers.IO) { container.downloadedCatalog.remember(playlist) }
         }
     }, onBack, account) { loaded ->
-        PlaylistContent(loaded, play, onBack, account)
+        PlaylistContent(loaded, play, onBack, account, downloadedOnly)
     }
 }
 
 private enum class Editing { None, Manage, Details, Delete, Order, Sort, Catalog, CopySelected, CopyAll }
 
 @Composable
-private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit) {
+private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, account: @Composable () -> Unit, downloadedOnly: Boolean) {
     val container = LocalContainer.current
     val remote = LocalRemote.current
     val scope = rememberCoroutineScope()
@@ -118,14 +117,19 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
     var selection by remember(loaded.id) { mutableStateOf<Set<String>?>(null) }
     var busy by remember(loaded.id) { mutableStateOf(false) }
     var radioLoading by remember(loaded.id) { mutableStateOf(false) }
-    val displayed = remember(playlist, sort) { sort.tracks(playlist) }
-    val selected = displayed.filter { it.id in selection.orEmpty() }
     val local = LocalOfflineLibrary.current
     val available = LocalAvailableTracks.current
+    val displayed = remember(playlist, sort, downloadedOnly, available) {
+        val sorted = sort.tracks(playlist)
+        if (downloadedOnly) sorted.filter { it.id in available } else sorted
+    }
+    val selected = remember(displayed, selection) {
+        selection?.let { ids -> displayed.filter { it.id in ids } }.orEmpty()
+    }
     val owner = me != null && playlist.ownerId == me
     val canEditTracks = owner && (!local || container.syncStore.active && container.syncStore.snapshot != null)
     val canManage = owner && !local
-    val canRecommend = recommendationsEnabled() && !local
+    val canRecommend = recommendationsEnabled() && !local && !downloadedOnly
     val say = { message: String -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
 
     BackHandler(selection != null && editing == Editing.None && !busy) { selection = null }
@@ -379,7 +383,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         description = playlist.description,
         facts = listOf(
             stringResource(R.string.playlists_by, playlist.ownerName),
-            pluralStringResource(R.plurals.count_tracks, playlist.tracks.size, playlist.tracks.size),
+            collectionTrackCount(displayed.size, playlist.tracks.size, downloadedOnly),
         ),
         backdrop = backdrop,
         onBack = onBack,
@@ -409,7 +413,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
         cover = { PlaylistArtwork(cover, coverTracks, playlist.name, it) },
         actions = {
             Actions(
-                displayed, play,
+                displayed, play, downloadedOnly = downloadedOnly, downloadTracks = playlist.tracks,
                 onMore = if (!busy && (canManage || displayed.isNotEmpty() || canRecommend && !radioLoading)) {
                     { editing = Editing.Manage }
                 } else null,
@@ -447,7 +451,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
             }
         }
         if (displayed.isEmpty()) {
-            item { Empty(stringResource(R.string.playlists_empty_playlist_title)) }
+            item { Empty(stringResource(if (downloadedOnly) R.string.downloads_empty_title else R.string.playlists_empty_playlist_title)) }
         } else {
             itemsIndexed(displayed, key = { _, track -> track.id }) { index, track ->
                 TrackRow(
@@ -460,6 +464,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
                     onRemoveFromPlaylist = if (canManage) ({ removeTrack(track) }) else null,
                     checked = selection?.let { track.id in it },
                     selectionEnabled = !busy,
+                    downloadedOnly = downloadedOnly,
                 )
             }
         }
@@ -486,16 +491,16 @@ private fun ManageSheet(
     val palette = LocalPalette.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.popover) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            if (canCopy) SheetRow(stringResource(R.string.playlist_copy_all), Lucide.ListMusic, onCopy)
-            if (canRecommend) SheetRow(stringResource(R.string.playlist_radio), Lucide.Radio, onRadio)
+            if (canCopy) SheetRow(stringResource(R.string.playlist_copy_all), Lucide.ListMusic, onClick = onCopy)
+            if (canRecommend) SheetRow(stringResource(R.string.playlist_radio), Lucide.Radio, onClick = onRadio)
             if (canManage) {
                 if (canCopy || canRecommend) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-                SheetRow(stringResource(R.string.playlist_edit), Lucide.Pencil, onDetails)
-                SheetRow(stringResource(if (hasCover) R.string.playlist_change_cover else R.string.playlist_add_cover), Lucide.Image, onCover)
-                if (hasCover) SheetRow(stringResource(R.string.playlist_remove_cover), Lucide.X, onRemoveCover)
-                if (canReorder) SheetRow(stringResource(R.string.playlist_reorder), Lucide.GripVertical, onOrder)
+                SheetRow(stringResource(R.string.playlist_edit), Lucide.Pencil, onClick = onDetails)
+                SheetRow(stringResource(if (hasCover) R.string.playlist_change_cover else R.string.playlist_add_cover), Lucide.Image, onClick = onCover)
+                if (hasCover) SheetRow(stringResource(R.string.playlist_remove_cover), Lucide.X, onClick = onRemoveCover)
+                if (canReorder) SheetRow(stringResource(R.string.playlist_reorder), Lucide.GripVertical, onClick = onOrder)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-                SheetRow(stringResource(R.string.playlist_delete), Lucide.Trash2, onDelete)
+                SheetRow(stringResource(R.string.playlist_delete), Lucide.Trash2, onClick = onDelete)
             }
         }
     }
@@ -508,7 +513,7 @@ private fun Reorder(tracks: List<Track>, onCancel: () -> Unit, onDone: (List<Tra
     var dragged by remember { mutableStateOf<Int?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState()
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalUiHaptics.current
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -546,12 +551,12 @@ private fun Reorder(tracks: List<Track>, onCancel: () -> Unit, onDone: (List<Tra
                         Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(
-                        Modifier.size(48.dp).pointerInput(index) {
+                        Modifier.size(48.dp).pointerInput(index, haptics) {
                             detectDragGestures(
                                 onDragStart = {
                                     dragged = index
                                     offset = 0f
-                                    haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                    haptics(PlayerHaptic.SwipeArmed)
                                 },
                                 onDragEnd = {
                                     dragged = null
@@ -567,7 +572,7 @@ private fun Reorder(tracks: List<Track>, onCancel: () -> Unit, onDone: (List<Tra
                                 val (target, shift) = swapTarget(list, index, offset) ?: return@detectDragGestures
                                 order = order.toMutableList().apply { add(indexOf(target), removeAt(indexOf(index))) }
                                 offset -= shift
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                                haptics(PlayerHaptic.Tick)
                             }
                         },
                         contentAlignment = Alignment.Center,

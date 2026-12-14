@@ -8,10 +8,11 @@ use uuid::Uuid;
 use super::dto::{AlbumDto, ArtistDto, GenreDto, TrackDto};
 use super::{albums, artists, genres, tracks};
 use crate::AppResult;
+use crate::library::playlists::{self, PlaylistDto};
 use crate::paging::{PageRequest, Paged};
 use crate::text::normalize_key;
 
-const MINIMUM_SEARCH_LENGTH: usize = 3;
+const MINIMUM_SEARCH_LENGTH: usize = 2;
 const MAX_LIMIT: i64 = 50;
 const POPULAR_LIMIT: i64 = 12;
 
@@ -100,6 +101,7 @@ pub struct SearchResult {
     pub albums: Vec<AlbumDto>,
     pub tracks: Vec<TrackDto>,
     pub genres: Vec<GenreDto>,
+    pub playlists: Vec<PlaylistDto>,
     pub top: Option<SearchTopResult>,
 }
 
@@ -158,7 +160,14 @@ pub async fn popular(db: &PgPool, user: Uuid) -> AppResult<PopularSearch> {
 
 pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) -> AppResult<SearchResult> {
     let Some(term) = SearchTerm::for_search(query) else {
-        return Ok(SearchResult { artists: vec![], albums: vec![], tracks: vec![], genres: vec![], top: None });
+        return Ok(SearchResult {
+            artists: vec![],
+            albums: vec![],
+            tracks: vec![],
+            genres: vec![],
+            playlists: vec![],
+            top: None,
+        });
     };
     let limit = limit.clamp(1, MAX_LIMIT);
     let query = |kind: SearchResultKind, mut query: QueryBuilder<Postgres>| {
@@ -175,6 +184,14 @@ pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) ->
     let tracks = tracks::fetch(db, query(Track, tracks::select(user))).await?;
     let genres: Vec<GenreDto> =
         query(Genre, QueryBuilder::new(genres::GENRE_SELECT)).build_query_as().fetch_all(db).await?;
+
+    let mut query = playlists::select();
+    query.push(" WHERE (p.is_public OR p.user_id = ").push_bind(user).push(") AND ");
+    push_like(&mut query, "lower(p.name)", &term);
+    query.push(" ORDER BY ");
+    rank("lower(p.name)", &term, &mut query);
+    query.push(", lower(p.name), p.id LIMIT ").push_bind(limit);
+    let playlists = playlists::fetch(db, query).await?;
 
     let leaders = [
         (SearchResultKind::Artist, artists.first().map(|a| a.name.as_str())),
@@ -196,7 +213,7 @@ pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) ->
         genre: (kind == SearchResultKind::Genre).then(|| genres[0].clone()),
     });
 
-    Ok(SearchResult { artists, albums, tracks, genres, top })
+    Ok(SearchResult { artists, albums, tracks, genres, playlists, top })
 }
 
 fn evaluate_rank(value: &str, term: &str) -> u8 {
@@ -329,8 +346,11 @@ mod tests {
     }
 
     #[test]
-    fn short_queries_do_not_search() {
-        assert!(SearchTerm::for_search(Some("ab")).is_none());
+    fn search_requires_two_characters_after_normalization() {
+        assert!(SearchTerm::for_search(Some(" я ")).is_none());
+        assert!(SearchTerm::for_search(Some("🎵")).is_none());
+        assert_eq!(SearchTerm::for_search(Some(" No ")).unwrap().value, "no");
+        assert_eq!(SearchTerm::for_search(Some("Ёж")).unwrap().value, "ёж");
     }
 
     #[test]

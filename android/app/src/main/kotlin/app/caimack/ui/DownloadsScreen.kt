@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +81,13 @@ internal fun DownloadsContent(
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
+    var removing by remember { mutableStateOf<List<String>?>(null) }
+    removing?.let { ids ->
+        ConfirmDownloadRemoval({ removing = null }) {
+            removing = null
+            remove(ids)
+        }
+    }
     val ready = entries.filter { it.done }.map { it.track!! }
     val pending = entries.count { !it.done }
 
@@ -95,8 +105,8 @@ internal fun DownloadsContent(
         }
         if(library.isNotEmpty()) {
             item { Text(stringResource(R.string.sync_progress,synchronized.completed,synchronized.total),Modifier.padding(16.dp),style=Type.small) }
-            item { PlayActions(Modifier.padding(horizontal=16.dp,vertical=8.dp),trackIds=library.map { it.id },onPlay={play(library,0)}) }
-            itemsIndexed(library,key={_,track -> "sync-${track.id}"}) { index,track -> TrackRow(track,{play(library,index)}) }
+            item { PlayActions(downloadedOnly = true, modifier = Modifier.padding(horizontal=16.dp,vertical=8.dp),trackIds=library.map { it.id },onPlay={play(library,0)}) }
+            itemsIndexed(library,key={_,track -> "sync-${track.id}"}) { index,track -> TrackRow(track, { play(library, index) }, downloadedOnly = true) }
         }
 
         if (entries.isEmpty() && library.isEmpty()) {
@@ -111,7 +121,7 @@ internal fun DownloadsContent(
                     Text(pluralStringResource(R.plurals.count_tracks, ready.size, ready.size), style = Type.small, color = palette.muted)
                     if (pending > 0) Text(pluralStringResource(R.plurals.downloads_pending, pending, pending), style = Type.small, color = palette.muted)
                 }
-                TextButton(onClick = { remove(entries.map { it.track!!.id }) }) {
+                TextButton(onClick = { removing = entries.map { it.track!!.id } }) {
                     Text(stringResource(R.string.downloads_remove_all), color = palette.muted)
                 }
             }
@@ -119,7 +129,7 @@ internal fun DownloadsContent(
 
         if (ready.isNotEmpty()) {
             item {
-                PlayActions(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = ready.map { it.id }, onPlay = { play(ready, 0) })
+                PlayActions(downloadedOnly = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = ready.map { it.id }, onPlay = { play(ready, 0) })
             }
         }
 
@@ -127,7 +137,7 @@ internal fun DownloadsContent(
             val track = entry.track!!
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    TrackRow(track, { if (entry.done) play(ready, ready.indexOf(track)) })
+                    TrackRow(track, { if (entry.done) play(ready, ready.indexOf(track)) }, downloadedOnly = true)
                 }
                 Box(
                     Modifier.padding(end = 8.dp).size(48.dp).clip(Radius.row).clickable { remove(listOf(track.id)) },
@@ -148,4 +158,15 @@ internal fun DownloadsContent(
             }
         }
     }
+}
+
+@Composable
+internal fun ConfirmDownloadRemoval(dismiss: () -> Unit, remove: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.downloads_confirm_remove)) },
+        text = { Text(stringResource(R.string.downloads_confirm_hint)) },
+        confirmButton = { TextButton(onClick = remove) { Text(stringResource(R.string.downloads_remove_all)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }

@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import app.caimack.haptics.PlayerHaptic
 import app.caimack.R
 import app.caimack.api.HomeBlock
 import app.caimack.api.SearchResults
@@ -134,13 +135,13 @@ private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: Bo
         if (fallback && tracks.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.home_downloaded), Modifier.weight(1f), style = Type.section)
-                CollectionPlayButton(tracks.map { it.id }) { container.player.play(tracks, 0, "home:downloads") }
+                CollectionPlayButton(tracks.map { it.id }, downloadedOnly = true) { container.player.play(tracks, 0, "home:downloads", downloadedOnly = true) }
             }
         }
         if (audiobooks != null) homeAudiobook(audiobooks)
         if (tracks.isEmpty()) item { Empty(stringResource(if (fallback) R.string.home_empty_downloads else R.string.downloads_empty_title)) }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
-            TrackRow(track, onClick = { container.player.play(tracks, index, "home:downloads") }, playbackInTitle = true)
+            TrackRow(track, downloadedOnly = true, playbackInTitle = true, onClick = { container.player.play(tracks, index, "home:downloads", downloadedOnly = true) })
         }
     }
 }
@@ -152,6 +153,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
     val library by container.localLibrary.collectAsStateWithLifecycle()
     Load(
         key = "home",
+        tabContent = true,
         load = {
             if (!offline) {
                 container.flushSignals()
@@ -183,7 +185,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
         },
         loading = {
             HomeFeed(emptyList(), nav, audiobooks, filters) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) { RecordLoading(44.dp) }
+                Loading()
             }
         },
     ) { blocks ->
@@ -296,7 +298,9 @@ private fun Block(block: HomeBlock, nav: NavController, shown: Set<String>, seen
         block.baseKey in setOf("forYou", "artistsForYou") -> block.reason?.let { reasonLabel(it) }
         else -> null
     }
-    val seeAll = blockLink(block)?.let { route -> { nav.navigate(route) } }
+    val seeAll = blockLink(block)?.let { route ->
+        { if (route is SearchRoute) nav.openSection(route) else nav.navigate(route) }
+    }
     val tracks = block.tracks.orEmpty()
 
     when (block.layout) {
@@ -431,13 +435,14 @@ private fun Collage(collage: List<Track>, lead: Track, modifier: Modifier) {
 }
 
 @Composable
-internal fun CollectionPlayButton(trackIds: List<String>, enabled: Boolean = true, size: Dp = 52.dp, iconSize: Dp = 22.dp, onPlay: () -> Unit) {
+internal fun CollectionPlayButton(trackIds: List<String>, enabled: Boolean = true, size: Dp = 52.dp, iconSize: Dp = 22.dp, downloadedOnly: Boolean = false, onPlay: () -> Unit) {
     val player = LocalContainer.current.player
     val state by player.state.collectAsStateWithLifecycle()
     val available = LocalAvailableTracks.current
     val collection = if (LocalOfflineLibrary.current) trackIds.filter { it in available } else trackIds
-    val automatic = displayedRadio().notes.keys
-    val active = matchesCollection(collection, state.queue.map { it.id }, state.current?.id, automatic)
+    val radio = displayedRadio()
+    val active = downloadedOnly == radio.downloadedOnly &&
+        matchesCollection(collection, state.queue.map { it.id }, state.current?.id, radio.notes.keys)
     CollectionTransportButton(active && state.playing, enabled, size, iconSize) {
         if (active) player.toggle() else onPlay()
     }
@@ -453,7 +458,7 @@ internal fun CollectionTransportButton(
 ) {
     val palette = LocalPalette.current
     Box(
-        Modifier.size(size).clip(CircleShape).background(palette.action).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        Modifier.size(size).clip(CircleShape).background(palette.action).clickable(enabled = enabled, role = Role.Button, onClick = hapticClick(PlayerHaptic.Button, onClick)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(if (playing) Lucide.Pause else Lucide.Play,
@@ -463,9 +468,9 @@ internal fun CollectionTransportButton(
 }
 
 @Composable
-fun PlayActions(modifier: Modifier = Modifier, enabled: Boolean = true, trackIds: List<String> = emptyList(), onPlay: () -> Unit) {
+fun PlayActions(modifier: Modifier = Modifier, enabled: Boolean = true, trackIds: List<String> = emptyList(), downloadedOnly: Boolean = false, onPlay: () -> Unit) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        CollectionPlayButton(trackIds, enabled = enabled, onPlay = onPlay)
+        CollectionPlayButton(trackIds, enabled = enabled, downloadedOnly = downloadedOnly, onPlay = onPlay)
         CollectionShuffleButton(enabled)
     }
 }
@@ -511,7 +516,7 @@ internal fun QuickTiles(block: HomeBlock, nav: NavController) {
     if (count == 0) return
 
     Column(Modifier.testTag("home-recent"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(stringResource(R.string.home_quick_picks), onSeeAll = { nav.navigate(RecentRoute) })
+        SectionHeader(stringResource(R.string.home_quick_picks), onSeeAll = { nav.navigate(RecentRoute()) })
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             val gap = 8.dp
             val share = (maxWidth - gap * (count - 1)) / count
@@ -597,8 +602,8 @@ private fun blockTitle(block: HomeBlock): String {
 
 private fun blockLink(block: HomeBlock): Any? = when (block.baseKey) {
     "dailyMix" -> MixRoute("daily")
-    "favorites" -> FavoritesRoute
-    "quickTiles" -> RecentRoute
+    "favorites" -> FavoritesRoute()
+    "quickTiles" -> RecentRoute()
     "newArrivals" -> MixRoute("new")
     "yourPlaylists" -> SearchRoute(SearchCategory.Playlists)
     "artistsForYou" -> SearchRoute(SearchCategory.Artists)

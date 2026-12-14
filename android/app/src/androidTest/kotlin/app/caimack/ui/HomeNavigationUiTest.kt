@@ -180,6 +180,8 @@ class HomeNavigationUiTest {
                     filter.performTouchInput { click() }
                     node(R.string.nav_search).performTouchInput { click() }.assertIsSelected()
                     home.performTouchInput { click() }
+                    filter.assertIsDisplayed().assertIsSelected()
+                    home.performTouchInput { click() }
                     all.assertIsDisplayed().assertIsSelected()
                 }
             } finally {

@@ -29,10 +29,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -63,13 +65,20 @@ import kotlinx.coroutines.CancellationException
 const val TRACK_PAGE_SIZE = 50
 const val CARD_PAGE_SIZE = 60
 
-class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspend (Int) -> Paged<T>) {
+class Pager<T : Any>(
+    private val scope: CoroutineScope,
+    private val restorePage: Int = 0,
+    private val load: suspend (Int) -> Paged<T>,
+) {
     val items = mutableStateListOf<T>()
     var total by mutableStateOf<Int?>(null)
         private set
     var failed by mutableStateOf(false)
         private set
     private var page = 0
+    internal val savedPage: Int get() = if (restoring) restorePage else page
+    internal var restoring by mutableStateOf(restorePage > 0)
+        private set
     private var hasMore = true
     private var request: Job? = null
     fun cancel() { request?.cancel() }
@@ -79,15 +88,18 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspen
         request = scope.launch {
             failed = false
             try {
-                val next = page + 1
-                val result = withNetworkRetries { load(next) }
-                check(result.page == next && result.pageSize > 0) { "Invalid catalog page" }
-                val moreAvailable = next.toLong() * result.pageSize < result.total
-                check(!moreAvailable || result.items.isNotEmpty()) { "Incomplete catalog page" }
-                page = next
-                hasMore = moreAvailable
-                items += result.items
-                total = result.total
+                do {
+                    val next = page + 1
+                    val result = withNetworkRetries { load(next) }
+                    check(result.page == next && result.pageSize > 0) { "Invalid catalog page" }
+                    val moreAvailable = next.toLong() * result.pageSize < result.total
+                    check(!moreAvailable || result.items.isNotEmpty()) { "Incomplete catalog page" }
+                    page = next
+                    hasMore = moreAvailable
+                    items += result.items
+                    total = result.total
+                } while (page < restorePage && hasMore)
+                restoring = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -102,7 +114,13 @@ class Pager<T : Any>(private val scope: CoroutineScope, private val load: suspen
 fun <T : Any> rememberPager(key: String, load: suspend (Int) -> Paged<T>): Pager<T> {
     val scope = rememberCoroutineScope()
     val local = LocalOfflineLibrary.current
-    val pager = remember(key, local) { Pager(scope, load) }
+    // Restoring an index against a spinner or just page one would clamp it to the start.
+    // Save only the page number, never thousands of media objects in the activity bundle.
+    val pager = key(key, local) {
+        rememberSaveable(saver = Saver<Pager<T>, Int>(
+            save = { it.savedPage }, restore = { Pager(scope, it, load) },
+        )) { Pager(scope, load = load) }
+    }
     LaunchedEffect(pager) { pager.more() }
     DisposableEffect(pager) { onDispose { pager.cancel() } }
     return pager
@@ -135,6 +153,10 @@ fun <T : Any> PagedColumn(
     header: LazyListScope.() -> Unit,
     row: @Composable (Int, T) -> Unit,
 ) {
+    if (pager.restoring) {
+        if (pager.failed) Failure { pager.more(retry = true) } else Loading()
+        return
+    }
     val state = rememberLazyListState()
     PrefetchPages(pager) {
         val layout = state.layoutInfo
@@ -164,6 +186,10 @@ fun <T : Any> PagedGrid(
     header: LazyGridScope.() -> Unit,
     cell: @Composable (T) -> Unit,
 ) {
+    if (pager.restoring) {
+        if (pager.failed) Failure { pager.more(retry = true) } else Loading()
+        return
+    }
     val density = LocalLibraryDensity.current
     val state = rememberLazyGridState()
     PrefetchPages(pager) {
@@ -209,6 +235,7 @@ internal fun TrackPage(
     key: String, title: String?, emptyTitle: String, emptyDescription: String?,
     play: (List<Track>, Int) -> Unit,
     toolbar: (@Composable () -> Unit)? = null,
+    showAlbum: Boolean = false,
     load: suspend (Int) -> Paged<Track>,
 ) {
     val pager = rememberPager(key, load)
@@ -262,7 +289,7 @@ internal fun TrackPage(
                 if (preparing) Text(stringResource(R.string.tracks_preparing), style = Type.small, color = LocalPalette.current.muted)
             }
         }
-    }) { index, track -> TrackRow(track, { play(pager.items, index) }) }
+    }) { index, track -> TrackRow(track, { play(pager.items, index) }, showAlbum = showAlbum) }
 }
 
 @Composable
@@ -272,6 +299,7 @@ fun TracksScreen(query: String, play: (List<Track>, Int) -> Unit) {
     // Keep controls mounted while the paged result reloads.
     TrackPage("tracks:$query:$sort", null,
         stringResource(if (query.isBlank()) R.string.tracks_empty else R.string.tracks_no_match), null, play,
+        showAlbum = query.isNotBlank(),
         toolbar = {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OptionSelector(stringResource(R.string.tracks_sort), sort, listOf(
@@ -281,6 +309,31 @@ fun TracksScreen(query: String, play: (List<Track>, Int) -> Unit) {
             }
         },
     ) { api.tracks(it, TRACK_PAGE_SIZE, sort, query.takeIf { it.isNotBlank() }) }
+}
+
+@Composable
+internal fun DownloadedTrackPage(play: (List<Track>, Int) -> Unit, favorites: Boolean) {
+    val api = catalogApi()
+    val available = LocalAvailableTracks.current
+    val title = stringResource(if (favorites) R.string.nav_favorites else R.string.nav_recently_played)
+    Load(if (favorites) "favorites:all" else "recent:all", {
+        collectionTracks { page ->
+            if (favorites) api.favorites(page, TRACK_PAGE_SIZE) else api.recentlyPlayed(page, TRACK_PAGE_SIZE)
+        }
+    }) { all ->
+        val tracks = remember(all, available) { all.filter { it.id in available } }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 16.dp)) {
+            item { PageTitle(title, collectionTrackCount(tracks.size, all.size, true)) }
+            if (tracks.isEmpty()) item { Empty(stringResource(R.string.downloads_empty_title)) }
+            else item {
+                PlayActions(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), trackIds = tracks.map { it.id },
+                    downloadedOnly = true) { play(tracks, 0) }
+            }
+            itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                TrackRow(track, { play(tracks, index) }, downloadedOnly = true)
+            }
+        }
+    }
 }
 
 @Composable

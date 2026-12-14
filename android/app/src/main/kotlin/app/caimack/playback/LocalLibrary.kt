@@ -9,22 +9,34 @@ data class LocalLibrary(
     val account: String? = null,
     val trackIds: Set<String> = emptySet(),
     val syncedTracks: List<Track> = emptyList(),
-    val collections: Set<Pair<String, String>> = emptySet(),
+    val collections: Map<Pair<String, String>, Int> = emptyMap(),
     val syncedBytes: Long = 0,
     val availableTracks: List<Track> = emptyList(),
 )
 
 /** Build once per catalog change; rows only need constant-time membership lookups. */
 internal fun collectionAvailability(tracks: List<Track>, playlists: List<PlaylistDetail>,
-    syncedMembership: JsonObject?): Set<Pair<String, String>> = buildSet {
-    val ids = tracks.mapTo(hashSetOf()) { it.id }
-    tracks.forEach { track ->
-        track.albumId?.let { add("album" to it) }
-        add("artist" to track.artistId)
-        track.artists.orEmpty().forEach { add("artist" to it.id) }
+    syncedMembership: JsonObject?): Map<Pair<String, String>, Int> = buildMap {
+    val ids = hashSetOf<String>()
+    fun count(kind: String, id: String) {
+        val key = kind to id
+        put(key, getOrDefault(key, 0) + 1)
     }
-    playlists.forEach { if (it.tracks.any { track -> track.id in ids }) add("playlist" to it.id) }
+    for (track in tracks) {
+        if (!ids.add(track.id)) continue
+        track.albumId?.let { count("album", it) }
+        count("artist", track.artistId)
+        track.artists.orEmpty().distinctBy { it.id }.forEach {
+            if (it.id != track.artistId) count("artist", it.id)
+        }
+    }
+    for (playlist in playlists) {
+        if (playlist.id in syncedMembership.orEmpty()) continue
+        val available = playlist.tracks.count { it.id in ids }
+        if (available > 0) put("playlist" to playlist.id, available)
+    }
     syncedMembership.orEmpty().forEach { (id, members) ->
-        if ((members as? JsonArray).orEmpty().any { it.jsonPrimitive.content in ids }) add("playlist" to id)
+        val available = (members as? JsonArray).orEmpty().count { it.jsonPrimitive.content in ids }
+        if (available > 0) put("playlist" to id, available)
     }
 }

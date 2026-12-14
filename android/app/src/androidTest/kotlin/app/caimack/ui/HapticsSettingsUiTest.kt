@@ -52,13 +52,15 @@ class HapticsSettingsUiTest {
             assertFalse(preferences.musicEnabled.value)
             val touch = compose.onNodeWithContentDescription(localized.getString(R.string.settings_touch_haptics))
             val music = compose.onNodeWithContentDescription(localized.getString(R.string.settings_music_haptics))
+            compose.onNodeWithText(localized.getString(R.string.settings_touch_haptics)).assertIsDisplayed()
+            compose.onNodeWithText(localized.getString(R.string.settings_touch_haptics_hint)).assertDoesNotExist()
+            compose.onAllNodes(hasClickAction()).assertCountEquals(2)
             if (preferences.tactileAvailable) {
                 touch.assertIsOn().performClick()
                 assertFalse(preferences.touchEnabled.value)
                 assertFalse(HapticsPreferences(context).touchEnabled.value)
-                compose.onNodeWithText(localized.getString(R.string.settings_haptics_preview)).assertIsNotEnabled()
-                touch.performClick()
-                compose.onNodeWithText(localized.getString(R.string.settings_haptics_preview)).performClick()
+                touch.assertIsOff().performClick().assertIsOn()
+                assertTrue(HapticsPreferences(context).touchEnabled.value)
             } else touch.assertIsNotEnabled()
             if (preferences.musicAvailable) {
                 music.assertIsOff().performClick()

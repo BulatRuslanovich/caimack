@@ -37,6 +37,10 @@ import okhttp3.OkHttpClient
 @OptIn(UnstableApi::class)
 data class Offline(val download: Download, val track: Track?, val intact: Boolean = true) {
     val done: Boolean get() = intact && download.state == Download.STATE_COMPLETED
+    val pending: Boolean get() = when (download.state) {
+        Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_STOPPED, Download.STATE_RESTARTING -> true
+        else -> false
+    }
     val percent: Float get() = download.percentDownloaded.coerceIn(0f, 100f)
 }
 
@@ -74,7 +78,21 @@ class Downloads(
         return prefix
     }
 
+    // Keep requests scoped to their Media3 account IDs until the service acknowledges them.
+    private class Submission(var sent: Boolean = false, var cancelled: Boolean = false)
+    private val submissions = java.util.concurrent.ConcurrentHashMap<String, Submission>()
+    private val preparingIds = MutableStateFlow<Set<String>>(emptySet())
+    internal val preparing: StateFlow<Set<String>> = preparingIds
+
+    @Synchronized private fun publishPreparing() {
+        val prefix = owner()?.plus("manual:")
+        preparingIds.value = submissions.keys.mapNotNullTo(mutableSetOf()) {
+            if (prefix != null && it.startsWith(prefix)) it.removePrefix(prefix) else null
+        }
+    }
+
     fun refreshOwner() {
+        publishPreparing()
         current.value = indexed.values.filter(::visible).sortedBy { it.download.request.id.contains(":manual:") }
             .associateBy { it.track!!.id }
     }
@@ -97,6 +115,12 @@ class Downloads(
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
                 val entry = offlineOf(download)
                 indexed[download.request.id] = entry
+                val id = download.request.id
+                if (submissions[id]?.sent == true) {
+                    val request = submissions.remove(id)
+                    publishPreparing()
+                    if (request?.cancelled == true && entry.pending) downloadManager.removeDownload(id)
+                }
                 if (visible(entry)) current.value = current.value + (entry.track!!.id to entry)
             }
 
@@ -157,14 +181,48 @@ class Downloads(
     fun tracks(): List<Track> = (libraryEntries() + current.value.values.filter(::visible))
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
-    suspend fun add(tracks: List<Track>, settings: UserSettings, active: () -> Boolean) {
-        val prefix = owner() ?: return
-        for (track in missing(tracks)) {
-            if (!active()) return
-            val request = request(track, settings, prefix + "manual:")
-            if (prefix != owner() || !active() || !canDownload()) return
-            DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
+    suspend fun add(
+        tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
+        beforeDownload: suspend () -> Unit = {},
+    ) = withContext(Dispatchers.Main.immediate) {
+        val prefix = owner()?.plus("manual:") ?: return@withContext
+        if (!active()) return@withContext
+        val batch = missing(tracks).associateBy { prefix + it.id }.filterKeys { !submissions.containsKey(it) }
+        if (batch.isEmpty()) return@withContext
+        val requests = batch.mapValues { Submission() }
+        submissions.putAll(requests)
+        publishPreparing()
+        try {
+            withContext(Dispatchers.IO) { beforeDownload() }
+            for ((id, track) in batch) {
+                val submission = requests.getValue(id)
+                if (submission.cancelled) continue
+                if (!active() || !canDownload() || prefix != owner()?.plus("manual:")) break
+                val request = request(track, settings, prefix)
+                if (submission.cancelled || completed(track.id) != null) continue
+                if (!active() || !canDownload() || prefix != owner()?.plus("manual:")) break
+                DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
+                submission.sent = true
+                kotlinx.coroutines.yield()
+            }
+        } finally {
+            requests.forEach { (id, request) -> if (!request.sent) submissions.remove(id, request) }
+            publishPreparing()
         }
+    }
+
+    @androidx.annotation.MainThread
+    fun cancelPending(trackIds: Collection<String>) {
+        val prefix = owner()?.plus("manual:") ?: return
+        trackIds.forEach { trackId ->
+            val id = prefix + trackId
+            submissions[id]?.let {
+                it.cancelled = true
+                if (!it.sent) submissions.remove(id)
+            }
+            if (indexed[id]?.pending == true) manager.removeDownload(id)
+        }
+        publishPreparing()
     }
 
     suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> {

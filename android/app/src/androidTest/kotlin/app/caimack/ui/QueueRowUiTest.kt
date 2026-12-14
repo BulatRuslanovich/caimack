@@ -60,7 +60,12 @@ class QueueRowUiTest {
         show()
         compose.onNodeWithContentDescription(context.getString(R.string.queue_reorder, track.title)).assertDoesNotExist()
         compose.onNodeWithContentDescription(context.getString(R.string.queue_more, track.title)).performClick()
+        val sheet = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle))
+        sheet.assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.queue_move_down)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.queue_remove_action)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.queue_move_up)).performClick()
+        sheet.assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, moved) }
     }
 

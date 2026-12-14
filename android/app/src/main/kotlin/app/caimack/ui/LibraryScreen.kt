@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
+import app.caimack.haptics.PlayerHaptic
 import app.caimack.api.LibraryItem
 import app.caimack.api.LibraryFolder
 import app.caimack.api.LibraryChange
@@ -72,8 +73,8 @@ fun LibraryScreen(nav: NavController, initialFilter: String = "all", account: @C
     val api = LocalContainer.current.api
     val loading: @Composable () -> Unit = { LibraryStatus(account) { Loading() } }
     val error: @Composable (() -> Unit) -> Unit = { retry -> LibraryStatus(account) { Failure(retry) } }
-    Load(LIBRARY_FOLDERS, { api.libraryFolders() }, loading = loading, error = error) { folders ->
-        Load(LIBRARY_ORDER, { api.libraryOrder() }, loading = loading, error = error) { order ->
+    Load(LIBRARY_FOLDERS, { api.libraryFolders() }, loading = loading, error = error, tabContent = true) { folders ->
+        Load(LIBRARY_ORDER, { api.libraryOrder() }, loading = loading, error = error, tabContent = true) { order ->
             LibraryBrowser(nav, folders, order, initialFilter, account)
         }
     }
@@ -102,7 +103,9 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val audiobookCatalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
     val filter = if (!audiobooksEnabled && selectedFilter == "audiobook") "all" else selectedFilter
-    val savedBooks = if (audiobooksEnabled) audiobookCatalog.books.filter { it.saved } else emptyList()
+    val savedBooks = remember(audiobooksEnabled, audiobookCatalog.books) {
+        if (audiobooksEnabled) audiobookCatalog.books.filter { it.saved } else emptyList()
+    }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     val available = LocalAvailableCollections.current
     val availableTracks = LocalAvailableTracks.current
@@ -154,7 +157,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     var organizing by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val failure = stringResource(R.string.collection_failed)
-    var grid by rememberSaveable { mutableStateOf(false) }
+    val grid by container.appearance.libraryGrid.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -171,8 +174,10 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val query = search.trim()
     val downloadsTitle = stringResource(R.string.downloads_title)
     val showFavorites = (!downloadedOnly || (favoriteCount ?: 0) > 0) && folderId == null && (filter == "all" || filter == "playlist") && stringResource(R.string.nav_favorites).contains(query, ignoreCase = true)
+    var refreshOnResume by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { refreshOnResume = true }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (!local) scope.launch {
+        if (!local && refreshOnResume) scope.launch {
             libraryMutation.withLock {
                 try {
                     remote.refreshLibrary(container.api)
@@ -182,6 +187,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 }
             }
         }
+        refreshOnResume = false
     }
     if (creating) PlaylistDialog(stringResource(R.string.playlist_new), onDismiss = { creating = false }) { changes ->
         val created = container.api.createPlaylist(changes)
@@ -258,36 +264,57 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
         LibraryFilters(filter, downloadedOnly, audiobooksEnabled, { selectedFilter = it }, { downloadedOnly = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" } }, modifier = Modifier.weight(1f)) { Text(stringResource(when (sort) { "name" -> R.string.collection_name; "recent" -> R.string.collection_recent; else -> R.string.collection_manual }), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            TextButton(onClick = { nav.navigate(RecentRoute) }) {
+            TextButton(onClick = { nav.navigate(RecentRoute(downloadedOnly)) }) {
                 Icon(Lucide.History, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.nav_recently_played))
             }
-            IconButton(onClick = { grid = !grid }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
+            IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
         }
-        Load(SAVED_LIBRARY, { api.savedLibrary() }) { library ->
-            val eligible = if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
-            val availableFolders = remember(eligible, folders) { libraryFolderAncestors(eligible, folders) }
-            val shown = eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) && "${it.title} ${it.subtitle}".contains(query, ignoreCase = true) }
-            val shownBooks = if ((filter == "all" || filter == "audiobook") && (folderId == null || query.isNotEmpty())) {
-                savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
-            } else emptyList()
+        Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true) { library ->
+            val libraryByKey = remember(library) { library.associateBy { "${it.kind}:${it.id}" } }
+            val eligible = remember(library, downloadedOnly, available) {
+                if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
+            }
+            val availableFolders = remember(eligible, folders, downloadedOnly) {
+                if (downloadedOnly) libraryFolderAncestors(eligible, folders) else emptySet()
+            }
+            val shown = remember(eligible, folderId, filter, query) {
+                eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) &&
+                    (query.isEmpty() || "${it.title} ${it.subtitle}".contains(query, ignoreCase = true)) }
+            }
+            val shownBooks = remember(savedBooks, filter, folderId, query, downloadedOnly, audiobookCatalog.downloaded) {
+                if ((filter == "all" || filter == "audiobook") && (folderId == null || query.isNotEmpty())) {
+                    savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
+                } else emptyList()
+            }
             val shownFolders = folders.filter { filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) }.filter { if (query.isEmpty()) it.parentId == folderId else it.name.contains(query, ignoreCase = true) }
                 .let { if (alphabetical) it.sortedBy { folder -> folder.name.lowercase() } else it.sortedByDescending { folder -> folder.createdAt } }
-            val defaultKeys = buildList {
-                if (folderId == null) add("favorites")
-                addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
-                addAll(libraryItemKeys(library.filter { it.folderId == folderId }, savedBooks.takeIf { folderId == null }.orEmpty(), false))
-                if (folderId == null) add("downloads")
+            val defaultKeys = remember(folderId, folders, library, savedBooks) {
+                buildList {
+                    if (folderId == null) add("favorites")
+                    addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
+                    addAll(libraryItemKeys(library.filter { it.folderId == folderId }, savedBooks.takeIf { folderId == null }.orEmpty(), false))
+                    if (folderId == null) add("downloads")
+                }
             }
-            val fullOrder = orderedLibraryKeys(defaultKeys, order[folderId ?: "root"].orEmpty())
-            val ranks = fullOrder.withIndex().associate { it.value to it.index }
-            val visibleKeys = buildList {
-                if (showFavorites) add("favorites")
-                addAll(shownFolders.map { "folder:${it.id}" })
-                addAll(libraryItemKeys(shown, shownBooks, alphabetical))
-                if (folderId == null && filter != "audiobook" && downloadsTitle.contains(query, ignoreCase = true)) add("downloads")
-            }.let { keys -> if (sort == "manual" && query.isEmpty()) keys.sortedBy { ranks[it] ?: Int.MAX_VALUE } else keys }
+            val fullOrder = remember(defaultKeys, order, folderId) {
+                orderedLibraryKeys(defaultKeys, order[folderId ?: "root"].orEmpty())
+            }
+            val showDownloads = folderId == null && filter != "audiobook" && downloadsTitle.contains(query, ignoreCase = true)
+            val manualOrder = sort == "manual" && query.isEmpty()
+            val visibleKeys = remember(showFavorites, showDownloads, shownFolders, shown, shownBooks, alphabetical, manualOrder, fullOrder) {
+                val keys = buildList {
+                    if (showFavorites) add("favorites")
+                    addAll(shownFolders.map { "folder:${it.id}" })
+                    if (manualOrder) {
+                        shown.forEach { add("${it.kind}:${it.id}") }
+                        shownBooks.forEach { add("audiobook:${it.id}") }
+                    } else addAll(libraryItemKeys(shown, shownBooks, alphabetical))
+                    if (showDownloads) add("downloads")
+                }
+                if (manualOrder) fullOrder.filter(keys.toHashSet()::contains) else keys
+            }
             suspend fun change(request: LibraryChange) {
                 if (organizing) return
                 organizing = true
@@ -364,7 +391,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     "favorites" -> LibraryEntry(stringResource(R.string.nav_favorites), stringResource(R.string.playlists_kind), Lucide.Heart,
                         grid = grid, details = favoriteCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
                         reserveDetailsSpace = true,
-                    ) { nav.navigate(FavoritesRoute) }
+                    ) { nav.navigate(FavoritesRoute(downloadedOnly)) }
                     "downloads" -> {
                         val count = LocalAvailableTracks.current.size
                         LibraryEntry(downloadsTitle, pluralStringResource(R.plurals.count_tracks, count, count), Lucide.Download, grid = grid) { nav.navigate(DownloadsRoute) }
@@ -379,7 +406,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                         shownBooks.find { it.id == key.substringAfter(':') }?.let { book ->
                             LibraryAudiobookCard(book, audiobookCatalog, grid) { nav.navigate(AudiobookRoute(book.id)) }
                         }
-                    } else library.find { "${it.kind}:${it.id}" == key }?.let { item -> LibraryItemView(item, library, folders, nav, grid) }
+                    } else libraryByKey[key]?.let { item -> LibraryItemView(item, library, folders, nav, grid, downloadedOnly) }
                 }
             }
         }
@@ -408,10 +435,11 @@ private fun LibraryAudiobookCard(book: Audiobook, catalog: AudiobookCatalog, gri
 }
 
 @Composable
-private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folders: List<LibraryFolder>, nav: NavController, grid: Boolean, modifier: Modifier = Modifier) {
+private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folders: List<LibraryFolder>, nav: NavController, grid: Boolean, downloadedOnly: Boolean, modifier: Modifier = Modifier) {
     val local = LocalOfflineLibrary.current
     val container = LocalContainer.current
-    val hasAudio = (item.kind to item.id) in LocalAvailableCollections.current
+    val downloaded = LocalAvailableCollections.current[item.kind to item.id] ?: 0
+    val hasAudio = downloaded > 0
     val availability = Modifier.alpha(if (local && !hasAudio) 0.45f else 1f)
     val media = container.media
     val url = when (item.kind) {
@@ -420,11 +448,21 @@ private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folde
         else -> media.playlistCover(item.id, item.hasImage, item.coverTrackId, true)
     }
     val kind = stringResource(when (item.kind) { "album" -> R.string.albums_kind; "artist" -> R.string.artists_kind; else -> R.string.playlists_kind })
-    val open = { when (item.kind) { "album" -> nav.navigate(AlbumRoute(item.id)); "artist" -> nav.navigate(ArtistRoute(item.id)); else -> nav.navigate(PlaylistRoute(item.id)) } }
+    val open = {
+        when (item.kind) {
+            "album" -> nav.navigate(AlbumRoute(item.id, downloadedOnly))
+            "artist" -> nav.navigate(ArtistRoute(item.id, downloadedOnly))
+            else -> nav.navigate(PlaylistRoute(item.id, downloadedOnly))
+        }
+    }
     val details = listOfNotNull(
-        item.trackCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
+        item.trackCount?.let { total ->
+            if (hasAudio && total >= downloaded && (downloadedOnly || downloaded < total))
+                stringResource(R.string.downloads_count_of, downloaded, total)
+            else pluralStringResource(R.plurals.count_tracks, total, total)
+        },
         item.albumCount?.takeIf { item.kind == "artist" }?.let { pluralStringResource(R.plurals.count_albums, it, it) },
-        item.durationSeconds?.takeIf { item.kind != "artist" && it > 0 }?.let { durationOf(it) },
+        item.durationSeconds?.takeIf { item.kind != "artist" && it > 0 && !downloadedOnly }?.let { durationOf(it) },
     ).joinToString(" · ")
     Card(item.title, listOfNotNull(kind, item.subtitle.takeIf { it.isNotBlank() }, item.year?.toString()).joinToString(" · "), open,
         modifier = modifier.then(availability), round = item.kind == "artist", toneUrl = url,
@@ -496,7 +534,7 @@ private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, 
     val saved = library.any { it.kind == kind && it.id == id }
     val failure = stringResource(R.string.collection_failed)
     val label = stringResource(if (saved) R.string.collection_remove else R.string.collection_add)
-    val toggle = {
+    val toggle = hapticClick(PlayerHaptic.Button) {
         scope.launch {
             pending = true
             try {
@@ -510,7 +548,6 @@ private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, 
                 snackbar.showSnackbar(failure)
             } finally { pending = false }
         }
-        Unit
     }
     val icon: @Composable () -> Unit = { LibrarySaveIcon(saved, label) }
     if (menu) DropdownMenuItem(
@@ -546,8 +583,8 @@ internal fun LibraryFilters(filter: String, downloadedOnly: Boolean, audiobooksE
     CategoryFilterRow(filter to downloadedOnly, filter != "all" || downloadedOnly, { onFilter("all"); onDownloaded(false) }) {
         if (downloadedOnly) downloadedChip()
         val categories = listOf(
-            "audiobook" to R.string.nav_audiobooks, "playlist" to R.string.nav_playlists,
-            "album" to R.string.nav_albums, "artist" to R.string.nav_artists,
+            "playlist" to R.string.nav_playlists, "album" to R.string.nav_albums,
+            "artist" to R.string.nav_artists, "audiobook" to R.string.nav_audiobooks,
         )
         items(categories.filter { (filter == "all" || it.first == filter) && (audiobooksEnabled || it.first != "audiobook") }, key = { it.first }) { (kind, label) ->
             CategoryFilter(label, filter == kind) { onFilter(if (filter == kind) "all" else kind) }

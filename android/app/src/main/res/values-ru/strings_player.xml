@@ -25,6 +25,9 @@
     <string name="player_playing_elsewhere">Пауза — воспроизведение продолжено на другом устройстве.</string>
     <string name="player_playing_on">Пауза — теперь играет на %1$s.</string>
     <string name="downloads_title">Загрузки</string>
+    <string name="downloads_count_of">Скачано %1$d из %2$d</string>
+    <string name="downloads_confirm_remove">Удалить эти загрузки?</string>
+    <string name="downloads_confirm_hint">Треки останутся на сервере. Чтобы слушать их без сети, придётся скачать их заново.</string>
     <string name="downloads_add">Скачать</string>
     <string name="downloads_cancel">Отменить загрузку</string>
     <string name="downloads_retry">Повторить загрузку</string>
@@ -68,6 +71,7 @@
     <string name="queue_cleared">Очередь очищена.</string>
     <string name="queue_removed">«%1$s» убран из очереди.</string>
     <string name="queue_remove">Убрать из очереди: %1$s</string>
+    <string name="queue_remove_action">Убрать из очереди</string>
     <string name="queue_reorder">Переместить: %1$s</string>
     <string name="queue_explore">Звучит иначе</string>
     <string name="action_undo">Отменить</string>

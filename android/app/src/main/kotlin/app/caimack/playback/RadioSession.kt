@@ -19,6 +19,7 @@ data class RadioState(
     val notes: Map<String, RadioNote> = emptyMap(),
     val generation: Long = 0,
     val active: Boolean = false,
+    val downloadedOnly: Boolean = false,
     val focus: String? = null,
     val playlistId: String? = null,
     val sessionId: String? = null,
@@ -66,8 +67,8 @@ class RadioSession(context: Context) {
         current.update { it.copy(notes = it.notes + notesOf(batch)) }
     }
 
-    fun reset() {
-        current.value = RadioState(generation = generation.incrementAndGet())
+    fun reset(downloadedOnly: Boolean = false) {
+        current.value = RadioState(generation = generation.incrementAndGet(), downloadedOnly = downloadedOnly)
     }
 
     fun restore(state: RadioState) {

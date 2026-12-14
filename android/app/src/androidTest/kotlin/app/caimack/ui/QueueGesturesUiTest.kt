@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -174,12 +177,41 @@ class QueueGesturesUiTest {
     @Test fun diagonalScrollCanStartOnTheCurrentTrack() = withQueue(maxHeight = 230.dp) {
         val root = compose.onRoot()
         val bounds = root.fetchSemanticsNode().boundsInRoot
-        val before = position("First").y
+        // A fling can move the entire first row out of the lazy list's viewport.
+        fun scrollOffset() = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val before = scrollOffset()
         val start = Offset(bounds.width / 2, position("Current").y - bounds.top)
         root.performTouchInput {
             swipe(start, start + Offset(bounds.width * 0.35f, -start.y * 0.8f))
         }
-        assertTrue(position("First").y < before)
+        assertTrue(scrollOffset() > before)
+        compose.runOnIdle { assertTrue("Unexpected queue commands: $commands", commands.isEmpty()) }
+    }
+
+    @Test fun diagonalScrollOnUpcomingTrackWithRightwardDrift() = scrollWithDrift(1f)
+
+    @Test fun diagonalScrollOnUpcomingTrackWithLeftwardDrift() = scrollWithDrift(-1f)
+
+    private fun scrollWithDrift(direction: Float) = withQueue(maxHeight = 290.dp) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val root = compose.onRoot()
+        val bounds = root.fetchSemanticsNode().boundsInRoot
+        val before = position("First")
+        val start = Offset(bounds.width / 2f, before.y - bounds.top)
+        root.performTouchInput {
+            down(start)
+            moveTo(start + Offset(direction * touchSlop * 1.4f, -touchSlop * 0.8f))
+            moveTo(start + Offset(direction * touchSlop * 3f, -touchSlop * 4f))
+        }
+        try {
+            val during = position("First")
+            assertEquals("The row slid sideways during scroll", before.x, during.x, 1f)
+            assertTrue("The queue did not scroll", during.y < before.y)
+        } finally {
+            root.performTouchInput { up() }
+        }
         compose.runOnIdle { assertTrue("Unexpected queue commands: $commands", commands.isEmpty()) }
     }
 }

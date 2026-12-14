@@ -15,8 +15,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,13 +31,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import app.caimack.api.Track
 import app.caimack.api.PlaylistCoverTrack
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 
-internal val LocalArtworkRevision = androidx.compose.runtime.staticCompositionLocalOf { 0L }
+internal val LocalArtworkRevision = androidx.compose.runtime.compositionLocalOf { 0L }
 internal val LocalArtworkResolver = androidx.compose.runtime.staticCompositionLocalOf<(String) -> String?> { { null } }
 
 @Composable
@@ -46,6 +49,7 @@ fun Cover(
     fadeIn: Boolean = true,
     book: Boolean = false,
     square: Boolean = false,
+    thumbnail: Boolean = false,
     placeholder: (@Composable () -> Unit)? = null,
 ) {
     val revision = LocalArtworkRevision.current
@@ -68,6 +72,8 @@ fun Cover(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(initialsOf(name), style = Type.section, color = palette.faint)
                 }
+            } else if (thumbnail) {
+                TrackSleeve(name, Modifier.fillMaxSize())
             } else {
                 Sleeve(name, Modifier.fillMaxSize())
             }
@@ -85,13 +91,16 @@ fun Cover(
             }
             // A recycled image painter must never display the previous song while loading.
             key(resolvedUrl, offline) {
-                SubcomposeAsyncImage(
+                var showFallback by remember { mutableStateOf(false) }
+                if (showFallback) fallback()
+                AsyncImage(
                     model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    loading = { fallback() },
-                    error = { fallback() },
+                    onLoading = { showFallback = true },
+                    onError = { showFallback = true },
+                    onSuccess = { showFallback = false },
                 )
             }
         }

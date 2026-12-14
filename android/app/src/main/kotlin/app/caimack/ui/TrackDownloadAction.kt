@@ -28,7 +28,8 @@ internal fun TrackDownloadAction(track: Track, onDismiss: () -> Unit) {
         else downloads[track.id]?.takeIf(container.downloads::visible)
     if (entry?.download?.state == Download.STATE_REMOVING) return
     val complete = entry?.done == true
-    val pending = entry != null && !complete && entry.download.state != Download.STATE_FAILED
+    val preparing by container.downloads.preparing.collectAsStateWithLifecycle()
+    val pending = entry?.pending == true || track.id in preparing
     if (LocalOfflineLibrary.current && !complete && !pending) return
 
     val context = LocalContext.current
@@ -46,7 +47,9 @@ internal fun TrackDownloadAction(track: Track, onDismiss: () -> Unit) {
         else -> Lucide.Download
     }
     SheetRow(stringResource(label), icon) {
-        if (complete || pending) {
+        if (pending && !complete) {
+            container.downloads.cancelPending(listOf(track.id))
+        } else if (complete) {
             container.downloads.remove(listOf(track.id))
         } else {
             val owner = container.accountKey
@@ -54,7 +57,7 @@ internal fun TrackDownloadAction(track: Track, onDismiss: () -> Unit) {
             container.scope.launch {
                 if (container.accountKey != owner || container.syncStore.active) return@launch
                 try {
-                    container.downloads.add(listOf(track), container.settings.value) { container.accountKey == owner }
+                    container.downloads.add(listOf(track), container.settings.value, active = { container.accountKey == owner })
                     withContext(Dispatchers.Main) {
                         if (container.accountKey == owner) Toast.makeText(context, queued, Toast.LENGTH_SHORT).show()
                     }

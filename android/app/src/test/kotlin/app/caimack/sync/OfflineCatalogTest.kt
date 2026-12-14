@@ -80,6 +80,12 @@ class OfflineCatalogTest {
             .jsonObject
 
     @Test
+    fun generalSearchIncludesMatchingPlaylists() {
+        assertEquals("p", read("search", "?q=Se").objects("playlists").single().string("id"))
+        assertTrue(read("search", "?q=zz").objects("playlists").isEmpty())
+    }
+
+    @Test
     fun foldersReplayMovesAndDeletionWithoutRemovingSavedMusic() {
         fun organize(payload: String) = action("libraryOrganize", null, payload)
         val actions = listOf(
