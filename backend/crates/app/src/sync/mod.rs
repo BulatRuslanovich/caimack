@@ -61,6 +61,9 @@ pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<M
     out.field("user", &json!({"id":user, "username":username})).await?;
 
     let mut tracks = tracks::select(user);
+    // Offline clients filter this array by artist credit, preserving the server ranking.
+    tracks.push(" ORDER BY ");
+    artists::push_track_order(&mut tracks);
     out.array("tracks", tracks.build_query_as::<tracks::TrackRow>().fetch(&mut *tx).map_ok(TrackDto::from)).await?;
     let mut albums = albums::select();
     out.array("albums", albums.build_query_as::<AlbumDto>().fetch(&mut *tx)).await?;

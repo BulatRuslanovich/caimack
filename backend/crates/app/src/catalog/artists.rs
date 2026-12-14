@@ -99,6 +99,10 @@ fn credited(query: &mut QueryBuilder<Postgres>, artist: Uuid) {
     query.push_bind(artist).push(")");
 }
 
+pub(crate) fn push_track_order(query: &mut QueryBuilder<Postgres>) {
+    query.push("COALESCE(s.play_count, 0) DESC, ").push(tracks::POPULARITY).push(" DESC, t.title, t.id");
+}
+
 pub async fn detail(db: &PgPool, user: Uuid, id: Uuid, track_page: PageRequest) -> AppResult<ArtistDetailDto> {
     let artist = get_summary(db, id).await?;
 
@@ -109,16 +113,7 @@ pub async fn detail(db: &PgPool, user: Uuid, id: Uuid, track_page: PageRequest) 
     query.push(" ORDER BY a.year IS NULL, a.year DESC, a.title");
     let albums = albums::fetch(db, query).await?;
 
-    let tracks = tracks::page(
-        db,
-        user,
-        |query| credited(query, id),
-        |query| {
-            query.push("t.title, t.id");
-        },
-        track_page,
-    )
-    .await?;
+    let tracks = tracks::page(db, user, |query| credited(query, id), push_track_order, track_page).await?;
 
     let genres = sqlx::query_scalar::<_, String>(
         "SELECT g.name FROM tracks t JOIN genres g ON g.id = t.genre_id
@@ -137,7 +132,8 @@ pub async fn top_tracks(db: &PgPool, user: Uuid, id: Uuid, limit: i64) -> AppRes
 
     let mut query = tracks::select(user);
     credited(&mut query, id);
-    query.push(" ORDER BY ").push(tracks::POPULARITY).push(" DESC, COALESCE(s.play_count, 0) DESC, t.title");
+    query.push(" ORDER BY ");
+    push_track_order(&mut query);
     query.push(" LIMIT ").push_bind(limit.clamp(1, MAX_TOP_TRACKS));
     tracks::fetch(db, query).await
 }
