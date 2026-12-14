@@ -2,6 +2,7 @@
 
 package app.caimack.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,10 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import app.caimack.R
 import app.caimack.session.LoginFailure
 import app.caimack.session.Session
@@ -133,7 +130,7 @@ fun LoginScreen(session: Session, lastAddress: String, expired: Boolean) {
             Button(
                 onClick = { submit() },
                 enabled = ready,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(40.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 50.dp),
                 colors = ButtonDefaults.buttonColors(
                     disabledContainerColor = palette.action.copy(alpha = 0.5f),
                     disabledContentColor = palette.onAction,
@@ -173,7 +170,7 @@ internal fun Field(
             visualTransformation = if (hidden && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 50.dp)
                 .clip(Radius.row)
                 .background(palette.raised)
                 .border(1.dp, palette.controlBorder, Radius.row)

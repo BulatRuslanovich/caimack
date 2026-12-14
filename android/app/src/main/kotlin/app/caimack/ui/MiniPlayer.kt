@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
@@ -51,10 +53,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.caimack.R
 import app.caimack.haptics.PlayerHaptic
 import app.caimack.playback.PlayerState
@@ -91,7 +91,7 @@ fun MiniPlayer(state: PlayerState, onOpen: () -> Unit) {
     val player = container.player
     val connect by container.connect.state.collectAsStateWithLifecycle()
     val track = state.current ?: return
-    val position = positionState(state)
+    val position = if (LocalNowPlayingTransition.current?.full == true) null else positionState(state)
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
     val scope = rememberCoroutineScope()
     val skipPx = with(LocalDensity.current) { 64.dp.toPx() }
@@ -114,7 +114,7 @@ fun MiniPlayer(state: PlayerState, onOpen: () -> Unit) {
     MiniPlayerLayout(
         artwork = PlayerArtworkRef(track.id, trackCover(track), track.albumTitle ?: track.title),
         position = 0,
-        livePosition = { position.value },
+        livePosition = { position?.value ?: player.position },
         duration = duration,
         playing = state.playing,
         buffering = state.buffering,
@@ -220,18 +220,18 @@ internal fun MiniPlayerLayout(
     val target = LocalNowPlayingCoverTone.current?.takeIf { toneEnabled }?.let {
         oklch(if (palette.dark) 0.33 else 0.88, min(it.chroma * 0.85, if (palette.dark) 0.09 else 0.065), it.hue)
     } ?: palette.raised
-    val background by key(palette.dark) {
+    val background = key(palette.dark) {
         animateColorAsState(target, tween(if (motion) 450 else 0), label = "mini-player-background")
     }
     val foreground = palette.foreground
     val secondary = foreground.copy(alpha = 0.76f)
 
     Box(
-        Modifier.padding(horizontal = 8.dp, vertical = 4.dp).newYearSnowCap().clip(Radius.panel)
-            .background(background).testTag("mini-player").clickable(onClick = onOpen).then(gestures),
+        Modifier.padding(horizontal = 10.dp, vertical = 5.dp).newYearSnowCap().clip(Radius.panel)
+            .drawBehind { drawRect(background.value) }.testTag("mini-player").clickable(onClick = onOpen).then(gestures),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -249,18 +249,20 @@ internal fun MiniPlayerLayout(
                     LibrarySaveIcon(saved, null)
                 }
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(foreground))
                     IconAction(if (playing) Lucide.Pause else Lucide.Play,
                         stringResource(if (playing) R.string.action_pause else R.string.action_play),
-                        tint = foreground, size = 25) { haptic(PlayerHaptic.Button); toggle() }
-                    BufferingRing(buffering, Modifier.size(32.dp))
+                        tint = palette.background, size = 20) { haptic(PlayerHaptic.Button); toggle() }
+                    BufferingRing(buffering, Modifier.size(44.dp))
                 }
             }
         }
-        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp)
-            .fillMaxWidth().height(1.5.dp).clip(CircleShape).background(foreground.copy(alpha = 0.18f))) {
-            val progress = if (duration > 0) (livePosition().toFloat() / duration).coerceIn(0f, 1f) else 0f
-            Box(Modifier.fillMaxWidth(progress).height(1.5.dp).background(foreground.copy(alpha = 0.9f)))
-        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp)
+            .fillMaxWidth().height(2.dp).drawBehind {
+                val progress = if (duration > 0) (livePosition().toFloat() / duration).coerceIn(0f, 1f) else 0f
+                drawRect(foreground.copy(alpha = 0.18f))
+                drawRect(foreground, size = Size(size.width * progress, size.height))
+            })
     }
 }
 
@@ -274,9 +276,9 @@ private fun MiniPlayerCover(artwork: PlayerArtworkRef, onOpen: () -> Unit) {
             enter = fadeIn(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0)),
             exit = fadeOut(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0))) {
             AnimatedContent(targetState = artwork, contentKey = { it.id }, label = "mini-player-artwork",
-                modifier = Modifier.size(40.dp).nowPlayingCover(this),
+                modifier = Modifier.size(46.dp).nowPlayingCover(this),
                 transitionSpec = { fadeIn(tween(if (motion) 180 else 0)) togetherWith fadeOut(tween(if (motion) 120 else 0)) }) { picture ->
-                Cover(picture.url, picture.title, Modifier.size(40.dp), fadeIn = false, book = picture.book)
+                Cover(picture.url, picture.title, Modifier.size(46.dp), fadeIn = false, book = picture.book)
             }
         }
     }
@@ -286,7 +288,7 @@ private fun MiniPlayerCover(artwork: PlayerArtworkRef, onOpen: () -> Unit) {
 internal fun MiniPlayerText(title: String, subtitle: String, connection: String?, modifier: Modifier) {
     val palette = LocalPalette.current
     Column(modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-        Text(title, style = Type.small.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp), color = palette.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = Type.track, color = palette.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(if (connection == null) subtitle else "$subtitle · $connection", style = Type.tiny,
             color = palette.foreground.copy(alpha = 0.76f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

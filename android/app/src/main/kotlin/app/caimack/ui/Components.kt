@@ -3,7 +3,6 @@
 package app.caimack.ui
 
 import app.caimack.api.withNetworkRetries
-
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
@@ -195,9 +194,9 @@ fun Failure(retry: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Lucide.TriangleAlert, null, tint = palette.destructive)
-        Text(stringResource(R.string.error_load), style = Type.small, color = palette.muted)
-        TextButton(onClick = retry) { Text(stringResource(R.string.action_try_again), color = palette.foreground) }
+        Icon(Lucide.TriangleAlert, null, tint = palette.warning, modifier = Modifier.size(32.dp))
+        Text(stringResource(R.string.error_load), style = Type.track, textAlign = TextAlign.Center)
+        androidx.compose.material3.Button(onClick = retry) { Text(stringResource(R.string.action_try_again)) }
     }
 }
 @Composable
@@ -208,6 +207,7 @@ fun Empty(title: String, description: String? = null) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Icon(Lucide.Disc3, null, tint = palette.primary, modifier = Modifier.padding(bottom = 8.dp).size(36.dp))
         Text(title, style = Type.section, textAlign = TextAlign.Center)
         description?.let { Text(it, style = Type.small, color = palette.muted, textAlign = TextAlign.Center) }
     }

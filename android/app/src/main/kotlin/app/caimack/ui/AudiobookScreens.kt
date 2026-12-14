@@ -501,7 +501,7 @@ private fun BookListeningPosition(book: Audiobook, active: AudiobookPlaybackStat
             Text(chapterTime(preview ?: position, duration), style = Type.tiny, color = palette.muted)
             if (active != null && !active.failed) {
                 key(active.chapterId) {
-                    Seekbar(position, duration, peaks = null, onScrub = { preview = it }, onSeek = player::seek)
+                    Seekbar({ position }, duration, peaks = null, onScrub = { preview = it }, onSeek = player::seek)
                 }
             } else {
                 val fraction = position.fractionOf(duration)

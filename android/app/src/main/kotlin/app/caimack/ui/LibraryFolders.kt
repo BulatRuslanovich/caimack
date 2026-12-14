@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -162,8 +164,13 @@ internal fun LibraryFolderView(
         list = !grid,
         menu = if (LocalOfflineLibrary.current) null else { { LibraryFolderMenu(folder, folders) } },
     ) { size ->
-        BadgedCover(Lucide.Folder, tiles.isNotEmpty(), size) {
-            if (tiles.isNotEmpty()) CoverMosaic(tiles, Modifier.fillMaxSize())
+        if (tiles.isEmpty()) {
+            val palette = LocalPalette.current
+            Box(size.clip(Radius.row).background(palette.cabinet), contentAlignment = Alignment.Center) {
+                Icon(Lucide.Folder, null, tint = palette.muted, modifier = Modifier.size(if (grid) 36.dp else 26.dp))
+            }
+        } else BadgedCover(Lucide.Folder, true, size) {
+            CoverMosaic(tiles, Modifier.fillMaxSize())
         }
     }
 }

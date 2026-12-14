@@ -2,10 +2,10 @@
 
 package app.caimack.ui
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.heightIn
 import app.caimack.api.withNetworkRetries
-
 import app.caimack.haptics.PlayerHaptic
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,7 +57,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -65,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -381,6 +379,9 @@ private fun AppContent(
     PlayerScaffold(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            // Keep the navigation stack and shared cover in place, but skip
+            // drawing the entire feed once the opaque player has settled.
+            .drawWithContent { if (!full || !playerVisibility.isIdle) drawContent() }
             .then(if (full) Modifier.clearAndSetSemantics {} else Modifier),
         snackbarHost = {
             SnackbarHost(snackbar) { data ->
@@ -569,8 +570,8 @@ private fun AccountButton(user: User, onAccount: () -> Unit) {
         Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = stringResource(R.string.nav_account), onClick = onAccount),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(palette.raised), contentAlignment = Alignment.Center) {
-            Text(user.username.take(1).uppercase(), style = Type.tiny.copy(fontWeight = FontWeight.SemiBold))
+        Box(Modifier.size(34.dp).clip(CircleShape).background(palette.selection), contentAlignment = Alignment.Center) {
+            Text(user.username.take(1).uppercase(), style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = palette.primary)
         }
     }
 }
@@ -587,7 +588,7 @@ internal fun BottomBar(nav: NavController) {
     }
     Column(Modifier.background(palette.card).navigationBarsPadding()) {
         HorizontalDivider(color = palette.border)
-        Row(Modifier.fillMaxWidth().height(62.dp).selectableGroup()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).selectableGroup()) {
             tabs.forEach { tab ->
                 val active = section?.hasRoute(tab.type) == true
                 TabItem(stringResource(tab.label), tab.icon, active) {
@@ -604,18 +605,18 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(label: String, i
     val palette = LocalPalette.current
     val feedback = remember { InsetRipple() }
     Column(
-        Modifier.weight(1f).fillMaxSize().then(feedback.targetModifier)
+        Modifier.weight(1f).heightIn(min = 64.dp).padding(vertical = 5.dp).then(feedback.targetModifier)
             .selectable(selected = active, interactionSource = feedback.interactions, indication = null, role = Role.Tab,
                 onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         Box(
-            Modifier.clip(CircleShape).background(if (active) palette.primarySoft else Color.Transparent)
+            Modifier.clip(CircleShape).background(if (active) palette.action else Color.Transparent)
                 .then(feedback.indicationModifier).padding(horizontal = 18.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (active) palette.primary else palette.muted)
+            Icon(icon, null, tint = if (active) palette.onAction else palette.muted)
         }
         Text(
             label,

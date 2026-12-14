@@ -2,6 +2,7 @@
 
 package app.caimack.ui
 
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +49,26 @@ import java.io.File
 class FullPlayerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test fun downwardSwipeCollapsesArtworkButDoesNotDismissQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val track = Track("swipe", "First", "a", "Artist", durationSeconds = 120)
+        var closed = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides container) {
+                val queue = listOf(track, track.copy(id = "next", title = "Second"))
+                FullPlayer(PlayerState(queue = queue, nextIndex = 1)) { closed++ }
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.queue_up_next)).performClick()
+        compose.onNodeWithText("Second").performTouchInput { swipeDown() }
+        compose.runOnIdle { assertEquals(0, closed) }
+        compose.onNodeWithContentDescription(context.getString(R.string.queue_title)).performClick()
+        compose.onNodeWithTag("player-artwork-scene").performTouchInput { swipeDown() }
+        compose.runOnIdle { assertEquals(1, closed) }
+    }
 
     @Test fun threeLineTitleAndStreamLabelLeaveTheFooterFullyVisible() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

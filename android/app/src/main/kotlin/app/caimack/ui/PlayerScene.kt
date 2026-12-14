@@ -43,6 +43,7 @@ internal class PlayerScene(initial: PlayerSceneFrame) {
     private var started by mutableStateOf(false)
     private val offset = Animatable(0f)
 
+    val needsUnderlay get() = motion != SceneMotion.Idle
     val isRunning get() = motion == SceneMotion.Changing || motion == SceneMotion.Returning
     val frames: List<PlayerSceneFrame> get() = listOfNotNull(outgoing, current, preview)
     private val shift: Float get() = if (isRunning) (if (started) offset.value else start) else drag
@@ -208,7 +209,7 @@ internal fun PlayerSceneLayer(scene: PlayerScene, modifier: Modifier = Modifier,
 internal fun PlayerSceneBackground(scene: PlayerScene, modifier: Modifier) {
     Box(modifier.testTag("player-backdrop")) {
         // Edge resistance can expose a margin; retain the same fill beneath the moving scene.
-        PlayerBackdropFill(scene.current.surface, Modifier.fillMaxSize())
+        if (scene.needsUnderlay) PlayerBackdropFill(scene.current.surface, Modifier.fillMaxSize())
         PlayerSceneLayer(scene, Modifier.fillMaxSize()) { frame ->
             PlayerBackdropFill(frame.surface, Modifier.fillMaxSize().testTag("player-background-frame-${frame.key}"))
         }

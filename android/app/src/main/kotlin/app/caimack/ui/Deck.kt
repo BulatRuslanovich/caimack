@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,14 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -278,24 +273,16 @@ private fun BeatGlow(track: Track, playing: Boolean, modifier: Modifier) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bpm = track.cues?.bpm
     var pulse by remember(track.id) { mutableFloatStateOf(0f) }
-    var phase by remember { mutableFloatStateOf(0f) }
     val still = !playerMotionEnabled()
     val opacity by animateFloatAsState(if (playing && !still) 1f else 0f, tween(if (still) 0 else 500), label = "record-aura")
 
     LaunchedEffect(track.id, playing, bpm, still, lifecycle) {
-        if (!playing || still) return@LaunchedEffect
+        if (!playing || still || bpm == null || bpm <= 0) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var origin = 0L
             while (true) {
-                withFrameNanos { time ->
-                    if (origin == 0L) origin = time
-                    phase = ((time - origin) / 1_000_000_000.0 % 120).toFloat()
-                    pulse = if (bpm != null && bpm > 0) {
-                        val beats = player.position / 1000.0 * bpm / 60.0
-                        exp(-(beats - floor(beats)) * BEAT_DECAY).toFloat()
-                    } else 0f
-                }
-                delay(32)
+                val beats = player.position / 1000.0 * bpm / 60.0
+                pulse = exp(-(beats - floor(beats)) * BEAT_DECAY).toFloat()
+                delay(48)
             }
         }
     }
@@ -316,29 +303,6 @@ private fun BeatGlow(track: Track, playing: Boolean, modifier: Modifier) {
             center = centre,
             radius = radius,
         ), radius, centre)
-        // Fine arcs echo the grooves, close to the edge of the physical record.
-        repeat(3) { ring ->
-            val r = disc * (1.035f + ring * 0.07f + pulse * 0.015f)
-            val direction = if (ring == 1) -1 else 1
-            val start = phase * (2.5f + ring) * direction + ring * 108f
-            repeat(2) { segment ->
-                drawArc(light.copy(alpha = opacity * (0.18f - ring * 0.04f)), start + segment * 180f,
-                    64f + ring * 12f, false, Offset(centre.x - r, centre.y - r), Size(r * 2, r * 2),
-                    style = Stroke((0.65f + (2 - ring) * 0.15f).dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            }
-        }
-        if (pulse > 0.02f) {
-            val r = disc * (1.025f + (1 - pulse) * 0.22f)
-            drawArc(light.copy(alpha = opacity * pulse * 0.15f), -58f, 116f, false,
-                Offset(centre.x - r, centre.y - r), Size(r * 2, r * 2), style = Stroke(1.2.dp.toPx()))
-        }
-        repeat(3) { glint ->
-            val angle = (phase * (3.0 + glint) + glint * 123) * Math.PI / 180
-            val r = disc * (1.06f + glint * 0.055f)
-            val shimmer = (0.5 + 0.5 * kotlin.math.sin(phase * 0.8 + glint * 2)).toFloat()
-            drawCircle(light.copy(alpha = opacity * shimmer * 0.28f), (0.65f + shimmer * 0.35f).dp.toPx(),
-                centre + Offset(kotlin.math.cos(angle).toFloat() * r, kotlin.math.sin(angle).toFloat() * r))
-        }
     }
 }
 

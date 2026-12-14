@@ -156,7 +156,7 @@ private fun BookPlayerContent(
                 }
                 if (!chapters && duration > 0) {
                     key(playback.chapterId) {
-                        Seekbar(playback.positionMs, duration, peaks = null, onSeek = player::seek)
+                        Seekbar({ playback.positionMs }, duration, peaks = null, onSeek = player::seek)
                     }
                     Row {
                         Text(bookTime(playback.positionMs), style = Type.tiny, color = palette.muted)

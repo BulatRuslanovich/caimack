@@ -2,6 +2,8 @@
 
 package app.caimack.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.aspectRatio
 import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -51,10 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.navigation.NavController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import app.caimack.haptics.PlayerHaptic
 import app.caimack.R
 import app.caimack.api.HomeBlock
@@ -104,8 +102,17 @@ internal fun HomeScreen(
         if (duration == 0) scroll.scrollToItem(index) else scroll.animateScrollToItem(index)
     }
     val filters: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            CategoryFilterRow(selected, false, {}, modifier = Modifier.weight(1f), scroll = scroll, autoReset = false) {
+        val palette = LocalPalette.current
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                BrandWordmark(palette.foreground, Modifier.width(146.dp), palette.primary)
+                Box(Modifier.weight(1f))
+                IconButton(onClick = { nav.navigate(DownloadsRoute) }) {
+                    Icon(Lucide.CircleArrowDown, stringResource(R.string.downloads_title), tint = palette.muted)
+                }
+                account()
+            }
+            CategoryFilterRow(selected, false, {}, scroll = scroll, autoReset = false) {
                 item("all") { CategoryFilter(R.string.home_filter_all, selected == "all") { select("all") } }
                 item("music") {
                     HomeCategory(R.string.home_filter_music, selected == "music", downloads, music, emphasis, { select("music") }, toggleDownloads)
@@ -114,7 +121,6 @@ internal fun HomeScreen(
                     HomeCategory(R.string.nav_audiobooks, selected == "audiobooks", downloads, books, emphasis, { select("audiobooks") }, toggleDownloads)
                 }
             }
-            account()
         }
     }
     when {
@@ -129,7 +135,7 @@ private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: Bo
     val container = LocalContainer.current
     val library by container.localLibrary.collectAsStateWithLifecycle()
     val tracks = library.takeIf { it.account == container.accountKey }?.availableTracks.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(top = 16.dp, bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(top = 4.dp, bottom = 20.dp)) {
         if (filters != null) item("home-filters") { filters() }
         if (fallback && tracks.isNotEmpty()) item("personal-radio") { RadioHero(tracks) }
         if (fallback && tracks.isNotEmpty()) item {
@@ -253,8 +259,8 @@ private fun HomeFeed(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = playerContentPadding(top = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = playerContentPadding(top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (filters != null) item("home-filters") { filters() }
         if (showRadio && status == null) item("personal-radio") { RadioHero(if (offline) localTracks else blocks.flatMap { it.tracks.orEmpty() }) }
@@ -518,23 +524,24 @@ internal fun QuickTiles(block: HomeBlock, nav: NavController) {
     Column(Modifier.testTag("home-recent"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(stringResource(R.string.home_quick_picks), onSeeAll = { nav.navigate(RecentRoute()) })
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            val gap = 8.dp
+            val gap = 12.dp
             val share = (maxWidth - gap * (count - 1)) / count
-            val minWidth = 176.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val fits = share >= minWidth
+            val minWidth = LocalLibraryDensity.current.shelfWidth * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+            val single = count == 1
+            val fits = single || share >= minWidth
             Row(if (fits) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(gap)) {
-                val card = if (fits) Modifier.weight(1f) else Modifier.width(minWidth)
+                val card = Modifier.width(if (fits) share else minWidth)
                 albums.forEach { album ->
                     val cover = container.media.albumCover(album, small = true)
-                    Tile(album.title, album.artistName, card, cover, playback.soundingTrack?.albumId == album.id,
+                    Tile(album.title, album.artistName, card, single, playback.soundingTrack?.albumId == album.id,
                         onClick = { nav.navigate(AlbumRoute(album.id)) }) {
                         Cover(cover, album.title, Modifier.fillMaxSize())
                     }
                 }
                 recentTracks.forEach { track ->
                     val cover = trackCover(track)
-                    Tile(track.title, artistsOf(track), card, cover, playback.soundingTrack?.id == track.id,
+                    Tile(track.title, artistsOf(track), card, single, playback.soundingTrack?.id == track.id,
                         onClick = {
                             if (current?.id == track.id) container.player.toggle()
                             else {
@@ -553,24 +560,26 @@ internal fun QuickTiles(block: HomeBlock, nav: NavController) {
 
 @Composable
 private fun Tile(
-    label: String, sublabel: String, modifier: Modifier, toneUrl: String?, playing: Boolean,
+    label: String, sublabel: String, modifier: Modifier, single: Boolean, playing: Boolean,
     onClick: () -> Unit, art: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val tone = rememberToneColor(toneUrl)
-    Row(
-        modifier.heightIn(min = 64.dp)
-            .clip(Radius.tile)
-            .background(palette.card)
-            .background(Brush.horizontalGradient(0f to tone.copy(alpha = tone.alpha * 0.3f), 0.55f to Color.Transparent))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(48.dp)) { art() }
-        Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp)) {
-            PlaybackTitle(label, playing, Type.small.copy(fontWeight = FontWeight.Medium))
+    val surface = modifier.clip(Radius.cover).clickable(onClick = onClick)
+    val caption = @Composable {
+        Column {
+            PlaybackTitle(label, playing, Type.track, color = if (playing) palette.primary else palette.foreground)
             Text(sublabel, style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (single) {
+        Row(surface, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(56.dp)) { art() }
+            caption()
+        }
+    } else {
+        Column(surface, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) { art() }
+            caption()
         }
     }
 }

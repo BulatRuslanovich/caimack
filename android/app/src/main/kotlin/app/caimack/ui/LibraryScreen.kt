@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
@@ -12,11 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -167,7 +165,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     var parentDropBounds by remember(folderId) { mutableStateOf<Rect?>(null) }
     var parentDropActive by remember(folderId) { mutableStateOf(false) }
     BackHandler(currentFolder != null) { selectedFolder = currentFolder?.parentId }
-    BackHandler(searchExpanded && search.isBlank() && !imeVisible) {
+    BackHandler(searchExpanded && !imeVisible) {
         focus.clearFocus(); search = ""; searchExpanded = false
     }
     val scope = rememberCoroutineScope()
@@ -263,11 +261,24 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
         }
         LibraryFilters(filter, downloadedOnly, audiobooksEnabled, { selectedFilter = it }, { downloadedOnly = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" } }, modifier = Modifier.weight(1f)) { Text(stringResource(when (sort) { "name" -> R.string.collection_name; "recent" -> R.string.collection_recent; else -> R.string.collection_manual }), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Row(
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(Radius.row).clickable {
+                    sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" }
+                }.padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Lucide.ListFilter, null, tint = palette.muted, modifier = Modifier.size(20.dp))
+                Text(stringResource(when (sort) {
+                    "name" -> R.string.collection_name
+                    "recent" -> R.string.collection_recent
+                    else -> R.string.collection_manual
+                }), style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             TextButton(onClick = { nav.navigate(RecentRoute(downloadedOnly)) }) {
                 Icon(Lucide.History, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.nav_recently_played))
+                Text(stringResource(R.string.nav_recently_played), style = Type.tiny)
             }
             IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
         }
@@ -288,14 +299,21 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
                 } else emptyList()
             }
-            val shownFolders = folders.filter { filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) }.filter { if (query.isEmpty()) it.parentId == folderId else it.name.contains(query, ignoreCase = true) }
-                .let { if (alphabetical) it.sortedBy { folder -> folder.name.lowercase() } else it.sortedByDescending { folder -> folder.createdAt } }
+            val shownFolders = remember(folders, filter, downloadedOnly, availableFolders, query, folderId, alphabetical) {
+                val matches = folders.filter {
+                    filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) &&
+                        (if (query.isEmpty()) it.parentId == folderId else it.name.contains(query, ignoreCase = true))
+                }
+                if (alphabetical) matches.sortedBy { it.name.lowercase() } else matches.sortedByDescending { it.createdAt }
+            }
             val defaultKeys = remember(folderId, folders, library, savedBooks) {
                 buildList {
-                    if (folderId == null) add("favorites")
+                    if (folderId == null) {
+                        add("favorites")
+                        add("downloads")
+                    }
                     addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
                     addAll(libraryItemKeys(library.filter { it.folderId == folderId }, savedBooks.takeIf { folderId == null }.orEmpty(), false))
-                    if (folderId == null) add("downloads")
                 }
             }
             val fullOrder = remember(defaultKeys, order, folderId) {
@@ -306,12 +324,12 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             val visibleKeys = remember(showFavorites, showDownloads, shownFolders, shown, shownBooks, alphabetical, manualOrder, fullOrder) {
                 val keys = buildList {
                     if (showFavorites) add("favorites")
+                    if (showDownloads) add("downloads")
                     addAll(shownFolders.map { "folder:${it.id}" })
                     if (manualOrder) {
                         shown.forEach { add("${it.kind}:${it.id}") }
                         shownBooks.forEach { add("audiobook:${it.id}") }
                     } else addAll(libraryItemKeys(shown, shownBooks, alphabetical))
-                    if (showDownloads) add("downloads")
                 }
                 if (manualOrder) fullOrder.filter(keys.toHashSet()::contains) else keys
             }
@@ -352,7 +370,13 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     } finally { organizing = false }
                 }
             }
+            val width = LocalConfiguration.current.screenWidthDp.dp
+            val density = LocalLibraryDensity.current
+            val twoColumns = !grid || ((width - 32.dp + density.gap) / (density.cardWidth + density.gap)).toInt() == 2
+            val pairShortcuts = twoColumns && width >= 380.dp * LocalDensity.current.fontScale &&
+                visibleKeys.take(2).toSet() == setOf("favorites", "downloads")
             LibraryDragGrid(
+                pairShortcuts = pairShortcuts && !grid,
                 keys = visibleKeys,
                 grid = grid, enabled = !local && !organizing && query.isEmpty(), scopeKey = "${folderId}:${filter}:${downloadedOnly}:${query}:${grid}",
                 parentDropBounds = parentDropBounds,
@@ -389,12 +413,13 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             ) { key ->
                 when (key) {
                     "favorites" -> LibraryEntry(stringResource(R.string.nav_favorites), stringResource(R.string.playlists_kind), Lucide.Heart,
-                        grid = grid, details = favoriteCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
+                        grid = grid, paired = pairShortcuts, first = key == visibleKeys.first(), details = favoriteCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
                         reserveDetailsSpace = true,
                     ) { nav.navigate(FavoritesRoute(downloadedOnly)) }
                     "downloads" -> {
                         val count = LocalAvailableTracks.current.size
-                        LibraryEntry(downloadsTitle, pluralStringResource(R.plurals.count_tracks, count, count), Lucide.Download, grid = grid) { nav.navigate(DownloadsRoute) }
+                        LibraryEntry(downloadsTitle, pluralStringResource(R.plurals.count_tracks, count, count), Lucide.Download,
+                            grid = grid, paired = pairShortcuts, first = key == visibleKeys.first()) { nav.navigate(DownloadsRoute) }
                     }
                     else -> if (key.startsWith("folder:")) {
                         folders.find { "folder:${it.id}" == key }?.let { folder ->
@@ -416,7 +441,9 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
 private data class LibraryEntryOrder(val key: String, val title: String, val savedAtMs: Long)
 
 private fun libraryItemKeys(items: List<LibraryItem>, books: List<Audiobook>, alphabetical: Boolean): List<String> {
-    val entries = items.map { LibraryEntryOrder("${it.kind}:${it.id}", it.title, Instant.parse(it.savedAt).toEpochMilli()) } +
+    val entries = items.map {
+        LibraryEntryOrder("${it.kind}:${it.id}", it.title, if (alphabetical) 0L else Instant.parse(it.savedAt).toEpochMilli())
+    } +
         books.map { LibraryEntryOrder("audiobook:${it.id}", it.title, it.savedAtMs ?: 0L) }
     return (if (alphabetical) entries.sortedBy { it.title.lowercase() } else entries.sortedByDescending { it.savedAtMs })
         .map { it.key }
@@ -470,7 +497,7 @@ private fun LibraryItemView(item: LibraryItem, library: List<LibraryItem>, folde
         menu = if (local) null else { { LibraryItemMenu(item, library, folders) } },
     ) {
         if (item.kind == "playlist") PlaylistArtwork(url, item.coverTracks.takeUnless { item.hasImage }, item.title, it)
-        else Cover(url, item.title, it, round = item.kind == "artist")
+        else Cover(url, item.title, it, round = item.kind == "artist", fadeIn = false)
     }
 
 }
@@ -481,10 +508,10 @@ private fun LibraryItemMenu(item: LibraryItem, library: List<LibraryItem>, folde
     var moving by remember(item.id) { mutableStateOf(false) }
     if (moving) LibraryMoveDialog(item.id, item.kind, item.folderId, folders) { moving = false }
     Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Lucide.EllipsisVertical, stringResource(R.string.menu_more), tint = LocalPalette.current.muted)
+        IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more), tint = LocalPalette.current.muted, size = 20) {
+            expanded = true
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.folders_move)) }, leadingIcon = { Icon(Lucide.Folder, null) }, onClick = { expanded = false; moving = true })
             LibraryToggle(item.kind, item.id, library, menu = true, onChanged = { expanded = false })
         }
@@ -563,12 +590,38 @@ internal fun LibraryEntry(
     grid: Boolean = false,
     details: String? = null,
     reserveDetailsSpace: Boolean = false,
+    paired: Boolean = false,
+    first: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val accent = if (icon == Lucide.Download) palette.success else palette.primary
+    if (paired) {
+        val margin = if (grid) Modifier else Modifier.padding(
+            start = if (first) 16.dp else 5.dp, end = if (first) 5.dp else 16.dp,
+            top = 6.dp, bottom = 10.dp,
+        )
+        Row(
+            Modifier.fillMaxWidth().then(margin)
+                .clip(Radius.panel).background(accent.copy(alpha = 0.12f))
+                .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = Type.track, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (reserveDetailsSpace) details.orEmpty() else hint.orEmpty(),
+                    style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
     Card(title, hint.orEmpty(), onClick, list = !grid, details = details, reserveDetailsSpace = reserveDetailsSpace) { modifier ->
-        Box(modifier.clip(Radius.cover).background(palette.primarySoft), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = palette.primary, modifier = Modifier.size(if (grid) 34.dp else 24.dp))
+        Box(modifier.clip(if (grid) Radius.panel else Radius.row).background(
+            if (icon == Lucide.Download) palette.success.copy(alpha = 0.14f) else palette.primarySoft
+        ), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(if (grid) 34.dp else 26.dp))
         }
     }
 }

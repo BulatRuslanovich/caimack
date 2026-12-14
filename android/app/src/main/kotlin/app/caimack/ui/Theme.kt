@@ -429,11 +429,11 @@ val PlayerPalette = Palette(
 )
 
 object Radius {
-    val cover = RoundedCornerShape(2.dp)
-    val tile = RoundedCornerShape(4.dp)
-    val row = RoundedCornerShape(6.dp)
-    val panel = RoundedCornerShape(8.dp)
-    val hero = RoundedCornerShape(12.dp)
+    val cover = RoundedCornerShape(5.dp)
+    val tile = RoundedCornerShape(8.dp)
+    val row = RoundedCornerShape(10.dp)
+    val panel = RoundedCornerShape(14.dp)
+    val hero = RoundedCornerShape(18.dp)
 }
 
 private fun onest(weight: Int) = Font(
@@ -457,15 +457,19 @@ object Type {
     )
     val section = TextStyle(
         fontFamily = Onest, fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp, lineHeight = 23.sp, letterSpacing = (-0.01).em,
+        fontSize = 20.sp, lineHeight = 25.sp, letterSpacing = (-0.025).em,
     )
     val heading = TextStyle(
         fontFamily = Onest, fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.01).em,
+        fontSize = 19.sp, lineHeight = 24.sp, letterSpacing = (-0.025).em,
+    )
+    val track = TextStyle(
+        fontFamily = Onest, fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.012).em,
     )
     val body = TextStyle(fontFamily = Onest, fontSize = 15.sp, lineHeight = 22.sp)
     val small = TextStyle(fontFamily = Onest, fontSize = 14.sp, lineHeight = 20.sp)
-    val tiny = TextStyle(fontFamily = Onest, fontSize = 12.sp, lineHeight = 16.sp)
+    val tiny = TextStyle(fontFamily = Onest, fontSize = 13.sp, lineHeight = 17.sp)
     val micro = TextStyle(fontFamily = Onest, fontSize = 12.sp, lineHeight = 16.sp)
 }
 

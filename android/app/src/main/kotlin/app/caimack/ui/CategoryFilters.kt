@@ -2,7 +2,6 @@
 package app.caimack.ui
 
 import app.caimack.haptics.PlayerHaptic
-
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -83,8 +82,8 @@ internal fun LazyItemScope.CategoryFilter(
         shape = CircleShape,
         border = null,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = palette.raised, labelColor = palette.foreground,
-            selectedContainerColor = palette.selection, selectedLabelColor = palette.primary,
+            containerColor = palette.cabinet, labelColor = palette.foreground,
+            selectedContainerColor = palette.action, selectedLabelColor = palette.onAction,
         ),
     )
 }
@@ -106,11 +105,11 @@ internal fun LazyItemScope.HomeCategory(
     toggleDownloads: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val categoryTint = lerp(palette.raised, palette.selection, expansion)
-    val downloadTint = lerp(palette.raised, categoryTint, downloadEmphasis)
+    val categoryTint = lerp(palette.cabinet, palette.action, expansion)
+    val downloadTint = lerp(palette.cabinet, categoryTint, downloadEmphasis)
     Row(
         categoryAnimation().drawBehind {
-            val height = FilterChipDefaults.Height.toPx()
+            val height = maxOf(FilterChipDefaults.Height.toPx(), size.height - 12.dp.toPx())
             drawRoundRect(
                 brush = Brush.horizontalGradient(
                     0f to categoryTint, .42f to categoryTint, .66f to downloadTint, 1f to downloadTint,
@@ -122,14 +121,14 @@ internal fun LazyItemScope.HomeCategory(
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeSegment(label, selected, lerp(palette.foreground, palette.primary, expansion), select)
+        HomeSegment(label, selected, lerp(palette.foreground, palette.onAction, expansion), select)
         if (selected || expansion > 0f) {
             Box(Modifier.clipToBounds().layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
                 layout((child.width * expansion).roundToInt(), child.height) { child.placeRelative(0, 0) }
             }) {
                 HomeSegment(R.string.collection_downloaded, downloaded,
-                    lerp(palette.foreground, palette.primary, downloadEmphasis).copy(alpha = expansion),
+                    lerp(palette.foreground, palette.onAction, downloadEmphasis).copy(alpha = expansion),
                     toggleDownloads)
             }
         }

@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -58,9 +57,9 @@ internal fun RadioHero(candidates: List<Track>) {
     val playing = active && playback.playing
     var starting by remember { mutableStateOf(false) }
     val lead = (if (active) playback.current else null) ?: candidates.firstOrNull { it.hasCover } ?: candidates.firstOrNull()
-    val sleeves = (if (active) playback.queue.drop(playback.index + 1) else candidates)
+    val sleeves = (if (active) playback.queue.asSequence().drop(playback.index + 1) else candidates.asSequence())
         .filter { it.hasCover && (it.albumId ?: it.id) != (lead?.albumId ?: lead?.id) }
-        .distinctBy { it.albumId ?: it.id }.take(2)
+        .distinctBy { it.albumId ?: it.id }.take(2).toList()
     val artists = (listOfNotNull(lead?.takeIf { it.hasCover }) + sleeves)
         .flatMap { track -> track.artists?.takeIf { it.isNotEmpty() }?.map { it.name } ?: listOf(track.artistName) }
         .filter { it.isNotBlank() }.distinct().joinToString(", ")
@@ -86,31 +85,28 @@ internal fun RadioHero(candidates: List<Track>) {
                     drawRect(Brush.radialGradient(listOf(cranberry, cranberry.copy(alpha = 0f)),
                         Offset(size.width * 0.99f, size.height * 0.89f), size.width * 0.49f))
                 }
-                val strength = (if (palette.dark) 0.22f else 0.16f) * if (festive) 0.4f else 1f
+                val strength = (if (palette.dark) 0.42f else 0.28f) * if (festive) 0.4f else 1f
                 val light = tone.copy(alpha = tone.alpha * strength)
                 drawRect(Brush.radialGradient(listOf(light, Color.Transparent),
                     Offset(size.width * 0.85f, size.height * 0.25f), size.width * 0.85f))
-            }.padding(12.dp),
+            }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 124.dp)) {
-            val sceneOffset = if (festive) 52.dp - (maxWidth - 272.dp).coerceIn(0.dp, 42.dp) else 52.dp
-            Box(Modifier.align(Alignment.CenterEnd).offset(x = sceneOffset).width(138.dp).height(132.dp)) {
-                if (festive) NewYearRadioSleeve(Modifier.align(Alignment.CenterStart).offset(x = (-12).dp)
-                    .size(108.dp).rotate(-10f).shadow(8.dp, Radius.cover))
+            val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f || maxWidth < 300.dp
+            val edge = (maxWidth * if (largeText) 0.22f else 0.34f).coerceAtMost(158.dp)
+            Box(Modifier.align(Alignment.CenterEnd).width(edge * 1.28f).height(edge)) {
                 VinylFace(lead, spinning = playing && !playback.buffering,
-                    Modifier.align(Alignment.TopEnd).size(132.dp))
-                sleeves.reversed().forEachIndexed { index, track ->
-                    Cover(trackCover(track, small = false), track.albumTitle ?: track.title,
-                        Modifier.align(Alignment.BottomStart).offset(x = (24 + index * 16).dp, y = (-12 - index * 8).dp)
-                            .size(88.dp).rotate(if (index == 0) -14f else 10f).shadow(12.dp, Radius.cover))
-                }
+                    Modifier.align(Alignment.CenterEnd).size(edge))
+                val sleeve = Modifier.align(Alignment.CenterStart).size(edge).shadow(8.dp, Radius.cover)
+                if (festive) NewYearRadioSleeve(sleeve)
+                else if (lead != null) Cover(trackCover(lead), lead.albumTitle ?: lead.title, sleeve)
             }
-            Column(Modifier.fillMaxWidth(0.56f).align(Alignment.CenterStart),
+            Column(Modifier.fillMaxWidth(if (largeText) 0.69f else 0.54f).align(Alignment.CenterStart),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.radio_mine), style = Type.title.copy(fontSize = 22.sp, lineHeight = 28.sp))
+                Text(stringResource(R.string.radio_mine), style = Type.title.copy(fontSize = 23.sp, lineHeight = 29.sp))
                 Text(artists.ifEmpty { stringResource(if (offline) R.string.radio_local_description else R.string.radio_hero_description) },
-                    style = Type.small, color = palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    style = Type.small, color = palette.muted, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.heightIn(min = 48.dp).testTag("radio-toggle").semantics { contentDescription = actionLabel }.clip(CircleShape).background(palette.action)
                     .clickable(enabled = !starting, role = Role.Button) {
                         if (active) container.player.toggle()
@@ -128,7 +124,7 @@ internal fun RadioHero(candidates: List<Track>) {
                                 } finally { starting = false }
                             }
                         }
-                    }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(if (playing) Lucide.Pause else Lucide.Play, null, tint = palette.onAction, modifier = Modifier.size(18.dp))
                     Text(action, style = Type.small, color = palette.onAction, modifier = Modifier.weight(1f, fill = false))
@@ -136,7 +132,7 @@ internal fun RadioHero(candidates: List<Track>) {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(palette.cabinetEdge))
-        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Lucide.Radio, null, tint = palette.primary, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {

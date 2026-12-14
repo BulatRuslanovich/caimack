@@ -2,6 +2,17 @@
 
 package app.caimack.ui
 
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.Animatable
@@ -11,7 +22,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -78,7 +88,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -183,14 +192,14 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
     if (sleeping) SleepSheet { sleeping = false }
     var scrub by remember { mutableStateOf<Long?>(null) }
-    val live = positionState(state)
+    val live = if (panel != Panel.Queue) positionState(state) else null
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
 
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier) {
             when (panel) {
                 Panel.None -> PlayerArtwork(scene, { scrub = it }, Modifier.fillMaxSize())
-                Panel.Lyrics -> LyricsPanel(track, scrub ?: live.value, state.playing, duration, state.clipStartMs)
+                Panel.Lyrics -> LyricsPanel(track, if (state.playing) player.position else live?.value ?: player.position, state.playing, duration, state.clipStartMs)
                 Panel.Queue -> QueuePanel(state, undoable)
             }
         }
@@ -199,11 +208,14 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     val controls: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (panel != Panel.None) {
+                    Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.padding(end = 12.dp).size(46.dp), thumbnail = true)
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (panel == Panel.None) {
                         Text(track.title, style = displayStyle(track.title))
                     } else {
-                        Text(track.title, style = Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, style = Type.track, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(artistsOf(track), style = Type.body, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (panel == Panel.None) note?.let { RadioNoteLine(it) }
@@ -231,9 +243,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                 ) { haptic(PlayerHaptic.Favorite); container.favorites.toggle(track) }
                 IconAction(Lucide.Plus, stringResource(R.string.playlist_memberships)) { playlistsFor = track }
             }
-            if (panel != Panel.Queue) {
-                PlayerProgress(live, scrub, duration, peaks, player::seekTo)
-            }
+            if (live != null) PlayerProgress(live, scrub, duration, peaks, player::seekTo)
             if (state.failed) Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.TextButton(onClick = player::resume) {
                     Text(stringResource(R.string.action_try_again))
@@ -279,13 +289,32 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                     }
                 },
             )
-            Row(Modifier.fillMaxWidth().testTag("full-player-footer"), verticalAlignment = Alignment.CenterVertically) {
-                PlaybackDevicesButton(Modifier.weight(1f))
-                Box(Modifier.semantics { selected = panel == Panel.Lyrics }) {
-                    IconAction(Lucide.MicVocal, stringResource(R.string.lyrics_title), tint = if (panel == Panel.Lyrics) palette.primary else palette.muted) { panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics }
+            if (panel == Panel.None) state.next?.takeIf { it.id != track.id }?.let { next ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.row)
+                        .clickable(role = Role.Button) { panel = Panel.Queue }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Lucide.CornerDownRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+                    Text(stringResource(R.string.queue_up_next), style = Type.tiny, color = palette.muted)
+                    Text("${next.title} · ${artistsOf(next)}", style = Type.small, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Lucide.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
                 }
-                Box(Modifier.semantics { selected = panel == Panel.Queue }) {
-                    IconAction(Lucide.ListVideo, stringResource(R.string.queue_title), tint = if (panel == Panel.Queue) palette.primary else palette.muted) { panel = if (panel == Panel.Queue) Panel.None else Panel.Queue }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().testTag("full-player-footer")) {
+                val labels = maxWidth >= 360.dp * LocalDensity.current.fontScale
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PlaybackDevicesButton(Modifier.weight(1f))
+                    PanelButton(Lucide.MicVocal, stringResource(R.string.lyrics_title), panel == Panel.Lyrics, labels) {
+                        panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics
+                    }
+                    PanelButton(Lucide.ListVideo, stringResource(R.string.queue_title), panel == Panel.Queue, labels) {
+                        panel = if (panel == Panel.Queue) Panel.None else Panel.Queue
+                    }
                 }
             }
         }
@@ -315,6 +344,24 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
             }
         },
     )
+}
+
+@Composable
+private fun PanelButton(icon: ImageVector, label: String, active: Boolean, showLabel: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val ink = if (active) palette.onAction else palette.foreground
+    Row(
+        Modifier.height(48.dp).clip(CircleShape).semantics { selected = active }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 5.dp).clip(CircleShape)
+            .background(if (active) palette.action else palette.primarySoft)
+            .padding(horizontal = if (showLabel) 11.dp else 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, label, tint = ink, modifier = Modifier.size(20.dp))
+        if (showLabel) Text(label, style = Type.tiny, color = ink, maxLines = 1)
+    }
 }
 
 @Composable
@@ -470,10 +517,10 @@ internal fun FullPlayerLayout(
                         Type.display.lineHeight.toDp() * 2 + Type.body.lineHeight.toDp() + Type.tiny.lineHeight.toDp() * 2
                     }
                     val baselineControlsHeight = baselineTextHeight + 48.dp + 68.dp + 48.dp + 24.dp
-                    val maxControlsHeight = (maxHeight - PlayerHeaderHeight - 24.dp).coerceAtLeast(0.dp)
+                    val maxControlsHeight = (maxHeight - PlayerHeaderHeight).coerceAtLeast(0.dp) * 0.78f
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.padding(horizontal = 20.dp)) { header() }
-                        artwork(Modifier.weight(1f).fillMaxWidth(), 20.dp)
+                        artwork(Modifier.weight(1f).fillMaxWidth().collapsePlayer(onBack), 20.dp)
                         Box(
                             Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                                 .heightIn(min = baselineControlsHeight.coerceAtMost(maxControlsHeight), max = maxControlsHeight)
@@ -484,14 +531,32 @@ internal fun FullPlayerLayout(
                         }
                     }
                 } else {
+                    val controlsLimit = (maxHeight - PlayerHeaderHeight).coerceAtLeast(0.dp) * 0.62f
                     Column(Modifier.padding(horizontal = 20.dp)) {
                         header()
                         stage(Modifier.weight(1f).fillMaxWidth())
-                        controls(Modifier)
+                        controls(Modifier.heightIn(max = controlsLimit).verticalScroll(rememberScrollState()))
                     }
                 }
             }
             overlay(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp))
+        }
+    }
+}
+
+// Only the artwork handles a downward dismissal. Queue and lyric
+// scrolling, horizontal skips and the vinyl scratch gesture keep priority.
+@Composable
+private fun Modifier.collapsePlayer(onBack: () -> Unit): Modifier {
+    val collapse by rememberUpdatedState(onBack)
+    return pointerInput(Unit) {
+        var distance = 0f
+        detectVerticalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = { if (distance > 72.dp.toPx()) collapse() },
+        ) { change, delta ->
+            change.consume()
+            distance += delta
         }
     }
 }
@@ -510,7 +575,7 @@ private fun PlayerArtwork(scene: PlayerScene, onScrub: (Long?) -> Unit, modifier
 
 @Composable
 internal fun Seekbar(
-    positionMs: Long,
+    livePosition: () -> Long,
     durationMs: Long,
     peaks: List<Int>?,
     onScrub: ((Long?) -> Unit)? = null,
@@ -523,14 +588,14 @@ internal fun Seekbar(
     val seek by rememberUpdatedState(onSeek)
     val scrub by rememberUpdatedState(onScrub)
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val progress = dragging ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    fun fraction() = dragging ?: if (durationMs > 0) (livePosition().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .progressSemantics(progress)
             .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction(), 0f..1f)
                 contentDescription = label
                 if (durationMs > 0) setProgress { value ->
                     seek((value.coerceIn(0f, 1f) * durationMs).toLong())
@@ -576,26 +641,32 @@ internal fun Seekbar(
         contentAlignment = Alignment.CenterStart,
     ) {
         val fill = if (dragging != null) palette.primary else palette.foreground
-        if (peaks != null) {
-            val rest = palette.controlBorder
-            Canvas(Modifier.fillMaxSize()) {
+        if (!peaks.isNullOrEmpty()) {
+            Box(Modifier.fillMaxSize().drawWithCache {
                 val bar = size.width / peaks.size
+                val waveform = Path()
                 peaks.forEachIndexed { index, peak ->
-                    val height = (peak / 255f).coerceAtLeast(0.06f) * size.height
-                    drawRect(
-                        if ((index + 0.5f) / peaks.size <= progress) fill else rest,
-                        topLeft = Offset(index * bar + bar * 0.18f, (size.height - height) / 2),
-                        size = Size(bar * 0.64f, height),
-                    )
+                    val height = (peak / 255f).coerceIn(0.06f, 1f) * size.height * .8f
+                    waveform.addRect(Rect(
+                        (index + .18f) * bar, (size.height - height) / 2,
+                        (index + .82f) * bar, (size.height + height) / 2,
+                    ))
                 }
-            }
+                onDrawBehind {
+                    drawPath(waveform, palette.controlBorder)
+                    clipRect(right = size.width * fraction()) { drawPath(waveform, fill) }
+                }
+            })
         } else {
-            PlayerProgressTrack(progress, fill, palette.controlBorder)
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).drawBehind {
+                drawRect(palette.controlBorder)
+                drawRect(fill, size = Size(size.width * fraction(), size.height))
+            })
         }
         if (dragging != null) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             val thumb = with(LocalDensity.current) { 6.5.dp.toPx() }
-            Box(Modifier.offset { IntOffset((width * progress - thumb).roundToInt(), 0) }.size(13.dp).clip(CircleShape).background(palette.foreground))
+            Box(Modifier.offset { IntOffset((width * fraction() - thumb).roundToInt(), 0) }.size(13.dp).clip(CircleShape).background(palette.foreground))
         }
     }
 }
@@ -653,10 +724,16 @@ internal fun RecordArtwork(
     BoxWithConstraints(modifier.aspectRatio(1f)) {
         val edge = maxWidth
         val slide = with(LocalDensity.current) { edge.toPx() }
-        val shift = (slide * slid * if (vertical) CRATE_OUT / RECORD_OUT else 1f).roundToInt()
-        Box(Modifier.fillMaxSize().padding(edge * 0.02f).offset { if (vertical) IntOffset(0, -shift) else IntOffset(shift, 0) }) {
+        Box(Modifier.fillMaxSize().padding(edge * 0.02f).offset {
+            val shift = (slide * slid * if (vertical) CRATE_OUT / RECORD_OUT else 1f).roundToInt()
+            if (vertical) IntOffset(0, -shift) else IntOffset(shift, 0)
+        }) {
             aura?.invoke(Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().shadow(16.dp, CircleShape).graphicsLayer { rotationZ = angle.value + twist }.clip(CircleShape)) {
+            // The concentric grooves are rotationally symmetric. Only the
+            // label moves on a standard pressing. Patterned vinyl rotates as a unit.
+            Box(Modifier.fillMaxSize().shadow(8.dp, CircleShape)
+                .then(if (festive) Modifier.graphicsLayer { rotationZ = angle.value + twist } else Modifier)
+                .clip(CircleShape)) {
                 Canvas(Modifier.fillMaxSize()) {
                     val radius = size.minDimension / 2
                     if (pressing != null) {
@@ -674,7 +751,8 @@ internal fun RecordArtwork(
                 val label = Modifier.align(Alignment.Center).fillMaxSize(0.32f)
                 if (festive) CherryRecordLabel(artwork.url, artwork.title, label)
                 else {
-                    Cover(artwork.url, artwork.title, label, round = true, fadeIn = false)
+                    Cover(artwork.url, artwork.title, label.graphicsLayer { rotationZ = angle.value + twist },
+                        round = true, fadeIn = false)
                     Box(Modifier.align(Alignment.Center).fillMaxSize(0.032f).clip(CircleShape).background(LocalPalette.current.background))
                 }
             }
@@ -700,7 +778,7 @@ internal fun RecordArtwork(
                 }
             }
         }
-        val sleeveModifier = jacket.fillMaxSize().shadow(18.dp, Radius.cover)
+        val sleeveModifier = jacket.fillMaxSize().shadow(10.dp, Radius.cover)
         if (sleeve != null) sleeve(sleeveModifier.clip(Radius.cover))
         else Cover(largeCover, artwork.title, sleeveModifier, fadeIn = false,
             placeholder = if (festive) ({ NewYearRecordSleeve(vertical) }) else null)
@@ -709,11 +787,11 @@ internal fun RecordArtwork(
 @Composable
 private fun PlayerProgress(live: androidx.compose.runtime.State<Long>, scrub: Long?, duration: Long,
     peaks: List<Int>?, seek: (Long) -> Unit) {
-    val position = scrub ?: live.value
     val palette = LocalPalette.current
-    Seekbar(position, duration, peaks) { seek(it) }
+    Seekbar({ scrub ?: live.value }, duration, peaks, onSeek = seek)
     Row {
-        Text(clock(position), style = Type.tiny, color = palette.muted)
+        val seconds by remember(live, scrub) { derivedStateOf { (scrub ?: live.value) / 1000 } }
+        Text(clock(seconds * 1000), style = Type.tiny, color = palette.muted)
         Spacer(Modifier.weight(1f))
         Text(clock(duration), style = Type.tiny, color = palette.muted)
     }
@@ -730,12 +808,6 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
     val revision = if (offline) container.syncStore.catalogRevision.collectAsStateWithLifecycle().value else 0L
     val lyricsKey = "lyrics:${track.id}"
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val framePosition = produceState(positionMs, track.id, playing, lifecycle) {
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            if (playing) while (true) withFrameNanos { value = container.player.position }
-            else value = positionMs
-        }
-    }
     LaunchedEffect(remote, lyricsKey, offline, lifecycle) {
         if (offline) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -767,8 +839,19 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
             return@Load
         }
 
-        val active by remember(lyrics.lines, framePosition, positionMs, playing, clipStartMs) {
-            androidx.compose.runtime.derivedStateOf { lyrics.lines.indexOfLast { it.at <= clipStartMs + (if (playing) framePosition.value else positionMs) } }
+        // Plain or missing lyrics need no clock. Only the current line reads
+        // this value during draw. The list observes changes of line index.
+        val framePosition = produceState(positionMs, track.id, playing, lifecycle) {
+            if (playing) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (true) {
+                    withFrameNanos { value = container.player.position }
+                    delay(24)
+                }
+            }
+        }
+        val timeline = remember(lyrics.lines) { LyricTimeline(lyrics.lines) }
+        val active by remember(timeline, framePosition, positionMs, playing, clipStartMs) {
+            derivedStateOf { timeline.activeAt(clipStartMs + if (playing) framePosition.value else positionMs) }
         }
         key(track.id) {
             TimedLyrics(
@@ -779,6 +862,23 @@ internal fun LyricsPanel(track: Track, positionMs: Long, playing: Boolean, durat
                 durationMs = durationMs + clipStartMs,
             )
         }
+    }
+}
+
+internal class LyricTimeline(private val lines: List<app.caimack.api.LyricLine>) {
+    private val sorted = (1 until lines.size).all { lines[it - 1].at <= lines[it].at }
+
+    fun activeAt(position: Long): Int {
+        // Preserve the provider's order for non-monotonic background vocals.
+        if (!sorted) return lines.indexOfLast { it.at <= position }
+        // Upper bound keeps the last line when several lines share a timestamp.
+        var low = 0
+        var high = lines.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (lines[mid].at <= position) low = mid + 1 else high = mid
+        }
+        return low - 1
     }
 }
 
@@ -804,7 +904,7 @@ internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSe
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().fadeEdges(24.dp).nestedScroll(scrolling).testTag("timed-lyrics"),
+            Modifier.fillMaxSize().nestedScroll(scrolling).testTag("timed-lyrics"),
             state = list,
             contentPadding = PaddingValues(top = 32.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -824,18 +924,22 @@ internal fun TimedLyrics(lyrics: Lyrics, active: Int, position: () -> Long, onSe
                             else -> position()
                         }
                     },
-                    style = Type.section.copy(fontSize = Type.section.fontSize * 1.15f),
+                    style = Type.section.copy(fontSize = 25.sp, lineHeight = 32.sp),
                     foreground = palette.foreground,
                     upcoming = when {
                         current && line.words.isEmpty() && lineEnd == null -> palette.foreground
-                        current -> lerp(palette.muted, palette.foreground, 0.6f)
-                        else -> palette.muted
+                        current -> palette.muted
+                        else -> palette.foreground.copy(alpha = 0.68f)
                     },
                     modifier = Modifier.fillMaxWidth().clip(Radius.panel)
-                        .background(if (current) palette.primarySoft.copy(alpha = 0.08f) else Color.Transparent)
+                        .drawBehind {
+                            if (current) drawRoundRect(palette.primary,
+                                topLeft = Offset(0f, size.height * .22f),
+                                size = Size(3.dp.toPx(), size.height * .56f))
+                        }
                         .testTag("lyrics-line-$index").semantics { selected = current }
                         .clickable { onSeek(line.at) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     lineEndMs = lineEnd,
                 )
             }

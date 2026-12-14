@@ -15,8 +15,8 @@ enum class LibraryDensity(
     val coverSize: Dp,
 ) {
     Compact("compact", 112.dp, 104.dp, 10.dp, 4.dp, 36.dp),
-    Comfortable("comfortable", 140.dp, 132.dp, 12.dp, 6.dp, 40.dp),
-    Spacious("spacious", 176.dp, 160.dp, 16.dp, 10.dp, 48.dp);
+    Comfortable("comfortable", 140.dp, 132.dp, 12.dp, 6.dp, 48.dp),
+    Spacious("spacious", 176.dp, 160.dp, 16.dp, 10.dp, 56.dp);
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Comfortable

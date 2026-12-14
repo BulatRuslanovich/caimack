@@ -2,6 +2,10 @@
 
 package app.caimack.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -86,6 +90,7 @@ internal fun SearchCategoryFilters(category: SearchCategory?, audiobooksEnabled:
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     nav: NavController,
@@ -109,6 +114,14 @@ fun SearchScreen(
     val books = catalog.books.takeIf { audiobooksEnabled }.orEmpty()
     val bookMatches = remember(books, query) { books.matchingAudiobooks(query) }
 
+    BackHandler(!WindowInsets.isImeVisible && (inputFocused || input.isNotEmpty() || selected != null)) {
+        focus.clearFocus()
+        if (input.isNotEmpty()) {
+            input = ""
+            query = ""
+        } else category = null
+    }
+
     LaunchedEffect(input) {
         delay(300)
         query = input.trim()
@@ -121,6 +134,7 @@ fun SearchScreen(
     }
     val playFound: (List<Track>, Int) -> Unit = { tracks, index ->
         container.recentSearches.remember(query)
+        focus.clearFocus()
         play(tracks, index)
     }
 
@@ -223,23 +237,32 @@ private fun AllResults(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         results.top?.let { top ->
             item {
-                SectionHeader(stringResource(R.string.search_top_result))
                 val (title, subtitle, url, round, open) = when {
                     top.artist != null -> TopRow(top.artist.name, stringResource(R.string.artists_kind), media.artistImage(top.artist.id, top.artist.hasImage, true), true) { open(ArtistRoute(top.artist.id)) }
                     top.album != null -> TopRow(top.album.title, top.album.artistName, media.albumCover(top.album, true), false) { open(AlbumRoute(top.album.id)) }
                     top.genre != null -> TopRow(top.genre.name, pluralStringResource(R.plurals.count_tracks, top.genre.trackCount, top.genre.trackCount), null, false) { open(GenreRoute(top.genre.id, top.genre.name)) }
-                    top.track != null -> TopRow(top.track.title, listOfNotNull(artistsOf(top.track), top.track.albumTitle).joinToString(" · "), trackCover(top.track), false) { play(listOf(top.track), 0) }
+                    top.track != null -> {
+                        val album = top.track.albumTitle?.takeUnless { it == top.track.title }
+                        val metadata = listOfNotNull(artistsOf(top.track), album).joinToString(" · ")
+                        TopRow(top.track.title, metadata, trackCover(top.track), false) { play(listOf(top.track), 0) }
+                    }
                     else -> return@item
                 }
                 Row(
-                    Modifier.padding(16.dp).fillMaxWidth().clip(Radius.panel).background(palette.card).clickable(onClick = open).padding(16.dp),
+                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth().clip(Radius.panel).background(palette.cabinet).clickable(onClick = open).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Cover(url, title, Modifier.size(72.dp), round = round)
+                    Cover(url, title, Modifier.size(88.dp), round = round)
                     Column(Modifier.weight(1f)) {
-                        Text(title, style = Type.title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.search_top_result), style = Type.tiny, color = palette.primary)
+                        Text(title, style = Type.section, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text(subtitle, style = Type.small, color = palette.muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    if (top.track != null) {
+                        Box(Modifier.size(38.dp).clip(CircleShape).background(palette.action), contentAlignment = Alignment.Center) {
+                            Icon(Lucide.Play, null, tint = palette.onAction, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

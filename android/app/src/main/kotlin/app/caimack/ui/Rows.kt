@@ -3,7 +3,6 @@
 package app.caimack.ui
 
 import app.caimack.haptics.PlayerHaptic
-
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -86,14 +84,14 @@ fun reasonText(reason: RecommendationReason, strings: Resources): String? {
 @Composable
 fun SectionHeader(title: String, note: String? = null, onSeeAll: (() -> Unit)? = null, style: TextStyle = Type.heading) {
     val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = style, maxLines = if (style == Type.section) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
             note?.let { Text(it, style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         onSeeAll?.let {
             Row(Modifier.heightIn(min = 48.dp).clickable(onClick = it).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.action_see_all), style = Type.small, color = palette.muted)
+                Text(stringResource(R.string.action_see_all), style = Type.tiny, color = palette.primary, maxLines = 1)
                 Icon(Lucide.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
             }
         }
@@ -136,17 +134,17 @@ fun Card(
     val palette = LocalPalette.current
     val shape = if (round) CircleShape else Radius.cover
     val text: @Composable (Modifier) -> Unit = { textModifier ->
-        Column(textModifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (playing) PlaybackTitle(title, true, Type.body.copy(fontWeight = FontWeight.Medium))
-            else Text(title, style = Type.body.copy(fontWeight = FontWeight.Medium),
+        Column(textModifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            if (playing) PlaybackTitle(title, true, Type.track)
+            else Text(title, style = Type.track,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = if (round && !list) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth())
-            Text(subtitle, style = Type.small, color = palette.muted,
+            Text(subtitle, style = Type.tiny, color = palette.muted,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = if (round && !list) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth())
-            if (reserveDetailsSpace || !details.isNullOrBlank()) Text(details.orEmpty(), style = Type.small, color = palette.muted,
+            if (reserveDetailsSpace || !details.isNullOrBlank()) Text(details.orEmpty(), style = Type.tiny, color = palette.faint,
                 maxLines = if (reserveDetailsSpace) 1 else 2, overflow = TextOverflow.Ellipsis,
                 textAlign = if (round && !list) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth())
@@ -154,10 +152,10 @@ fun Card(
     }
     if (list) {
         val density = LocalLibraryDensity.current
-        Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = density.rowPadding), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clip(Radius.row).clickable(onClick = onClick).padding(vertical = 4.dp),
+        Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = density.rowPadding, bottom = density.rowPadding), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                cover(Modifier.size(maxOf(48.dp, density.coverSize)))
+                cover(Modifier.size(maxOf(48.dp, density.coverSize + 10.dp)))
                 text(Modifier.weight(1f))
             }
             menu?.invoke()
@@ -188,6 +186,7 @@ fun TrackRow(
     showAlbum: Boolean = false,
     downloadedOnly: Boolean = false,
     playbackInTitle: Boolean = false,
+    openActionsOnClick: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val density = LocalLibraryDensity.current
@@ -228,7 +227,7 @@ fun TrackRow(
                         enabled = available,
                         hapticFeedbackEnabled = false,
                         onLongClick = { haptic(PlayerHaptic.LongPress); actions = true },
-                        onClick = hapticClick(PlayerHaptic.Button, onClick),
+                        onClick = hapticClick(PlayerHaptic.Button) { if (openActionsOnClick) actions = true else onClick() },
                     )
             } else {
                 Modifier.toggleable(checked, enabled = selectionEnabled, role = Role.Checkbox) {
@@ -248,7 +247,7 @@ fun TrackRow(
             }
         }
         Box(Modifier.size(density.coverSize)) {
-            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true)
+            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true, fadeIn = false)
             if (playing && index == null && !playbackInTitle) {
                 Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     NowPlayingBars(Color.White)
@@ -259,12 +258,12 @@ fun TrackRow(
             PlaybackTitle(
                 track.title,
                 playing = playbackInTitle && playing && !playback.value.buffering,
-                style = Type.body.copy(fontWeight = FontWeight.Medium),
+                style = Type.track,
                 color = if (current) palette.primary else palette.foreground,
                 maxLines = 2,
             )
             Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (showAlbum) track.albumTitle?.takeIf(String::isNotBlank)?.let {
+            if (showAlbum) track.albumTitle?.takeIf { it.isNotBlank() && it != track.title }?.let {
                 Text(it, style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             selectionNote?.let { Text(it, style = Type.tiny, color = palette.muted) }

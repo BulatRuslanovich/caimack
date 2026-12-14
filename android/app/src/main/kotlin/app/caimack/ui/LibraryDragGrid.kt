@@ -2,7 +2,6 @@
 package app.caimack.ui
 
 import app.caimack.haptics.PlayerHaptic
-
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,6 +51,7 @@ internal fun LibraryDragGrid(
     canDrop: (String, String) -> Boolean,
     onOrder: suspend (List<String>) -> Unit, onFolder: suspend (String, String) -> Unit,
     empty: @Composable () -> Unit = {},
+    pairShortcuts: Boolean = false,
     parentDropBounds: Rect? = null,
     onParentDropActive: (Boolean) -> Unit = {},
     content: @Composable (String) -> Unit,
@@ -182,14 +182,19 @@ internal fun LibraryDragGrid(
         }
     }) {
         LazyVerticalGrid(
-            columns = if (grid) GridCells.Adaptive(density.cardWidth) else GridCells.Fixed(1),
+            columns = if (grid) GridCells.Adaptive(density.cardWidth) else GridCells.Fixed(if (pairShortcuts) 2 else 1),
             state = state, modifier = Modifier.fillMaxSize(),
             contentPadding = playerContentPadding(start = if (grid) 16.dp else 0.dp, end = if (grid) 16.dp else 0.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(if (grid) density.gap else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (grid) 20.dp else 0.dp),
         ) {
-            items(shown, key = { it }) { key ->
-                Box(Modifier.animateItem(fadeOutSpec = null, placementSpec = if (landed == key) null else spring(stiffness = 350f)).testTag("library-entry:$key")
+            items(
+                shown, key = { it }, contentType = { it.substringBefore(':') },
+                span = if (!pairShortcuts) null else { key ->
+                    GridItemSpan(if (key == "favorites" || key == "downloads") 1 else maxLineSpan)
+                },
+            ) { key ->
+                Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = if (landed == key) null else spring(stiffness = 350f)).testTag("library-entry:$key")
                     .alpha(if (active == key) 0f else 1f)
                     .drawWithContent {
                         drawContent()

@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 internal fun systemMotionEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
     fun enabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-    val enabled by produceState(enabled(), resolver) {
+    val enabled by produceState(androidx.compose.runtime.remember(resolver) { enabled() }, resolver) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { value = enabled() }
         }

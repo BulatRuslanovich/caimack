@@ -77,6 +77,7 @@ internal fun TimedLyricText(
                 drawContent()
                 if (measured == null || geometry.isEmpty()) return@onDrawWithContent
                 val position = positionMs()
+                if (position == Long.MIN_VALUE) return@onDrawWithContent
                 path.reset()
                 for (span in geometry) {
                     val progress = lyricProgress(span.at, span.end, position)
@@ -90,7 +91,7 @@ internal fun TimedLyricText(
                         remaining -= box.width
                     }
                 }
-                clipPath(path) { drawText(measured, color = foreground) }
+                if (!path.isEmpty) clipPath(path) { drawText(measured, color = foreground) }
             }
         },
     )

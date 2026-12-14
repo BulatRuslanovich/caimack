@@ -51,16 +51,16 @@ internal fun SearchInput(
     val palette = LocalPalette.current
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
-    val border by animateColorAsState(if (focused) palette.foreground else palette.controlBorder, label = "search-border")
+    val border by animateColorAsState(if (focused) palette.primary else palette.border, label = "search-border")
     val background by animateColorAsState(if (focused) palette.raised else palette.card, label = "search-background")
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.row)
-            .background(background).border(1.dp, border, Radius.row)
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Radius.panel)
+            .background(background).border(1.dp, border, Radius.panel)
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Lucide.Search, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+        Icon(Lucide.Search, null, tint = if (focused) palette.primary else palette.muted, modifier = Modifier.size(21.dp))
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -75,7 +75,7 @@ internal fun SearchInput(
                 .padding(vertical = 12.dp).semantics { contentDescription = label },
             decorationBox = { field ->
                 Box {
-                    if (value.isEmpty()) Text(label, style = Type.body, color = palette.faint)
+                    if (value.isEmpty()) Text(label, style = Type.body, color = palette.faint, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     field()
                 }
             },

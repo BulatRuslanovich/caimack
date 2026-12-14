@@ -2,8 +2,9 @@
 
 package app.caimack.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import app.caimack.haptics.PlayerHaptic
-
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,6 +59,18 @@ import app.caimack.playback.PlayerState
 import app.caimack.playback.QueueSnapshot
 import app.caimack.playback.RadioNote
 import kotlinx.coroutines.delay
+
+@Composable
+private fun QueueAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, compact: Boolean, action: () -> Unit) {
+    val palette = LocalPalette.current
+    if (compact) {
+        IconAction(icon, stringResource(label), onClick = action)
+    } else {
+        TextButton(onClick = action, modifier = Modifier.background(palette.primarySoft, CircleShape)) {
+            Text(stringResource(label), style = Type.small)
+        }
+    }
+}
 
 private sealed interface QueueLine {
     val key: Any
@@ -119,18 +132,20 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
         ?: stringResource(R.string.queue_similar)
     val upNextLabel = stringResource(R.string.queue_up_next)
 
-    val lines = buildList {
-        var radioStarted = false
-        for (position in firstShown until entries.size) {
-            val entry = entries[position]
-            val track = entry.track
-            val fromRadio = position > current && track.id in radio.notes
-            when {
-                fromRadio && !radioStarted -> add(QueueLine.Section(radioLabel))
-                position == current + 1 -> add(QueueLine.Section(upNextLabel))
+    val lines = remember(entries, firstShown, current, radio.notes, radioLabel, upNextLabel) {
+        buildList<QueueLine> {
+            var radioStarted = false
+            for (position in firstShown until entries.size) {
+                val entry = entries[position]
+                val track = entry.track
+                val fromRadio = position > current && track.id in radio.notes
+                when {
+                    fromRadio && !radioStarted -> add(QueueLine.Section(radioLabel))
+                    position == current + 1 -> add(QueueLine.Section(upNextLabel))
+                }
+                if (fromRadio) radioStarted = true
+                add(QueueLine.Entry(entry, position))
             }
-            if (fromRadio) radioStarted = true
-            add(QueueLine.Entry(entry, position))
         }
     }
 
@@ -159,27 +174,25 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                pluralStringResource(R.plurals.count_tracks, state.queue.size, state.queue.size),
-                style = Type.small,
-                color = palette.muted,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = { editing = !editing }) {
-                Text(stringResource(if (editing) R.string.action_done else R.string.queue_edit), style = Type.small)
-            }
-            if (state.index < state.queue.size - 1) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            val compact = maxWidth < 355.dp * LocalDensity.current.fontScale
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.queue_clear),
-                    style = Type.small.copy(fontWeight = FontWeight.Medium),
-                    color = palette.muted,
-                    modifier = Modifier.clip(CircleShape).clickable {
+                    pluralStringResource(R.plurals.count_tracks, state.queue.size, state.queue.size),
+                    style = Type.track, color = palette.foreground,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                QueueAction(if (editing) Lucide.Check else Lucide.ListChecks,
+                    if (editing) R.string.action_done else R.string.queue_edit, compact) { editing = !editing }
+                if (state.index < state.queue.size - 1) {
+                    Box(Modifier.width(6.dp))
+                    QueueAction(Lucide.Trash2, R.string.queue_clear, compact) {
                         val snapshot = player.snapshot()
                         player.clearUpcoming()
                         onUndoable(resources.getString(R.string.queue_cleared), snapshot)
-                    }.padding(horizontal = 12.dp, vertical = 10.dp),
-                )
+                    }
+                }
             }
         }
         if (recommendationsEnabled() && !radio.downloadedOnly) Row(
@@ -206,12 +219,12 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
                 }
             }
 
-            items(lines, key = { it.key }) { line ->
+            items(lines, key = { it.key }, contentType = { it is QueueLine.Section }) { line ->
                 when (line) {
                     is QueueLine.Section -> Text(
                         line.label,
-                        style = Type.tiny,
-                        color = palette.muted,
+                        style = Type.track,
+                        color = palette.foreground,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).animateItem(),
                     )
                     is QueueLine.Entry -> {
@@ -347,7 +360,7 @@ internal fun QueueRow(
             .background(when { lifted -> palette.raised; current -> palette.primarySoft; else -> Color.Transparent }),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(3.dp).heightIn(min = 40.dp).background(if (current) palette.primary else Color.Transparent))
+        Box(Modifier.width(8.dp))
         if (editing) Box(
             (if (enabled) handle else Modifier).size(48.dp),
             contentAlignment = Alignment.Center,
@@ -364,7 +377,7 @@ internal fun QueueRow(
                 .then(body),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
                 Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize())
                 if (current) {
                     Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
@@ -376,7 +389,7 @@ internal fun QueueRow(
             Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Text(
                     track.title,
-                    style = Type.body.copy(fontWeight = FontWeight.Medium),
+                    style = Type.track,
                     color = if (current) palette.primary else palette.foreground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

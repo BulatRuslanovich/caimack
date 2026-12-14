@@ -91,14 +91,16 @@ fun Cover(
             }
             // A recycled image painter must never display the previous song while loading.
             key(resolvedUrl, offline) {
-                var showFallback by remember { mutableStateOf(false) }
+                var showFallback by remember { mutableStateOf(placeholder != null) }
                 if (showFallback) fallback()
                 AsyncImage(
                     model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    onLoading = { showFallback = true },
+                    // The surface already reserves the final bounds. Only compose
+                    // a generated sleeve when artwork is actually unavailable.
+                    onLoading = { showFallback = placeholder != null },
                     onError = { showFallback = true },
                     onSuccess = { showFallback = false },
                 )

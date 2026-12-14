@@ -18,8 +18,9 @@ music collection over your home network.
   <img src="screenshots/landing/android-daily-mix.webp" width="280" alt="Android playlist screen with the download button beside playback controls">
 </p>
 
-Use the individual controls when full library sync is inactive. Open
-**Library → Downloads** to see progress and available audio. A track's menu
+Use the individual controls when full library sync is inactive. Tap the download
+icon beside your profile on **Home**, or open **Library → Downloads**, to see
+progress, storage usage and available audio. A track's menu
 offers **Cancel download** while queued or running, **Retry download** after
 a failure, and **Remove download** once complete. Removing a download leaves
 the original server file in place.

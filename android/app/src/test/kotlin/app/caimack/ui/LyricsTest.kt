@@ -2,6 +2,7 @@
 
 package app.caimack.ui
 
+import app.caimack.api.LyricLine
 import app.caimack.api.Lyrics
 import app.caimack.api.LyricWord
 import kotlinx.serialization.json.Json
@@ -10,6 +11,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricsTest {
+    @Test fun activeLineFollowsSeeksAndDuplicateOrUnsortedTimestamps() {
+        for (times in listOf(emptyList(), listOf(10L, 30L, 30L, 50L), listOf(0L, 40L, 20L))) {
+            val timeline = LyricTimeline(times.map { LyricLine(it, "Line") })
+            for (position in listOf(0L, 30L, 50L, 20L, 9L, 10L, 1000L)) {
+                assertEquals(times.indexOfLast { it <= position }, timeline.activeAt(position))
+            }
+        }
+    }
+
+
     @Test fun clippedLyricsUseWindowRelativeSeek() {
         org.junit.Assert.assertEquals(0L, lyricSeek(100, 500, 3000))
         org.junit.Assert.assertEquals(500L, lyricSeek(1000, 500, 3000))
