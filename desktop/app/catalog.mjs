@@ -900,15 +900,22 @@ export class Catalog {
       const credit = (track) =>
         track.artistId === id ||
         track.artists?.some((artist) => artist.id === id);
+      // The snapshot already carries the server's artist order, including guest credits.
       const artistTracks = tracks.filter(credit);
-      if (detail === "top-tracks") return artistTracks.slice(0, 10);
+      if (detail === "top-tracks") {
+        const limit = Number(params.get("limit") || 10);
+        return artistTracks.slice(
+          0,
+          Number.isInteger(limit) ? Math.max(1, Math.min(50, limit)) : 10,
+        );
+      }
       const artistAlbums = new Set(artistTracks.map((track) => track.albumId));
       return {
         ...byArtist.get(id),
         albums: albums.filter(
           (album) => album.artistId === id || artistAlbums.has(album.id),
         ),
-        tracks: page(artistTracks.sort(byTrackNumber), params),
+        tracks: page(artistTracks, params),
       };
     }
     if (path === "/api/genres") return genres;
