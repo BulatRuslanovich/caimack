@@ -164,6 +164,56 @@ class LibraryCacheTest {
     private fun local() = DownloadedCatalog.snapshot(json, listOf(downloaded), emptyList())
     private val album get() = AlbumDetail("album", "Album", "artist", "Artist", tracks = listOf(downloaded, remote))
 
+    @Test fun `artist order survives loss of network and cold restart with alphabetical downloads`() {
+        val directory = Files.createTempDirectory("artist-order").toFile()
+        val web = MockWebServer()
+        web.start()
+        val base = web.url("/api/artists/artist").toString()
+        val hit = downloaded.copy(id = "hit", title = "Zulu", artistId = "other", artists = listOf(ArtistRef("artist", "Artist")))
+        val extra = downloaded.copy(id = "extra", title = "Alpha")
+        val ranked = listOf(hit, remote, downloaded)
+        val artist = ArtistDetail("artist", "Artist", albums = emptyList(), tracks = Paged(ranked, 3, 1, 50))
+        fun cache() = LibraryCache(directory, { "account" }, {
+            DownloadedCatalog.snapshot(json, listOf(extra, downloaded, hit), emptyList())
+        }, json)
+        fun client(cache: LibraryCache) = OkHttpClient.Builder().addInterceptor(cache.interceptor).build()
+        fun get(http: OkHttpClient, suffix: String) = http.newCall(Request.Builder().url(base + suffix).build())
+            .execute().use { it.body.string() }
+        fun checkOrder(http: OkHttpClient) {
+            fun page(n: Int) = json.decodeFromString<ArtistDetail>(get(http, "?page=$n&pageSize=2")).tracks.items.map { it.id }
+            assertEquals(listOf("hit", "remote"), page(1))
+            assertEquals(listOf("downloaded", "extra"), page(2))
+            assertEquals(listOf("hit", "remote"), json.decodeFromString<List<Track>>(get(http, "/top-tracks?limit=2")).map { it.id })
+        }
+        try {
+            val first = cache()
+            first.offline.value = false
+            val http = client(first)
+            web.enqueue(MockResponse.Builder().body(json.encodeToString(artist)).build())
+            get(http, "?page=1&pageSize=50")
+            web.enqueue(MockResponse.Builder().body(json.encodeToString(ranked.take(2))).build())
+            get(http, "/top-tracks?limit=2")
+            web.close()
+            checkOrder(http)
+            assertTrue(first.offline.value)
+            checkOrder(client(cache()))
+        } finally { runCatching { web.close() }; directory.deleteRecursively() }
+    }
+
+    @Test fun `cached top alone reorders only the matching artist and preserves unranked downloads`() {
+        val shared = listOf(downloaded, remote).map { it.copy(artists = listOf(ArtistRef("guest", "Guest"))) }
+        val local = DownloadedCatalog.snapshot(json, shared, emptyList())
+        val data = LibraryCache.merge(local, mapOf(
+            "/api/artists/guest/top-tracks?limit=1" to json.encodeToJsonElement(shared.takeLast(1)),
+        ))
+        fun ids(id: String): List<String> {
+            val result = OfflineCatalog.read("artists/$id", "http://test/api/artists/$id".toHttpUrl(), buildJsonObject {}, data)!!
+            return json.decodeFromJsonElement<ArtistDetail>(result.value).tracks.items.map { it.id }
+        }
+        assertEquals(listOf("remote", "downloaded"), ids("guest"))
+        assertEquals(listOf("downloaded", "remote"), ids("artist"))
+    }
+
     @Test fun `partial downloads do not reduce saved collection totals`() {
         val saved = Json.parseToJsonElement("""[{"kind":"album","id":"album","title":"Album","trackCount":12,"durationSeconds":2400,"savedAt":"2026-01-01T00:00:00Z"}]""")
         val data = LibraryCache.merge(local(), mapOf("/api/me/library?" to saved))

@@ -194,8 +194,6 @@ export const api = {
     request<Paged<Artist>>(`/artists${qs(params)}`, { signal }),
   artist: (id: string, params: PageParams, signal?: AbortSignal) =>
     request<ArtistDetail>(`/artists/${id}${qs(params)}`, { signal }),
-  artistTopTracks: (id: string, signal?: AbortSignal) =>
-    request<Track[]>(`/artists/${id}/top-tracks${qs({ limit: 10 })}`, { signal }),
   albums: (
     params: PageParams & {
       artistId?: string;

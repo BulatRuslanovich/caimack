@@ -3,6 +3,7 @@
 #![cfg(feature = "integration-tests")]
 
 use app::library::playlists::{self, MembershipChange, PlaylistRequest};
+use app::paging::PageRequest;
 use app::sync::actions::{self, Action, Batch};
 use chrono::{Duration, Utc};
 use media::mert;
@@ -49,6 +50,47 @@ fn action(kind: &str, entity: Option<Uuid>, payload: Value) -> Action {
 }
 fn batch(user: Uuid, server: Uuid, actions: &[Action]) -> anyhow::Result<Batch> {
     Ok(serde_json::from_value(json!({"userId":user,"serverId":server,"actions":actions}))?)
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn artist_pages_top_and_snapshot_share_play_count_order(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, tracks) = fixture(&db).await?;
+    let directory = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(directory.path())?;
+    sqlx::query("INSERT INTO track_artists(track_id,artist_id,position) SELECT id,artist_id,0 FROM tracks")
+        .execute(&db)
+        .await?;
+    let artist = sqlx::query_scalar::<_, Uuid>("SELECT id FROM artists").fetch_one(&db).await?;
+    // The most played song sorts last by title and has fewer recent plays.
+    sqlx::query("UPDATE tracks SET title='Zulu' WHERE id=$1").bind(tracks[2]).execute(&db).await?;
+    sqlx::query(
+        "INSERT INTO track_stats(track_id,play_count,popularity_score,skipped_early_count)
+         VALUES ($1,5,0.6,0), ($2,10,0.5,0)",
+    )
+    .bind(tracks[1])
+    .bind(tracks[2])
+    .execute(&db)
+    .await?;
+
+    let expected = [tracks[2], tracks[1], tracks[0]];
+    let top = app::catalog::artists::top_tracks(&db, user, artist, 2).await?;
+    assert_eq!(top.iter().map(|t| t.id).collect::<Vec<_>>(), expected[..2]);
+    let mut pages = Vec::new();
+    for page in 1..=2 {
+        let detail = app::catalog::artists::detail(&db, user, artist, PageRequest::new(Some(page), Some(2))).await?;
+        pages.extend(detail.tracks.items.iter().map(|t| t.id));
+    }
+    assert_eq!(pages, expected);
+    let snapshot = snapshot_json(&db, &storage, user).await?;
+    let ids = snapshot["tracks"].as_array().unwrap().iter().map(|t| &t["id"]).collect::<Vec<_>>();
+    assert_eq!(json!(ids), json!(expected));
+
+    sqlx::query("UPDATE track_stats SET play_count=10 WHERE track_id=$1").bind(tracks[1]).execute(&db).await?;
+    let updated = snapshot_json(&db, &storage, user).await?;
+    assert_eq!(updated["tracks"][0]["id"], json!(tracks[1]));
+    let top = app::catalog::artists::top_tracks(&db, user, artist, 1).await?;
+    assert_eq!(top[0].id, tracks[1]);
+    Ok(())
 }
 
 #[sqlx::test(migrations = "../../../db/migrations")]

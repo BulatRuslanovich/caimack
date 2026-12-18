@@ -163,9 +163,14 @@ internal fun readCatalog(
             )
         path == "artists" || path == "search/artists" -> page(artists)
         parts.size >= 2 && parts[0] == "artists" -> {
-            val artistTracks = tracks.filter {
+            val credited = tracks.filter {
                 it.string("artistId") == id ||
                     it.objects("artists").any { a -> a.string("id") == id }
+            }
+            val order = (data["artistTrackOrder"] as? JsonObject)?.get(id) as? JsonArray
+            val artistTracks = if (order.isNullOrEmpty()) credited else {
+                val remaining = credited.associateByTo(linkedMapOf()) { it.string("id") }
+                order.mapNotNull { remaining.remove(it.jsonPrimitive.content) } + remaining.values
             }
             if (parts.last() == "top-tracks")
                 Result(

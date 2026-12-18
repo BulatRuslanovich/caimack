@@ -241,6 +241,8 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
             val tracks = linkedMapOf<String, JsonObject>()
             val albums = linkedMapOf<String, JsonObject>()
             val artists = linkedMapOf<String, JsonObject>()
+            val artistOrders = (local["artistTrackOrder"] as? JsonObject).orEmpty().toMutableMap()
+            val artistPages = mutableMapOf<String, MutableMap<Int, List<JsonPrimitive>>>()
             val playlists = linkedMapOf<String, JsonObject>()
             val membership = (local["playlistTracks"] as? JsonObject).orEmpty().toMutableMap()
             val memberDates = (local["playlistTrackAddedAt"] as? JsonObject).orEmpty().toMutableMap()
@@ -268,9 +270,20 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                     path == "albums" -> add(albums, rows(value))
                     path.startsWith("albums/") && obj != null -> { add(albums, listOf(obj)); add(tracks, rows(obj["tracks"])) }
                     path == "artists" -> add(artists, rows(value))
-                    path.endsWith("/top-tracks") -> add(tracks, rows(value))
+                    path.startsWith("artists/") && path.endsWith("/top-tracks") -> {
+                        val artist = path.removePrefix("artists/").substringBefore('/')
+                        val songs = rows(value)
+                        add(tracks, songs)
+                        artistPages.getOrPut(artist) { sortedMapOf() }[0] = songs.map { JsonPrimitive(id(it)) }
+                    }
                     path.startsWith("artists/") && obj != null -> {
-                        add(artists, listOf(obj)); add(albums, rows(obj["albums"])); add(tracks, rows(obj["tracks"]))
+                        val songs = rows(obj["tracks"])
+                        add(artists, listOf(obj)); add(albums, rows(obj["albums"])); add(tracks, songs)
+                        val page = (obj["tracks"] as? JsonObject)?.string("page")?.toIntOrNull() ?: 1
+                        val pages = artistPages.getOrPut(id(obj)) { sortedMapOf() }
+                        // Responses are visited oldest first. A refreshed first page supersedes an older top.
+                        if (page == 1) pages.remove(0)
+                        pages[page] = songs.map { JsonPrimitive(id(it)) }
                     }
                     path == "playlists" || path == "playlists/public" -> add(playlists, rows(value))
                     path.startsWith("playlists/") && obj != null -> {
@@ -283,6 +296,15 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                         add(playlists, rows(obj["playlists"]))
                     }
                 }
+            }
+            // Track insertion order belongs to the downloads list. Preserve each artist's
+            // ranking independently, including cached responses from previous app versions.
+            for ((artist, pages) in artistPages) {
+                val known = (artistOrders[artist] as? JsonArray).orEmpty()
+                // Later pages can outlive page one in the bounded HTTP cache.
+                val prefix = pages[0].orEmpty() + pages[1].orEmpty()
+                val rest = pages.filterKeys { it > 1 }.values.flatten()
+                artistOrders[artist] = JsonArray((prefix + known + rest).distinct())
             }
             // Library shortcuts carry enough metadata to remain visible even if their
             // detail page has never been visited. Do not discard unavailable collections.
@@ -313,6 +335,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
             return OfflineCatalog.view(JsonObject(local + mapOf(
                 "tracks" to JsonArray(tracks.values.toList()), "albums" to JsonArray(albums.values.toList()),
                 "artists" to JsonArray(artists.values.toList()), "playlists" to JsonArray(playlists.values.toList()),
+                "artistTrackOrder" to JsonObject(artistOrders),
                 "playlistTracks" to JsonObject(membership), "savedLibrary" to JsonArray(mergedSaved),
                 "playlistTrackAddedAt" to JsonObject(memberDates),
                 "feed" to feed, "mixes" to JsonObject(mixes),

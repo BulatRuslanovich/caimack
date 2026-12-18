@@ -257,7 +257,7 @@ describe("favorite cache invalidation", () => {
       queries.tracks({ page: 1 }).queryKey,
       queries.album("album").queryKey,
       queries.artist("artist", 2).queryKey,
-      queries.artistTopTracks("artist").queryKey,
+      queries.artist("artist").queryKey,
       queries.playlist("playlist").queryKey,
       queries.genreTracks("genre", { page: 1 }).queryKey,
       queries.search("song").queryKey,

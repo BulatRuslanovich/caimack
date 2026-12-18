@@ -7,12 +7,7 @@ import { prefetchInitialPage as prefetchOnServer } from "@/lib/server/prefetch";
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const state = await prefetchOnServer((client) =>
-    Promise.all([
-      client.prefetchQuery(queries.artist(id)),
-      client.prefetchQuery(queries.artistTopTracks(id)),
-    ]),
-  );
+  const state = await prefetchOnServer((client) => client.prefetchQuery(queries.artist(id)));
 
   return (
     <HydrationBoundary state={state}>

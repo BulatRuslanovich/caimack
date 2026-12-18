@@ -530,6 +530,32 @@ test("cross-platform file names and server origins are constrained", () => {
   );
 });
 
+test("artist pages and top tracks keep snapshot order across guest credits", async (t) => {
+  const { client } = await context(t);
+  const catalog = client().account.catalog;
+  const path = "/api/artists/" + track.artistId;
+  const read = (suffix, query) =>
+    catalog.read(path + suffix, new URLSearchParams(query), "GET");
+  const hit = {
+    ...track,
+    title: "Zulu",
+    trackNumber: 9,
+    artistId: "other",
+    artists: [{ id: track.artistId }],
+  };
+  const second = { ...track, id: "second", title: "Alpha", trackNumber: 1 };
+  catalog.accept(
+    {
+      artists: [{ id: track.artistId }],
+      tracks: [hit, { ...track, id: "unrelated", artistId: "other" }, second],
+    },
+    [],
+  );
+  assert.deepEqual(read("/top-tracks", { limit: 1 }), [hit]);
+  assert.deepEqual(read("", { pageSize: 1 }).tracks.items, [hit]);
+  assert.deepEqual(read("", { pageSize: 1, page: 2 }).tracks.items, [second]);
+});
+
 test("offline waveforms stay with the audio version they describe", async (t) => {
   const { client } = await context(t);
   const catalog = client().account.catalog;

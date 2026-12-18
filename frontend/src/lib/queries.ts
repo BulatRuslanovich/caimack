@@ -211,13 +211,6 @@ export const queries = {
       placeholderData: keepPreviousOf<ArtistDetail>(id),
     }),
 
-  artistTopTracks: (id: string) =>
-    queryOptions({
-      queryKey: ["artist", id, "top"],
-      gcTime: DETAIL_GC_MS,
-      queryFn: ({ signal }) => api.artistTopTracks(id, signal),
-    }),
-
   genres: () => queryOptions({ queryKey: ["genres"], queryFn: ({ signal }) => api.genres(signal) }),
 
   genreTracks: (id: string | null, params: PageParams) =>
@@ -390,11 +383,7 @@ export async function prefetchRouteData(
   if (kind !== "artists" && (trackCount == null || trackCount > MAX_PREFETCH_TRACKS)) return;
   if (kind === "albums") await client.prefetchQuery(queries.album(id));
   else if (kind === "playlists") await client.prefetchQuery(queries.playlist(id));
-  else
-    await Promise.all([
-      client.prefetchQuery(queries.artist(id)),
-      client.prefetchQuery(queries.artistTopTracks(id)),
-    ]);
+  else await client.prefetchQuery(queries.artist(id));
 }
 
 const invalidates = {
