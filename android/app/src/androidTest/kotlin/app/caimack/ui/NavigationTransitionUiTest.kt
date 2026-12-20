@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import kotlin.math.abs
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,39 +27,61 @@ class NavigationTransitionUiTest {
     @Test
     fun routeChangesKeepScreensOpaqueAndReverseDirectionOnReturn() {
         lateinit var nav: NavHostController
+        val home = Color.Red
+        val playlist = Color.Green
+        val search = Color.Blue
+        val library = Color.Yellow
+        val album = Color.Cyan
+        val settings = Color.Magenta
         compose.setContent {
             nav = rememberNavController()
             AppNavHost(nav, Modifier.fillMaxSize().testTag("route-viewport")) {
-                composable<HomeRoute> { Box(Modifier.fillMaxSize().background(Color.Red)) }
-                composable<PlaylistRoute> { Box(Modifier.fillMaxSize().background(Color.Green)) }
-                composable<LibraryRoute> { Box(Modifier.fillMaxSize().background(Color.Green)) }
+                composable<HomeRoute> { Box(Modifier.fillMaxSize().background(home)) }
+                composable<PlaylistRoute> { Box(Modifier.fillMaxSize().background(playlist)) }
+                composable<SearchRoute> { Box(Modifier.fillMaxSize().background(search)) }
+                composable<LibraryRoute> { Box(Modifier.fillMaxSize().background(library)) }
+                composable<AlbumRoute> { Box(Modifier.fillMaxSize().background(album)) }
+                composable<SettingsSectionRoute> { Box(Modifier.fillMaxSize().background(settings)) }
             }
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         val viewport = compose.onNodeWithTag("route-viewport")
-        fun checkTransition(action: () -> Unit) {
+        fun Color.matches(other: Color) =
+            abs(red - other.red) < 0.05f && abs(green - other.green) < 0.05f && abs(blue - other.blue) < 0.05f
+        fun checkTransition(left: Color, right: Color, action: () -> Unit) {
             compose.runOnIdle(action)
             var sawBothScreens = false
             repeat(12) {
                 compose.mainClock.advanceTimeByFrame()
                 val image = viewport.captureToImage().toPixelMap()
                 val row = (1..19).map { x -> image[image.width * x / 20, image.height / 2] }
-                val red = row.count { it.red > 0.95f && it.green < 0.05f && it.blue < 0.05f }
-                val green = row.count { it.green > 0.95f && it.red < 0.05f && it.blue < 0.05f }
-                assertTrue("Screen colors blended during navigation", red + green == row.size)
-                if (red > 0 && green > 0) {
-                    assertTrue("Home should be on the left of the destination", row.first().red > 0.95f)
-                    assertTrue("The destination should be on the right of Home", row.last().green > 0.95f)
+                assertTrue("Screen colors blended during navigation", row.all { it.matches(left) || it.matches(right) })
+                if (row.any { it.matches(left) } && row.any { it.matches(right) }) {
+                    assertTrue("Expected $left on the left and $right on the right",
+                        row.first().matches(left) && row.last().matches(right))
                     sawBothScreens = true
                 }
             }
             assertTrue("Expected to sample a frame with both screens in view", sawBothScreens)
             compose.mainClock.advanceTimeBy(300)
         }
-        checkTransition { nav.navigate(PlaylistRoute("playlist")) }
-        checkTransition { nav.popBackStack() }
-        checkTransition { nav.openSection(LibraryRoute) }
-        checkTransition { nav.openSection(HomeRoute) }
+        checkTransition(home, playlist) { nav.navigate(PlaylistRoute("playlist")) }
+        checkTransition(home, playlist) { nav.popBackStack() }
+        checkTransition(home, library) { nav.openSection(LibraryRoute) }
+        checkTransition(home, library) { nav.openSection(HomeRoute) }
+
+        checkTransition(home, playlist) { nav.navigate(PlaylistRoute("playlist")) }
+        checkTransition(playlist, search) { nav.openSection(SearchRoute()) }
+        checkTransition(playlist, search) { nav.openSection(HomeRoute) }
+        checkTransition(playlist, library) { nav.openSection(LibraryRoute) }
+        checkTransition(library, album) { nav.navigate(AlbumRoute("album")) }
+        checkTransition(search, album) { nav.openSection(SearchRoute()) }
+        checkTransition(search, album) { nav.openSection(LibraryRoute) }
+        checkTransition(playlist, album) { nav.openSection(HomeRoute) }
+        checkTransition(playlist, album) { nav.openSection(LibraryRoute) }
+        checkTransition(album, settings) { nav.navigate(SettingsSectionRoute("appearance")) }
+        checkTransition(playlist, settings) { nav.openSection(HomeRoute) }
+        checkTransition(playlist, album) { nav.openSection(LibraryRoute) }
     }
 }

@@ -71,7 +71,7 @@ internal fun SettingsDrawer(
         val flingVelocity = with(LocalDensity.current) { 600.dp.toPx() }
         Box(
             Modifier.fillMaxSize()
-                .absoluteOffset { IntOffset((-widthPx * progress).roundToInt(), 0) }
+                .absoluteOffset { IntOffset((widthPx * progress).roundToInt(), 0) }
                 .then(if (visible) Modifier.clearAndSetSemantics {} else Modifier),
         ) { content() }
         if (visible) {
@@ -79,6 +79,7 @@ internal fun SettingsDrawer(
             Box(Modifier.fillMaxSize().draggable(
                 state = rememberDraggableState { delta -> drag = (drag + delta / widthPx).coerceIn(0f, 1f) },
                 orientation = Orientation.Horizontal,
+                reverseDirection = true,
                 enabled = open,
                 onDragStarted = { dragging = true },
                 onDragStopped = { velocity ->
@@ -92,8 +93,8 @@ internal fun SettingsDrawer(
                     .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = closeLabel, onClick = close)
                     .semantics { this.paneTitle = title })
                 Box(
-                    Modifier.align(AbsoluteAlignment.CenterRight).width(width).fillMaxHeight()
-                        .absoluteOffset { IntOffset((widthPx * (1f - progress)).roundToInt(), 0) }
+                    Modifier.align(AbsoluteAlignment.CenterLeft).width(width).fillMaxHeight()
+                        .absoluteOffset { IntOffset((widthPx * (progress - 1f)).roundToInt(), 0) }
                         .background(palette.background)
                         // Consume taps in empty menu space instead of dismissing through to the scrim.
                         .clickable(interactionSource = null, indication = null) {}

@@ -89,7 +89,8 @@ class SettingsDrawerUiTest {
         compose.onNode(hasText("В") and hasClickAction()).performClick()
         compose.onNodeWithText(label(R.string.sign_out)).assertIsDisplayed()
         val panelSearch = compose.onNodeWithContentDescription(label(R.string.settings_search)).fetchSemanticsNode().boundsInRoot
-        assertTrue("The menu must leave a strip of the app visible on the left", panelSearch.left > 40)
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("The menu must leave a strip of the app visible on the right", panelSearch.center.x < screen.center.x)
         assertTrue("The menu is narrower than the full screen", panelSearch.width < searchWidth)
         compose.onNodeWithText(label(R.string.settings_playback_intro)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.settings_playback)).performClick()
@@ -107,15 +108,17 @@ class SettingsDrawerUiTest {
     }
 
     @Test
-    fun settingsDrawerClosesWithOutsideTapAndRightSwipe() {
+    fun settingsDrawerClosesWithOutsideTapAndLeftSwipe() {
         container.appearance.setLanguage("ru")
         compose.activityRule.scenario.recreate()
         compose.onNode(hasText("В") and hasClickAction()).performClick()
         compose.onNodeWithText(label(R.string.sign_out)).assertIsDisplayed()
-        compose.onRoot().performTouchInput { click(Offset(width * 0.04f, height * 0.5f)) }
+        compose.onRoot().performTouchInput { click(Offset(width * 0.96f, height * 0.5f)) }
         compose.onNodeWithContentDescription(label(R.string.settings_close)).assertDoesNotExist()
         compose.onNode(hasText("В") and hasClickAction()).performClick()
-        compose.onRoot().performTouchInput { swipe(Offset(width * 0.2f, height * 0.5f), Offset(width * 0.95f, height * 0.5f), 300) }
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.onNodeWithContentDescription(label(R.string.settings_close)).assertIsDisplayed()
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.8f, height * 0.5f), Offset(width * 0.05f, height * 0.5f), 300) }
         compose.onNodeWithContentDescription(label(R.string.settings_close)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.nav_home)).assertIsDisplayed()
     }

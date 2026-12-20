@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -38,9 +37,7 @@ internal fun AppNavHost(
 }
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.navigateDirection(): SlideDirection {
-    val from = initialState.destination.primaryTabIndex()
-    val destination = targetState.destination
-    val to = destination.primaryTabIndex()
-    val returning = destination.hasRoute(HomeRoute::class) || (to >= 0 && from > to)
-    return if (returning) SlideDirection.End else SlideDirection.Start
+    val from = initialState.tabIndex()
+    val to = targetState.tabIndex()
+    return if (from != null && to != null && from > to) SlideDirection.End else SlideDirection.Start
 }

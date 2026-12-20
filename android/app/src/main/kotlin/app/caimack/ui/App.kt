@@ -127,15 +127,28 @@ private val tabs = listOf(
     Tab(LibraryRoute, LibraryRoute::class, R.string.nav_library, Lucide.LibraryBig),
 )
 
-internal fun NavDestination.primaryTabIndex(): Int = tabs.indexOfFirst { hasRoute(it.type) }
-
+private const val SAVED_TAB = "tab-index"
 private const val RESELECT = "tab-reselection"
+
+private fun NavDestination.primaryTabIndex(): Int? = tabs.indexOfFirst { hasRoute(it.type) }.takeIf { it >= 0 }
+
+private fun NavController.backStackTabIndex(): Int? =
+    tabs.indexOfLast { tab -> runCatching { getBackStackEntry(tab.type) }.isSuccess }.takeIf { it >= 0 }
+
+internal fun NavBackStackEntry.tabIndex(): Int? = destination.primaryTabIndex() ?: savedStateHandle[SAVED_TAB]
+
+private fun NavController.recordDetailTab() {
+    val entry = currentBackStackEntry ?: return
+    if (entry.tabIndex() == null) entry.savedStateHandle[SAVED_TAB] = backStackTabIndex()
+}
 
 @Composable
 private fun NavBackStackEntry.reselection(): Int =
     savedStateHandle.getStateFlow(RESELECT, 0).collectAsStateWithLifecycle().value
 
 internal fun NavController.openSection(route: Any) {
+    // Both ends of the transition can be details. Resolve each while its tab root is on the stack.
+    recordDetailTab()
     // Settings belongs to the account, not to a tab's saved navigation history.
     var closingSettings = false
     while (currentDestination?.let { it.hasRoute(SettingsRoute::class) || it.hasRoute(SettingsSectionRoute::class) || it.hasRoute(ListeningRoute::class) } == true) {
@@ -144,7 +157,7 @@ internal fun NavController.openSection(route: Any) {
     }
     val root = when {
         currentDestination?.hasRoute(route::class) == true -> currentBackStackEntry
-        currentDestination?.primaryTabIndex() == -1 -> runCatching { getBackStackEntry(route::class) }.getOrNull()
+        currentDestination?.primaryTabIndex() == null -> runCatching { getBackStackEntry(route::class) }.getOrNull()
         else -> null
     }
     if (root != null) {
@@ -165,6 +178,7 @@ internal fun NavController.openSection(route: Any) {
         launchSingleTop = true
         restoreState = true
     }
+    recordDetailTab()
 }
 
 @Composable
@@ -581,16 +595,12 @@ internal fun BottomBar(nav: NavController) {
     val palette = LocalPalette.current
     val focus = LocalFocusManager.current
     val entry by nav.currentBackStackEntryAsState()
-    val section = remember(entry) {
-        entry?.destination?.takeIf { it.primaryTabIndex() >= 0 } ?: tabs.asReversed().firstNotNullOfOrNull { tab ->
-            runCatching { nav.getBackStackEntry(tab.type).destination }.getOrNull()
-        }
-    }
+    val section = remember(entry) { entry?.let { it.tabIndex() ?: nav.backStackTabIndex() } }
     Column(Modifier.background(palette.card).navigationBarsPadding()) {
         HorizontalDivider(color = palette.border)
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).selectableGroup()) {
-            tabs.forEach { tab ->
-                val active = section?.hasRoute(tab.type) == true
+            tabs.forEachIndexed { index, tab ->
+                val active = section == index
                 TabItem(stringResource(tab.label), tab.icon, active) {
                     focus.clearFocus()
                     nav.openSection(tab.route)
