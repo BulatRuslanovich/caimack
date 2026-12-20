@@ -47,6 +47,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SettingsDrawer(
     open: Boolean,
+    swipes: SectionSwipes,
     onClose: () -> Unit,
     menu: @Composable () -> Unit,
     content: @Composable () -> Unit,
@@ -57,18 +58,19 @@ internal fun SettingsDrawer(
     val motion = systemMotionEnabled()
     var drag by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
-    val progress by animateFloatAsState(
-        targetValue = if (open) 1f - drag else 0f,
-        animationSpec = tween(if (motion && !dragging) 280 else 0, easing = FastOutSlowInEasing),
-        label = "settings-drawer",
-    )
-    val visible = open || progress > 0f
     val title = stringResource(R.string.settings_title)
     val closeLabel = stringResource(R.string.settings_close)
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(palette.background)) {
         val width = (maxWidth * 0.9f).coerceAtMost(560.dp)
         val widthPx = with(LocalDensity.current) { width.toPx() }
         val flingVelocity = with(LocalDensity.current) { 600.dp.toPx() }
+        val opening = swipes.drawerOffset
+        val progress by animateFloatAsState(
+            targetValue = if (open) 1f - drag else (opening / widthPx).coerceIn(0f, 1f),
+            animationSpec = tween(if (motion && !dragging && opening == 0f) 280 else 0, easing = FastOutSlowInEasing),
+            label = "settings-drawer",
+        )
+        val visible = open || progress > 0f
         Box(
             Modifier.fillMaxSize()
                 .absoluteOffset { IntOffset((widthPx * progress).roundToInt(), 0) }

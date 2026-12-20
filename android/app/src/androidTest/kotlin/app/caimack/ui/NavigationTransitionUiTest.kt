@@ -5,6 +5,8 @@ package app.caimack.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -16,6 +18,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,15 +36,30 @@ class NavigationTransitionUiTest {
         val library = Color.Yellow
         val album = Color.Cyan
         val settings = Color.Magenta
+        var homeMounts = 0
         compose.setContent {
             nav = rememberNavController()
-            AppNavHost(nav, Modifier.fillMaxSize().testTag("route-viewport")) {
-                composable<HomeRoute> { Box(Modifier.fillMaxSize().background(home)) }
-                composable<PlaylistRoute> { Box(Modifier.fillMaxSize().background(playlist)) }
-                composable<SearchRoute> { Box(Modifier.fillMaxSize().background(search)) }
-                composable<LibraryRoute> { Box(Modifier.fillMaxSize().background(library)) }
-                composable<AlbumRoute> { Box(Modifier.fillMaxSize().background(album)) }
-                composable<SettingsSectionRoute> { Box(Modifier.fillMaxSize().background(settings)) }
+            Box(Modifier.fillMaxSize().testTag("route-viewport")) {
+                val first = remember { TabPage() }
+                val second = remember { TabPage() }
+                val third = remember { TabPage() }
+                first.Content { _, _ ->
+                    DisposableEffect(Unit) {
+                        homeMounts++
+                        onDispose {}
+                    }
+                    Box(Modifier.fillMaxSize().background(home))
+                }
+                second.Content { _, _ -> Box(Modifier.fillMaxSize().background(search)) }
+                third.Content { _, _ -> Box(Modifier.fillMaxSize().background(library)) }
+                AppNavHost(nav, Modifier.fillMaxSize()) {
+                    composable<HomeRoute> { first.Destination(it) }
+                    composable<PlaylistRoute> { Box(Modifier.fillMaxSize().background(playlist)) }
+                    composable<SearchRoute> { second.Destination(it) }
+                    composable<LibraryRoute> { third.Destination(it) }
+                    composable<AlbumRoute> { Box(Modifier.fillMaxSize().background(album)) }
+                    composable<SettingsSectionRoute> { Box(Modifier.fillMaxSize().background(settings)) }
+                }
             }
         }
         compose.waitForIdle()
@@ -70,6 +88,7 @@ class NavigationTransitionUiTest {
         checkTransition(home, playlist) { nav.popBackStack() }
         checkTransition(home, library) { nav.openSection(LibraryRoute) }
         checkTransition(home, library) { nav.openSection(HomeRoute) }
+        compose.runOnIdle { assertEquals("Home should remain composed between visits", 1, homeMounts) }
 
         checkTransition(home, playlist) { nav.navigate(PlaylistRoute("playlist")) }
         checkTransition(playlist, search) { nav.openSection(SearchRoute()) }

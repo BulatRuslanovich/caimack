@@ -108,6 +108,156 @@ class SettingsDrawerUiTest {
     }
 
     @Test
+    fun swipesFollowTabOrderAndKeepTheSearchWhenOpeningAndClosingSettings() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        fun tab(id: Int) = compose.onNode(hasText(label(id)) and hasClickAction() and isSelected())
+        val viewport = compose.onRoot()
+        fun swipePage(left: Boolean) = viewport.performTouchInput {
+            val start = if (left) 0.78f else 0.22f
+            swipe(Offset(width * start, centerY), Offset(width * (1f - start), centerY), 320)
+        }
+        tab(R.string.nav_home).assertIsDisplayed()
+        swipePage(true)
+        tab(R.string.nav_search).assertIsDisplayed()
+        val search = compose.onNodeWithContentDescription(label(R.string.search_placeholder))
+        search.performTextInput("ab")
+        search.performImeAction()
+        swipePage(true)
+        tab(R.string.nav_library).assertIsDisplayed()
+        swipePage(true)
+        tab(R.string.nav_library).assertIsDisplayed()
+        swipePage(false)
+        search.assertTextContains("ab")
+        swipePage(false)
+        tab(R.string.nav_home).assertIsDisplayed()
+        swipePage(false)
+        compose.onNodeWithText(label(R.string.sign_out)).assertIsDisplayed()
+        swipePage(true)
+        tab(R.string.nav_home).assertIsDisplayed()
+        swipePage(true)
+        search.assertTextContains("ab")
+    }
+
+    @Test
+    fun hiddenSearchDoesNotHandleBackAndSurvivesRecreation() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        fun tab(id: Int) = compose.onNode(hasText(label(id)) and hasClickAction())
+        val search = compose.onNodeWithContentDescription(label(R.string.search_placeholder))
+        tab(R.string.nav_search).performClick()
+        search.performTextInput("ab")
+        search.performImeAction()
+        tab(R.string.nav_library).performClick()
+        search.assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        tab(R.string.nav_home).assertIsSelected()
+        compose.activityRule.scenario.recreate()
+        tab(R.string.nav_home).assertIsSelected()
+        tab(R.string.nav_search).performClick()
+        search.assertTextContains("ab")
+    }
+
+    @Test
+    fun horizontalFiltersAndSearchFieldKeepTheirGestures() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val searchTab = compose.onNode(hasText(label(R.string.nav_search)) and hasClickAction())
+        searchTab.performClick()
+        val rowY = compose.onNodeWithText(label(R.string.nav_tracks)).fetchSemanticsNode().boundsInRoot.center.y
+        val root = compose.onRoot()
+        fun scrollRow(left: Boolean) = root.performTouchInput {
+            val start = if (left) 0.8f else 0.2f
+            swipe(Offset(width * start, rowY), Offset(width * (1f - start), rowY), 300)
+        }
+        scrollRow(false) // Already at the beginning of the row.
+        searchTab.assertIsSelected()
+        scrollRow(true)
+        searchTab.assertIsSelected()
+        val field = compose.onNodeWithContentDescription(label(R.string.search_placeholder))
+        field.performTextInput("music")
+        field.performTouchInput { swipeLeft() }
+        searchTab.assertIsSelected()
+        field.assertTextContains("music")
+    }
+
+    @Test
+    fun detailSwipesStayLocalWhileBottomBarRestoresEachTab() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithContentDescription(label(R.string.downloads_title)).performClick()
+        val back = compose.onNodeWithContentDescription(label(R.string.nav_back))
+        back.assertIsDisplayed()
+        val root = compose.onRoot()
+        root.performTouchInput { swipeLeft() }
+        back.assertIsDisplayed()
+        val barY = compose.onNode(hasText(label(R.string.nav_home)) and hasClickAction())
+            .fetchSemanticsNode().boundsInRoot.center.y
+        root.performTouchInput { swipe(Offset(width * 0.75f, barY), Offset(width * 0.22f, barY), 350) }
+        compose.onNode(hasText(label(R.string.nav_search)) and hasClickAction()).assertIsSelected()
+        root.performTouchInput { swipe(Offset(width * 0.22f, barY), Offset(width * 0.75f, barY), 350) }
+        back.assertIsDisplayed()
+    }
+
+    @Test
+    fun aBriefFlingCanChangeTabsButLongPressAndTwoFingersCannot() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val root = compose.onRoot()
+        val home = compose.onNode(hasText(label(R.string.nav_home)) and hasClickAction())
+        root.performTouchInput {
+            down(Offset(width * 0.8f, centerY))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 20)
+            moveBy(Offset(-width * 0.55f, 0f))
+            up()
+        }
+        home.assertIsSelected()
+        root.performTouchInput {
+            down(0, Offset(width * 0.8f, centerY))
+            moveBy(0, Offset(-width * 0.4f, 0f))
+            down(1, Offset(width * 0.6f, centerY))
+            up(1)
+            up(0)
+        }
+        home.assertIsSelected()
+        root.performTouchInput { swipe(center, center + Offset(-width * 0.18f, 0f), 60) }
+        compose.onNode(hasText(label(R.string.nav_search)) and hasClickAction()).assertIsSelected()
+    }
+
+    @Test
+    fun drawerFollowsTheFingerAndAbortedSwipesDoNotNavigate() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val viewport = compose.onRoot()
+        val home = compose.onNode(hasText(label(R.string.nav_home)) and hasClickAction())
+        home.assertIsSelected()
+        viewport.performTouchInput {
+            swipe(center, center + Offset(-width * 0.09f, 0f), 400)
+            swipe(center, center + Offset(-width * 0.28f, height * 0.24f), 300)
+        }
+        home.assertIsSelected()
+        viewport.performTouchInput {
+            down(Offset(width * 0.15f, centerY))
+            moveBy(Offset(width * 0.48f, 0f))
+        }
+        val menu = compose.onNodeWithContentDescription(label(R.string.settings_search))
+        val width = viewport.fetchSemanticsNode().boundsInRoot.width
+        val partial = menu.fetchSemanticsNode().boundsInRoot
+        assertTrue("The menu should be partially visible: $partial", partial.right in width * 0.25f..width * 0.60f)
+        viewport.performTouchInput { cancel() }
+        menu.assertDoesNotExist()
+        home.assertIsSelected()
+        viewport.performTouchInput {
+            down(Offset(width * 0.16f, centerY))
+            moveBy(Offset(width * 0.55f, 0f))
+            moveBy(Offset(-width * 0.52f, 0f))
+            up()
+        }
+        menu.assertDoesNotExist()
+        home.assertIsSelected()
+    }
+
+    @Test
     fun settingsDrawerClosesWithOutsideTapAndLeftSwipe() {
         container.appearance.setLanguage("ru")
         compose.activityRule.scenario.recreate()

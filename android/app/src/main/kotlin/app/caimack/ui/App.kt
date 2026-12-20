@@ -64,7 +64,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -137,13 +139,17 @@ private fun NavController.backStackTabIndex(): Int? =
 
 internal fun NavBackStackEntry.tabIndex(): Int? = destination.primaryTabIndex() ?: savedStateHandle[SAVED_TAB]
 
+internal fun NavController.selectedTab(): Int? = currentBackStackEntry?.tabIndex() ?: backStackTabIndex()
+
+internal fun adjacentTab(index: Int, step: Int): Any? = tabs.getOrNull(index + step)?.route
+
 private fun NavController.recordDetailTab() {
     val entry = currentBackStackEntry ?: return
     if (entry.tabIndex() == null) entry.savedStateHandle[SAVED_TAB] = backStackTabIndex()
 }
 
 @Composable
-private fun NavBackStackEntry.reselection(): Int =
+internal fun NavBackStackEntry.reselection(): Int =
     savedStateHandle.getStateFlow(RESELECT, 0).collectAsStateWithLifecycle().value
 
 internal fun NavController.openSection(route: Any) {
@@ -246,7 +252,8 @@ private fun AppContent(
     val newYear = LocalNewYearActive.current
     val container = LocalContainer.current
     val nav = rememberNavController()
-    val destination = nav.currentBackStackEntryAsState().value?.destination
+    val entry = nav.currentBackStackEntryAsState().value
+    val destination = entry?.destination
     val collectionPage = destination?.let { it.hasRoute<AlbumRoute>() || it.hasRoute<PlaylistRoute>() } == true
     val primaryPage = destination == null || tabs.any { destination.hasRoute(it.type) }
     val searchPage = destination?.hasRoute<SearchRoute>() == true
@@ -324,6 +331,9 @@ private fun AppContent(
     val full = expanded && hasPlayback
     val playerVisibility = remember { MutableTransitionState(false) }
     playerVisibility.targetState = full
+    val swipes = remember(scope) { SectionSwipes(scope) }
+    val swipeModifier = if (account || full || !playerVisibility.isIdle || entry == null) Modifier
+        else Modifier.sectionSwipes(swipes, nav, entry) { account = true }
     // The player enters from the navigation bar and covers the status bar last.
     val darkStatus = palette.dark || (playerVisibility.currentState && full)
     val darkNavigation = palette.dark || playerVisibility.currentState || full
@@ -379,6 +389,7 @@ private fun AppContent(
     ) {
     SettingsDrawer(
         open = account,
+        swipes = swipes,
         onClose = { account = false },
         menu = {
             SettingsMenu(user, onClose = { focus.clearFocus(); account = false }, onSignOut = {
@@ -426,7 +437,7 @@ private fun AppContent(
             }
         },
         bottomBar = {
-            BottomBar(nav)
+            BottomBar(nav, swipeModifier)
         },
         miniPlayer = {
             if (activeAudiobook != null && bookPlayback != null) {
@@ -435,17 +446,21 @@ private fun AppContent(
             } else MiniPlayer(playback) { expanded = true }
         },
     ) { padding ->
-        AppNavHost(
-            nav,
+        val home = remember { TabPage() }
+        val search = remember { TabPage() }
+        val library = remember { TabPage() }
+        Box(
             modifier = Modifier.padding(padding)
                 .consumeWindowInsets(PaddingValues(
                     top = if (collectionPage) padding.calculateTopPadding() else 0.dp,
                     bottom = if (searchPage) padding.calculateBottomPadding() else 0.dp,
                 ))
-                .fillMaxSize().background(palette.background),
+                .fillMaxSize().background(palette.background)
+                .then(if (primaryPage) swipeModifier else Modifier)
+                .clipToBounds().graphicsLayer { translationX = swipes.pageOffset },
         ) {
-            composable<HomeRoute> { entry ->
-                key(entry.reselection()) {
+            home.Content { reset, _ ->
+                key(reset) {
                     var category by rememberSaveable { mutableStateOf("all") }
                     var downloads by rememberSaveable { mutableStateOf(false) }
                     HomeScreen(nav, category, downloads, account = { AccountButton(user, openAccount) }) { selected, downloaded ->
@@ -454,48 +469,53 @@ private fun AppContent(
                     }
                 }
             }
-            composable<SearchRoute> { entry ->
-                SearchScreen(nav, play, entry.toRoute<SearchRoute>().initialCategory(), entry.reselection()) {
+            search.Content { reset, category ->
+                SearchScreen(nav, play, category, reset) {
                     AccountButton(user, openAccount)
                 }
             }
-            composable<LibraryRoute> { entry ->
-                key(entry.reselection()) { LibraryScreen(nav, account = { AccountButton(user, openAccount) }) }
+            library.Content { reset, _ ->
+                key(reset) { LibraryScreen(nav, account = { AccountButton(user, openAccount) }) }
             }
-            composable<SavedAudiobooksRoute> { LibraryScreen(nav, initialFilter = if (audiobooksEnabled) "audiobook" else "all") }
-            composable<AudiobookRoute> {
-                if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
-                else LaunchedEffect(nav) { nav.popBackStack() }
+            AppNavHost(nav, Modifier.fillMaxSize()) {
+                composable<HomeRoute> { home.Destination(it) }
+                composable<SearchRoute> { search.Destination(it, it.toRoute<SearchRoute>().initialCategory()) }
+                composable<LibraryRoute> { library.Destination(it) }
+                composable<SavedAudiobooksRoute> { LibraryScreen(nav, initialFilter = if (audiobooksEnabled) "audiobook" else "all") }
+                composable<AudiobookRoute> {
+                    if (audiobooksEnabled) AudiobookDetail(it.toRoute<AudiobookRoute>().id)
+                    else LaunchedEffect(nav) { nav.popBackStack() }
+                }
+                composable<FavoritesRoute> {
+                    if (it.toRoute<FavoritesRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = true)
+                    else FavoritesScreen(play)
+                }
+                composable<RecentRoute> {
+                    if (it.toRoute<RecentRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = false)
+                    else RecentScreen(play)
+                }
+                composable<ListeningRoute> { entry ->
+                    val route = entry.toRoute<ListeningRoute>()
+                    ListeningScreen(route.week, route.view) { week, view -> nav.navigate(ListeningRoute(week, view)) }
+                }
+                composable<DownloadsRoute> { DownloadsScreen(playDownloads) }
+                composable<SettingsSectionRoute> { SettingsScreen(SettingsCategory.of(it.toRoute<SettingsSectionRoute>().section)) }
+                composable<AlbumRoute> {
+                    val album = it.toRoute<AlbumRoute>()
+                    AlbumScreen(album.id, nav, if (album.downloadedOnly) playDownloads else play, album.downloadedOnly) { AccountButton(user, openAccount) }
+                }
+                composable<ArtistRoute> {
+                    val artist = it.toRoute<ArtistRoute>()
+                    ArtistScreen(artist.id, nav, if (artist.downloadedOnly) playDownloads else play, artist.downloadedOnly)
+                }
+                composable<PlaylistRoute> {
+                    val playlist = it.toRoute<PlaylistRoute>()
+                    PlaylistScreen(playlist.id, if (playlist.downloadedOnly) playDownloads else play,
+                        onBack = { nav.popBackStack() }, downloadedOnly = playlist.downloadedOnly) { AccountButton(user, openAccount) }
+                }
+                composable<GenreRoute> { it.toRoute<GenreRoute>().let { route -> GenreScreen(route.id, route.name, play) } }
+                composable<MixRoute> { MixScreen(it.toRoute<MixRoute>().kind, play) }
             }
-            composable<FavoritesRoute> {
-                if (it.toRoute<FavoritesRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = true)
-                else FavoritesScreen(play)
-            }
-            composable<RecentRoute> {
-                if (it.toRoute<RecentRoute>().downloadedOnly) DownloadedTrackPage(playDownloads, favorites = false)
-                else RecentScreen(play)
-            }
-            composable<ListeningRoute> { entry ->
-                val route = entry.toRoute<ListeningRoute>()
-                ListeningScreen(route.week, route.view) { week, view -> nav.navigate(ListeningRoute(week, view)) }
-            }
-            composable<DownloadsRoute> { DownloadsScreen(playDownloads) }
-            composable<SettingsSectionRoute> { SettingsScreen(SettingsCategory.of(it.toRoute<SettingsSectionRoute>().section)) }
-            composable<AlbumRoute> {
-                val album = it.toRoute<AlbumRoute>()
-                AlbumScreen(album.id, nav, if (album.downloadedOnly) playDownloads else play, album.downloadedOnly) { AccountButton(user, openAccount) }
-            }
-            composable<ArtistRoute> {
-                val artist = it.toRoute<ArtistRoute>()
-                ArtistScreen(artist.id, nav, if (artist.downloadedOnly) playDownloads else play, artist.downloadedOnly)
-            }
-            composable<PlaylistRoute> {
-                val playlist = it.toRoute<PlaylistRoute>()
-                PlaylistScreen(playlist.id, if (playlist.downloadedOnly) playDownloads else play,
-                    onBack = { nav.popBackStack() }, downloadedOnly = playlist.downloadedOnly) { AccountButton(user, openAccount) }
-            }
-            composable<GenreRoute> { it.toRoute<GenreRoute>().let { route -> GenreScreen(route.id, route.name, play) } }
-            composable<MixRoute> { MixScreen(it.toRoute<MixRoute>().kind, play) }
         }
     }
     if (newYear) {
@@ -591,14 +611,14 @@ private fun AccountButton(user: User, onAccount: () -> Unit) {
 }
 
 @Composable
-internal fun BottomBar(nav: NavController) {
+internal fun BottomBar(nav: NavController, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val focus = LocalFocusManager.current
     val entry by nav.currentBackStackEntryAsState()
-    val section = remember(entry) { entry?.let { it.tabIndex() ?: nav.backStackTabIndex() } }
+    val section = remember(entry) { nav.selectedTab() }
     Column(Modifier.background(palette.card).navigationBarsPadding()) {
         HorizontalDivider(color = palette.border)
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).selectableGroup()) {
+        Row(modifier.fillMaxWidth().heightIn(min = 64.dp).selectableGroup()) {
             tabs.forEachIndexed { index, tab ->
                 val active = section == index
                 TabItem(stringResource(tab.label), tab.icon, active) {

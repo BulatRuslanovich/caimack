@@ -132,7 +132,9 @@ fun <T : Any> Load(
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(remote, key, attempt, artworkRevision, local, revision, tabResults, lifecycle) {
+    val visible = LocalTabVisible.current
+    LaunchedEffect(remote, key, attempt, artworkRevision, local, revision, tabResults, lifecycle, visible) {
+        if (!visible) return@LaunchedEffect
         failed = false
         // A tab with content can finish sliding into view before refreshing its catalog.
         if (tabContent && value != null) {
@@ -171,6 +173,7 @@ fun <T : Any> Load(
 
 @Composable
 internal fun Loading() {
+    if (!LocalTabVisible.current) return
     var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(180); show = true }
     Box(Modifier.fillMaxWidth().padding(vertical = 64.dp).height(44.dp), contentAlignment = Alignment.Center) {
