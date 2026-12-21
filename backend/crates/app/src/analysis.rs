@@ -871,6 +871,7 @@ mod tests {
             day: 1,
             tracks: Default::default(),
             rules: Default::default(),
+            sequences: Default::default(),
         };
         let taste = reco::taste::taste(&snapshot, &listener);
         let radio = reco::radio::next(

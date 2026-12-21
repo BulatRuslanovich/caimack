@@ -7,7 +7,7 @@ use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-pub const FEATURES_VERSION: i32 = 7;
+pub const FEATURES_VERSION: i32 = 8;
 
 pub struct ExactShown {
     pub track: Uuid,
@@ -160,6 +160,7 @@ pub struct ExactStatsDto {
     pub offered: i64,
     pub queued: i64,
     pub started: i64,
+    pub discovery_starts: i64,
     pub measured: i64,
     pub finished: i64,
     pub early_skips: i64,
@@ -172,6 +173,7 @@ pub async fn exact_stats(db: &PgPool, user: Uuid, since: DateTime<Utc>) -> sqlx:
     sqlx::query_as(
         "SELECT radio_mode AS mode, radio_client AS client, LEAST(position + 1,3)::int2 AS position, policy_version, model_version,
             count(*) AS offered, count(queued_at) AS queued, count(started_at) AS started,
+            count(started_at) FILTER (WHERE explore) AS discovery_starts,
             count(*) FILTER (WHERE measured) AS measured, count(*) FILTER (WHERE outcome=1) AS finished,
             count(*) FILTER (WHERE outcome=3) AS early_skips,
             count(*) FILTER (WHERE started_at IS NULL AND created_at > now()-interval '24 hours') AS pending,

@@ -66,9 +66,10 @@ pub(super) async fn train_weekly(db: &PgPool) -> crate::AppResult<()> {
     let users: Vec<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM recommendation_impressions WHERE feature_version=$1 AND measured
          AND outcome IN (1,3) AND started_at >= now()-interval '180 days'
-         GROUP BY user_id HAVING count(*) >= 1500",
+         AND radio_mode IS NOT NULL GROUP BY user_id HAVING count(*) >= $2",
     )
     .bind(ranker::VERSION)
+    .bind(ranker::MIN_LABELS as i64)
     .fetch_all(&mut *guard)
     .await?;
     for user in users {
@@ -91,7 +92,8 @@ pub(super) async fn train_weekly(db: &PgPool) -> crate::AppResult<()> {
             )
             SELECT EXTRACT(EPOCH FROM started_at)::bigint AS at, session,
                    features->'rankerInputs' AS inputs, reference_score AS reference, outcome=1 AS positive
-            FROM grouped WHERE feature_version=$2 AND measured AND outcome IN (1,3)",
+            FROM grouped WHERE feature_version=$2 AND measured AND outcome IN (1,3)
+                AND reference_score IS NOT NULL AND features ? 'rankerInputs' ORDER BY started_at,id",
         )
         .bind(user)
         .bind(ranker::VERSION)
@@ -187,6 +189,28 @@ mod tests {
         let same = Models::default().get(&db, user).await?.expect("weekly job kept the same artifact");
         assert_eq!(same.revision, 1);
         assert!(Models::default().get(&db, Uuid::now_v7()).await?.is_none());
+        // Simulate a later weekly run with only 130 remaining labels spread
+        // over distinct episodes. The query must not enforce the old 1500 gate.
+        sqlx::query("DELETE FROM recommendation_ranker_job").execute(&db).await?;
+        sqlx::query(
+            "DELETE FROM recommendation_impressions WHERE id IN
+            (SELECT id FROM recommendation_impressions ORDER BY started_at OFFSET 130)",
+        )
+        .execute(&db)
+        .await?;
+        sqlx::query(
+            "WITH times AS (SELECT id, row_number() over(order by started_at) AS n
+                     FROM recommendation_impressions)
+                     UPDATE recommendation_impressions i SET started_at=now()-interval '40 days'
+                        + times.n*interval '4 hours' FROM times WHERE times.id=i.id",
+        )
+        .execute(&db)
+        .await?;
+        train_weekly(&db).await?;
+        let compact = Models::default().get(&db, user).await?.expect("regularized small model");
+        assert_eq!(compact.revision, 2);
+        let score = compact.model.correction(reco::radio::Features { fit: 1.0, ..Default::default() }, 0.5);
+        assert!(score > 0.0 && score < 0.04);
         Ok(())
     }
 }

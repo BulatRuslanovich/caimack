@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use uuid::Uuid;
 
@@ -65,12 +66,56 @@ pub fn song_key(artist: &str, title: &str) -> String {
 pub struct Snapshot {
     dimension: usize,
     matrix: Vec<f32>,
+    geometry: OnceLock<Geometry>,
     meta: Vec<TrackMeta>,
     rows: HashMap<Uuid, usize>,
     by_hash: HashMap<String, Vec<usize>>,
     by_song: HashMap<String, Vec<usize>>,
     by_sound: HashMap<usize, usize>,
     sound_alikes: Vec<Vec<usize>>,
+}
+
+// Projections onto the library mean let us compare centred vectors without
+// keeping a second matrix. The raw vectors remain available to the map.
+#[derive(Debug, Default)]
+struct Geometry {
+    mean: Vec<f32>,
+    squared: f32,
+    projections: Vec<(f32, f32)>,
+}
+
+impl Geometry {
+    fn new(snapshot: &Snapshot) -> Self {
+        if snapshot.len() < 32 {
+            return Self::default();
+        }
+        let mut mean = vec![0.0; snapshot.dimension];
+        for row in snapshot.matrix.chunks_exact(snapshot.dimension) {
+            vector::add_scaled(&mut mean, row, 1.0 / snapshot.len() as f32);
+        }
+        let squared = dot(&mean, &mean);
+        // No common direction, or effectively identical tracks.
+        if !(0.25..0.99999).contains(&squared) {
+            return Self::default();
+        }
+        let projections =
+            snapshot.matrix.chunks_exact(snapshot.dimension).map(|row| Self::project(row, &mean, squared)).collect();
+        Self { mean, squared, projections }
+    }
+
+    fn project(row: &[f32], mean: &[f32], squared: f32) -> (f32, f32) {
+        let projection = dot(row, mean);
+        let length = (dot(row, row) - 2.0 * projection + squared).sqrt();
+        (projection, if length > 0.01 { length.recip() } else { 0.0 })
+    }
+
+    fn blend(&self, raw: f32, (a, inv_a): (f32, f32), (b, inv_b): (f32, f32)) -> f32 {
+        if inv_a == 0.0 || inv_b == 0.0 {
+            return raw;
+        }
+        let centred = ((raw - a - b + self.squared) * inv_a * inv_b).clamp(-1.0, 1.0);
+        0.9 * raw + 0.1 * centred
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,6 +160,7 @@ impl Snapshot {
             return;
         }
         vector::normalize(&mut vector);
+        self.geometry.take();
         let row = self.meta.len();
         self.matrix.extend_from_slice(&vector);
         self.rows.insert(meta.track_id, row);
@@ -172,6 +218,43 @@ impl Snapshot {
 
     pub fn between(&self, a: usize, b: usize) -> f32 {
         dot(self.vector(a), self.vector(b))
+    }
+
+    fn geometry(&self) -> &Geometry {
+        self.geometry.get_or_init(|| Geometry::new(self))
+    }
+
+    pub fn affinity(&self, a: usize, b: usize) -> f32 {
+        let raw = self.between(a, b);
+        let geometry = self.geometry();
+        if geometry.mean.is_empty() {
+            return raw;
+        }
+        geometry.blend(raw, geometry.projections[a], geometry.projections[b])
+    }
+
+    /// A skip should affect close neighbours, not every track sharing the
+    /// model's common direction. Use the expected similarity to this row as
+    /// the lower bound in compressed spaces.
+    pub fn local_similarity(&self, a: usize, b: usize) -> f32 {
+        let floor = self.geometry().projections.get(b).map_or(0.25, |p| p.0.clamp(0.25, 0.995));
+        ((self.between(a, b) - floor) / (1.0 - floor)).clamp(0.0, 1.0)
+    }
+
+    pub fn affinities(&self, query: &[f32]) -> Vec<f32> {
+        let mut values = self.similarities(query);
+        self.adjust_affinities(query, &mut values);
+        values
+    }
+
+    pub(crate) fn adjust_affinities(&self, query: &[f32], values: &mut [f32]) {
+        let geometry = self.geometry();
+        if !geometry.mean.is_empty() && query.len() == self.dimension {
+            let projection = Geometry::project(query, &geometry.mean, geometry.squared);
+            for (value, &other) in values.iter_mut().zip(&geometry.projections) {
+                *value = geometry.blend(*value, projection, other);
+            }
+        }
     }
 
     pub fn similarities(&self, query: &[f32]) -> Vec<f32> {
@@ -263,6 +346,24 @@ pub(crate) mod tests {
         assert_eq!(track.credited_artists().collect::<Vec<_>>(), [Uuid::from_u128(10), Uuid::from_u128(20)]);
         track.artists.clear();
         assert_eq!(track.credited_artists().collect::<Vec<_>>(), [Uuid::nil()]);
+    }
+
+    #[test]
+    fn centred_scores_remove_the_common_direction_and_leave_the_raw_matrix_intact() {
+        let mut library = Snapshot::new(
+            3,
+            (1..=40).map(|id| (meta(id, id, "song"), vec![1.0, if id % 2 == 0 { 0.15 } else { -0.15 }, 0.0])).collect(),
+        );
+        let raw = library.between(0, 1);
+        assert!(raw > 0.95);
+        assert!(library.affinity(0, 1) < 0.8);
+        assert_eq!(library.local_similarity(0, 1), 0.0);
+        assert!(library.local_similarity(0, 2) > 0.99);
+        let scores = library.affinities(library.vector(0));
+        assert_eq!(scores[1], library.affinity(0, 1));
+        assert_eq!(raw, library.between(0, 1));
+        library.push(meta(41, 41, "another"), vec![1.0, 0.0, 0.0]);
+        assert!(library.affinity(40, 0).is_finite());
     }
 
     #[test]

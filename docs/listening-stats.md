@@ -65,7 +65,13 @@ Suggested tracks came back from the server. Queued tracks reached a player's
 queue. Started tracks began playing. Positions 1, 2, and 3+ refer to the
 original server response.
 
-Both percentages use natural completions and explicit skips with a known track
+Discoveries show the number of started recommendations marked unfamiliar
+when the server selected them, and their share of all starts. Multiple
+offers of the same track can occur before the first play. If the selected
+period covers multiple radio policies, use the algorithm selector to compare
+their reports. The latest policy is selected by default.
+
+Completion and skip percentages use natural completions and explicit skips with a known track
 duration. A near-complete listen means at least 80% was heard. An early skip
 requires an explicit skip before 20% of the song and before 30 seconds. Pending
 offers and queued tracks that were never reached appear separately. Listening
@@ -74,7 +80,8 @@ Connect handoff.
 
 Metrics refresh every 30 minutes or on demand. The signed-in account's
 `GET /api/recommendations/stats?days=30` response includes the
-request client, radio policy version and model revision. Compare the same
+request client, radio policy version, model revision and `discoveryStarts`
+for each group in `exactRadio`. Compare the same
 mode and cohort across time windows, and check how many offers reached the
 queue and how many starts produced a measured outcome before interpreting
 skip or completion rates.

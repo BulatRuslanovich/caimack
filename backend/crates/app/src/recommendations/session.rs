@@ -10,15 +10,18 @@ use super::listener::BROWSED_SOURCES;
 // Older clients without a session ID follow the latest device's session.
 pub(super) async fn load(db: &PgPool, user: Uuid, session: Option<Uuid>) -> sqlx::Result<Vec<Event>> {
     let rows = sqlx::query!(
-        r#"SELECT track_id AS "track_id!", type AS kind, occurred_at, listened_seconds, duration_seconds, source
-    FROM playback_events
-    WHERE user_id = $1 AND track_id IS NOT NULL
-      AND occurred_at >= now() - interval '45 minutes'
-      AND session_id = COALESCE($2, (
+        r#"SELECT e.track_id AS "track_id!", e.type AS kind, e.occurred_at,
+           CASE WHEN e.type IN (3,4) AND i.measured THEN i.listened_seconds ELSE e.listened_seconds END AS "listened_seconds!",
+           e.duration_seconds, e.source, i.explore AS "discovery?"
+    FROM playback_events e
+    LEFT JOIN recommendation_impressions i ON i.id=e.impression_id AND i.user_id=e.user_id AND i.attempt_id=e.attempt_id
+    WHERE e.user_id = $1 AND e.track_id IS NOT NULL
+      AND e.occurred_at >= now() - interval '45 minutes'
+      AND e.session_id = COALESCE($2, (
           SELECT session_id FROM playback_events WHERE user_id = $1
           ORDER BY occurred_at DESC, id DESC LIMIT 1))
-      AND type IN (1, 2, 3, 4, 6, 7, 8, 11)
-    ORDER BY occurred_at DESC, id DESC LIMIT 200"#,
+      AND e.type IN (1, 2, 3, 4, 7, 8, 11)
+    ORDER BY e.occurred_at DESC, e.id DESC LIMIT 200"#,
         user,
         session,
     )
@@ -29,11 +32,10 @@ pub(super) async fn load(db: &PgPool, user: Uuid, session: Option<Uuid>) -> sqlx
         .rev()
         .filter_map(|row| {
             let action = match row.kind {
-                1 => Action::Started,
+                1 => row.discovery.map_or(Action::Started, Action::RadioStart),
                 2 => Action::Progress,
                 3 => Action::Completed,
                 4 => Action::Skipped,
-                6 => Action::Replayed,
                 7 => Action::Liked,
                 8 => Action::Unliked,
                 11 => Action::Queued,
@@ -45,10 +47,7 @@ pub(super) async fn load(db: &PgPool, user: Uuid, session: Option<Uuid>) -> sqlx
                 at: row.occurred_at.timestamp(),
                 listened: row.listened_seconds,
                 duration: row.duration_seconds,
-                chosen: row
-                    .source
-                    .as_deref()
-                    .is_some_and(|source| BROWSED_SOURCES.contains(&source) || source == "queue"),
+                chosen: row.source.as_deref().is_some_and(|source| BROWSED_SOURCES.contains(&source)),
             })
         })
         .collect())
@@ -115,6 +114,51 @@ mod tests {
         assert_eq!(load(&db, other_user, Some(device)).await?.len(), 1);
         let listener = super::super::listener::load(&db, other_user, Utc::now()).await?;
         assert!(!listener.tracks[&track].rejected(), "one early skip must not ban a song");
+        super::super::maintenance::refresh_track_stats(&db, Some(track)).await?;
+        let short: f64 = sqlx::query_scalar("SELECT popularity_score FROM track_stats WHERE track_id=$1")
+            .bind(track)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(short, 0.0, "short terminal reports must not promote a song");
+        let impression = Uuid::now_v7();
+        let attempt = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO recommendation_impressions
+            (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,
+             radio_mode,radio_session_id,attempt_id,started_at,measured,listened_seconds)
+            VALUES($1,$1,$2,$3,'radio',0,true,0.5,'{}',now(),'personal',$4,$5,now(),true,180)",
+        )
+        .bind(impression)
+        .bind(user)
+        .bind(track)
+        .bind(device)
+        .bind(attempt)
+        .execute(&db)
+        .await?;
+        sqlx::query(
+            "UPDATE playback_events SET impression_id=$1,attempt_id=$2
+                     WHERE session_id=$3 AND user_id=$4",
+        )
+        .bind(impression)
+        .bind(attempt)
+        .bind(device)
+        .bind(user)
+        .execute(&db)
+        .await?;
+        let linked = load(&db, user, Some(device)).await?;
+        assert_eq!(linked[0].action, Action::RadioStart(true));
+        assert_eq!(linked[1].listened, 180);
+        assert_eq!(super::super::listener::load(&db, user, Utc::now()).await?.tracks[&track].near_completions, 1);
+        super::super::maintenance::refresh_track_stats(&db, Some(track)).await?;
+        let (popularity, drops): (f64, i32) = sqlx::query_as(
+            "SELECT popularity_score,skipped_early_count
+            FROM track_stats WHERE track_id=$1",
+        )
+        .bind(track)
+        .fetch_one(&db)
+        .await?;
+        assert_eq!(drops, 1);
+        assert_eq!(popularity, 3.0 / 13.0, "only the linked 180-second listen qualifies");
         Ok(())
     }
 }

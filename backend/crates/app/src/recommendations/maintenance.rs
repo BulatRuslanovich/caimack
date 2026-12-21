@@ -40,20 +40,27 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
 
 pub(super) async fn refresh_track_stats<'e>(db: impl sqlx::PgExecutor<'e>, track: Option<Uuid>) -> sqlx::Result<u64> {
     let done = sqlx::query!(
-        "WITH plays AS (
-             SELECT track_id,
-                    COUNT(*) FILTER (WHERE occurred_at >= now() - make_interval(days => $1)) AS recent,
-                    COUNT(*) AS total,
-                    COUNT(*) FILTER (WHERE type = 4 AND duration_seconds > 0
+        "WITH terminals AS (
+             SELECT e.track_id, e.type, e.occurred_at, e.duration_seconds,
+                    COALESCE(i.listened_seconds, e.listened_seconds) AS listened_seconds
+             FROM playback_events e
+             LEFT JOIN recommendation_impressions i ON i.id=e.impression_id
+                AND i.user_id=e.user_id AND i.attempt_id=e.attempt_id AND i.measured
+             WHERE e.track_id IS NOT NULL AND e.type IN (3, 4)
+               AND ($2::uuid IS NULL OR e.track_id=$2)
+         ), plays AS (
+             SELECT track_id, COUNT(*) AS attempts,
+                    COUNT(*) FILTER (WHERE duration_seconds > 0 AND listened_seconds >= LEAST(30, GREATEST(1,duration_seconds-1))
+                                       AND occurred_at >= now() - make_interval(days => $1)) AS recent,
+                    COUNT(*) FILTER (WHERE duration_seconds > 0 AND listened_seconds >= LEAST(30, GREATEST(1,duration_seconds-1))) AS total,
+                    COUNT(*) FILTER (WHERE type = 4 AND duration_seconds > 0 AND listened_seconds < 30
                                        AND occurred_at >= now() - make_interval(days => $1)
-                                       AND listened_seconds::float8 / duration_seconds < 0.2) AS drops
-             FROM playback_events
-             WHERE track_id IS NOT NULL AND type IN (3, 4)
-               AND ($2::uuid IS NULL OR track_id = $2)
+                                       AND listened_seconds::float8 / NULLIF(duration_seconds,0) < 0.2) AS drops
+             FROM terminals
              GROUP BY track_id
          )
          INSERT INTO track_stats (track_id, play_count, popularity_score, skipped_early_count)
-         SELECT t.id, COALESCE(p.total, 0)::int,
+         SELECT t.id, COALESCE(p.attempts, 0)::int,
                 (COALESCE(p.recent, 0) * 2 + COALESCE(p.total, 0))::float8
                     / (COALESCE(p.recent, 0) * 2 + COALESCE(p.total, 0) + 10),
                 COALESCE(p.drops, 0)::int

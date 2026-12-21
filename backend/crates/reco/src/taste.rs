@@ -9,10 +9,6 @@ use crate::snapshot::Snapshot;
 use crate::vector::{self, dot};
 
 const DAY: i64 = 86_400;
-const JUST_PLAYED: i64 = DAY;
-const RECENTLY_PLAYED: i64 = 7 * DAY;
-const JUST_PLAYED_PENALTY: f64 = 0.15;
-const RECENTLY_PLAYED_PENALTY: f64 = 0.6;
 const DISLIKED_ARTIST_PENALTY: f64 = 0.3;
 
 const REJECTED_SCORE: f64 = -0.3;
@@ -30,15 +26,83 @@ pub struct TrackSignal {
 
     pub early_skips: i32,
     pub last_played: Option<i64>,
+    pub favorite: bool,
+    pub last_skip: Option<i64>,
+    pub last_success: Option<i64>,
+    pub recent_skips: u16,
+    pub recent_plays: u16,
+    pub time_score: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preference {
+    New,
+    Uncertain,
+    Familiar,
+    Loved,
+    Tired,
+    Rejected,
 }
 
 impl TrackSignal {
     pub fn rejected(&self) -> bool {
-        self.score < REJECTED_SCORE || (self.early_skips >= 4 && self.plays == 0)
+        !self.favorite && (self.score < REJECTED_SCORE || (self.early_skips >= 4 && self.plays == 0))
     }
 
     pub fn familiar(&self) -> bool {
-        self.plays > 0 || self.last_played.is_some()
+        self.favorite || self.plays > 0 || self.last_played.is_some()
+    }
+
+    pub fn preference(&self) -> Preference {
+        if self.rejected() {
+            Preference::Rejected
+        } else if self.recent_skips >= 2 && self.last_skip > self.last_success {
+            Preference::Tired
+        } else if self.favorite || self.near_completions >= 2 {
+            Preference::Loved
+        } else if self.plays > 0 || self.near_completions > 0 {
+            Preference::Familiar
+        } else if self.familiar() {
+            Preference::Uncertain
+        } else {
+            Preference::New
+        }
+    }
+
+    /// A replay chosen and enjoyed by the listener clears the skip penalty.
+    /// Repeats remain possible in a small library, except for explicit exclusions.
+    pub fn fatigue(&self, now: i64) -> f64 {
+        let Some(last) = self.last_played else { return 0.0 };
+        let age = now.saturating_sub(last).max(0) as f64;
+        let days = match self.preference() {
+            Preference::Rejected | Preference::Tired => 21.0,
+            _ if self.last_skip > self.last_success => 12.0,
+            Preference::Loved => 3.0,
+            _ => 7.0,
+        };
+        let remaining = (1.0 - age / (days * DAY as f64)).clamp(0.0, 1.0);
+        let repeats = f64::from(self.recent_plays.min(4));
+        let penalty = (0.12 + 0.035 * repeats + 0.08 * f64::from(self.recent_skips.min(3))) * remaining;
+        penalty.max(if age < 1_200.0 {
+            0.42
+        } else if age < 7_200.0 {
+            0.28
+        } else {
+            0.0
+        })
+    }
+
+    pub fn preference_bonus(&self) -> f64 {
+        match self.preference() {
+            Preference::Loved => 0.055,
+            Preference::Uncertain => -0.07,
+            Preference::Tired => -0.14,
+            _ => 0.0,
+        }
+    }
+
+    pub fn time_bonus(&self) -> f64 {
+        0.045 * self.time_score / (self.time_score.abs() + 2.0)
     }
 }
 
@@ -51,6 +115,7 @@ pub struct Listener {
     pub day: i64,
     pub tracks: HashMap<Uuid, TrackSignal>,
     pub rules: Rules,
+    pub sequences: crate::history::Sequences,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +168,7 @@ pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
     for (track, signal) in &listener.tracks {
         let Some(row) = snapshot.row_of(*track) else { continue };
         let meta = snapshot.meta(row);
+        let Some(allowed) = listener.rules.weight(meta) else { continue };
 
         for (position, artist) in meta.artists.iter().enumerate() {
             let share = if position == 0 { 1.0 } else { 0.5 };
@@ -112,8 +178,9 @@ pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
         if let Some(genre) = meta.genre_id {
             *genres.entry(genre).or_default() += signal.score;
         }
-        if signal.score > 0.0 {
-            positive.push((row, signal.score));
+        if signal.score > 0.0 && !signal.rejected() {
+            let weight = signal.score.ln_1p() * (1.0 + 4.0 * signal.time_bonus());
+            positive.push((row, weight * allowed));
         }
     }
     positive.sort_by_key(|&(row, _)| row);
@@ -136,7 +203,7 @@ pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
     } else {
         let mut best = vec![f32::MIN; snapshot.len()];
         for mode in &modes {
-            for (row, similarity) in snapshot.similarities(&mode.centre).into_iter().enumerate() {
+            for (row, similarity) in snapshot.affinities(&mode.centre).into_iter().enumerate() {
                 best[row] = best[row].max(similarity);
             }
         }
@@ -236,19 +303,11 @@ pub fn score(snapshot: &Snapshot, listener: &Listener, taste: &Taste, row: usize
             + 0.05 * noise
     };
 
-    let mut penalty = 1.0;
-    if let Some(last) = signal.last_played {
-        let since = listener.now - last;
-        if since < JUST_PLAYED {
-            penalty *= JUST_PLAYED_PENALTY;
-        } else if since < RECENTLY_PLAYED {
-            penalty *= RECENTLY_PLAYED_PENALTY;
-        }
-    }
+    let mut penalty = (1.0 - 2.0 * signal.fatigue(listener.now)).max(0.1);
     if behaviour < -0.3 {
         penalty *= DISLIKED_ARTIST_PENALTY;
     }
-    Some(merit * penalty * allowed)
+    Some((merit + signal.preference_bonus() + signal.time_bonus()).max(0.0) * penalty * allowed)
 }
 
 pub fn behaviour(taste: &Taste, artists: &[Uuid], genre: Option<Uuid>) -> f64 {
@@ -282,6 +341,7 @@ mod tests {
                 })
                 .collect(),
             rules: Rules::default(),
+            sequences: Default::default(),
         }
     }
 

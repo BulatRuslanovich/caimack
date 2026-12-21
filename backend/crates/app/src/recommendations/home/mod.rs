@@ -28,7 +28,6 @@ const HERO_TRACKS: usize = 20;
 const MOSAIC: usize = 4;
 const QUICK_PLACES: usize = 5;
 const QUICK_PLAYLISTS: usize = 2;
-const MAX_TRACK_SHELVES: usize = 2;
 const SHELF_PRIORITY: [&str; 3] = ["forYou", "becauseYouListened", "discover"];
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -160,6 +159,7 @@ impl Recommendations {
                 ..HomeBlockDto::new("yourPlaylists", Layout::Shelf, Zone::Browse)
             }),
             track_shelves.next().map(Hydrated::block),
+            track_shelves.next().map(Hydrated::block),
         ];
         Ok(HomeFeedDto { blocks: blocks.into_iter().flatten().collect(), stats })
     }
@@ -226,7 +226,6 @@ fn arrange(personal: Vec<Hydrated>) -> (Option<Hydrated>, Vec<Hydrated>) {
         }
     }
     track_shelves.sort_by_key(|shelf| SHELF_PRIORITY.iter().position(|key| *key == shelf.shelf.base_key()));
-    track_shelves.truncate(MAX_TRACK_SHELVES);
     (artist_shelf, track_shelves)
 }
 

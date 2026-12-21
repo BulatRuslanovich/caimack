@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH zone AS (\n                SELECT COALESCE((SELECT time_zone FROM user_settings WHERE user_id = $1), 'UTC') AS tz\n            ), history AS (\n                SELECT e.track_id, e.type, e.session_id, e.source, e.occurred_at, e.id, e.duration_seconds,\n                       COALESCE(i.listened_seconds,e.listened_seconds) AS listened,\n                       e.occurred_at AT TIME ZONE tz AS local_at,\n                       $2::timestamptz AT TIME ZONE tz AS local_now\n                FROM playback_events e CROSS JOIN zone\n                LEFT JOIN recommendation_impressions i ON i.id=e.impression_id\n                    AND e.user_id=i.user_id AND e.attempt_id=i.attempt_id AND i.measured\n                WHERE e.user_id=$1 AND e.track_id IS NOT NULL AND e.occurred_at <= $2\n                    AND e.occurred_at >= $2 - make_interval(days => $3)\n                    AND (e.type IN (1,3,4,9,10,11) OR e.end_reason='interrupted')\n            )\n            SELECT track_id AS \"track!\", type AS \"kind!\", session_id AS \"session!\", source,\n                   occurred_at AS \"at!\", duration_seconds AS \"duration!\", listened AS \"seconds!\",\n                   (EXTRACT(hour FROM local_at)::int / 6 = EXTRACT(hour FROM local_now)::int / 6\n                   AND (EXTRACT(isodow FROM local_at)>5) = (EXTRACT(isodow FROM local_now)>5)) AS \"same_period!\"\n            FROM history ORDER BY occurred_at,id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "session!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "duration!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "duration_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "seconds!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "same_period!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "a8e33d023d003baa4d628d650141acb82c3a80d9e48dfa1c35bce202c633c5f0"
+}

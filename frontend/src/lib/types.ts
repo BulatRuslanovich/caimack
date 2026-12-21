@@ -293,6 +293,7 @@ export interface ExactRadioStats {
   offered: number;
   queued: number;
   started: number;
+  discoveryStarts?: number;
   measured: number;
   finished: number;
   earlySkips: number;

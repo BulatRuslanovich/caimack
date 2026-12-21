@@ -94,11 +94,17 @@ const MODE_LABEL = {
   playlist: "stats.playlistRadio",
 } as const;
 
-function Report({ rows }: { rows: ExactRadioStats[] }) {
+function Report({ rows: history }: { rows: ExactRadioStats[] }) {
   const t = useT();
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const versions = [...new Set(history.map((row) => row.policyVersion))].sort((a, b) => b - a);
+  const version =
+    selectedVersion !== null && versions.includes(selectedVersion) ? selectedVersion : versions[0];
+  const rows = history.filter((row) => row.policyVersion === version);
   const format = useFormat();
   const { locale } = useI18n();
   const number = new Intl.NumberFormat(locale);
+  const hasDiscoveries = rows.every((row) => row.discoveryStarts !== undefined);
   const summarize = (mode: RadioMode, position?: number) => {
     const selected = rows.filter(
       (row) => row.mode === mode && (position === undefined || row.position === position),
@@ -108,6 +114,7 @@ function Report({ rows }: { rows: ExactRadioStats[] }) {
         offered: total.offered + row.offered,
         queued: total.queued + row.queued,
         started: total.started + row.started,
+        discoveryStarts: total.discoveryStarts + (row.discoveryStarts ?? 0),
         measured: total.measured + row.measured,
         finished: total.finished + row.finished,
         earlySkips: total.earlySkips + row.earlySkips,
@@ -119,6 +126,7 @@ function Report({ rows }: { rows: ExactRadioStats[] }) {
         offered: 0,
         queued: 0,
         started: 0,
+        discoveryStarts: 0,
         measured: 0,
         finished: 0,
         earlySkips: 0,
@@ -131,7 +139,23 @@ function Report({ rows }: { rows: ExactRadioStats[] }) {
 
   return (
     <section className="rec-source-list">
-      <p>{t("stats.exactNote")}</p>
+      {versions.length > 1 && (
+        <ToggleGroup aria-label={t("stats.policy")}>
+          {versions.map((value) => (
+            <ToggleGroupButton
+              key={value}
+              active={value === version}
+              onClick={() => setSelectedVersion(value)}
+            >
+              {t("stats.policy")} v{value}
+            </ToggleGroupButton>
+          ))}
+        </ToggleGroup>
+      )}
+      <p>
+        {hasDiscoveries && <>{t("stats.discoveryNote")} </>}
+        {t("stats.exactNote")}
+      </p>
       {MODES.filter((mode) => rows.some((row) => row.mode === mode)).map((mode) => {
         const positions = [1, 2, 3].map((position) => ({
           label: position === 3 ? "3+" : String(position),
@@ -149,6 +173,7 @@ function Report({ rows }: { rows: ExactRadioStats[] }) {
                     <th scope="col">{t("stats.radioShown")}</th>
                     <th scope="col">{t("stats.radioQueued")}</th>
                     <th scope="col">{t("stats.radioStarted")}</th>
+                    {hasDiscoveries && <th scope="col">{t("stats.discoveryStarts")}</th>}
                     <th scope="col">{t("stats.radioMeasured")}</th>
                     <th scope="col">{t("stats.radioFinished")}</th>
                     <th scope="col">{t("stats.radioEarly")}</th>
@@ -164,6 +189,12 @@ function Report({ rows }: { rows: ExactRadioStats[] }) {
                       <td>{number.format(row.offered)}</td>
                       <td>{number.format(row.queued)}</td>
                       <td>{number.format(row.started)}</td>
+                      {hasDiscoveries && (
+                        <td>
+                          {percentLabel(row.discoveryStarts, row.started)}{" "}
+                          <small>({number.format(row.discoveryStarts)})</small>
+                        </td>
+                      )}
                       <td>{number.format(row.measured)}</td>
                       <td>
                         {percentLabel(row.finished, row.measured)}{" "}

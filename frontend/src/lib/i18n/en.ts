@@ -386,6 +386,8 @@ export const en = {
   "stats.radioShown": "Suggested",
   "stats.radioQueued": "Queued",
   "stats.radioStarted": "Started",
+  "stats.discoveryStarts": "Discoveries",
+  "stats.policy": "Radio algorithm",
   "stats.radioMeasured": "Measured",
   "stats.radioTime": "Listening time",
   "stats.playlistRadio": "Playlist radio",
@@ -394,8 +396,10 @@ export const en = {
   "stats.collecting": "Collecting statistics",
   "stats.collectingHint": "Start a radio session to see results from new recommendations.",
   "stats.exactIntro": "See which radio picks made it into your queue and how you listened.",
+  "stats.discoveryNote":
+    "Discoveries are tracks marked as unfamiliar when suggested, as a share of starts.",
   "stats.exactNote":
-    "The percentages use plays that ended naturally or with an explicit skip and have a known duration. At least 80% heard counts as a near-complete play. An early skip is under 30 seconds and under 20% of the track.",
+    "Completion and skip rates use measured plays. At least 80% heard counts as a near-complete play. An early skip is under 30 seconds and under 20% of the track.",
   "stats.radioFinished": "Played to the end",
   "stats.radioEarly": "Skipped at once",
   "stats.radioUnplayed": "Never reached",

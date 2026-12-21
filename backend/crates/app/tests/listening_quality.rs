@@ -39,7 +39,7 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
         &[
             impressions::ExactShown {
                 track,
-                explore: false,
+                explore: true,
                 score: 0.8,
                 reference_score: 0.8,
                 features: Default::default(),
@@ -83,6 +83,7 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
     signals::record(&db, user, send(vec![end, enqueue])?).await?;
     let before = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
     assert_eq!((before[0].started, before[0].early_skips, before[1].queued), (0, 0, 1));
+    assert_eq!(before[0].discovery_starts, 0);
 
     let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(user.to_string());
     let storage = app::storage::Storage::open(&directory)?;
@@ -129,6 +130,7 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
     let after = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
     assert_eq!(after.iter().map(|row| row.offered).sum::<i64>(), 2);
     assert_eq!((after[0].started, after[0].early_skips, after[0].listened_seconds), (1, 1, 7));
+    assert_eq!(after[0].discovery_starts, 1);
     assert_eq!((after[1].queued, after[1].started, after[1].measured), (1, 0, 0));
     let starts: i64 =
         sqlx::query_scalar("SELECT count(*) FROM playback_events WHERE user_id=$1 AND client_event_id=$2")
@@ -210,5 +212,83 @@ async fn taste_uses_listened_fraction_instead_of_completion_flag(db: PgPool) -> 
     assert_eq!(listener.tracks[&ids[1]].score, 1.0);
     assert_eq!(listener.tracks[&ids[2]].score, 0.3);
     assert!(listener.tracks[&ids[3]].score < 0.0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn preference_requires_evidence_and_pairs_do_not_cross_users(db: PgPool) -> anyhow::Result<()> {
+    use reco::taste::Preference;
+    let (user, artist, first) = catalog(&db).await?;
+    let (other, _, _) = catalog(&db).await?;
+    let next = Uuid::now_v7();
+    add_track(&db, artist, next).await?;
+    let now = Utc::now();
+    let mut play = Event {
+        track: first,
+        session: Uuid::now_v7(),
+        source: "search",
+        kind: 1,
+        heard: 0,
+        duration: 200,
+        at: now - Duration::minutes(1),
+    };
+    event(&db, user, &play).await?;
+    play.kind = 6;
+    event(&db, user, &play).await?;
+    let profile = listener::load(&db, user, now).await?;
+    assert_eq!(profile.tracks[&first].score, 0.0);
+    assert_eq!(profile.tracks[&first].preference(), Preference::Uncertain);
+
+    for weeks in [2, 1] {
+        let session = Uuid::now_v7();
+        for (index, track) in [first, next].into_iter().enumerate() {
+            let at = now - Duration::weeks(weeks) + Duration::seconds(index as i64 * 200);
+            event(&db, user, &Event { track, session, kind: 3, heard: 200, at, ..play }).await?;
+        }
+    }
+    let profile = listener::load(&db, user, now).await?;
+    assert_eq!(profile.tracks[&first].preference(), Preference::Loved);
+    assert!(profile.tracks[&first].time_bonus() > 0.0);
+    assert!(profile.sequences.bonus(first, next) > 0.0);
+    assert_eq!(profile.sequences.bonus(next, first), 0.0);
+    let unrelated = listener::load(&db, other, now).await?;
+    assert!(unrelated.tracks.is_empty());
+    assert_eq!(unrelated.sequences.bonus(first, next), 0.0);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn daily_mix_rechecks_active_rules_even_without_embeddings(db: PgPool) -> anyhow::Result<()> {
+    use app::recommendations::{Recommendations, home::MixKind};
+    let (user, artist, first) = catalog(&db).await?;
+    for _ in 0..10 {
+        add_track(&db, artist, Uuid::now_v7()).await?;
+    }
+    let recommendations = Recommendations::new(db.clone());
+    let original = recommendations.mix(user, MixKind::Daily).await?;
+    assert_eq!(original.tracks.len(), 11);
+    let rule = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO taste_rules(id,user_id,action,target_type,target_id,created_at)
+        VALUES ($1,$2,1,1,$3,now())",
+    )
+    .bind(rule)
+    .bind(user)
+    .bind(first)
+    .execute(&db)
+    .await?;
+    let remaining = recommendations.mix(user, MixKind::Daily).await?;
+    assert_eq!(
+        remaining.tracks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        original.tracks.iter().filter(|t| t.id != first).map(|t| t.id).collect::<Vec<_>>()
+    );
+    sqlx::query("UPDATE taste_rules SET target_type=2,target_id=$1,action=3,until=now()+interval '1 day' WHERE id=$2")
+        .bind(artist)
+        .bind(rule)
+        .execute(&db)
+        .await?;
+    assert!(recommendations.mix(user, MixKind::Daily).await?.tracks.is_empty());
+    sqlx::query("UPDATE taste_rules SET until=now()-interval '1 hour' WHERE id=$1").bind(rule).execute(&db).await?;
+    assert_eq!(recommendations.mix(user, MixKind::Daily).await?.tracks.len(), 11);
     Ok(())
 }

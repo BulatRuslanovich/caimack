@@ -125,15 +125,56 @@ not been configured; it does not prevent running the ordinary CPU deployment.
    candidates. The library map projects the audio-neighbour graph, so distance
    in 2D or 3D only approximates distance between embeddings. The
    [map guide](library-map.md) covers inclusion, cache and update rules.
-4. **Personalization and ranking.** Personal radio and mixes use account
-   history and favourites, alongside the audio features and catalog metadata.
-   The listener model discounts older signals. Personal radio can bring back
-   familiar songs after a break and reserve slots for fitting recent additions.
-   Radio applies artist and duplicate limits, then orders the selected tracks
-   using transitions such as tempo, key and loudness. Linked impressions and
-   playback outcomes can train a small per-account CPU ranker each week. It
-   activates only after the time-based validation gate. Android's
+4. **Personalization and ranking.** Radio and mixes combine listening history,
+   favourites, audio features and catalog metadata. Radio applies artist and
+   duplicate limits and uses tempo, key and loudness for transitions. Android's
    server-prepared offline station is refreshed by sync.
+
+### Radio policy 3
+
+The listener profile uses 180 days of account history with a 45-day half-life.
+Tracks with at least two near-complete plays or a favourite receive a bonus.
+A start followed by an immediate skip gives little evidence of interest.
+Repeated recent skips extend the time penalty, even for an old favourite.
+A near-complete play clears the recent skip streak for that song. A client
+replay notification alone adds no positive weight. A confirmed return from
+browsing can earn extra credit. Favourite membership is counted once.
+
+The profile gives small bonuses to music that worked in the same six-hour
+period on a weekday or weekend in the listener's time zone. It also learns
+directed pairs of near-complete plays less than 20 minutes apart on the same
+device session. A pair needs two observations at least 20 minutes apart.
+Automatic radio continuations cannot reinforce themselves. Learned pairs
+influence both the next track and the order of the rest of the queue.
+A skip streak suspends the pair bonus. Tempo follows recent successful listening.
+
+In libraries with a strong common audio direction, recommendations blend
+90% raw cosine with 10% cosine after subtracting the library mean. Small
+libraries, nearly identical vectors and weak common directions fall back to
+raw similarity. The library map and stored MERT vectors stay unchanged.
+
+Players can replace the automatic queue after progress, skips and completions.
+The server counts linked radio starts in the active session and considers
+the upcoming protected item. After a run of familiar songs it can put a
+relevant discovery first. Balanced mode aims for one in five starts, or
+one in four after several successful plays. Closer and Wider use intervals
+of seven and three respectively. These are soft targets. An early skip,
+an upcoming discovery or a poor match can defer an opening discovery.
+
+Each week the CPU ranker can try a strongly regularized model from 80 linked
+near-complete plays and early skips per account. The latest quarter is held
+out, with a one-day gap and no shared sessions. It needs both outcomes,
+at least five training sessions and two test sessions. Validation requires
+at least 3% lower log loss versus the reference-score baseline and AUC at
+least 0.55 and no worse than baseline. The loss reduction must still reach
+3% after excluding any one test session. Its score adjustment is capped at
+0.065. From 1,500 examples the full model uses the latest fifth for testing,
+a three-day gap and at least 200 training examples per class. If validation
+fails, the ordinary personalized ranking remains available.
+
+Home can show all three personal track shelves. Daily mixes keep the day's
+ordering and recheck blocks and cooldowns when read. Popularity for picks
+uses the playback time threshold from [listening stats](listening-stats.md).
 
 New tracks need successful analysis before they can join vector searches.
 A sparse library or a new account limits candidate diversity and personal

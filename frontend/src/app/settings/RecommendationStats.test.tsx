@@ -81,5 +81,33 @@ describe("recommendation report", () => {
     expect(html).toContain("—");
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("Collecting statistics");
+    expect(html).not.toContain("Discoveries");
+  });
+
+  it("uses actual starts as the denominator for discoveries across positions", () => {
+    const html = render({
+      ...empty,
+      exactRadio: [
+        { ...exact, started: 3, measured: 1, discoveryStarts: 1 },
+        { ...exact, position: 2, started: 2, measured: 0, discoveryStarts: 0 },
+      ],
+    });
+    expect(html).toContain("Discoveries");
+    expect(html).toContain("20%");
+    expect(html).toContain("33%");
+  });
+
+  it("keeps the previous policy separate from the latest measurements", () => {
+    const html = render({
+      ...empty,
+      exactRadio: [
+        { ...exact, policyVersion: 2, started: 5, discoveryStarts: 0 },
+        { ...exact, policyVersion: 3, started: 5, discoveryStarts: 2 },
+      ],
+    });
+    expect(html).toContain("Radio algorithm v2");
+    expect(html).toContain("Radio algorithm v3");
+    expect(html).toContain("40%");
+    expect(html).not.toContain("<td>20%");
   });
 });

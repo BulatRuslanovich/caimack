@@ -13,10 +13,11 @@ const HALF_LIFE_SECONDS: f32 = 10.0 * 60.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Started,
+    /// Only linked starts advance the discovery cadence, never queue receipts.
+    RadioStart(bool),
     Progress,
     Completed,
     Skipped,
-    Replayed,
     Liked,
     Unliked,
     Queued,
@@ -39,6 +40,8 @@ pub struct Session {
     pub last_good: Option<Uuid>,
     pub skip_streak: usize,
     pub successes: usize,
+    pub familiar_run: usize,
+    pub radio_starts: usize,
     centre: Option<Vec<f32>>,
     negative: Vec<(usize, f32)>,
     confidence: f32,
@@ -61,7 +64,11 @@ impl Session {
             }
             previous = Some(event.at);
             let Some(row) = snapshot.row_of(event.track) else { continue };
-            if event.action == Action::Started {
+            if let Action::RadioStart(discovery) = event.action {
+                session.radio_starts += 1;
+                session.familiar_run = if discovery { 0 } else { session.familiar_run + 1 };
+            }
+            if matches!(event.action, Action::Started | Action::RadioStart(_)) {
                 session.current = Some(event.track);
                 session.heard.retain(|id| *id != event.track);
                 session.heard.push(event.track);
@@ -73,14 +80,19 @@ impl Session {
             }
             match event.action {
                 Action::Skipped if rating < 0.0 => session.skip_streak += 1,
-                Action::Completed if rating > 0.0 => session.skip_streak = 0,
-                Action::Liked | Action::Replayed => session.skip_streak = 0,
+                Action::Completed | Action::Skipped if rating > 0.0 => session.skip_streak = 0,
+                Action::Liked => session.skip_streak = 0,
                 Action::Progress if rating > 0.0 => session.skip_streak = 0,
                 _ => {}
             }
             #[expect(clippy::cast_precision_loss, reason = "bounded age in seconds")]
             let decay = 0.5_f32.powf((now - event.at) as f32 / HALF_LIFE_SECONDS);
             let entry = evidence.entry(row).or_default();
+            if event.action == Action::Skipped && rating < 0.0 && !successful.contains(&event.track) {
+                // Browsing contributes a provisional start signal. A quick
+                // skip cancels it, even when it happened within three seconds.
+                entry.0 = 0.0;
+            }
             if event.action == Action::Unliked {
                 entry.0 = 0.0;
                 successful.remove(&event.track);
@@ -91,7 +103,7 @@ impl Session {
             if rating > 0.0 {
                 entry.0 = entry.0.max(rating * decay);
                 // A new deliberate choice can rehabilitate an earlier skip.
-                if matches!(event.action, Action::Liked | Action::Replayed) {
+                if matches!(event.action, Action::Liked | Action::Completed | Action::Skipped) {
                     entry.1 = 0.0;
                 }
             } else {
@@ -135,9 +147,15 @@ impl Session {
         let negative = self
             .negative
             .iter()
-            .map(|&(other, weight)| ((snapshot.between(row, other) - 0.25) / 0.75).clamp(0.0, 1.0) * weight)
+            .map(|&(other, weight)| snapshot.local_similarity(row, other) * weight)
             .fold(0.0_f32, f32::max);
         (positive - negative).clamp(-1.0, 1.0)
+    }
+
+    pub fn tempo_fit(&self, snapshot: &Snapshot, row: usize) -> f64 {
+        let Some(good) = self.last_good.and_then(|id| snapshot.row_of(id)) else { return 0.0 };
+        let tempo = crate::transition::tempo(snapshot.meta(good).tempo_bpm, snapshot.meta(row).tempo_bpm);
+        (tempo.unwrap_or(0.5) - 0.5) * f64::from(self.confidence)
     }
 
     pub fn exploration(&self, cold: bool) -> f64 {
@@ -172,7 +190,6 @@ fn rating(event: &Event) -> f32 {
                 None => 0.0,
             }
         }
-        Action::Replayed => 1.2,
         Action::Liked => 1.5,
         Action::Unliked => -0.3,
         Action::Queued => 0.6,
@@ -188,6 +205,19 @@ mod tests {
 
     fn event(track: u128, action: Action, at: i64) -> Event {
         Event { track: Uuid::from_u128(track), action, at, listened: 10, duration: 200, chosen: false }
+    }
+
+    #[test]
+    fn immediate_skip_cancels_the_browsing_start_and_a_late_skip_recovers() {
+        let library = snapshot(&[(1, 1, "a", [1.0, 0.0, 0.0]), (2, 2, "b", [0.0, 1.0, 0.0])]);
+        let start = Event { chosen: true, ..event(1, Action::Started, 990) };
+        let skip = Event { listened: 1, ..event(1, Action::Skipped, 991) };
+        let session = Session::build(&library, &[start, skip], 1000);
+        assert!(session.affinity(&library, 0) < 0.0);
+        let success = Event { listened: 180, ..event(2, Action::Skipped, 999) };
+        let resumed = Session::build(&library, &[start, skip, success], 1000);
+        assert_eq!(resumed.skip_streak, 0);
+        assert!(resumed.affinity(&library, 1) > 0.0);
     }
 
     #[test]

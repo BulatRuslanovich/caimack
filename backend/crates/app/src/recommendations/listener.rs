@@ -5,22 +5,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
 use moka::sync::Cache;
-use reco::listening;
+use reco::history::{Listen, Transitions, decay};
+use reco::listening::End;
 use reco::rules::Rules;
 use reco::{Listener, TrackSignal};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::AppResult;
-use crate::library::history::THRESHOLD_SECONDS;
 
 pub const EVENT_RETENTION_DAYS: i32 = 180;
-const HALF_LIFE_DAYS: f64 = 45.0;
 
 const FAVORITE_SCORE: f64 = 1.5;
 
-pub const BROWSED_SOURCES: [&str; 12] = [
+pub const BROWSED_SOURCES: [&str; 14] = [
+    "search",
+    "queue",
     "album",
     "artist",
     "playlist",
@@ -79,69 +81,73 @@ pub async fn local_day(db: &PgPool, user: Uuid) -> AppResult<i64> {
 }
 
 pub async fn load(db: &PgPool, user: Uuid, now: DateTime<Utc>) -> AppResult<Listener> {
-    let browsed: Vec<String> = BROWSED_SOURCES.iter().map(|&source| source.to_owned()).collect();
-    let rows = sqlx::query_as::<_, (Uuid, f64, i32, i32, Option<chrono::DateTime<Utc>>, i32)>(
-        r#"WITH events AS (
-               SELECT track_id, type, listened_seconds, occurred_at, source,
-                      power(0.5, EXTRACT(EPOCH FROM ($2 - occurred_at))::float8 / 86400.0 / $5::float8) AS decay,
-                      type = 4 AND listened_seconds < $10
-                          AND listened_seconds::float8 / NULLIF(duration_seconds, 0) < $9 AS early,
-                      type IN (3, 4) AND listened_seconds::float8 / NULLIF(duration_seconds, 0) >= $7 AS near_complete,
-                      type IN (3, 4) AND listened_seconds::float8 / NULLIF(duration_seconds, 0) >= $8 AS mostly,
-                      COALESCE(source = ANY($3), false) AS browsed
-               FROM playback_events
-               WHERE user_id = $1 AND track_id IS NOT NULL AND occurred_at >= $2 - make_interval(days => $6)
-           )
-           SELECT track_id,
-                  SUM(decay * CASE
-                      WHEN near_complete THEN 1.0
-                      WHEN early AND browsed THEN -0.05
-                      WHEN early THEN -0.1
-                      WHEN mostly THEN 0.3
-                      WHEN type = 6 THEN 0.8
-                      WHEN type = 7 THEN 1.5
-                      WHEN type = 8 THEN -1.5
-                      WHEN type = 9 THEN 1.0
-                      WHEN type = 10 THEN -0.3
-                      WHEN type = 11 THEN 0.3
-                      ELSE 0 END)::float8,
-                  (COUNT(*) FILTER (WHERE type IN (3, 4) AND listened_seconds >= $4))::int,
-                  (COUNT(*) FILTER (WHERE early AND NOT browsed))::int,
-                  MAX(occurred_at) FILTER (WHERE type IN (1, 3, 4)),
-                  (COUNT(*) FILTER (WHERE near_complete))::int
-           FROM events GROUP BY track_id"#,
-    )
-    .bind(user)
-    .bind(now)
-    .bind(&browsed)
-    .bind(THRESHOLD_SECONDS)
-    .bind(HALF_LIFE_DAYS)
-    .bind(EVENT_RETENTION_DAYS)
-    .bind(listening::NEAR_COMPLETE)
-    .bind(listening::PARTIAL)
-    .bind(listening::EARLY)
-    .bind(listening::EARLY_SECONDS)
-    .fetch_all(db)
-    .await?;
-
-    let mut tracks: HashMap<Uuid, TrackSignal> = rows
-        .into_iter()
-        .map(|(track, score, plays, early_skips, last_played, near_completions)| {
-            let signal = TrackSignal {
-                score,
-                plays,
-                early_skips,
-                near_completions,
-                last_played: last_played.map(|at| at.timestamp()),
-            };
-            (track, signal)
-        })
-        .collect();
+    let mut tracks = HashMap::<Uuid, TrackSignal>::new();
+    let mut transitions = Transitions::default();
+    // Stream only starts, outcomes and explicit choices. The saved favourite
+    // state below is authoritative, even after event retention or offline sync.
+    {
+        let mut rows = sqlx::query!(
+            r#"WITH zone AS (
+                SELECT COALESCE((SELECT time_zone FROM user_settings WHERE user_id = $1), 'UTC') AS tz
+            ), history AS (
+                SELECT e.track_id, e.type, e.session_id, e.source, e.occurred_at, e.id, e.duration_seconds,
+                       COALESCE(i.listened_seconds,e.listened_seconds) AS listened,
+                       e.occurred_at AT TIME ZONE tz AS local_at,
+                       $2::timestamptz AT TIME ZONE tz AS local_now
+                FROM playback_events e CROSS JOIN zone
+                LEFT JOIN recommendation_impressions i ON i.id=e.impression_id
+                    AND e.user_id=i.user_id AND e.attempt_id=i.attempt_id AND i.measured
+                WHERE e.user_id=$1 AND e.track_id IS NOT NULL AND e.occurred_at <= $2
+                    AND e.occurred_at >= $2 - make_interval(days => $3)
+                    AND (e.type IN (1,3,4,9,10,11) OR e.end_reason='interrupted')
+            )
+            SELECT track_id AS "track!", type AS "kind!", session_id AS "session!", source,
+                   occurred_at AS "at!", duration_seconds AS "duration!", listened AS "seconds!",
+                   (EXTRACT(hour FROM local_at)::int / 6 = EXTRACT(hour FROM local_now)::int / 6
+                   AND (EXTRACT(isodow FROM local_at)>5) = (EXTRACT(isodow FROM local_now)>5)) AS "same_period!"
+            FROM history ORDER BY occurred_at,id"#,
+            user,
+            now,
+            EVENT_RETENTION_DAYS
+        )
+        .fetch(db);
+        while let Some(row) = rows.try_next().await? {
+            let at = row.at.timestamp();
+            let signal = tracks.entry(row.track).or_default();
+            let source = row.source.as_deref().unwrap_or_default();
+            let age = now.timestamp() - at;
+            match row.kind {
+                1 => signal.last_played = Some(at),
+                2 => transitions.interrupt(row.session),
+                3 | 4 => {
+                    let play = Listen {
+                        track: row.track,
+                        session: row.session,
+                        at,
+                        end: if row.kind == 3 { End::Completed } else { End::Skipped },
+                        seconds: row.seconds,
+                        duration: row.duration,
+                        browsed: BROWSED_SOURCES.contains(&source),
+                        radio: source.starts_with("radio"),
+                        same_period: row.same_period,
+                    };
+                    let grade = play.record(signal, now.timestamp());
+                    transitions.observe(play, grade, now.timestamp());
+                }
+                9 => signal.score += decay(age),
+                10 => signal.score -= 0.3 * decay(age),
+                11 => signal.score += 0.3 * decay(age),
+                _ => {}
+            }
+        }
+    }
 
     let favorites =
         sqlx::query_scalar!("SELECT track_id FROM favorites WHERE user_id = $1", user).fetch_all(db).await?;
     for track in favorites {
-        tracks.entry(track).or_default().score += FAVORITE_SCORE;
+        let signal = tracks.entry(track).or_default();
+        signal.favorite = true;
+        signal.score += FAVORITE_SCORE;
     }
 
     let rules = sqlx::query!(
@@ -156,5 +162,12 @@ pub async fn load(db: &PgPool, user: Uuid, now: DateTime<Utc>) -> AppResult<List
     let rules =
         Rules::new(blocked.into_iter().map(|rule| rule.target_id), downranked.into_iter().map(|rule| rule.target_id));
 
-    Ok(Listener { user, now: now.timestamp(), day: local_day(db, user).await?, tracks, rules })
+    Ok(Listener {
+        user,
+        now: now.timestamp(),
+        day: local_day(db, user).await?,
+        tracks,
+        rules,
+        sequences: transitions.finish(),
+    })
 }

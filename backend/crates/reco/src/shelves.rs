@@ -129,11 +129,18 @@ fn compose(
     while picks.len() < size {
         let exploring = picks.len() >= size - explore_slots.min(size) && explore_slots > 0;
         let choice = if exploring {
-            let tail: Vec<&Candidate> = ranked[ranked.len() / 3..]
+            // Sample near the top of the eligible unheard pool. Uniform draws
+            // from the bottom two thirds made the weakest matches as likely
+            // as promising discoveries and bypassed soft taste rules.
+            let nearby: Vec<&Candidate> = ranked
                 .iter()
                 .filter(|c| !c.familiar && fits(c, &taken, &per_artist, &per_album, familiar))
+                .take(2 * size)
                 .collect();
-            if tail.is_empty() { None } else { Some((*tail[rng.below(tail.len())], true)) }
+            nearby.first().map(|best| {
+                let count = nearby.iter().take_while(|c| c.score >= best.score - best.score.abs() * 0.25).count();
+                (*nearby[rng.below(count.max(1))], true)
+            })
         } else {
             None
         };
@@ -144,7 +151,7 @@ fn compose(
                 .take(SHELF_SIZE * 4)
                 .map(|c| {
                     let overlap =
-                        picks.iter().map(|p| f64::from(snapshot.between(p.row, c.row))).fold(0.0_f64, f64::max);
+                        picks.iter().map(|p| f64::from(snapshot.affinity(p.row, c.row))).fold(0.0_f64, f64::max);
                     (c, c.score - DIVERSITY * overlap * c.score.abs())
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.row.cmp(&a.0.row)))
@@ -188,14 +195,14 @@ pub fn home(snapshot: &Snapshot, listener: &Listener, taste: &Taste) -> Vec<Shel
 
     let for_you = pick(&all, "forYou", FOR_YOU_EXPLORE, Some(SHELF_SIZE / 3), &used);
     if for_you.len() >= MINIMUM_SHELF {
-        used.extend(for_you.iter().map(|p| p.row));
+        used.extend(for_you.iter().flat_map(|p| snapshot.clones(p.row)));
         let reason = if taste.is_empty() { Reason::FreshInLibrary } else { Reason::MatchesYourTaste };
         shelves.push(Shelf { key: "forYou".into(), reason, items: ShelfItems::Tracks(for_you) });
     }
 
     for artist in rotated_top_artists(taste, seed("becauseYouListened")) {
         let Some(centre) = snapshot.centre_of(artist) else { continue };
-        let similarities = snapshot.similarities(&centre);
+        let similarities = snapshot.affinities(&centre);
         let (own, others): (Vec<Candidate>, Vec<Candidate>) =
             all.iter().partition(|c| snapshot.meta(c.row).is_by(artist));
         let mut pool: Vec<Candidate> = own
@@ -204,12 +211,14 @@ pub fn home(snapshot: &Snapshot, listener: &Listener, taste: &Taste) -> Vec<Shel
             .take(OWN_TRACKS_ON_ARTIST_SHELF)
             .map(|c| Candidate { score: 2.0 + c.score, ..c })
             .collect();
-        pool.extend(others.into_iter().map(|c| Candidate { score: f64::from(similarities[c.row]), ..c }));
+        pool.extend(
+            others.into_iter().map(|c| Candidate { score: c.score * (1.0 + f64::from(similarities[c.row])), ..c }),
+        );
 
         let key = format!("becauseYouListened:{artist}");
         let picks = pick(&pool, &key, 0.0, Some(SHELF_SIZE / 3), &used);
         if picks.len() >= MINIMUM_SHELF {
-            used.extend(picks.iter().map(|p| p.row));
+            used.extend(picks.iter().flat_map(|p| snapshot.clones(p.row)));
             shelves.push(Shelf { key, reason: Reason::BecauseYouListened(artist), items: ShelfItems::Tracks(picks) });
             break;
         }
@@ -221,7 +230,7 @@ pub fn home(snapshot: &Snapshot, listener: &Listener, taste: &Taste) -> Vec<Shel
         shelves.push(Shelf { key: "discover".into(), reason: Reason::Discovery, items: ShelfItems::Tracks(discover) });
     }
 
-    let mut best: HashMap<Uuid, f64> = snapshot.metas().iter().map(|meta| (meta.artist(), f64::MIN)).collect();
+    let mut best: HashMap<Uuid, f64> = HashMap::new();
     for candidate in &all {
         let entry = best.entry(snapshot.meta(candidate.row).artist()).or_insert(f64::MIN);
         *entry = entry.max(candidate.score);
@@ -287,6 +296,7 @@ mod tests {
                 })
                 .collect(),
             rules: crate::rules::Rules::default(),
+            sequences: Default::default(),
         }
     }
 
@@ -306,6 +316,49 @@ mod tests {
         let picks = compose(&snapshot, &pool, 12, 0.0, 7, None);
         assert_eq!(picks.len(), 12);
         assert_eq!(picks.iter().filter(|p| snapshot.meta(p.row).is_by(Uuid::from_u128(500))).count(), MAX_PER_ARTIST);
+    }
+
+    #[test]
+    fn blocks_and_cross_shelf_exclusions_apply_to_discoveries_and_artists() {
+        let snapshot = library();
+        let mut listener = listener(&[(1, 2.0, 1)]);
+        let blocked = Uuid::from_u128(3);
+        listener.rules = crate::rules::Rules::new([blocked], []);
+        let shelves = home(&snapshot, &listener, &taste(&snapshot, &listener));
+        assert!(shelves.iter().any(|s| s.key == "discover"));
+        assert!(shelves.iter().any(|s| s.key == "artistsForYou"));
+        let mut seen = HashSet::new();
+        for shelf in shelves {
+            match shelf.items {
+                ShelfItems::Artists(artists) => assert!(!artists.contains(&blocked)),
+                ShelfItems::Tracks(picks) => {
+                    for pick in picks {
+                        assert!(!snapshot.meta(pick.row).is_by(blocked));
+                        assert!(seen.insert(pick.row), "repeated row on {}", shelf.key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exploration_samples_near_the_best_eligible_unheard_track() {
+        let snapshot = library();
+        let pool = (0..snapshot.len())
+            .map(|row| Candidate {
+                row,
+                familiar: row == 0,
+                score: match row {
+                    0 => 2.0,
+                    1..=4 => 1.0,
+                    _ => 0.1,
+                },
+            })
+            .collect::<Vec<_>>();
+        for seed in 0..20 {
+            let picks = compose(&snapshot, &pool, 1, 1.0, seed, None);
+            assert!(picks[0].explore && (1..=4).contains(&picks[0].row));
+        }
     }
 
     #[test]
