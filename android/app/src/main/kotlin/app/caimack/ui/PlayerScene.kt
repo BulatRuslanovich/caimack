@@ -61,8 +61,11 @@ internal class PlayerScene(initial: PlayerSceneFrame) {
             preview = preview?.let { old -> neighbours.values.firstOrNull { it.key == old.key } ?: old }
         if (ready == null) { pending = null; return }
         val sameTrack = ready.state.current?.id == current.state.current?.id
-        val sameTrackAcknowledged = sameTrack && motion == SceneMotion.Awaiting && ready.state.index != current.state.index
-        if (ready.key == current.key || (sameTrack && motion != SceneMotion.Dragging && (motion != SceneMotion.Awaiting || sameTrackAcknowledged))) {
+        val sameEntry = sameTrack && ready.state.index == current.state.index
+        val sameTrackAcknowledged = sameTrack && motion == SceneMotion.Awaiting && !sameEntry
+        // After a shuffle the retained artwork key can differ from the live queue key.
+        // A refresh of that same entry must not interrupt a swipe or acknowledge a skip.
+        if (ready.key == current.key || sameEntry || (sameTrack && motion != SceneMotion.Dragging)) {
             // Shuffle and radio can move the playing entry to another index.
             // Refresh its queue state without replacing or animating its scene.
             current = ready.copy(key = current.key)

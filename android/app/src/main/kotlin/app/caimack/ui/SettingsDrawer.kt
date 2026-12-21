@@ -47,6 +47,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SettingsDrawer(
     open: Boolean,
+    swipes: SectionSwipes,
     onClose: () -> Unit,
     menu: @Composable () -> Unit,
     content: @Composable () -> Unit,
@@ -57,21 +58,22 @@ internal fun SettingsDrawer(
     val motion = systemMotionEnabled()
     var drag by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
-    val progress by animateFloatAsState(
-        targetValue = if (open) 1f - drag else 0f,
-        animationSpec = tween(if (motion && !dragging) 280 else 0, easing = FastOutSlowInEasing),
-        label = "settings-drawer",
-    )
-    val visible = open || progress > 0f
     val title = stringResource(R.string.settings_title)
     val closeLabel = stringResource(R.string.settings_close)
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(palette.background)) {
         val width = (maxWidth * 0.9f).coerceAtMost(560.dp)
         val widthPx = with(LocalDensity.current) { width.toPx() }
         val flingVelocity = with(LocalDensity.current) { 600.dp.toPx() }
+        val opening = swipes.drawerOffset
+        val progress by animateFloatAsState(
+            targetValue = if (open) 1f - drag else (opening / widthPx).coerceIn(0f, 1f),
+            animationSpec = tween(if (motion && !dragging && opening == 0f) 280 else 0, easing = FastOutSlowInEasing),
+            label = "settings-drawer",
+        )
+        val visible = open || progress > 0f
         Box(
             Modifier.fillMaxSize()
-                .absoluteOffset { IntOffset((-widthPx * progress).roundToInt(), 0) }
+                .absoluteOffset { IntOffset((widthPx * progress).roundToInt(), 0) }
                 .then(if (visible) Modifier.clearAndSetSemantics {} else Modifier),
         ) { content() }
         if (visible) {
@@ -79,6 +81,7 @@ internal fun SettingsDrawer(
             Box(Modifier.fillMaxSize().draggable(
                 state = rememberDraggableState { delta -> drag = (drag + delta / widthPx).coerceIn(0f, 1f) },
                 orientation = Orientation.Horizontal,
+                reverseDirection = true,
                 enabled = open,
                 onDragStarted = { dragging = true },
                 onDragStopped = { velocity ->
@@ -92,8 +95,8 @@ internal fun SettingsDrawer(
                     .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = closeLabel, onClick = close)
                     .semantics { this.paneTitle = title })
                 Box(
-                    Modifier.align(AbsoluteAlignment.CenterRight).width(width).fillMaxHeight()
-                        .absoluteOffset { IntOffset((widthPx * (1f - progress)).roundToInt(), 0) }
+                    Modifier.align(AbsoluteAlignment.CenterLeft).width(width).fillMaxHeight()
+                        .absoluteOffset { IntOffset((widthPx * (progress - 1f)).roundToInt(), 0) }
                         .background(palette.background)
                         // Consume taps in empty menu space instead of dismissing through to the scrim.
                         .clickable(interactionSource = null, indication = null) {}

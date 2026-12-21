@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
 import app.caimack.haptics.PlayerHaptic
@@ -56,6 +57,7 @@ import app.caimack.audiobooks.AudiobookCatalog
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -140,7 +142,11 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
         val cached = remote.cache[favoriteCountKey] as? CachedFavoriteCount
         mutableStateOf(cached?.takeIf { it.downloadedTracks == downloadedTracks }?.total)
     }
-    LaunchedEffect(favoriteCountKey, downloadedTracks) {
+    val visible = LocalTabVisible.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(favoriteCountKey, downloadedTracks, visible, lifecycle) {
+        if (!visible) return@LaunchedEffect
+        if (favoriteCount != null) lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
         try {
             val total = if (downloadedTracks != null) {
                 collectionTracks { api.favorites(it, TRACK_PAGE_SIZE) }.count { it.id in downloadedTracks }
@@ -172,7 +178,8 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val query = search.trim()
     val downloadsTitle = stringResource(R.string.downloads_title)
     val showFavorites = (!downloadedOnly || (favoriteCount ?: 0) > 0) && folderId == null && (filter == "all" || filter == "playlist") && stringResource(R.string.nav_favorites).contains(query, ignoreCase = true)
-    var refreshOnResume by remember { mutableStateOf(false) }
+    // Load already refreshes all three library requests on a tab switch.
+    var refreshOnResume by remember(visible) { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { refreshOnResume = true }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!local && refreshOnResume) scope.launch {
