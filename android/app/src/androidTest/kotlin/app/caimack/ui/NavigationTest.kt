@@ -8,9 +8,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,15 +24,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.navigation.NavHostController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.toRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.R
 import app.caimack.haptics.PlayerHaptic
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,7 +48,7 @@ class NavigationTest {
 
     private lateinit var nav: NavHostController
 
-    private fun start(onHaptic: (PlayerHaptic) -> Unit = {}) {
+    private fun start(onOpenSettings: () -> Unit = {}, onHaptic: (PlayerHaptic) -> Unit = {}) {
         compose.setContent {
             CaimackTheme(dark = true) {
                 nav = rememberNavController()
@@ -69,7 +76,13 @@ class NavigationTest {
                         composable<ListeningRoute> { Text("listening-detail", Modifier.testTag("listening-detail")) }
                         composable<AlbumRoute> { Text("album-screen", Modifier.testTag("album")) }
                     }
-                    CompositionLocalProvider(LocalUiHaptics provides onHaptic) { BottomBar(nav) }
+                    CompositionLocalProvider(LocalUiHaptics provides onHaptic) {
+                        val scope = rememberCoroutineScope()
+                        val swipes = remember(scope) { SectionSwipes(scope) }
+                        val entry by nav.currentBackStackEntryAsState()
+                        val bar = Modifier.testTag("tabs")
+                        BottomBar(nav, entry?.let { bar.sectionSwipes(swipes, nav, it, onOpenSettings) } ?: bar)
+                    }
                 }
             }
         }
@@ -78,6 +91,55 @@ class NavigationTest {
     private fun tapTab(label: Int) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.onNodeWithText(context.getString(label)).performClick()
+    }
+
+    @Test
+    fun swipingOpenSettingsTriggersOneSelectionOnlyOnRelease() {
+        val events = mutableListOf<PlayerHaptic>()
+        var openings = 0
+        start(onOpenSettings = { openings++ }) { events.add(it) }
+        val bar = compose.onNodeWithTag("tabs")
+        bar.performTouchInput {
+            swipe(Offset(width * .2f, centerY), Offset(width * .3f, centerY), 400)
+            down(Offset(width * .2f, centerY))
+            moveBy(Offset(width * .55f, 0f))
+            cancel()
+            down(Offset(width * .2f, centerY))
+            moveBy(Offset(width * .55f, 0f))
+        }
+        compose.runOnIdle {
+            assertEquals(0, openings)
+            assertTrue(events.isEmpty())
+        }
+        bar.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, openings)
+            assertEquals(listOf(PlayerHaptic.Selection), events)
+        }
+    }
+
+    @Test
+    fun onlyACompletedTabSwipeTriggersOneSelection() {
+        val events = mutableListOf<PlayerHaptic>()
+        start { events.add(it) }
+        fun drag(from: Float, to: Float) {
+            compose.onNodeWithTag("tabs").performTouchInput {
+                swipe(Offset(width * from, centerY), Offset(width * to, centerY), 300)
+            }
+            compose.waitForIdle()
+        }
+        drag(.75f, .65f) // Below the threshold
+        compose.runOnIdle { assertTrue(events.isEmpty()) }
+        drag(.8f, .25f)
+        compose.onNodeWithTag("query").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(PlayerHaptic.Selection), events) }
+        tapTab(R.string.nav_library)
+        drag(.8f, .25f) // End of the tab row
+        compose.onNodeWithTag("library").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, events.size) }
+        drag(.25f, .8f)
+        compose.onNodeWithTag("query").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(List(2) { PlayerHaptic.Selection }, events) }
     }
 
     @Test
