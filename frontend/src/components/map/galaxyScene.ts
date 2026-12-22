@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { easeInOut, type Spot } from "@/lib/libraryMap";
+import type { Spot } from "@/lib/libraryMap";
 import type { MapPoint } from "@/lib/types";
-import { Box3, PerspectiveCamera, Scene, Spherical, Vector3, WebGLRenderer } from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import {
-  fitGalaxy,
-  GALAXY_FOV,
-  galaxyPosition,
-  galaxyProjector,
-  lassoGalaxyPoints,
-  MAP_TILT,
-  MAX_DISTANCE,
-  MIN_DISTANCE,
-  pickGalaxyPoint,
-} from "./galaxyMath";
-import { createGalaxyObjects, type GalaxyContent, type GalaxyStar } from "./galaxyObjects";
+import { Scene, Vector3, WebGLRenderer } from "three";
+import { GalaxyCatalog } from "./galaxyCatalog";
+import { GalaxyInertia } from "./galaxyInertia";
+import { galaxyPosition, lassoGalaxyPoints, pickGalaxyPoint } from "./galaxyMath";
+import { createGalaxyMinimap } from "./galaxyMinimap";
+import { GalaxyNavigation, type Pilot, type PilotMode } from "./galaxyNavigation";
+import { createGalaxyObjects, type GalaxyContent } from "./galaxyObjects";
+import { createGalaxyOverlay } from "./galaxyOverlay";
 import { readPalette } from "./paint";
 
-const LOCATE_DISTANCE = 0.12;
-const DETAIL_DEPTH = 0.49;
-const LANDMARK_LIMIT = 8;
-const FLIGHT_MS = 650;
-const PULSE_FRAME_MS = 33;
-const TAU = 2 * Math.PI;
+const AMBIENT_FRAME_MS = 1000 / 30;
+const ROTATION = 0.006;
 const ARROW_PAN: Partial<Record<string, [number, number]>> = {
   ArrowLeft: [60, 0],
   ArrowRight: [-60, 0],
@@ -39,14 +29,23 @@ const TRAVEL_KEYS: Partial<Record<string, [number, number, number]>> = {
   KeyS: [0, 0, 1],
 };
 
-interface CameraView {
-  target: Vector3;
-  offset: Spherical;
+export interface GalaxyViewState {
+  pilot: Pilot;
+  mode: PilotMode;
+  canGoBack: boolean;
+  zoom: number;
+  anchorId: string | null;
 }
 
 export function createGalaxyScene(
   canvas: HTMLCanvasElement,
-  events: { onView: () => void; onNavigate: () => void; onUnavailable: () => void },
+  overlayCanvas: HTMLCanvasElement,
+  minimapCanvas: HTMLCanvasElement,
+  events: {
+    onView: (state: GalaxyViewState) => void;
+    onNavigate: () => void;
+    onUnavailable: () => void;
+  },
 ) {
   const context = canvas.getContext("webgl2", {
     alpha: true,
@@ -61,16 +60,12 @@ export function createGalaxyScene(
   const [, maxPointSize] = context.getParameter(context.ALIASED_POINT_SIZE_RANGE) as Float32Array;
   const scene = new Scene();
   const objects = createGalaxyObjects(scene, ratio, maxPointSize);
-  const camera = new PerspectiveCamera(GALAXY_FOV, 1, 0.006, 40);
-  camera.position.copy(MAP_TILT);
-  const orbit = new OrbitControls(camera, canvas);
-  orbit.zoomToCursor = true;
-  orbit.minDistance = MIN_DISTANCE;
-  orbit.maxDistance = MAX_DISTANCE;
-  orbit.minPolarAngle = 0.025;
-  orbit.maxPolarAngle = Math.PI - 0.025;
-  const offset = new Vector3();
+  const overlay = createGalaxyOverlay(overlayCanvas, invalidate);
+  const minimap = createGalaxyMinimap(minimapCanvas);
+  const nav = new GalaxyNavigation();
+  const camera = nav.camera;
   const travel = new Vector3();
+  const inertia = new GalaxyInertia();
   const heldKeys = new Map<string, [number, number, number]>();
   let travelAt = 0;
   let width = 0;
@@ -78,52 +73,39 @@ export function createGalaxyScene(
   let dirty = true;
   let frame: number | null = null;
   let lastDraw = 0;
-  let initialized = false;
   let disposed = false;
   let selecting = false;
   let motion = false;
-  let pulsing = false;
-  let stars: GalaxyStar[] = [];
-  let byId = new Map<string, GalaxyStar>();
-  let centre = new Vector3();
-  let radius = 0;
-  let flight: { from: CameraView; to: CameraView; start: number; duration: number } | null = null;
-
-  const overview = (): CameraView => ({
-    target: centre,
-    offset: new Spherical().setFromVector3(
-      MAP_TILT.clone().multiplyScalar(fitGalaxy(radius, camera.aspect)),
-    ),
-  });
-
-  function apply(view: CameraView) {
-    orbit.target.copy(view.target);
-    camera.position.copy(view.target).add(offset.setFromSpherical(view.offset));
-    orbit.update();
-    // OrbitControls can suppress change events for subpixel camera movement.
-    invalidateView();
-  }
+  let content: GalaxyContent | undefined;
+  let palette = readPalette(canvas);
 
   function draw(now: number) {
-    const animatePulse = pulsing && motion && !selecting;
-    if (!dirty && !flight && !heldKeys.size && animatePulse && now - lastDraw < PULSE_FRAME_MS) {
-      frame = requestAnimationFrame(draw);
+    frame = null;
+    const pulse =
+      motion &&
+      !selecting &&
+      content?.playing &&
+      content.nowPlayingId &&
+      nav.catalog.byId.has(content.nowPlayingId);
+    if (
+      !dirty &&
+      !nav.flight &&
+      !inertia.active &&
+      !heldKeys.size &&
+      now - lastDraw < AMBIENT_FRAME_MS
+    ) {
+      schedule();
       return;
     }
     lastDraw = now;
-    if (flight) {
-      const share = Math.min(1, (now - flight.start) / flight.duration);
-      const t = easeInOut(share);
-      const { from, to } = flight;
-      apply({
-        target: from.target.clone().lerp(to.target, t),
-        offset: new Spherical(
-          from.offset.radius * (to.offset.radius / from.offset.radius) ** t,
-          from.offset.phi + (to.offset.phi - from.offset.phi) * t,
-          from.offset.theta + (to.offset.theta - from.offset.theta) * t,
-        ),
-      });
-      if (share === 1) flight = null;
+    if (nav.flight || nav.cruising) {
+      nav.step(now);
+      dirty = true;
+    }
+    if (inertia.active) {
+      const { dx, dy, spin } = inertia.step(now);
+      move(dx, dy, spin);
+      dirty = true;
     }
     if (heldKeys.size) {
       travel.set(0, 0, 0);
@@ -134,77 +116,108 @@ export function createGalaxyScene(
       }
       translate(Math.min(0.05, Math.max(0, (now - travelAt) / 1000)));
       travelAt = now;
+      dirty = true;
     }
-    objects.updateTime(animatePulse ? now * 0.004 : 0);
-    renderer.render(scene, camera);
+    const flight = nav.flight;
+    const boost = flight?.curved
+      ? Math.sin((Math.PI * Math.max(0, now - flight.start)) / flight.duration)
+      : 0;
+    objects.updateTime(pulse ? now * 0.004 : 0, boost);
+    renderer.render(scene, camera.lens);
     if (dirty) {
       dirty = false;
-      events.onView();
+      events.onView({
+        pilot: nav.pilot,
+        mode: nav.mode,
+        canGoBack: nav.canGoBack,
+        zoom: camera.zoom,
+        anchorId: nav.anchorId,
+      });
+      if (content) {
+        minimap(
+          nav.catalog,
+          camera,
+          palette.light,
+          !selecting && !nav.atHome && content.layers.has("minimap"),
+        );
+        overlay.draw(nav, content, palette.light, now, selecting);
+      }
     }
-    frame = null;
-    if (flight || animatePulse || heldKeys.size) schedule();
+    if (nav.flight || nav.cruising || pulse || heldKeys.size || inertia.active) schedule();
   }
 
   function schedule() {
-    if (!disposed && width > 0 && height > 0) frame ??= requestAnimationFrame(draw);
+    if (!disposed && !document.hidden && width > 0 && height > 0)
+      frame ??= requestAnimationFrame(draw);
   }
 
-  function invalidateView() {
+  function invalidate() {
     dirty = true;
     schedule();
   }
 
-  function navigate() {
-    flight = null;
+  function stopTravel() {
+    heldKeys.clear();
+    inertia.stop();
+  }
+
+  function action(work: () => void) {
+    if (selecting) return;
+    stopTravel();
     events.onNavigate();
+    work();
+    invalidate();
   }
 
   function translate(seconds: number) {
     if (travel.lengthSq() === 0 || !seconds) return;
-    const speed = Math.max(0.06, orbit.getDistance() * 0.92);
-    travel
-      .normalize()
-      .applyQuaternion(camera.quaternion)
-      .multiplyScalar(speed * seconds);
-    camera.position.add(travel);
-    orbit.target.add(travel);
-    orbit.update();
-    invalidateView();
+    camera.translate(
+      travel.normalize().multiplyScalar(Math.max(0.06, camera.distance * 0.92) * seconds),
+    );
   }
 
-  function stopTravel() {
-    heldKeys.clear();
+  function move(dx: number, dy: number, spin: boolean) {
+    if (!spin) return camera.pan(dx, dy);
+    const picked = content?.pickedId && nav.catalog.byId.get(content.pickedId);
+    const pivot = (picked || nav.anchor)?.position;
+    camera.rotate(
+      -dx * ROTATION,
+      -dy * ROTATION,
+      pivot && camera.project()(pivot) ? pivot : undefined,
+    );
   }
 
-  function fly(view: CameraView, duration = FLIGHT_MS) {
+  function pick(at: Spot, touch = false) {
+    return (
+      overlay.hit(at, touch) ??
+      pickGalaxyPoint(
+        nav.catalog.stars,
+        camera.project(),
+        at,
+        camera.lens.position,
+        touch ? 20 : 11,
+      )
+    );
+  }
+
+  function zoomAt(factor: number, at: Spot) {
+    const hit = pick(at);
+    camera.zoomAt(factor, at, hit?.star.position);
+    if (hit && !content?.pickedId) nav.anchorId = hit.star.point.id;
+  }
+
+  function wheel(event: WheelEvent) {
     if (selecting) return;
-    stopTravel();
-    navigate();
-    if (!motion) {
-      apply(view);
-      return;
-    }
-    const from = {
-      target: orbit.target.clone(),
-      offset: new Spherical().setFromVector3(offset.copy(camera.position).sub(orbit.target)),
-    };
-    const delta = view.offset.theta - from.offset.theta;
-    view.offset.theta = from.offset.theta + delta - TAU * Math.round(delta / TAU);
-    flight = { from, to: view, duration, start: performance.now() };
-    schedule();
-  }
-
-  function zoomBy(factor: number) {
-    const target = flight?.to.target ?? orbit.target;
-    const next =
-      flight?.to.offset.clone() ??
-      new Spherical().setFromVector3(offset.copy(camera.position).sub(orbit.target));
-    next.radius = Math.min(orbit.maxDistance, Math.max(orbit.minDistance, next.radius / factor));
-    fly({ target, offset: next }, 260);
-  }
-
-  function reset() {
-    fly(overview());
+    event.preventDefault();
+    const box = canvas.getBoundingClientRect();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
+    const factor = Math.exp(
+      Math.max(-0.45, Math.min(0.45, -delta * (event.ctrlKey ? 0.009 : 0.0019))),
+    );
+    action(() => {
+      nav.beginGesture(true);
+      zoomAt(factor, { x: event.clientX - box.left, y: event.clientY - box.top });
+    });
   }
 
   function resize() {
@@ -212,19 +225,13 @@ export function createGalaxyScene(
     if (box.width <= 0 || box.height <= 0) return;
     width = box.width;
     height = box.height;
+    inertia.stop();
+    events.onNavigate();
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    orbit.maxDistance = Math.max(MAX_DISTANCE, fitGalaxy(radius, camera.aspect));
-    objects.resize(height, camera.fov);
-    fitFirstView();
-    invalidateView();
-  }
-
-  function fitFirstView() {
-    if (initialized || width === 0 || stars.length === 0) return;
-    initialized = true;
-    apply(overview());
+    overlay.resize(width, height, ratio);
+    nav.resize(width, height);
+    objects.resize(height, camera.lens.fov);
+    invalidate();
   }
 
   function contextLost() {
@@ -234,20 +241,16 @@ export function createGalaxyScene(
     events.onUnavailable();
   }
 
-  function projector() {
-    camera.updateMatrixWorld();
-    return galaxyProjector(camera, width, height);
-  }
-
-  orbit.addEventListener("change", invalidateView);
-  orbit.addEventListener("start", navigate);
   canvas.addEventListener("webglcontextlost", contextLost);
+  canvas.addEventListener("wheel", wheel, { passive: false });
   window.addEventListener("blur", stopTravel);
+  document.addEventListener("visibilitychange", invalidate);
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   const themeChanged = () => {
-    objects.setPalette(readPalette(canvas));
-    schedule();
+    palette = readPalette(canvas);
+    objects.setPalette(palette);
+    invalidate();
   };
   const themes = new MutationObserver(themeChanged);
   themes.observe(document.documentElement, {
@@ -256,68 +259,76 @@ export function createGalaxyScene(
   });
   const scheme = window.matchMedia("(prefers-color-scheme: dark)");
   scheme.addEventListener("change", themeChanged);
-  themeChanged();
+  objects.setPalette(palette);
   resize();
 
   return {
-    zoomBy,
-    reset,
-    locate(id: string) {
-      const star = byId.get(id);
-      if (!star) return;
-      const direction = new Spherical().setFromVector3(
-        offset.copy(camera.position).sub(orbit.target),
-      );
-      direction.radius = Math.min(direction.radius, LOCATE_DISTANCE);
-      fly({ target: star.position, offset: direction });
+    zoomBy: (factor: number) => action(() => nav.zoomBy(factor)),
+    reset: () => action(() => nav.reset()),
+    locate: (id: string) => action(() => nav.locate(id)),
+    back: () => action(() => nav.back()),
+    togglePilot: (id?: string) => action(() => nav.togglePilot(id)),
+    startPilot: (mode: PilotMode, id?: string) => action(() => nav.startPilot(mode, id)),
+    interrupt: () => action(() => nav.interrupt()),
+    beginGesture: () => action(() => nav.beginGesture()),
+    drag(dx: number, dy: number, spin: boolean) {
+      if (selecting) return;
+      if (motion) inertia.sample(dx, dy, spin, performance.now());
+      move(dx, dy, spin);
+      invalidate();
+    },
+    endDrag() {
+      if (!motion || selecting || heldKeys.size) return;
+      inertia.release(performance.now());
+      if (inertia.active) schedule();
+    },
+    pinch(from: Spot, to: Spot, factor: number) {
+      if (selecting) return;
+      zoomAt(factor, from);
+      camera.pan(to.x - from.x, to.y - from.y);
+      invalidate();
     },
     setPoints(points: MapPoint[]) {
-      stars = points.map((point) => ({ point, position: galaxyPosition(point) }));
-      byId = new Map(stars.map((star) => [star.point.id, star]));
-      const positions = stars.map(({ position }) => position);
-      centre = new Box3().setFromPoints(positions).getCenter(new Vector3());
-      radius = Math.sqrt(
-        positions.reduce((max, p) => Math.max(max, p.distanceToSquared(centre)), 0),
-      );
-      orbit.maxDistance = Math.max(MAX_DISTANCE, fitGalaxy(radius, camera.aspect));
-      objects.setStars(stars);
-      fitFirstView();
-      invalidateView();
+      const catalog = new GalaxyCatalog(points);
+      nav.setCatalog(catalog);
+      objects.setStars(catalog);
+      invalidate();
     },
-    configure(content: GalaxyContent) {
-      objects.configure(content);
-      pulsing = content.playing && content.nowPlayingId !== null && byId.has(content.nowPlayingId);
-      invalidateView();
+    configure(next: GalaxyContent) {
+      content = next;
+      objects.configure(next);
+      nav.setPlayback(next.nowPlayingId, next.playing);
+      invalidate();
     },
     setMotion(animate: boolean) {
       motion = animate;
-      if (!motion && flight) {
-        apply(flight.to);
-        flight = null;
-      }
-      schedule();
+      if (!animate) inertia.stop();
+      nav.setMotion(animate);
+      invalidate();
     },
     setSelecting(active: boolean) {
-      selecting = active;
-      orbit.enabled = !active;
       if (active) {
         stopTravel();
-        navigate();
+        nav.interrupt();
+        events.onNavigate();
       }
-      invalidateView();
+      selecting = active;
+      invalidate();
     },
     startTravel(code: string) {
       const axes = TRAVEL_KEYS[code];
       if (selecting || !axes) return false;
       if (!heldKeys.has(code)) {
         if (!heldKeys.size) {
-          navigate();
+          inertia.stop();
+          nav.beginGesture();
+          events.onNavigate();
           travelAt = performance.now();
           travel.set(...axes);
           translate(0.04);
         }
         heldKeys.set(code, axes);
-        schedule();
+        invalidate();
       }
       return true;
     },
@@ -325,63 +336,32 @@ export function createGalaxyScene(
       heldKeys.delete(code);
     },
     stopTravel,
-    key(key: string, shift: boolean) {
+    key(key: string, shift: boolean, repeat: boolean) {
       if (selecting) return false;
       const arrow = ARROW_PAN[key];
       if (arrow) {
-        navigate();
-        const [x, y] = arrow;
-        if (!shift) orbit.pan(x, y);
-        else if (x) orbit.rotateLeft(x * 0.003);
-        else orbit.rotateUp(y * 0.003);
-      } else if (key === "0") reset();
-      else if (key === "+" || key === "=") zoomBy(1.4);
-      else if (key === "-") zoomBy(1 / 1.4);
+        action(() => {
+          if (!repeat) nav.beginGesture();
+          const [x, y] = arrow;
+          if (shift) move(x * 0.5, y * 0.5, true);
+          else camera.pan(x, -y);
+        });
+      } else if (key === "0") action(() => nav.reset());
+      else if (key === "+" || key === "=") action(() => nav.zoomBy(1.4));
+      else if (key === "-") action(() => nav.zoomBy(1 / 1.4));
       else return false;
       return true;
     },
     project(spot: Spot) {
-      return projector()(galaxyPosition(spot));
+      return camera.project()(galaxyPosition(spot));
     },
-    pick(at: Spot) {
-      return pickGalaxyPoint(stars, projector(), at, camera.position);
-    },
-    hover(at: Spot) {
-      if (orbit.getDistance() >= 0.65) return null;
-      return pickGalaxyPoint(stars, projector(), at, camera.position);
-    },
+    pick,
+    preview: overlay.preview,
+    hover: (at: Spot) => (nav.flight || heldKeys.size || inertia.active ? null : pick(at)),
     lasso(polygon: Spot[]) {
-      return lassoGalaxyPoints(stars, projector(), polygon).map(({ point }) => point);
-    },
-    landmarks(genre: string | null, selectedIds: ReadonlySet<string> | null) {
-      if (selecting || orbit.getDistance() >= 0.65) return [];
-      const project = projector();
-      const visible = stars.flatMap(({ point, position }) => {
-        if ((genre && point.genre !== genre) || (selectedIds && !selectedIds.has(point.id)))
-          return [];
-        const at = project(position);
-        return at &&
-          at.depth < DETAIL_DEPTH &&
-          at.x > 42 &&
-          at.x < width - 125 &&
-          at.y > 24 &&
-          at.y < height - 24
-          ? [{ point, at }]
-          : [];
-      });
-      visible.sort((a, b) => a.at.depth - b.at.depth || b.point.plays - a.point.plays);
-      const labels: typeof visible = [];
-      for (const label of visible) {
-        if (
-          labels.some(
-            ({ at }) => Math.abs(at.x - label.at.x) < 142 && Math.abs(at.y - label.at.y) < 42,
-          )
-        )
-          continue;
-        labels.push(label);
-        if (labels.length >= LANDMARK_LIMIT) break;
-      }
-      return labels;
+      return lassoGalaxyPoints(nav.catalog.stars, camera.project(), polygon).map(
+        ({ point }) => point,
+      );
     },
     dispose() {
       disposed = true;
@@ -389,11 +369,12 @@ export function createGalaxyScene(
       themes.disconnect();
       scheme.removeEventListener("change", themeChanged);
       if (frame !== null) cancelAnimationFrame(frame);
-      orbit.dispose();
       objects.dispose();
       renderer.dispose();
       canvas.removeEventListener("webglcontextlost", contextLost);
+      canvas.removeEventListener("wheel", wheel);
       window.removeEventListener("blur", stopTravel);
+      document.removeEventListener("visibilitychange", invalidate);
     },
   };
 }

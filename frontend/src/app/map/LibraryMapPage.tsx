@@ -360,7 +360,7 @@ function MapExplorer({
             </SelectContent>
           </Select>
 
-          <MapLayersMenu layers={layers} onToggle={toggleLayer} />
+          <MapLayersMenu layers={layers} galaxy={projection === "3d"} onToggle={toggleLayer} />
 
           {onSwitchProjection && (
             <Button

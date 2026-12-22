@@ -48,7 +48,15 @@ export interface MapRoute {
   ahead: MapPoint[];
 }
 
-export const MAP_LAYERS = ["route", "covers", "links", "nebula", "motion"] as const;
+export const MAP_LAYERS = [
+  "route",
+  "covers",
+  "links",
+  "orbits",
+  "minimap",
+  "nebula",
+  "motion",
+] as const;
 
 export type MapLayer = (typeof MAP_LAYERS)[number];
 

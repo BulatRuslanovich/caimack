@@ -7,7 +7,9 @@ import {
   ChevronDownIcon,
   ImageIcon,
   LayersIcon,
+  MapIcon,
   OrbitIcon,
+  ActivityIcon,
   RouteIcon,
   SparklesIcon,
   WaypointsIcon,
@@ -27,19 +29,26 @@ const LAYER_ICONS = {
   route: RouteIcon,
   covers: ImageIcon,
   links: WaypointsIcon,
+  orbits: OrbitIcon,
+  minimap: MapIcon,
   nebula: SparklesIcon,
-  motion: OrbitIcon,
+  motion: ActivityIcon,
 };
 
 export function MapLayersMenu({
   layers,
+  galaxy,
   onToggle,
 }: {
   layers: ReadonlySet<MapLayer>;
+  galaxy: boolean;
   onToggle: (layer: MapLayer) => void;
 }) {
   const t = useT();
-  const count = MAP_LAYERS.filter((layer) => layer !== "motion" && layers.has(layer)).length;
+  const choices = MAP_LAYERS.filter(
+    (layer) => layer !== "motion" && (galaxy || (layer !== "orbits" && layer !== "minimap")),
+  );
+  const count = choices.filter((layer) => layers.has(layer)).length;
 
   const item = (layer: MapLayer) => {
     const Icon = LAYER_ICONS[layer];
@@ -77,9 +86,7 @@ export function MapLayersMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-60 p-2" aria-label={t("map.layers")}>
         <DropdownMenuLabel className="px-3 pt-1.5 pb-2.5">{t("map.layers")}</DropdownMenuLabel>
-        <div className="space-y-1">
-          {MAP_LAYERS.filter((layer) => layer !== "motion").map(item)}
-        </div>
+        <div className="space-y-1">{choices.map(item)}</div>
         <DropdownMenuSeparator className="mx-3 my-2" />
         {item("motion")}
       </DropdownMenuContent>
