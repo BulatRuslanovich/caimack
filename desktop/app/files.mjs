@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createGunzip } from "node:zlib";
+import { httpError } from "./server.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, open, rm } from "node:fs/promises";
@@ -26,7 +28,7 @@ export async function fileHash(path, signal) {
 export async function checkedBody(response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error("Transfer returned HTTP " + response.status);
+    throw httpError(response);
   }
   return response.body;
 }
@@ -84,6 +86,13 @@ export async function download(
     response = await request({});
   }
   await checkedBody(response);
+  if (
+    ![200, 206].includes(response.status) ||
+    !["identity", null].includes(response.headers.get("content-encoding"))
+  ) {
+    await response.body.cancel();
+    throw new Error("Unexpected audio response.");
+  }
   const incomingEtag = response.headers.get("etag");
   const contentRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
     response.headers.get("content-range") ?? "",
@@ -94,6 +103,9 @@ export async function download(
       !contentRange ||
       Number(contentRange[1]) !== offset ||
       Number(contentRange[2]) + 1 !== Number(contentRange[3]) ||
+      (response.headers.has("content-length") &&
+        Number(response.headers.get("content-length")) !==
+          Number(contentRange[3]) - offset) ||
       incomingEtag !== etag)
   ) {
     await response.body.cancel();
@@ -169,4 +181,42 @@ export async function serveFile(request, path, contentType, etag) {
       ? Readable.toWeb(createReadStream(path, { start, end }))
       : null;
   return new Response(body, { status: wanted ? 206 : 200, headers });
+}
+
+export async function receiveExport(
+  response,
+  target,
+  signal,
+  limit = 1024 ** 3,
+) {
+  const body = await checkedBody(response);
+  const encoding = response.headers.get("content-encoding") ?? "identity";
+  if (response.status !== 200 || !["gzip", "identity"].includes(encoding)) {
+    await body.cancel();
+    throw new Error("Unexpected library response encoding.");
+  }
+  const counts = { wire: 0, decoded: 0 };
+  const counter = (key) =>
+    new Transform({
+      transform(chunk, _encoding, done) {
+        counts[key] += chunk.length;
+        if (key === "decoded" && counts.decoded > limit)
+          return done(new Error("Library export exceeds the size limit."));
+        done(null, chunk);
+      },
+    });
+  const streams = [Readable.fromWeb(body), counter("wire")];
+  if (encoding === "gzip") streams.push(createGunzip());
+  await pipeline(
+    ...streams,
+    counter("decoded"),
+    createWriteStream(target, { mode: 0o600 }),
+    { signal },
+  );
+  if (
+    response.headers.has("content-length") &&
+    Number(response.headers.get("content-length")) !== counts.wire
+  )
+    throw new Error("The library response is incomplete.");
+  return counts;
 }

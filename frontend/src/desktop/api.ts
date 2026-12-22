@@ -26,6 +26,21 @@ export type DesktopStatus = {
   autoDownloads: boolean;
   sync: {
     folder: string | null;
+    remote: boolean;
+    manual: boolean;
+    phase:
+      | "checking"
+      | "sending"
+      | "files"
+      | "waiting"
+      | "paused"
+      | "login"
+      | "ready"
+      | "error"
+      | "confirm";
+    checkedAt: string | null;
+    unfinished: number;
+    confirmation?: { count: number; bytes: number; free: number } | null;
     enabled: boolean;
     paused: boolean;
     running: boolean;

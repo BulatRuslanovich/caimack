@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,6 +10,7 @@ import {
   serveFile,
   transfer,
 } from "./files.mjs";
+import { httpError } from "./server.mjs";
 import { digest, uuid } from "./storage.mjs";
 
 const manifestType = "application/vnd.apple.mpegurl";
@@ -53,14 +55,15 @@ export class Assets {
 
   async save(
     path,
-    { force = false, version, signal, lan = false, response } = {},
+    { force = false, version, signal, lan = false, sync, response } = {},
   ) {
     if (!assetRoute.test(path)) {
       await response?.body?.cancel();
       return;
     }
     const key = this.key(path);
-    const existing = this.inFlight.get(key);
+    const flight = sync ? key + ":" + sync.remote + ":" + version : key;
+    const existing = this.inFlight.get(flight);
     if (existing) {
       await response?.body?.cancel();
       return existing;
@@ -70,13 +73,14 @@ export class Assets {
       version,
       signal,
       lan,
+      sync,
       response,
-    }).finally(() => this.inFlight.delete(key));
-    this.inFlight.set(key, work);
+    }).finally(() => this.inFlight.delete(flight));
+    this.inFlight.set(flight, work);
     return work;
   }
 
-  async retain(path, { force, version, signal, lan, response }) {
+  async retain(path, { force, version, signal, lan, sync, response }) {
     const prior = this.record(path);
     const file = prior && (await fileInfo(join(this.directory, prior.file)));
     if (
@@ -90,9 +94,11 @@ export class Assets {
       return;
     }
     response ??= await this.server.request(path, {
-      headers: file && prior.etag ? { "If-None-Match": prior.etag } : {},
+      headers:
+        file && prior.etag && !version ? { "If-None-Match": prior.etag } : {},
       signal,
       lan,
+      sync,
     });
     if (response.status === 304 && file) {
       this.db.set(this.prefix + path, {
@@ -114,20 +120,23 @@ export class Assets {
       ].includes(type)
     ) {
       await response.body?.cancel();
+      if (sync) throw httpError(response);
       return;
     }
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const name = digest(path) + ".image";
+    const part = join(this.directory, randomUUID() + ".part");
     const target = join(this.directory, name);
     try {
-      await transfer(response, target + ".part", {
+      await transfer(response, part, {
         signal,
         onProgress(bytes) {
           if (bytes > 32 * 1024 * 1024)
             throw new Error("Artwork exceeds 32 MiB.");
         },
       });
-      await rename(target + ".part", target);
+      signal?.throwIfAborted();
+      await rename(part, target);
       this.db.set(this.prefix + path, {
         file: name,
         contentType: type,
@@ -136,7 +145,7 @@ export class Assets {
         checkedAt: Date.now(),
       });
     } finally {
-      await rm(target + ".part", { force: true });
+      await rm(part, { force: true });
     }
   }
 
@@ -334,6 +343,7 @@ export class Downloads {
         },
       );
       signal.throwIfAborted();
+      signal?.throwIfAborted();
       await rename(part, target);
       item.source = "original";
       item.bytes = result.size;

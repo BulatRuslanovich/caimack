@@ -597,3 +597,152 @@ test("forwards the upload filename and returns structured failures", async (t) =
     failed: [{ fileName, code: "conflict", reason: "Already in library" }],
   });
 });
+
+async function modern(t) {
+  const ctx = await context(t);
+  const { request, client, state } = ctx;
+  state.modern = state.gzip = true;
+  await request("/desktop/sync/folder", {});
+  await request("/desktop/sync/config", { enabled: true });
+  const run = async (repair = false) => {
+    state.routes.length = 0;
+    await request("/desktop/sync/run", { repair });
+    await client().account.sync.work;
+    return client().status().sync;
+  };
+  return { ...ctx, run };
+}
+
+test("idle status, state-only updates and recovery preserve local detail and audio", async (t) => {
+  const { run, state, client, restart } = await modern(t);
+  state.headerRevision = "actual";
+  const first = await run();
+  assert.equal(first.error, null);
+  assert.ok(first.wire < first.decoded);
+  state.catalogRevision = state.headerRevision;
+  const mirror = client().account.sync.mirror;
+  const catalog = join(mirror.root, ".caimack", "library.json");
+  const original = JSON.parse(await readFile(catalog));
+  state.traffic.length = 0;
+  for (let i = 0; i < 96; i++) {
+    const idle = await run();
+    assert.equal(idle.error, null);
+    assert.deepEqual(state.routes, ["/api/sync/status"]);
+    assert.equal(idle.lastAt, first.lastAt);
+  }
+  assert.equal(state.traffic.length, 96);
+  assert.ok(state.traffic.reduce((s, r) => s + r.wire, 0) <= 96 * 1024);
+  state.favorite = true;
+  state.stateRevision = "s2";
+  state.playlists = [{ id: user.id, name: "New", trackCount: 1 }];
+  state.playlistTracks = { [user.id]: [track.id] };
+  assert.equal((await run()).error, null);
+  assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/state"]);
+  const updated = JSON.parse(await readFile(catalog));
+  assert.equal(updated.tracks[0].isFavorite, true);
+  assert.deepEqual(updated.lyrics, original.lyrics);
+  assert.deepEqual(updated.waveforms, original.waveforms);
+  assert.match(
+    await readFile(join(mirror.root, "New [bbbbbbb2].m3u8"), "utf8"),
+    /Offline Track/,
+  );
+  await restart();
+  assert.equal(
+    client().currentAccount().catalog.snapshot.tracks[0].isFavorite,
+    true,
+  );
+  state.stateRevision = "s3";
+  state.override = { favoriteIds: ["unknown"] };
+  assert.ok((await run()).error);
+  assert.deepEqual(JSON.parse(await readFile(catalog)), updated);
+  state.override = { feed: undefined };
+  assert.ok((await run()).error);
+  state.override = {};
+  state.conflict = true;
+  state.headerRevision = null;
+  assert.equal((await run()).error, null);
+  assert.deepEqual(state.routes, [
+    "/api/sync/status",
+    "/api/sync/state",
+    "/api/sync/status",
+    "/api/sync/snapshot",
+  ]);
+  assert.equal(state.audioRequests.length, 1);
+  assert.equal((await run(true)).error, null);
+  assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/snapshot"]);
+});
+
+test("incomplete audio resumes by range from the accepted catalog without a second snapshot", async (t) => {
+  const { run, state, restart, client } = await modern(t);
+  state.cutAudio = true;
+  assert.ok((await run()).error);
+  await restart();
+  assert.equal((await run()).error, null);
+  assert.deepEqual(state.audioRequests, [null, "bytes=8-"]);
+  assert.ok(!state.routes.includes("/api/sync/snapshot"));
+  const mirror = client().account.sync.mirror;
+  await rm(join(mirror.root, mirror.item("audio:" + track.id).path));
+  assert.equal((await run()).error, null);
+  assert.equal(state.audioRequests.length, 3);
+  assert.ok(!state.routes.includes("/api/sync/snapshot"));
+});
+
+test("invalid status, revisions and gzip do not replace the catalog or trigger a fallback", async (t) => {
+  const { run, state, client, request } = await modern(t);
+  assert.equal((await run()).error, null);
+  const snapshot = client().account.catalog.snapshot;
+  for (const status of [401, 403, 429, 500, 503]) {
+    state.statusCode = status;
+    assert.ok((await run()).error);
+    assert.ok(!state.routes.includes("/api/sync/identity"));
+    assert.ok(!state.routes.includes("/api/sync/snapshot"));
+  }
+  state.statusCode = 200;
+  state.catalogRevision = "c2";
+  state.noHeaders = true;
+  assert.ok((await run()).error);
+  state.noHeaders = false;
+  state.badGzip = true;
+  assert.ok((await run()).error);
+  state.badGzip = false;
+  assert.equal(client().account.catalog.snapshot, snapshot);
+  state.serverId = track.id;
+  client().account.catalog.mutation(
+    "POST",
+    "/api/tracks/" + track.id + "/favorite",
+    {},
+  );
+  assert.ok((await run()).error);
+  assert.deepEqual(state.routes, ["/api/sync/status"]);
+  assert.equal(
+    (await request("/desktop/sync/config", { remote: true })).status,
+    409,
+  );
+});
+
+test("confirmed changes survive a failed state read without resending actions", async (t) => {
+  const { run, state, client, restart } = await modern(t);
+  assert.equal((await run()).error, null);
+  client().account.catalog.mutation(
+    "POST",
+    "/api/tracks/" + track.id + "/favorite",
+    {},
+  );
+  state.override = { recent: null };
+  assert.ok((await run()).error);
+  assert.deepEqual(state.routes, [
+    "/api/sync/status",
+    "/api/sync/actions",
+    "/api/sync/status",
+    "/api/sync/state",
+  ]);
+  await restart();
+  assert.equal(
+    client().currentAccount().catalog.view().tracks.get(track.id).isFavorite,
+    true,
+  );
+  state.override = {};
+  assert.equal((await run()).error, null);
+  assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/state"]);
+  assert.equal(client().account.catalog.pendingCount, 0);
+});

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { createServer } from "node:http";
 
 export const serverId = "aaaaaaa1-0000-4000-8000-000000000001";
@@ -45,6 +46,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
   const account = { ...user, isAdmin };
   const state = {
     online: true,
+    routes:[],
+    stateRevision:"s1",
+    catalogRevision:"c1",
+    modern:false,
+    gzip:false,
+    traffic:[] ,
     tag: "first",
     present: true,
     favorite: false,
@@ -145,9 +152,22 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     if (!state.online) return request.destroy();
     const url = new URL(request.url, "http://127.0.0.1");
     const path = url.pathname;
+    state.routes.push(path);
+    const revisions={
+      statusVersion:1, serverId:state.serverId??serverId, userId:user.id,
+      stateRevision:state.stateRevision, catalogRevision:state.catalogRevision
+    };
+    const personal={
+      user:account,settings:{quality:"Original",timeZone:"UTC"},
+      recent:[],savedLibrary:[],libraryFolders:[],libraryOrder:{},
+      playlists:state.playlists??[], playlistTracks:state.playlistTracks??{},playlistTrackAddedAt:{},
+      recommendationsEnabled:false,mixes:{},radio:{tracks:[]},feed:{blocks:[]},
+    };
     const json = (value, status = 200, extra) => {
+      const gzip=state.gzip && request.headers["accept-encoding"]==="gzip";
       response.writeHead(status, {
         "Content-Type": "application/json",
+        ...(gzip && {"Content-Encoding":"gzip"}),
         ...extra,
       });
       const body = JSON.stringify(value);
@@ -157,7 +177,9 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           return response.write(partial, () => response.destroy());
         return response.end(partial);
       }
-      response.end(body);
+      const bytes=gzip?gzipSync(body):Buffer.from(body);
+      state.traffic.push({path,wire:bytes.length,decoded:Buffer.byteLength(body)});
+      response.end(state.badGzip && gzip ? bytes.subarray(0,-2) : bytes);
     };
     const bytes = (buffer, list, type) => {
       const etag = '"' + sha(buffer) + '"';
@@ -178,7 +200,11 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           "Content-Type": type,
           ...(!gate?.unknownSize && { "Content-Length": buffer.length }),
         });
-        if (gate) {
+        if (state.cutAudio && list===state.audioRequests) {
+          state.cutAudio=false;
+          response.write(buffer.subarray(0,8));
+          setTimeout(()=>response.destroy(),50);
+        } else if (gate) {
           state.streamGate = null;
           response.write(buffer.subarray(0, 4096));
           void gate.release.then(() => response.end(buffer.subarray(4096)));
@@ -339,6 +365,17 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       );
     if (path === "/api/favorites")
       return json(pagina(state.favorite ? [currentTrack()] : []));
+    if (path==="/api/sync/status" && state.modern) return json(revisions,state.statusCode??200);
+    if (path==="/api/sync/state") {
+      if (url.searchParams.get("catalogRevision")!==state.catalogRevision) return json({},412);
+      if (state.conflict) {
+        state.conflict=false;
+        state.catalogRevision+="x";
+        return json({},412);
+      }
+      return json({...revisions,...personal,favoriteIds:state.favorite?[track.id]:[],playlistAssets:[],...state.override});
+    }
+    if(path==="/api/sync/identity") return json({serverId,userId:user.id});
     if (path === "/api/sync/snapshot")
       return json({
         protocol: 1,
@@ -361,7 +398,11 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
         radio: { tracks: [] },
         mixes: {},
-      });
+        ...(state.modern && {...personal,assets:state.assets??[]}),
+      },200,state.modern && !state.noHeaders ? {
+        "X-Caimack-Catalog-Revision":state.headerRevision??state.catalogRevision,
+        "X-Caimack-State-Revision":state.stateRevision,
+      }:{});
     if (path === "/api/sync/vectors") {
       state.vectorRequests.push(url.searchParams.get("version"));
       const etag =

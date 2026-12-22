@@ -70,14 +70,27 @@ async function localAddresses(url) {
 export async function network(
   server,
   path,
-  { method = "GET", headers = {}, body, signal, lan = false } = {},
+  { method = "GET", headers = {}, body, signal, lan = false, sync } = {},
 ) {
   const url = new URL(path, server);
-  if (url.origin !== server || !url.pathname.startsWith("/api/")) {
+  if (
+    sync &&
+    (sync.server !== server || (sync.remote && url.protocol !== "https:"))
+  ) {
+    throw new Error("Synchronization requires the configured HTTPS server.");
+  }
+  if (
+    url.username ||
+    url.password ||
+    url.origin !== server ||
+    !url.pathname.startsWith("/api/")
+  ) {
     throw new Error("Invalid server API path");
   }
   const plain = url.protocol === "http:";
-  const addresses = lan || plain ? await localAddresses(url) : null;
+  const gzip = sync && /^\/api\/sync\/(snapshot|state)$/.test(url.pathname);
+  const addresses =
+    (sync ? !sync.remote : lan) || plain ? await localAddresses(url) : null;
   const agentLookup =
     addresses &&
     ((_host, options, callback) => {
@@ -89,8 +102,9 @@ export async function network(
       url,
       {
         method,
-        headers: { ...headers, "accept-encoding": "identity" },
-        ...(addresses && { lookup: agentLookup, agent: false }),
+        headers: { ...headers, "accept-encoding": gzip ? "gzip" : "identity" },
+        ...(addresses && { lookup: agentLookup }),
+        ...((addresses || sync) && { agent: false }),
         signal,
       },
       (message) => {
@@ -102,6 +116,9 @@ export async function network(
           "cache-control",
           "content-disposition",
           "content-length",
+          "content-encoding",
+          "x-caimack-catalog-revision",
+          "x-caimack-state-revision",
           "content-range",
           "content-type",
           "etag",
@@ -123,7 +140,7 @@ export async function network(
         });
       },
     );
-    request.setTimeout(lan ? 180000 : 20000, () =>
+    request.setTimeout(sync || lan ? 180000 : 20000, () =>
       request.destroy(new Error("Server connection timed out.")),
     );
     request.on("error", (reason) =>
@@ -161,6 +178,21 @@ export class ServerSession {
   async raw(path, options = {}) {
     if (!this.settings.server)
       throw new Unavailable("Choose a Caimack server first.");
+    const generation = this.generation;
+    const server = this.settings.server;
+    const check = () => {
+      options.signal?.throwIfAborted();
+      if (
+        generation !== this.generation ||
+        server !== this.settings.server ||
+        (options.sync &&
+          (options.sync.generation !== generation ||
+            options.sync.userId !== this.state.get("user")?.id ||
+            options.sync.server !== server))
+      )
+        throw new Error("The active account changed.");
+    };
+    check();
     const cookies = await this.cookies.get({ url: origin });
     const headers = { "user-agent": "Caimack Desktop", ...options.headers };
     const session = cookies.filter((cookie) =>
@@ -170,10 +202,10 @@ export class ServerSession {
       headers.cookie = session
         .map(({ name, value }) => name + "=" + value)
         .join("; ");
-    const generation = this.generation;
+    check();
     let incoming;
     try {
-      incoming = await network(this.settings.server, path, {
+      incoming = await network(server, path, {
         ...options,
         headers,
       });
@@ -181,23 +213,34 @@ export class ServerSession {
       options.signal?.throwIfAborted();
       throw new Unavailable(reason.message, { cause: reason });
     }
-    if (generation !== this.generation) {
+    try {
+      check();
+    } catch (reason) {
       await incoming.response.body?.cancel();
-      throw new Error("The active account changed.");
+      throw reason;
     }
     const status = incoming.response.status;
-    if (offlineStatuses.has(status)) {
+    if (!options.sync && offlineStatuses.has(status)) {
       await incoming.response.body?.cancel();
       throw new Unavailable("Server unavailable (" + status + ").");
     }
-    if ([301, 302, 303, 307, 308].includes(status)) {
+    if (status >= 300 && status < 400 && status !== 304) {
       await incoming.response.body?.cancel();
       throw new Error(
         "The API redirected. Set the final HTTPS server address in connection settings.",
       );
     }
+    if (options.sync && path === "/api/auth/refresh" && incoming.response.ok) {
+      const account = await incoming.response.clone().json();
+      check();
+      if (account?.id !== options.sync.userId) {
+        await incoming.response.body?.cancel();
+        throw new Error("The refreshed session belongs to another account.");
+      }
+    }
     if (incoming.cookies.length) {
       for (const header of incoming.cookies) {
+        check();
         const [pair, ...attributes] = header.split(";");
         const separator = pair.indexOf("=");
         const name = pair.slice(0, separator);
@@ -228,16 +271,29 @@ export class ServerSession {
     return incoming.response;
   }
 
-  refresh(lan = false) {
-    this.refreshing ??= (async () => {
+  async refresh({ lan = false, sync, signal } = {}) {
+    // Serialize cookie rotation but never borrow a refresh on a different route.
+    while (this.refreshing) {
+      if (this.refreshPolicy === sync && this.refreshLan === lan)
+        return this.refreshing;
+      await this.refreshing.catch(() => {});
+    }
+    this.refreshPolicy = sync;
+    this.refreshLan = lan;
+    this.refreshing = (async () => {
       const response = await this.raw("/api/auth/refresh", {
         method: "POST",
         lan,
+        sync,
+        signal,
       });
-      if (response.ok) this.state.set("user", await response.json());
-      else {
+      if (response.ok) {
+        const account = await response.json();
+        signal?.throwIfAborted();
+        this.state.set("user", account);
+      } else {
         await response.body?.cancel();
-        if (response.status === 401) await this.clear();
+        if (!sync && response.status === 401) await this.clear();
       }
       return response.status;
     })().finally(() => {
@@ -250,7 +306,7 @@ export class ServerSession {
     const response = await this.raw(path, options);
     if (response.status !== 401 || options.body instanceof ReadableStream)
       return response;
-    if ((await this.refresh(options.lan)) !== 200) return response;
+    if ((await this.refresh(options)) !== 200) return response;
     await response.body?.cancel();
     return this.raw(path, options);
   }
@@ -258,10 +314,21 @@ export class ServerSession {
   async json(path, options) {
     const response = await this.request(path, options);
     if (!response.ok) {
-      const status = response.status;
       await response.body?.cancel();
-      throw new Error(path + " returned HTTP " + status);
+      throw httpError(response);
     }
     return response.json();
   }
+}
+
+export function httpError(response) {
+  const hint = response.headers.get("retry-after");
+  const seconds = Number(hint);
+  const retryMs = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(hint) - Date.now();
+  return Object.assign(new Error("Transfer returned HTTP " + response.status), {
+    status: response.status,
+    retryMs: Math.max(0, retryMs || 0),
+  });
 }

@@ -358,6 +358,50 @@ function DownloadRow({
   );
 }
 
+function syncError(message: string, copy: ReturnType<typeof useCopy>) {
+  if (/401|403/.test(message))
+    return copy("Sign in again and retry.", "Войдите снова и повторите синхронизацию.");
+  if (/ENOSPC/.test(message))
+    return copy("Free up disk space and retry.", "Освободите место на диске и повторите попытку.");
+  if (/certificate|SSL|TLS/i.test(message))
+    return copy(
+      "Check the server certificate and address.",
+      "Проверьте сертификат и адрес сервера.",
+    );
+  if (/Update Caimack/.test(message))
+    return copy(
+      "Update the server to sync over HTTPS.",
+      "Обновите сервер для синхронизации по HTTPS.",
+    );
+  if (/redirect|account|binding|owner|server changed/i.test(message))
+    return copy(
+      "Check the server address and account before retrying.",
+      "Перед повтором проверьте адрес сервера и аккаунт.",
+    );
+  if (/local address/i.test(message))
+    return copy(
+      "Connect to your local network or configure HTTPS.",
+      "Подключитесь к локальной сети или настройте HTTPS.",
+    );
+  const http = message.match(/HTTP (\d+)/)?.[1];
+  if (http)
+    return (
+      "HTTP " +
+      http +
+      ". " +
+      copy("Check the server and retry later.", "Проверьте сервер и повторите позже.")
+    );
+  if (/checksum|invalid|incomplete|manifest|snapshot|state|corrupt|gzip|JSON/i.test(message))
+    return copy(
+      "Invalid library data. Run Check and repair.",
+      "Повреждены данные медиатеки. Нажмите «Проверить и восстановить».",
+    );
+  return copy(
+    message + " Check your connection and music folder, then retry.",
+    "Проверьте подключение и доступ к папке с музыкой, затем повторите попытку.",
+  );
+}
+
 export function DownloadsPage() {
   const { locale } = useI18n();
   const copy = useCopy();
@@ -402,6 +446,63 @@ export function DownloadsPage() {
             <span className="min-w-0 break-all text-sm text-muted-foreground">{sync.folder}</span>
           )}
         </div>
+        <div className="flex flex-wrap items-start gap-4">
+          <label className="flex min-w-0 flex-col gap-1">
+            {copy("Sync network", "Сеть синхронизации")}
+            <select
+              className="max-w-full rounded-md border bg-background p-2 text-sm"
+              disabled={command.isPending}
+              value={sync.remote ? "https" : "lan"}
+              onChange={(event) =>
+                command.mutate({
+                  path: "/sync/config",
+                  body: { remote: event.target.value === "https" },
+                })
+              }
+            >
+              <option value="lan">{copy("Local network only", "Только локальная сеть")}</option>
+              <option value="https" disabled={!status.server?.startsWith("https://")}>
+                {copy("Local network and internet (HTTPS)", "Локальная сеть и интернет (HTTPS)")}
+              </option>
+            </select>
+          </label>
+          {sync.remote && (
+            <label className="flex flex-col gap-1">
+              {copy("When to sync", "Когда синхронизировать")}
+              <select
+                className="rounded-md border bg-background p-2 text-sm"
+                disabled={command.isPending}
+                value={sync.manual ? "manual" : "auto"}
+                onChange={(event) =>
+                  command.mutate({
+                    path: "/sync/config",
+                    body: { manual: event.target.value === "manual" },
+                  })
+                }
+              >
+                <option value="auto">{copy("Automatically", "Автоматически")}</option>
+                <option value="manual">{copy("Manually only", "Только вручную")}</option>
+              </select>
+            </label>
+          )}
+        </div>
+        {sync.remote ? (
+          <p className="text-sm text-muted-foreground">
+            {copy(
+              "Uses the computer’s current connection, including mobile hotspots.",
+              "Используется текущее подключение компьютера, включая раздачу с телефона.",
+            )}
+          </p>
+        ) : (
+          !status.server?.startsWith("https://") && (
+            <p className="text-sm text-muted-foreground">
+              {copy(
+                "Set an HTTPS server address to sync over the internet.",
+                "Для синхронизации через интернет укажите адрес сервера с HTTPS.",
+              )}
+            </p>
+          )
+        )}
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -411,20 +512,57 @@ export function DownloadsPage() {
               command.mutate({ path: "/sync/config", body: { enabled: event.target.checked } })
             }
           />
-          {copy(
-            "Synchronize this library on the local network",
-            "Синхронизировать медиатеку в локальной сети",
-          )}
+          {copy("Keep a full offline library", "Хранить полную медиатеку офлайн")}
         </label>
-        {sync.enabled && (
-          <div className="flex items-center gap-3">
+        {sync.confirmation && (
+          <div
+            role="alert"
+            className="flex max-w-prose flex-col gap-2 border-l-2 border-primary pl-4"
+          >
+            <strong>{copy("Download originals over HTTPS?", "Скачать оригиналы по HTTPS?")}</strong>
+            <p className="text-sm">
+              {sync.confirmation.count} {copy("tracks", "треков")} · ≈{" "}
+              {size(sync.confirmation.bytes)} {copy("MiB", "МиБ")} ·{" "}
+              {copy("Free space", "Свободно")} {size(sync.confirmation.free)} {copy("MiB", "МиБ")}.{" "}
+              {copy(
+                "Artwork and other data need additional space.",
+                "Обложки и другие данные займут дополнительное место.",
+              )}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={command.isPending}
+                onClick={() => command.mutate({ path: "/sync/confirm", body: { accepted: true } })}
+              >
+                {copy("Download", "Скачать")}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={command.isPending}
+                onClick={() => command.mutate({ path: "/sync/confirm", body: { accepted: false } })}
+              >
+                {copy("Cancel and pause", "Отменить и поставить на паузу")}
+              </Button>
+            </div>
+          </div>
+        )}
+        {sync.enabled && !sync.confirmation && (
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="secondary"
               size="sm"
               disabled={sync.running || command.isPending}
               onClick={() => command.mutate({ path: "/sync/run" })}
             >
-              <RefreshCwIcon size={16} /> {copy("Sync now / resume", "Запустить / продолжить")}
+              <RefreshCwIcon size={16} aria-hidden /> {copy("Sync now", "Синхронизировать сейчас")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={sync.running || command.isPending}
+              onClick={() => command.mutate({ path: "/sync/run", body: { repair: true } })}
+            >
+              {copy("Check and repair", "Проверить и восстановить")}
             </Button>
             <Button
               variant="ghost"
@@ -437,31 +575,58 @@ export function DownloadsPage() {
           </div>
         )}
         <div className="flex flex-col gap-1 text-sm text-muted-foreground" aria-live="polite">
-          {sync.running && (
-            <span>
-              {sync.completed} / {sync.total} · {size(sync.bytes)} {copy("MiB", "МиБ")}
+          {sync.enabled && (
+            <span className="text-foreground">
+              {
+                {
+                  checking: copy("Checking library", "Проверяем медиатеку"),
+                  sending: copy("Sending changes", "Отправляем изменения"),
+                  files: copy("Downloading files", "Скачиваем файлы"),
+                  waiting: copy("Waiting for an allowed network", "Ожидаем разрешённую сеть"),
+                  paused: copy("Paused", "Приостановлено"),
+                  login: copy("Sign in required", "Требуется вход"),
+                  ready: copy("Synchronized", "Синхронизировано"),
+                  error: copy("Sync failed", "Ошибка синхронизации"),
+                  confirm: "",
+                }[sync.phase]
+              }
             </span>
           )}
-          {sync.running && (
-            <progress
-              max={sync.trackBytes || undefined}
-              value={sync.trackBytes ? sync.bytes : undefined}
-            />
+          {sync.running && sync.phase === "files" && (
+            <>
+              <span className="tabular-nums">
+                {sync.completed} / {sync.total} · {size(sync.bytes)} / {size(sync.trackBytes)}{" "}
+                {copy("MiB", "МиБ")}
+              </span>
+              <progress
+                className="w-full"
+                aria-label={copy("Audio download", "Загрузка аудио")}
+                max={sync.trackBytes || undefined}
+                value={sync.trackBytes ? sync.bytes : undefined}
+              />
+            </>
+          )}
+          {sync.checkedAt && (
+            <span>
+              {copy("Last check", "Последняя проверка")} ·{" "}
+              {new Date(sync.checkedAt).toLocaleString(locale)}
+            </span>
           )}
           {sync.lastAt && (
             <span>
-              {copy("Last sync", "Последняя синхронизация")} ·{" "}
+              {copy("Last completed update", "Последнее полное обновление")} ·{" "}
               {new Date(sync.lastAt).toLocaleString(locale)}
             </span>
           )}
-          {sync.pending > 0 && (
+          {sync.enabled && (
             <span>
-              {sync.pending} {copy("pending changes", "изменений в очереди")}
+              {copy("Pending changes", "Изменений в очереди")} {sync.pending} ·{" "}
+              {copy("Unfinished files", "Незавершённых файлов")} {sync.unfinished}
             </span>
           )}
           {sync.error && (
             <span role="alert" className="text-destructive">
-              {sync.error}
+              {syncError(sync.error, copy)}
             </span>
           )}
         </div>

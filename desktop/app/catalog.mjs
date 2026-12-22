@@ -124,7 +124,13 @@ export class Catalog {
     this.db = db;
     this.scope = scope + ":catalog:";
     this.user = user;
-    this.snapshot = db.get(this.scope + "snapshot");
+    try {
+      this.snapshot = db.get(this.scope + "snapshot");
+    } catch (reason) {
+      if (!(reason instanceof SyntaxError)) throw reason;
+      this.snapshot = null;
+    }
+    this.binding = db.get(this.scope + "binding", this.snapshot?.serverId);
     this.projected = null;
   }
 
@@ -170,15 +176,20 @@ export class Catalog {
     this.cache(path, await response.json());
   }
 
-  accept(snapshot, acknowledged) {
+  accept(snapshot, acknowledged, pruneKey = null) {
     const oldRevision = this.snapshot?.detailsRevision;
     this.db.transaction(() => {
       this.db.set(this.scope + "snapshot", snapshot);
+      if (snapshot.serverId)
+        this.db.set(this.scope + "binding", snapshot.serverId);
+      if (pruneKey) this.db.set(pruneKey, snapshot.detailsRevision);
+      this.db.deletePrefix(this.scope + "ack:");
       if (oldRevision && oldRevision !== snapshot.detailsRevision)
         this.db.deletePrefix(this.detailPrefix(oldRevision));
       for (const id of acknowledged)
         this.db.delete(this.scope + "outbox:" + id);
     });
+    this.binding = snapshot.serverId ?? this.binding;
     this.snapshot = snapshot;
     this.projected = null;
   }
@@ -199,13 +210,28 @@ export class Catalog {
     return this.db.entries(this.scope + "outbox:").map(([, value]) => value);
   }
 
+  acknowledged() {
+    return this.db.entries(this.scope + "ack:").map(([, id]) => id);
+  }
+
+  acknowledge(ids) {
+    // Keep acknowledged edits projected over the old snapshot until the
+    // authoritative replacement and receipt removal commit together.
+    this.db.transaction(() => {
+      for (const id of ids) this.db.set(this.scope + "ack:" + id, id);
+    });
+  }
+
   rejections() {
     return this.db.entries(this.scope + "rejected:").map(([, value]) => value);
   }
 
   reject(result) {
     this.db.transaction(() => {
-      this.db.set(this.scope + "rejected:" + result.id, result);
+      this.db.set(this.scope + "rejected:" + result.id, {
+        ...result,
+        action: this.db.get(this.scope + "outbox:" + result.id),
+      });
       this.db.delete(this.scope + "outbox:" + result.id);
     });
     this.projected = null;

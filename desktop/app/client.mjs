@@ -420,14 +420,21 @@ export class Client {
           sync.schedule(0);
         }
       } else if (path === "/desktop/sync/config") {
-        sync.configure({ enabled: body.enabled === true, paused: false });
+        const changes = {};
+        for (const key of ["enabled", "remote", "manual"])
+          if (typeof body[key] === "boolean") changes[key] = body[key];
+        if (changes.enabled) changes.paused = false;
+        sync.configure(changes);
+        if (sync.controller?.signal.aborted) await sync.work;
         if (sync.config.enabled) {
           downloads.pause();
           sync.schedule(0);
         } else downloads.pump();
       } else if (path === "/desktop/sync/run") {
         sync.configure({ paused: false });
-        sync.start();
+        sync.start(body.repair === true);
+      } else if (path === "/desktop/sync/confirm") {
+        sync.answer?.(body.accepted === true);
       } else if (path === "/desktop/sync/pause") {
         sync.configure({ paused: true });
       } else return problem("Unknown desktop request.", 404);
