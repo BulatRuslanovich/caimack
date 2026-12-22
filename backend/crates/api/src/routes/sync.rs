@@ -29,11 +29,18 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/sync/snapshot", get(snapshot))
+        .route("/api/sync/state", get(user_state))
+        .layer(tower_http::compression::CompressionLayer::new().gzip(true))
+        .route("/api/sync/status", get(status))
         .route("/api/sync/identity", get(identity))
         .route("/api/sync/vectors", get(vectors))
         .route("/api/sync/actions", post(actions))
         .route("/api/sync/tracks/{id}/tags", get(tags))
         .route("/api/sync/tracks/{id}/audio", get(audio))
+        .layer(axum::middleware::map_response(|mut response: Response| async move {
+            response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("private, no-store"));
+            response
+        }))
 }
 
 async fn identity(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<impl IntoResponse> {
@@ -66,25 +73,78 @@ fn download(export: sync::Export, permit: SemaphorePermit<'static>) -> Response 
         .into_response()
 }
 
+async fn current(state: &AppState, user: Uuid) -> ApiResult<sync::Status> {
+    let mut conn = state.db.acquire().await?;
+    Ok(sync::status(&mut conn, user, state.recommendations.enabled).await?)
+}
+
+async fn status(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<impl IntoResponse> {
+    Ok(Json(current(&state, user.user_id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StateQuery {
+    catalog_revision: String,
+}
+
+async fn user_state(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<StateQuery>,
+) -> ApiResult<Response> {
+    export(&state, user.user_id, Some(&query.catalog_revision)).await
+}
+
 async fn snapshot(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Response> {
+    export(&state, user.user_id, None).await
+}
+
+async fn export(state: &AppState, user: Uuid, expected: Option<&str>) -> ApiResult<Response> {
     let permit = reserve_export()?;
-    let mut snapshot = sync::snapshot(&state.db, &state.storage, user.user_id).await?;
+    for _ in 0..2 {
+        let (mut output, revision) =
+            sync::export(&state.db, &state.storage, user, state.recommendations.enabled, expected).await?;
+        if expected.is_some_and(|catalog| catalog != revision.catalog_revision) {
+            return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+        }
+        // These services use their own pool connections. Never label their
+        // result with a later revision, or reuse a previous day's listener.
+        personal_fields(state, user, &mut output).await?;
+        if current(state, user).await? == revision {
+            return Ok((
+                [
+                    ("X-Caimack-Catalog-Revision", revision.catalog_revision),
+                    ("X-Caimack-State-Revision", revision.state_revision),
+                ],
+                download(output.finish().await?, permit),
+            )
+                .into_response());
+        }
+    }
+    Err(app::AppError::conflict("The library changed during export. Try again.").into())
+}
+
+async fn personal_fields(state: &AppState, user: Uuid, snapshot: &mut sync::Manifest) -> ApiResult<()> {
     let reco = &state.recommendations;
+    reco.listeners.forget(user);
     snapshot.field("recommendationsEnabled", &reco.enabled).await?;
     if reco.enabled {
         let mut mixes = BTreeMap::new();
         for kind in [MixKind::Daily, MixKind::New, MixKind::Top] {
-            mixes.insert(format!("{kind:?}").to_lowercase(), reco.mix(user.user_id, kind).await?);
+            mixes.insert(format!("{kind:?}").to_lowercase(), reco.mix(user, kind).await?);
         }
         snapshot.field("mixes", &mixes).await?;
-        snapshot.field("radio", &reco.offline_radio(user.user_id).await?).await?;
+        snapshot.field("radio", &reco.offline_radio(user).await?).await?;
     } else {
         snapshot.field("mixes", &json!({})).await?;
         snapshot.field("radio", &json!({"tracks":[]})).await?;
     }
-    snapshot.field("feed", &reco.feed(&state.storage, &state.stats, user.user_id, 20).await?).await?;
-    snapshot.field("settings", &app::library::settings::get(&state.db, user.user_id).await?).await?;
-    Ok(download(snapshot.finish().await?, permit))
+    snapshot
+        .field("feed", &reco.feed(&state.storage, &app::catalog::overview::StatsCache::default(), user, 20).await?)
+        .await?;
+    snapshot.field("settings", &app::library::settings::get(&state.db, user).await?).await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -176,8 +236,25 @@ mod tests {
         Ok(())
     }
 
+    static SLOT_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn status_needs_no_export_slots_or_catalog_rows(db: sqlx::PgPool) -> anyhow::Result<()> {
+        let _lock = SLOT_TEST.lock().await;
+        let _slots = EXPORTS.try_acquire_many(2)?;
+        let mut tx = db.begin().await?;
+        sqlx::query("LOCK TABLE tracks, track_embeddings IN ACCESS EXCLUSIVE MODE").execute(&mut *tx).await?;
+        let mut conn = db.acquire().await?;
+        sqlx::query("SET statement_timeout = '2s'").execute(&mut *conn).await?;
+        let response = sync::status(&mut conn, Uuid::now_v7(), true).await?;
+        assert!(serde_json::to_vec(&response)?.len() <= 1024);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn dropping_an_unfinished_download_frees_an_export_slot() -> anyhow::Result<()> {
+        let _lock = SLOT_TEST.lock().await;
         let file = tokio::fs::File::open("Cargo.toml").await?;
         let length = file.metadata().await?.len();
         let response = download(sync::Export { file, length }, reserve_export().unwrap());

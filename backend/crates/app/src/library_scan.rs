@@ -330,6 +330,7 @@ impl LibraryScanner {
             tracing::debug!("Music folder scan skipped: another process holds the library lock");
             return Ok(());
         };
+        crate::sync::scan_images(&self.db, &self.storage).await?;
         let exported = crate::metadata_export::recover(&self.db, &self.storage).await?;
         self.update(|p| p.status.exported += exported.exported);
         anyhow::ensure!(exported.problems.is_empty(), "Pending metadata exports must be recovered before scanning");

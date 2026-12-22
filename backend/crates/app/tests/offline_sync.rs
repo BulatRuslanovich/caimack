@@ -583,3 +583,93 @@ async fn vector_export_keeps_protocol_one_and_checks_the_snapshot_version(db: Pg
     assert_eq!(data["items"][0]["vector"][0], 0.75);
     Ok(())
 }
+
+async fn revisions(db: &PgPool, user: Uuid) -> anyhow::Result<app::sync::Status> {
+    Ok(app::sync::status(&mut *db.acquire().await?, user, true).await?)
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn revisions_isolate_accounts_and_follow_playlist_visibility(db: PgPool) -> anyhow::Result<()> {
+    let (a, _, tracks) = fixture(&db).await?;
+    let b = Uuid::now_v7();
+    sqlx::query("INSERT INTO users(id,username,password_hash,created_at) VALUES($1,'b','unused',now())")
+        .bind(b)
+        .execute(&db)
+        .await?;
+    let first = revisions(&db, a).await?;
+    let other = revisions(&db, b).await?;
+    assert!(serde_json::to_vec(&first)?.len() < 1024);
+    assert_eq!(first, revisions(&db, a).await?);
+    app::library::favorites::add(&db, a, tracks[0]).await?;
+    let liked = revisions(&db, a).await?;
+    assert_eq!(first.catalog_revision, liked.catalog_revision);
+    assert_ne!(first.state_revision, liked.state_revision);
+    assert_eq!(other, revisions(&db, b).await?);
+    let temp = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(temp.path())?;
+    let (state, revision) = app::sync::export(&db, &storage, a, true, Some(&first.catalog_revision)).await?;
+    let value: Value = serde_json::from_reader(state.finish().await?.file.into_std().await)?;
+    assert_eq!(revision, liked);
+    assert_eq!(value["favoriteIds"], json!([tracks[0]]));
+    assert_eq!(value["stateRevision"], liked.state_revision);
+    for key in ["files", "tracks", "waveforms", "vectorVersion", "lyrics"] {
+        assert!(value.get(key).is_none());
+    }
+    assert_eq!(liked, revisions(&db, a).await?);
+    let playlist =
+        playlists::create(&db, a, PlaylistRequest { name: "Private".into(), description: None, is_public: false })
+            .await?;
+    assert_eq!(other, revisions(&db, b).await?);
+    sqlx::query("UPDATE playlists SET is_public=true WHERE id=$1").bind(playlist.id).execute(&db).await?;
+    let public = revisions(&db, b).await?;
+    assert_ne!(other.state_revision, public.state_revision);
+    sqlx::query("INSERT INTO playlist_tracks(id,playlist_id,track_id,position) VALUES(gen_random_uuid(),$1,$2,0)")
+        .bind(playlist.id)
+        .bind(tracks[1])
+        .execute(&db)
+        .await?;
+    let member = revisions(&db, b).await?;
+    assert_ne!(public.state_revision, member.state_revision);
+    sqlx::query("UPDATE playlists SET is_public=false WHERE id=$1").bind(playlist.id).execute(&db).await?;
+    let private = revisions(&db, b).await?;
+    assert_ne!(private.state_revision, member.state_revision);
+    sqlx::query("DELETE FROM playlists WHERE id=$1").bind(playlist.id).execute(&db).await?;
+    assert_eq!(private, revisions(&db, b).await?);
+    assert_ne!(private.state_revision, app::sync::status(&mut *db.acquire().await?, b, false).await?.state_revision);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn revisions_commit_with_rows_and_detect_external_images(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, tracks) = fixture(&db).await?;
+    let initial = revisions(&db, user).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE tracks SET title='Pending' WHERE id=$1").bind(tracks[0]).execute(&mut *tx).await?;
+    assert_eq!(initial, revisions(&db, user).await?);
+    assert_ne!(initial.catalog_revision, app::sync::status(&mut tx, user, true).await?.catalog_revision);
+    tx.rollback().await?;
+    assert_eq!(initial, revisions(&db, user).await?);
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE tracks SET title='First' WHERE id=$1").bind(tracks[0]).execute(&mut *tx).await?;
+    sqlx::query("UPDATE tracks SET title='Second' WHERE id=$1").bind(tracks[1]).execute(&db).await?;
+    let second = revisions(&db, user).await?;
+    tx.commit().await?;
+    assert_ne!(initial.catalog_revision, second.catalog_revision);
+    assert_ne!(second.catalog_revision, revisions(&db, user).await?.catalog_revision);
+    let temp = tempfile::tempdir()?;
+    let storage = app::storage::Storage::open(temp.path())?;
+    let file = storage.resolve("artists/test.webp")?;
+    std::fs::write(&file, b"test")?;
+    sqlx::query("UPDATE artists SET image_path='artists/test.webp'").execute(&db).await?;
+    app::sync::scan_images(&db, &storage).await?;
+    let before = revisions(&db, user).await?;
+    app::sync::scan_images(&db, &storage).await?;
+    assert_eq!(before, revisions(&db, user).await?);
+    let (snapshot, version) = app::sync::export(&db, &storage, user, true, None).await?;
+    std::fs::write(&file, b"next")?;
+    app::sync::scan_images(&db, &storage).await?;
+    assert_eq!(version, before);
+    assert_ne!(version.catalog_revision, revisions(&db, user).await?.catalog_revision);
+    drop(snapshot);
+    Ok(())
+}

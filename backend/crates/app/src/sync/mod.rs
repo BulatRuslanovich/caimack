@@ -2,6 +2,8 @@
 
 pub mod actions;
 mod manifest;
+mod revisions;
+pub use revisions::{Status, scan_images, status};
 pub mod tags;
 
 use chrono::Utc;
@@ -47,36 +49,80 @@ struct Waveform {
     version: i32,
 }
 
-/// Read every catalog section from one MVCC snapshot. Only the completed
-/// manifest is sent to the client, after the transaction has ended.
 pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<Manifest> {
+    Ok(export(db, storage, user, false, None).await?.0)
+}
+
+/// One MVCC view of both the version labels and their data. A state
+/// request never walks the catalog, prepares audio or enumerates vectors.
+pub async fn export(
+    db: &PgPool,
+    storage: &Storage,
+    user: Uuid,
+    enabled: bool,
+    expected: Option<&str>,
+) -> AppResult<(Manifest, Status)> {
     let mut out = Manifest::start().await?;
-    tags::prepare_identities(db, storage).await?;
+    if expected.is_none() {
+        tags::prepare_identities(db, storage).await?;
+    }
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let server: Uuid = sqlx::query_scalar("SELECT id FROM sync_identity").fetch_one(&mut *tx).await?;
-    let username: String =
-        sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user).fetch_one(&mut *tx).await?;
-    out.field("serverId", &server).await?;
-    out.field("user", &json!({"id":user, "username":username})).await?;
+    let revision = status(&mut tx, user, enabled).await?;
+    if let Some(expected) = expected {
+        if expected != revision.catalog_revision {
+            // Return the observed revision without building an obsolete state.
+            return Ok((out, revision));
+        }
+        out.field("statusVersion", &revision.status_version).await?;
+        out.field("catalogRevision", &revision.catalog_revision).await?;
+        out.field("stateRevision", &revision.state_revision).await?;
+        out.field("userId", &user).await?;
+        out.array(
+            "favoriteIds",
+            sqlx::query_scalar::<_, Uuid>("SELECT track_id FROM favorites WHERE user_id=$1 ORDER BY track_id")
+                .bind(user)
+                .fetch(&mut *tx),
+        )
+        .await?;
+    } else {
+        let mut tracks = tracks::select(user);
+        // Offline clients filter this array by artist credit, preserving the server ranking.
+        tracks.push(" ORDER BY ");
+        artists::push_track_order(&mut tracks);
+        out.array("tracks", tracks.build_query_as::<tracks::TrackRow>().fetch(&mut *tx).map_ok(TrackDto::from)).await?;
+        let mut albums = albums::select();
+        out.array("albums", albums.build_query_as::<AlbumDto>().fetch(&mut *tx)).await?;
+        let mut artists = sqlx::QueryBuilder::new(artists::ARTIST_SELECT);
+        artists.push(" ORDER BY a.name, a.id");
+        out.array("artists", artists.build_query_as::<ArtistDto>().fetch(&mut *tx)).await?;
 
-    let mut tracks = tracks::select(user);
-    // Offline clients filter this array by artist credit, preserving the server ranking.
-    tracks.push(" ORDER BY ");
-    artists::push_track_order(&mut tracks);
-    out.array("tracks", tracks.build_query_as::<tracks::TrackRow>().fetch(&mut *tx).map_ok(TrackDto::from)).await?;
-    let mut albums = albums::select();
-    out.array("albums", albums.build_query_as::<AlbumDto>().fetch(&mut *tx)).await?;
-    let mut artists = sqlx::QueryBuilder::new(artists::ARTIST_SELECT);
-    artists.push(" ORDER BY a.name, a.id");
-    out.array("artists", artists.build_query_as::<ArtistDto>().fetch(&mut *tx)).await?;
-
-    let files = sqlx::query_as::<_, AudioFile>(
+        let files = sqlx::query_as::<_, AudioFile>(
         "SELECT t.id, COALESCE(s.audio_hash,t.media_cache_hash,t.content_hash) AS audio_version, content_hash AS file_hash,
          file_size AS size, CASE WHEN lower(file_path) LIKE '%.flac' THEN 'flac' ELSE 'mp3' END AS extension
          FROM tracks t LEFT JOIN sync_audio_payloads s ON s.track_id=t.id AND s.source_hash=t.content_hash ORDER BY t.id",
     );
-    out.array("files", files.fetch(&mut *tx)).await?;
+        out.array("files", files.fetch(&mut *tx)).await?;
+        let genres = sqlx::query_scalar::<_, Json<Value>>(
+            "SELECT jsonb_build_object('id',g.id,'name',g.name,'trackCount',count(t.id),'coverAlbumIds',
+          COALESCE(jsonb_agg(DISTINCT t.album_id) FILTER (WHERE t.album_id IS NOT NULL),'[]'))
+         FROM genres g LEFT JOIN tracks t ON t.genre_id=g.id GROUP BY g.id ORDER BY g.name",
+        );
+        out.array("genres", genres.fetch(&mut *tx)).await?;
+        out.object("lyrics", lyrics::all(&mut tx).map_ok(|lyric| (lyric.track_id, lyric))).await?;
+        let waveforms = sqlx::query_as::<_, Waveform>(
+            "SELECT c.track_id, c.waveform AS peaks, c.version
+         FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash
+         WHERE c.version = $1 AND c.succeeded AND c.waveform IS NOT NULL",
+        )
+        .bind(media::cues::VERSION);
+        out.object("waveforms", waveforms.fetch(&mut *tx).map_ok(|row| (row.track_id, row))).await?;
+        out.field("vectorVersion", &vector_version(&mut tx).await?).await?;
+    }
+    let username: String =
+        sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user).fetch_one(&mut *tx).await?;
+    out.field("serverId", &revision.server_id).await?;
+    out.field("user", &json!({"id":user, "username":username})).await?;
     out.array("savedLibrary", collection::stream(&mut *tx, user)).await?;
     let order = sqlx::query_as::<_, (String, Json<Vec<String>>)>(folders::ORDER).bind(user);
     out.object("libraryOrder", order.fetch(&mut *tx)).await?;
@@ -88,50 +134,34 @@ pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<M
     out.array("playlists", playlists.build_query_as::<playlists::PlaylistDto>().fetch(&mut *tx)).await?;
     out.playlist_members(&mut tx, user).await?;
 
-    let genres = sqlx::query_scalar::<_, Json<Value>>(
-        "SELECT jsonb_build_object('id',g.id,'name',g.name,'trackCount',count(t.id),'coverAlbumIds',
-          COALESCE(jsonb_agg(DISTINCT t.album_id) FILTER (WHERE t.album_id IS NOT NULL),'[]'))
-         FROM genres g LEFT JOIN tracks t ON t.genre_id=g.id GROUP BY g.id ORDER BY g.name",
-    );
-    out.array("genres", genres.fetch(&mut *tx)).await?;
-    out.object("lyrics", lyrics::all(&mut tx).map_ok(|lyric| (lyric.track_id, lyric))).await?;
-    let waveforms = sqlx::query_as::<_, Waveform>(
-        "SELECT c.track_id, c.waveform AS peaks, c.version
-         FROM track_cues c JOIN tracks t ON t.id = c.track_id AND t.content_hash = c.source_hash
-         WHERE c.version = $1 AND c.succeeded AND c.waveform IS NOT NULL",
-    )
-    .bind(media::cues::VERSION);
-    out.object("waveforms", waveforms.fetch(&mut *tx).map_ok(|row| (row.track_id, row))).await?;
     let recent = sqlx::query_scalar::<_, Uuid>(
         "SELECT track_id FROM listening_history WHERE user_id=$1 GROUP BY track_id ORDER BY max(played_at) DESC LIMIT 1000"
     ).bind(user);
     out.array("recent", recent.fetch(&mut *tx)).await?;
-    out.field("vectorVersion", &vector_version(&mut tx).await?).await?;
 
-    let assets = sqlx::query_as::<_, (String, String)>(
+    let assets = sqlx::query_as::<_, (String, String)>(if expected.is_some() {
+        "SELECT 'api/playlists/'||id||'/cover', cover_path FROM playlists
+         WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)"
+    } else {
         "SELECT 'api/albums/'||id||'/cover',cover_path FROM albums WHERE cover_path IS NOT NULL
          UNION ALL SELECT 'api/artists/'||id||'/image',image_path FROM artists WHERE image_path IS NOT NULL
          UNION ALL SELECT 'api/playlists/'||id||'/cover',cover_path FROM playlists
-          WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)",
-    )
+          WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)"
+    })
     .bind(user);
     let assets = assets
         .fetch(&mut *tx)
         .map_ok(|(path, file)| async move {
-            let Some(file_path) = storage.resolve(&file).ok() else { return Ok(None) };
-            let Ok(meta) = tokio::fs::metadata(file_path).await else { return Ok(None) };
-            // Include mtime for administrative in-place image replacements, too.
-            Ok(meta.is_file().then(|| Asset {
-                path,
-                version: hash(format!("{file}:{:?}:{}", meta.modified().ok(), meta.len()).as_bytes()),
-            }))
+            Ok(revisions::fingerprint(storage, &file).await.map(|version| Asset { path, version }))
         })
-        .try_buffered(16)
+        .try_buffered(8)
         .try_filter_map(|asset| ready(Ok(asset)));
-    out.array("assets", assets).await?;
+    out.array(if expected.is_some() { "playlistAssets" } else { "assets" }, assets).await?;
     tx.commit().await?;
-    out.field("generatedAt", &Utc::now()).await?;
-    Ok(out)
+    if expected.is_none() {
+        out.field("generatedAt", &Utc::now()).await?;
+    }
+    Ok((out, revision))
 }
 
 // Match the one-dimensional, one-based array expected by SQLx and the

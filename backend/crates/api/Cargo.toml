@@ -10,6 +10,9 @@ publish.workspace = true
 name = "caimack"
 path = "src/main.rs"
 
+[features]
+integration-tests = ["app/integration-tests"]
+
 [dependencies]
 app.workspace = true
 

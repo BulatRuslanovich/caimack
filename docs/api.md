@@ -137,7 +137,29 @@ stable action UUIDs
 and server/account identity. Submit up to 100 per batch and use the
 per-action receipts to decide which changes can be cleared or retried.
 
-Each server process builds one snapshot or vector export at a time. It
+Apply migration 0029 before updating clients. All sync routes require the
+same session and return private, non-cacheable responses. Start each pass
+with `GET /api/sync/status`. The response contains `statusVersion: 1`, `serverId`,
+`userId`, `catalogRevision` and `stateRevision`. Compare opaque revisions only
+within that binding. This indexed read uses no export slot. Check the owner
+before submitting actions and read status again after acknowledgements.
+
+Fetch `GET /api/sync/snapshot` on first use, catalog change or repair. The
+protocol 1 body is unchanged. Persist the `X-Caimack-Catalog-Revision` and
+`X-Caimack-State-Revision` response headers with the body. For a state-only
+change use `GET /api/sync/state?catalogRevision=<accepted value>`. It returns
+the status fields plus a complete replacement for user, settings, favoriteIds,
+recent, savedLibrary, libraryFolders, libraryOrder, playlists, playlistTracks,
+playlistTrackAddedAt, playlistAssets, recommendationsEnabled, mixes, radio and
+feed. Empty collections clear old values. Playlist artwork replaces only
+playlist assets. Both endpoints negotiate gzip. Preserve encoding and revision
+headers at the proxy. Use identity for original audio and validate byte ranges.
+
+A stale catalog precondition returns 412. A second concurrent change during
+export returns 409. Recheck status once, then defer. Only 404/405 on status
+allows a legacy identity check and LAN-only fallback.
+
+Each server process builds one snapshot, state or vector export at a time. It
 accepts up to two requests including ongoing downloads. Further requests
 receive `429` with `Retry-After: 5`. Each export uses up to 1 GiB in the
 system temporary directory and fails with `413` if it exceeds that limit.
