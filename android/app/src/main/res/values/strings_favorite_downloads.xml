@@ -1,0 +1,14 @@
+<resources>
+    <string name="favorite_limit">Favorites download limit</string>
+    <string name="favorite_limit_all">All</string>
+    <string name="favorite_limit_hint">Recently liked tracks download first. The limit does not apply to the Daily Mix.</string>
+    <string name="favorite_limit_space">Downloading all favorites may use a lot of storage.</string>
+    <string name="favorite_managed">Full library sync manages downloads.</string>
+    <string name="favorite_download_all">Download all</string>
+    <string name="favorite_downloaded">Downloaded</string>
+    <string name="favorite_collecting">Collecting tracks…</string>
+    <string name="favorite_progress">%1$d of %2$d downloaded</string>
+    <string name="favorite_list_error">Could not load favorites. Check your connection.</string>
+    <string name="favorite_errors">Failed downloads — %1$d. Check storage and connection.</string>
+    <string name="favorite_retry">Retry</string>
+</resources>

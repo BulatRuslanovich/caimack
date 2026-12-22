@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 
 class Favorites(private val api: CaimackApi, private val scope: CoroutineScope, private val signals: Signals,
     private val savedPreference: (String, String) -> Boolean? = { _, _ -> null },
+    private val changed: (String, Boolean) -> Unit = { _, _ -> },
     private val identity: () -> String? = { "default" }) {
     private val overrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private class Pending(var confirmed: Boolean) {
@@ -40,6 +41,13 @@ class Favorites(private val api: CaimackApi, private val scope: CoroutineScope, 
         previous.forEach { it.cancel() }
     }
 
+    @Synchronized fun acceptServerLikes() {
+        // Optimistic operations that are still executing win over a refresh.
+        val busy = pending.filterValues { it.mutex.isLocked }.keys
+        overrides.update { values -> values.filterKeys { it in busy } }
+        pending.keys.retainAll(busy)
+    }
+
     @Synchronized fun isFavorite(track: Track): Boolean {
         refreshAccount()
         return overrides.value[track.id] ?: account?.let { savedPreference(it, track.id) } ?: track.isFavorite
@@ -62,6 +70,7 @@ class Favorites(private val api: CaimackApi, private val scope: CoroutineScope, 
                     synchronized(this@Favorites) {
                         if (sameAccount(owner, track.id, change)) {
                             change.confirmed = liked
+                            changed(track.id, liked)
                             signals.choice(if (liked) "trackLiked" else "trackUnliked", track.id, track.durationSeconds)
                         }
                     }

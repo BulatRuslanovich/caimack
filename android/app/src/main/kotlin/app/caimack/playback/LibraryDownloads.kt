@@ -49,6 +49,7 @@ internal class LibraryDownloads(
     private val cache: Cache,
     executor: Executor,
     private val json: Json,
+    private val pinned: (String) -> Set<String> = { emptySet() },
 ) {
     private data class Connection(val client: OkHttpClient, val active: () -> Boolean)
 
@@ -173,7 +174,7 @@ internal class LibraryDownloads(
             if (owner == current()) continue
             entries(owner).forEach {
                 val request = it.download.request
-                if (request.customCacheKey == "library:${request.id}" && owner != current())
+                if (request.customCacheKey == "library:${request.id}" && owner != current() && trackId(request) !in pinned(owner))
                     manager.removeDownload(request.id)
             }
         }
@@ -221,7 +222,7 @@ internal class LibraryDownloads(
             fun entry(id: String, file: LibraryAudio) = byTrack[file.track.id].orEmpty()
                 .firstOrNull { it.download.request.id == id }
 
-            previous.filterKeys { it !in trackIds }.values.flatten()
+            previous.filterKeys { it !in trackIds && it !in pinned(owner) }.values.flatten()
                 .forEach { manager.removeDownload(it.download.request.id) }
 
             var completed = 0

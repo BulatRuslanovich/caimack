@@ -26,6 +26,13 @@ import app.caimack.storage.sha256
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -55,11 +62,40 @@ class Downloads(
     deferLoad: Boolean = false,
     private val canDownload: () -> Boolean,
 ) {
+    private val reasons = context.getSharedPreferences("download-reasons", Context.MODE_PRIVATE)
+    private val queue = Mutex()
+    @Volatile private var suspended = false
+    private fun allowed() = !suspended && canDownload()
+
+    private fun scopeKey(): String? = account()?.let {
+        if ('|' in it) sha256(it.substringBeforeLast('|') + "\n" + it.substringAfterLast('|')) else it
+    }
+    private fun ids(key: String) = reasons.getStringSet(key, emptySet()).orEmpty()
+    internal fun pinned(owner: String) = ids("manual:$owner")
+    private fun retained(owner: String) = ids("retained:$owner")
+    internal fun retainOriginals(owner: String, tracks: Set<String>) {
+        if (tracks.isNotEmpty() && owner == scopeKey())
+            reasons.edit().putStringSet("retained:$owner", retained(owner) + tracks).apply()
+    }
+    internal fun selected(trackId: String): Offline? = current.value[trackId]?.takeIf(::visible)
+    internal fun favoriteIds(): Set<String>? = scopeKey()?.let { reasons.getStringSet("favorites:$it", null) }
+    internal fun rememberLike(id: String, liked: Boolean) {
+        val key = scopeKey() ?: return
+        val before = ids("favorites:$key")
+        reasons.edit().putStringSet("favorites:$key", if (liked) before + id else before - id).apply()
+    }
+    internal fun rememberFavorites(owner: String, tracks: List<Track>) {
+        val key = scopeKey() ?: return
+        if (owner != account()) return
+        reasons.edit().putStringSet("favorites:$key", tracks.mapTo(hashSetOf()) { it.id }).apply()
+    }
+    val removed = MutableStateFlow(0L)
+
     private val database = StandaloneDatabaseProvider(context)
     private val cache = SimpleCache(File(context.filesDir, "downloads"), NoOpCacheEvictor(), database)
     private val upstream = OkHttpDataSource.Factory(http)
     private val executor = Executors.newFixedThreadPool(2)
-    private val libraryDelegate = lazy { LibraryDownloads(context, database, cache, executor, json) }
+    private val libraryDelegate = lazy { LibraryDownloads(context, database, cache, executor, json, ::pinned) }
     internal val library by libraryDelegate
     private val current = MutableStateFlow<Map<String, Offline>>(emptyMap())
 
@@ -79,7 +115,7 @@ class Downloads(
     }
 
     // Keep requests scoped to their Media3 account IDs until the service acknowledges them.
-    private class Submission(var sent: Boolean = false, var cancelled: Boolean = false)
+    private class Submission(@Volatile var sent: Boolean = false, @Volatile var cancelled: Boolean = false)
     private val submissions = java.util.concurrent.ConcurrentHashMap<String, Submission>()
     private val preparingIds = MutableStateFlow<Set<String>>(emptySet())
     internal val preparing: StateFlow<Set<String>> = preparingIds
@@ -104,7 +140,9 @@ class Downloads(
 
     val manager = DownloadManager(context, DefaultDownloadIndex(database)) { request ->
         val network = OkHttpDataSource.Factory { call ->
-            if (owner()?.let { request.id.startsWith(it) } != true) throw java.io.IOException("Download account changed")
+            if (!allowed() || owner()?.let { request.id.startsWith(it) } != true) throw java.io.IOException("Download account changed")
+            if (request.id.contains(":auto:") && context.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered)
+                throw java.io.IOException("Waiting for unmetered network")
             http.newCall(call)
         }
         DefaultDownloaderFactory(sources(request.id).setUpstreamDataSourceFactory(network), executor)
@@ -121,7 +159,11 @@ class Downloads(
                     publishPreparing()
                     if (request?.cancelled == true && entry.pending) downloadManager.removeDownload(id)
                 }
-                if (visible(entry)) current.value = current.value + (entry.track!!.id to entry)
+                if (visible(entry)) {
+                    current.update { it + (entry.track!!.id to entry) }
+                    if (!allowed() && entry.pending && download.stopReason == Download.STOP_REASON_NONE)
+                        downloadManager.setStopReason(id, WAIT_FOR_SELECTION)
+                }
             }
 
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
@@ -181,35 +223,94 @@ class Downloads(
     fun tracks(): List<Track> = (libraryEntries() + current.value.values.filter(::visible))
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
+    internal class ManualBatch {
+        var owner: String? = null
+        var prefix: String? = null
+        var pins = emptySet<String>()
+        val created = hashSetOf<String>()
+        val failed = hashSetOf<String>()
+    }
+
+    private fun queued(track: String, prefix: String) = submissions.containsKey(prefix + "manual:" + track) ||
+        submissions.containsKey(prefix + "auto:" + track)
+
     suspend fun add(
         tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
         beforeDownload: suspend () -> Unit = {},
-    ) = withContext(Dispatchers.Main.immediate) {
-        val prefix = owner()?.plus("manual:") ?: return@withContext
-        if (!active()) return@withContext
-        val batch = missing(tracks).associateBy { prefix + it.id }.filterKeys { !submissions.containsKey(it) }
-        if (batch.isEmpty()) return@withContext
+    ) = addManual(tracks, settings, active, null, beforeDownload)
+
+    internal suspend fun addManual(
+        tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
+        command: ManualBatch?, beforeDownload: suspend () -> Unit = {},
+    ) = queue.withLock {
+        val accountPrefix = owner() ?: return@withLock
+        val ownerKey = scopeKey() ?: return@withLock
+        val prefix = accountPrefix + "manual:"
+        val job = currentCoroutineContext()[Job]
+        fun valid() = job?.isActive == true && active() && allowed() && accountPrefix == owner()
+        if (!valid()) return@withLock
+        val batch = withContext(Dispatchers.IO) {
+            missing(tracks).filterNot { queued(it.id, accountPrefix) }.associateBy { prefix + it.id }
+        }
         val requests = batch.mapValues { Submission() }
-        submissions.putAll(requests)
-        publishPreparing()
+        withContext(Dispatchers.Main.immediate) {
+            if (!valid()) return@withContext
+            val existing = pinned(ownerKey)
+            val ids = tracks.mapTo(hashSetOf()) { it.id }
+            command?.apply {
+                this.owner = ownerKey
+                this.prefix = accountPrefix
+                pins = ids - existing
+            }
+            reasons.edit().putStringSet("manual:$ownerKey", existing + ids).apply()
+            submissions.putAll(requests)
+            publishPreparing()
+        }
         try {
+            if (!valid() || batch.isEmpty()) return@withLock
             withContext(Dispatchers.IO) { beforeDownload() }
             for ((id, track) in batch) {
                 val submission = requests.getValue(id)
-                if (submission.cancelled) continue
-                if (!active() || !canDownload() || prefix != owner()?.plus("manual:")) break
-                val request = request(track, settings, prefix)
+                if (!valid()) break
                 if (submission.cancelled || completed(track.id) != null) continue
-                if (!active() || !canDownload() || prefix != owner()?.plus("manual:")) break
-                DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
-                submission.sent = true
-                kotlinx.coroutines.yield()
+                try {
+                    val request = withContext(Dispatchers.IO) { request(track, settings, prefix) }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!valid() || submission.cancelled || entry(track.id)?.let { it.pending || it.done } == true)
+                            return@withContext
+                        DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
+                        submission.sent = true
+                        command?.created?.add(track.id)
+                    }
+                } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (command == null) throw error
+                    command.failed.add(track.id)
+                }
+                yield()
             }
         } finally {
             requests.forEach { (id, request) -> if (!request.sent) submissions.remove(id, request) }
             publishPreparing()
         }
     }
+
+    @androidx.annotation.MainThread
+    internal fun cancel(command: ManualBatch) {
+        val ownerKey = command.owner ?: return
+        val prefix = command.prefix ?: return
+        fun ready(id: String) = indexed[prefix + "manual:" + id]?.done == true ||
+            indexed[prefix + "auto:" + id]?.done == true || library.completed(ownerKey, id) != null
+        val unpin = command.pins.filterNot(::ready).toSet()
+        reasons.edit().putStringSet("manual:$ownerKey", pinned(ownerKey) - unpin).apply()
+        command.created.filterNot(::ready).forEach { trackId ->
+            val id = prefix + "manual:" + trackId
+            submissions[id]?.cancelled = true
+            if (indexed[id]?.pending == true) manager.removeDownload(id)
+        }
+    }
+
+    internal fun pending(trackId: String) = owner()?.let { queued(trackId, it) } == true || entry(trackId)?.pending == true
 
     @androidx.annotation.MainThread
     fun cancelPending(trackIds: Collection<String>) {
@@ -225,34 +326,89 @@ class Downloads(
         publishPreparing()
     }
 
-    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> {
-        withContext(Dispatchers.Main) { if (active() && canDownload()) manager.resumeDownloads() }
+    suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> = queue.withLock {
         val added = mutableListOf<String>()
-        val prefix = owner() ?: return added
+        val prefix = owner() ?: return@withLock added
+        fun valid() = prefix == owner() && active() && allowed()
+        if (!valid()) return@withLock added
+        withContext(Dispatchers.Main) {
+            if (!valid()) return@withContext
+            val wanted = tracks.associateBy { it.id }
+            for (download in manager.currentDownloads) {
+                val id = download.request.id
+                if (!id.startsWith(prefix + "auto:") || download.stopReason != WAIT_FOR_SELECTION) continue
+                val track = wanted[id.substringAfterLast(':')] ?: continue
+                if (completed(track.id) == null && indexed[id]?.track?.mediaVersion == track.mediaVersion)
+                    manager.setStopReason(id, Download.STOP_REASON_NONE)
+            }
+            manager.resumeDownloads()
+        }
         for (track in missing(tracks)) {
-            if (!active()) break
+            currentCoroutineContext().ensureActive()
+            if (!valid()) break
+            if (queued(track.id, prefix)) continue
             val request = request(track, settings, prefix + "auto:")
             withContext(Dispatchers.Main) {
-                if (prefix == owner() && active() && canDownload()) {
-                    manager.addDownload(request)
-                    added += track.id
+                if (valid() && !queued(track.id, prefix) && entry(track.id)?.let { it.done || it.pending } != true) {
+                    submissions[request.id] = Submission(sent = true)
+                    try {
+                        manager.addDownload(request)
+                        added += track.id
+                    } catch (error: Exception) {
+                        submissions.remove(request.id)
+                        throw error
+                    }
                 }
             }
-            if (!canDownload()) break
         }
-        return added
+        added
+    }
+
+    fun pruneAutomatic(wanted: Set<String>, active: () -> Boolean) {
+        val key = scopeKey() ?: return
+        if (!active() || !allowed()) return
+        val stale = obsoleteAutomatic(automaticIds(), wanted, pinned(key), retained(key))
+        for (track in stale) {
+            if (!active() || !allowed() || key != scopeKey()) return
+            if (track !in pinned(key)) manager.removeDownload("${owner()}auto:$track")
+        }
     }
 
     fun removeInBackground(trackIds: Collection<String>): List<String> {
-        val owned = trackIds.intersect(automaticIds()).toList()
+        val key = scopeKey() ?: return emptyList()
+        val owned = (trackIds.intersect(automaticIds()) - pinned(key) - retained(key)).toList()
+        if (!allowed()) return emptyList()
         owned.forEach { manager.removeDownload("${owner()}auto:$it") }
         return owned
+    }
+
+    suspend fun stopSelective() = withContext(Dispatchers.Main.immediate) {
+        suspended = true
+        manager.pauseDownloads()
+        manager.currentDownloads.forEach { manager.setStopReason(it.request.id, WAIT_FOR_SELECTION) }
+        awaitIdle(manager)
+    }
+
+    suspend fun resumeSelective() = withContext(Dispatchers.Main.immediate) {
+        suspended = false
+        if (!allowed()) return@withContext
+        val prefix = owner() ?: return@withContext
+        manager.currentDownloads.forEach { download ->
+            val request = download.request
+            if (!request.id.startsWith(prefix)) {
+                manager.setStopReason(request.id, WAIT_FOR_SELECTION)
+            } else if (request.id.startsWith(prefix + "manual:") && download.stopReason == WAIT_FOR_SELECTION &&
+                completed(request.id.substringAfterLast(':')) == null) {
+                manager.setStopReason(request.id, Download.STOP_REASON_NONE)
+            }
+        }
+        manager.resumeDownloads()
     }
 
     suspend fun awaitIdle() = withContext(Dispatchers.Main) { awaitIdle(manager) }
 
     private fun missing(tracks: List<Track>) =
-        if (!canDownload()) emptyList()
+        if (!allowed()) emptyList()
         else tracks.filter { entry(it.id)?.takeIf { e -> e.intact }?.download?.state.let { state -> state == null || state == Download.STATE_FAILED } }
 
     private suspend fun request(track: Track, settings: UserSettings, prefix: String): DownloadRequest {
@@ -266,7 +422,13 @@ class Downloads(
     }
 
     fun remove(trackIds: Collection<String>) {
-        if (canDownload()) libraryOwner()?.let { library.remove(it, trackIds) }
+        if (!allowed()) return
+        val key = scopeKey() ?: return
+        val ids = trackIds.toSet()
+        reasons.edit().putStringSet("manual:$key", pinned(key) - ids)
+            .putStringSet("retained:$key", retained(key) - ids).apply()
+        removed.update { it + 1 }
+        libraryOwner()?.let { library.remove(it, trackIds) }
         indexed.values.filter { visible(it) && it.track?.id in trackIds }.forEach {
             DownloadService.sendRemoveDownload(context, OfflineService::class.java, it.download.request.id, false)
         }
@@ -300,6 +462,7 @@ class Downloads(
     )
 
     private companion object {
+        const val WAIT_FOR_SELECTION = 2
         val BANDWIDTH = Regex("BANDWIDTH=(\\d+)")
     }
 }

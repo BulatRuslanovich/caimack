@@ -171,6 +171,7 @@ class AppContainer(context: Context) {
         { (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" } },
         { downloadedCatalog.localSnapshot() }, json, edits = playbackSync::edits,
         confirmed = playbackSync::confirmed, observed = playbackSync::observed,
+        favoriteIds = { downloads.favoriteIds() },
         localVersion = {
             LocalCatalogVersion(downloads.state.value, downloads.library.revision.value, syncStore.catalogRevision.value,
                 downloadedCatalog.catalogRevision.value, downloadedCatalog.revision.value)
@@ -266,7 +267,11 @@ class AppContainer(context: Context) {
         true
     }
 
-    val favorites = Favorites(api, scope, signals, identity = { accountKey }, savedPreference = playbackSync::favorite)
+    val favorites = Favorites(api, scope, signals, identity = { accountKey }, savedPreference = { owner, id ->
+        if (syncStore.active) syncStore.favorite(id) else playbackSync.favorite(owner, id)
+    }, changed = { id, liked -> if (!syncStore.active) downloads.rememberLike(id, liked) })
+
+    internal val favoriteDownloads = app.caimack.playback.FavoriteDownloads(this)
 
     val downloads by lazy {
         Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey }, deferLoad = true) { !syncStore.active }
@@ -520,8 +525,11 @@ class AppContainer(context: Context) {
                 indexesReady.await()
                 tracks.refreshOwner()
                 favorites.refreshAccount()
+                if (favoriteDownloads.state.value.owner != accountKey) favoriteDownloads.stop()
                 downloads.refreshOwner()
                 syncStore.session((state as? SessionState.SignedIn)?.user)
+                if (syncStore.active || accountKey == null) downloads.stopSelective() else downloads.resumeSelective()
+                app.caimack.playback.Background.schedule(context)
                 if (state is SessionState.SignedIn) {
                     refreshDownloadMetadata()
                     refreshLibraryConnection()

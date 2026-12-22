@@ -4,12 +4,13 @@
 
 Download individual tracks, albums, or playlists in the native Android app.
 Use [full library synchronization](android-library-sync.md) to copy your entire
-music collection over your home network.
+music collection over your home network or HTTPS.
 
 ## Save music for offline listening
 
 | What to download | Where to find the control |
 | --- | --- |
+| All favorites | Open **Library → Favorites** and tap **Download all** next to Play. |
 | A track | Open its **⋮** menu and choose **Download**. |
 | An album or playlist | Use the download button next to the playback controls. |
 | Audiobooks | Download each book from [its own menu](audiobooks.md#listen-and-download). |
@@ -32,6 +33,25 @@ is complete, removing its local copies requires confirmation.
 Configured automatic downloads still run. Opening a page does not download its
 audio. A download also leaves your list of saved albums, artists, and playlists
 as it was.
+
+## Favorites and automatic downloads
+
+**Download all** reads every page of your likes, including tracks beyond the
+visible list. It keeps existing copies without downloading them twice. Tap
+the progress indicator to cancel this operation. Completed files and earlier
+requests stay in place. Retry a failed download to check the list again.
+Removing a like does not remove a manual download. To remove an individual
+copy, use its track menu or Downloads.
+
+In **Settings → Downloads**, enable automatic downloads and choose **Favorites
+download limit**. The default is 100. Choose 50, 100, 200, 500, 1,000 or All.
+The next successful background run keeps the newest likes plus the entire
+Daily Mix. Android schedules a check every six hours while charging on an
+unmetered connection. Lowering the limit only removes obsolete automatic
+copies. Manual copies and originals from full sync stay available.
+
+Full library sync takes over while enabled, even when paused. Disabling it
+restores the saved automatic settings and schedule.
 
 ## Browse and play offline
 

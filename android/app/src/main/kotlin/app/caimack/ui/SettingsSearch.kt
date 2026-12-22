@@ -12,7 +12,7 @@ internal enum class SettingKey(val section: Int, vararg val terms: Int) {
     Quality(R.string.settings_playback, R.string.settings_quality, R.string.settings_help_quality, R.string.settings_quality_low, R.string.settings_quality_normal, R.string.settings_quality_original),
     Transitions(R.string.settings_playback, R.string.settings_smart_transitions, R.string.settings_help_smartTransitions),
     Loudness(R.string.settings_playback, R.string.settings_normalize_volume, R.string.settings_help_normalizeVolume),
-    Downloads(R.string.settings_downloads, R.string.settings_auto_downloads, R.string.downloads_title),
+    Downloads(R.string.settings_downloads, R.string.settings_auto_downloads, R.string.favorite_limit, R.string.downloads_title),
     Reminder(R.string.nav_account, R.string.settings_recap_reminder),
     Tile(R.string.settings_playback, R.string.settings_tile),
     TouchHaptics(R.string.settings_playback, R.string.settings_touch_haptics, R.string.settings_touch_haptics_hint),

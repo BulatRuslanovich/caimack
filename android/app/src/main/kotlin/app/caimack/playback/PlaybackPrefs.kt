@@ -31,6 +31,15 @@ class PlaybackPrefs(private val context: Context) {
 
     val autoDownloads: StateFlow<Boolean> = autoDownload
 
+    private val limit = MutableStateFlow(favoriteLimit(preferences.getInt("favorite_limit", 100)))
+    val favoritesLimit: StateFlow<Int> = limit
+
+    fun setFavoritesLimit(value: Int) {
+        val next = favoriteLimit(value)
+        preferences.edit { putInt("favorite_limit", next) }
+        limit.value = next
+    }
+
     fun setAutoDownloads(enabled: Boolean) {
         preferences.edit { putBoolean(AUTO_DOWNLOAD, enabled) }
         autoDownload.value = enabled

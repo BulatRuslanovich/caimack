@@ -466,6 +466,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
     /** The legacy index keeps previously exported audio playable while local downloads are prepared. */
     @Synchronized fun audioBytes(): Long = if (active) index.files.values.sumOf { it.sizeBytes } else 0L
 
+    @Synchronized internal fun favorite(id: String): Boolean? =
+        catalogIndex()?.byId?.get(id)?.get("isFavorite")?.jsonPrimitive?.booleanOrNull
+
     @Synchronized fun tracks(available: Set<String> = emptySet()): List<Track> {
         if (!active) return emptyList()
         val revision = catalogRevision.value

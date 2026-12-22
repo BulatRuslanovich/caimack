@@ -236,6 +236,7 @@ internal fun TrackPage(
     play: (List<Track>, Int) -> Unit,
     toolbar: (@Composable () -> Unit)? = null,
     showAlbum: Boolean = false,
+    favorites: Boolean = false,
     load: suspend (Int) -> Paged<Track>,
 ) {
     val pager = rememberPager(key, load)
@@ -285,7 +286,11 @@ internal fun TrackPage(
         toolbar?.let { item { it() } }
         if (total != null && total > 0) item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                PlayActions(enabled = !preparing, trackIds = preparedIds ?: restoredIds ?: pager.items.map { it.id }, onPlay = prepare)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PlayActions(Modifier.weight(1f), enabled = !preparing, trackIds = preparedIds ?: restoredIds ?: pager.items.map { it.id }, onPlay = prepare)
+                    if (favorites) FavoriteDownloadAction(total)
+                }
+                if (favorites) FavoriteDownloadMessage()
                 if (preparing) Text(stringResource(R.string.tracks_preparing), style = Type.small, color = LocalPalette.current.muted)
             }
         }
@@ -345,6 +350,7 @@ fun FavoritesScreen(play: (List<Track>, Int) -> Unit) {
         stringResource(R.string.favorites_empty_title),
         null,
         play,
+        favorites = true,
     ) { api.favorites(it, TRACK_PAGE_SIZE) }
 }
 

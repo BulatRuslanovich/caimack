@@ -22,6 +22,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
     private val edits: (String) -> List<SyncAction> = { emptyList() },
     private val confirmed: (String) -> List<SyncAction> = { emptyList() },
     private val observed: (String, Set<String>) -> Unit = { _, _ -> },
+    private val favoriteIds: () -> Set<String>? = { null },
     private val localVersion: () -> Any? = { null },
     private val probeConnection: () -> Unit = {}) {
     val offline = MutableStateFlow(true)
@@ -73,7 +74,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         val version = localVersion()
         val actions = edits(key)
         catalog?.let { if (it.version == version && it.actions == actions) return it.data }
-        val data = merge(local(), responses.mapValues { it.value.value }, actions)
+        val data = merge(local(), responses.mapValues { it.value.value }, actions, favoriteIds())
         if (version != null) catalog = CatalogView(version, actions, data)
         return data
     }
@@ -231,7 +232,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
 
         private val collectionPath = Regex("(tracks|albums|artists|playlists)(/[^/]+)?(/top-tracks)?|genres/[^/]+/tracks")
 
-        fun merge(local: JsonObject, responses: Map<String, JsonElement>, edits: List<SyncAction> = emptyList()): JsonObject {
+        fun merge(local: JsonObject, responses: Map<String, JsonElement>, edits: List<SyncAction> = emptyList(), favoriteIds: Set<String>? = null): JsonObject {
             fun rows(value: JsonElement?): List<JsonObject> = when (value) {
                 is JsonArray -> value.mapNotNull { it as? JsonObject }
                 is JsonObject -> rows(value["items"])
@@ -330,6 +331,11 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                         listOf("trackCount", "durationSeconds").forEach { key -> item[key]?.let { put(key, it) } }
                     })
                 }
+            }
+            // The page cache is bounded. An automatic copy pinned by a full
+            // favorites download can predate the like and its cached page.
+            favoriteIds?.forEach { id ->
+                tracks[id]?.let { tracks[id] = JsonObject(it + ("isFavorite" to JsonPrimitive(true))) }
             }
             val mergedSaved = rows(saved ?: local["savedLibrary"]).distinctBy { it["kind"] to it["id"] }
             return OfflineCatalog.view(JsonObject(local + mapOf(

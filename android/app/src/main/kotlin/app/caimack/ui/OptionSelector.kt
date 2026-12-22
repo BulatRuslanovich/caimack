@@ -25,6 +25,7 @@ internal fun OptionSelector(
     value: String,
     options: List<Pair<String, String>>,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onChange: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -35,7 +36,7 @@ internal fun OptionSelector(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.row)
                 .background(palette.card).border(1.dp, palette.controlBorder, Radius.row)
                 .semantics { stateDescription = selected }
-                .clickable(role = Role.Button, onClickLabel = label) { expanded = true }
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label) { expanded = true }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -43,7 +44,7 @@ internal fun OptionSelector(
             Text(selected, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Icon(Lucide.ChevronDown, label, tint = palette.muted, modifier = Modifier.size(18.dp))
         }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 360.dp),
+        DropdownMenu(expanded && enabled, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 360.dp),
             containerColor = palette.popover) {
             options.forEach { (key, text) ->
                 DropdownMenuItem(

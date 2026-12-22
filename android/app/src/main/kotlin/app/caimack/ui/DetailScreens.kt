@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -296,5 +297,66 @@ private fun AlbumShelf(title: String, albums: List<Album>, nav: NavController, d
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun FavoriteDownloadAction(total: Int) {
+    val container = LocalContainer.current
+    val synchronization by container.syncStore.status.collectAsStateWithLifecycle()
+    if (synchronization.enabled && container.syncStore.active) return
+    val operation = container.favoriteDownloads
+    val state by operation.state.collectAsStateWithLifecycle()
+    val likes by container.favorites.state.collectAsStateWithLifecycle()
+    val removed by container.downloads.removed.collectAsStateWithLifecycle()
+    val current = state.takeIf { it.owner == container.accountKey }
+    val pending = current?.running == true
+    val done = current != null && !pending && current.total == total && total > 0 &&
+        current.completed == total && current.removed == removed && current.likes == likes
+    val palette = LocalPalette.current
+    val offline by container.libraryCache.offline.collectAsStateWithLifecycle()
+    val enabled = pending || (!done && !offline && !LocalOfflineLibrary.current)
+    val cancel = stringResource(R.string.downloads_cancel)
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled) {
+            if (pending) operation.cancel() else operation.start()
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            pending && state.collecting -> CircularProgressIndicator(
+                modifier = Modifier.size(22.dp).semantics { contentDescription = cancel },
+                color = palette.primary, strokeWidth = 2.5.dp,
+            )
+            pending -> CircularProgressIndicator(
+                progress = { state.completed.toFloat() / state.total.coerceAtLeast(1) },
+                modifier = Modifier.size(22.dp).semantics { contentDescription = cancel },
+                color = palette.primary, trackColor = palette.raised, strokeWidth = 2.5.dp,
+            )
+            done -> Icon(Lucide.CircleArrowDown, stringResource(R.string.favorite_downloaded), tint = palette.primary)
+            else -> Icon(Lucide.Download, stringResource(R.string.favorite_download_all),
+                tint = palette.muted.copy(alpha = if (enabled) 1f else .45f))
+        }
+    }
+}
+
+@Composable
+internal fun FavoriteDownloadMessage() {
+    val container = LocalContainer.current
+    val progress by container.favoriteDownloads.state.collectAsStateWithLifecycle()
+    val sync by container.syncStore.status.collectAsStateWithLifecycle()
+    if (progress.owner != container.accountKey || sync.enabled && container.syncStore.active) return
+    val message = when {
+        progress.collecting -> stringResource(R.string.favorite_collecting)
+        progress.running -> stringResource(R.string.favorite_progress, progress.completed, progress.total)
+        progress.listError -> stringResource(R.string.favorite_list_error)
+        progress.errors > 0 -> stringResource(R.string.favorite_errors, progress.errors)
+        else -> return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(message, style = Type.small, color = LocalPalette.current.muted, modifier = Modifier.weight(1f))
+        if (!progress.running) androidx.compose.material3.TextButton(
+            enabled = !LocalOfflineLibrary.current, onClick = container.favoriteDownloads::start,
+        ) { Text(stringResource(R.string.favorite_retry)) }
     }
 }

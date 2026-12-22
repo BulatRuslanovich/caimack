@@ -38,8 +38,6 @@ object Background {
     private const val AUTO_DOWNLOAD_JOB = 1
     private const val RECAP_JOB = 2
 
-    const val LIKED_LIMIT = 100
-
     const val RECAP_CHANNEL = "recap"
     const val EXTRA_OPEN = "app.caimack.OPEN"
     const val OPEN_RECAP = "recap"
@@ -49,7 +47,7 @@ object Background {
         val jobs = app.getSystemService(JobScheduler::class.java)
         val prefs = (app as CaimackApp).container.playbackPrefs
 
-        if (prefs.autoDownloads.value && !app.container.syncStore.enabled) {
+        if (prefs.autoDownloads.value && !app.container.syncStore.active) {
             jobs.schedule(
                 JobInfo.Builder(AUTO_DOWNLOAD_JOB, ComponentName(app, AutoDownloadJob::class.java))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
@@ -114,25 +112,30 @@ class AutoDownloadJob : ContainerJob() {
         val container = (application as CaimackApp).container
         val prefs = container.playbackPrefs
         val owner = container.accountKey ?: return
-        fun active() = container.accountKey == owner && prefs.autoDownloads.value && !container.syncStore.enabled
+        val limit = prefs.favoritesLimit.value
+        val job = kotlinx.coroutines.currentCoroutineContext()[Job]
+        val network = getSystemService(android.net.ConnectivityManager::class.java)
+        fun active() = job?.isActive == true && container.accountKey == owner && prefs.autoDownloads.value &&
+            !container.syncStore.active && limit == prefs.favoritesLimit.value && !network.isActiveNetworkMetered
         if (!active()) return
 
         val settings = runCatching { container.api.settings() }.getOrElse {
             if (it is CancellationException) throw it
             container.settings.value
         }
+        val liked = container.api.favoriteSelection(limit, ::active)
+        if (!active()) return
         val daily = container.api.homeMix("daily", NetworkOnly).tracks
-        val liked = container.api.favorites(1, Background.LIKED_LIMIT, NetworkOnly).items
         if (daily.isEmpty() && liked.isEmpty()) return
         if (!active()) return
 
-        val wanted = (daily + liked).distinctBy { it.id }
+        val wanted = automaticSelection(liked, daily)
         val wantedIds = wanted.map { it.id }.toSet()
 
         container.downloads.addInBackground(wanted, settings, ::active)
         withContext(Dispatchers.Main) {
             if (!active()) return@withContext
-            container.downloads.removeInBackground(container.downloads.automaticIds() - wantedIds)
+            container.downloads.pruneAutomatic(wantedIds, ::active)
         }
 
         if (active()) container.downloads.awaitIdle()

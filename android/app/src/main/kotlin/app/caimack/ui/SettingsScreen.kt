@@ -228,8 +228,11 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                 Panel(stringResource(R.string.settings_downloads)) {
                     if (SettingKey.Downloads in visible) {
                         val autoDownloads by container.playbackPrefs.autoDownloads.collectAsStateWithLifecycle()
+                        val limit by container.playbackPrefs.favoritesLimit.collectAsStateWithLifecycle()
+                        val syncStatus by container.syncStore.status.collectAsStateWithLifecycle()
+                        val managed = syncStatus.enabled && container.syncStore.active
                         Row(
-                            Modifier.fillMaxWidth().clickable { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
+                            Modifier.fillMaxWidth().clickable(enabled = !managed) { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -237,7 +240,24 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                                 style = Type.body.copy(fontWeight = FontWeight.SemiBold),
                                 modifier = Modifier.weight(1f).padding(end = 12.dp),
                             )
-                            Toggle(autoDownloads) { container.playbackPrefs.setAutoDownloads(it) }
+                            Toggle(autoDownloads, enabled = !managed) { container.playbackPrefs.setAutoDownloads(it) }
+                        }
+                        val label = stringResource(R.string.favorite_limit)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(label, style = Type.body.copy(fontWeight = FontWeight.Medium))
+                            OptionSelector(label, limit.toString(),
+                                app.caimack.playback.favoriteLimits.map { value ->
+                                    value.toString() to when (value) {
+                                        0 -> stringResource(R.string.favorite_limit_all)
+                                        1000 -> "1 000"
+                                        else -> value.toString()
+                                    }
+                                }, Modifier.fillMaxWidth(), enabled = autoDownloads && !managed,
+                            ) { container.playbackPrefs.setFavoritesLimit(it.toInt()) }
+                            Text(stringResource(if (managed) R.string.favorite_managed else R.string.favorite_limit_hint),
+                                style = Type.small, color = palette.muted)
+                            if (limit == 0 && !managed) Text(stringResource(R.string.favorite_limit_space),
+                                style = Type.small, color = palette.muted)
                         }
                     }
                     app.caimack.sync.SyncSettings()
@@ -464,7 +484,7 @@ private fun Choice(legend: String, hint: String?, value: String, options: List<O
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (hint != null) SettingLabel(legend, hint, Type.body.copy(fontWeight = FontWeight.Medium), Modifier.fillMaxWidth())
             else Text(legend, style = Type.body.copy(fontWeight = FontWeight.Medium))
-            OptionSelector(legend, value, options.map { it.value to listOfNotNull(it.label, it.hint).joinToString(" · ") }, Modifier.fillMaxWidth(), onChange)
+            OptionSelector(legend, value, options.map { it.value to listOfNotNull(it.label, it.hint).joinToString(" · ") }, Modifier.fillMaxWidth(), onChange = onChange)
         }
         return
     }
