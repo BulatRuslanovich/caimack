@@ -75,6 +75,7 @@ export function validateState(state, snapshot, favorites = false) {
     Array.isArray(items) && items.every((item) => tracks.has(item?.id));
   const assets = favorites ? state.playlistAssets : state.assets;
   if (
+    !Array.isArray(snapshot.genres) ||
     !object(state.settings) ||
     !object(state.libraryOrder) ||
     !Object.values(state.libraryOrder).every(

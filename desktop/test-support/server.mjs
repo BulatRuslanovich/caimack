@@ -460,7 +460,11 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
           radio: { tracks: [] },
           mixes: {},
-          ...(state.modern && { ...personal, assets: state.assets ?? [] }),
+          ...(state.modern && {
+            ...personal,
+            assets: state.assets ?? [],
+            ...state.snapshotOverride,
+          }),
         },
         200,
         state.modern && !state.noHeaders

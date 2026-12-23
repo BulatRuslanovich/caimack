@@ -401,16 +401,20 @@ function validate(snapshot, user, binding) {
     );
   }
   const seen = new Set();
-  const trackIds = new Set(tracks.filter(isTrack).map((track) => track.id));
+  const versions = new Map(
+    tracks.filter(isTrack).map((track) => [track.id, track.mediaVersion]),
+  );
   if (
-    trackIds.size !== tracks.length ||
+    versions.size !== tracks.length ||
     files.length !== tracks.length ||
     files.some((file) => {
       if (
         !file ||
         seen.has(file.id) ||
-        !trackIds.has(file.id) ||
+        !versions.has(file.id) ||
         !hash.test(file.fileHash ?? "") ||
+        (versions.get(file.id) != null &&
+          versions.get(file.id) !== file.fileHash) ||
         !/^(?:opaque:)?[a-f0-9]{64}$/.test(file.audioVersion ?? "") ||
         !Number.isSafeInteger(file.size) ||
         file.size < 1 ||

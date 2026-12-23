@@ -798,6 +798,32 @@ for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
   );
 }
 
+test("incomplete or inconsistent snapshots leave the previous export playable", async (t) => {
+  const { run, state, client } = await modern(t);
+  assert.equal((await run()).error, null);
+  const { catalog, sync } = client().account;
+  const accepted = catalog.snapshot;
+  const path = join(
+    sync.mirror.root,
+    sync.mirror.item("audio:" + track.id).path,
+  );
+  const original = await readFile(path);
+  state.catalogRevision = "c2";
+  for (const invalid of [
+    { genres: undefined },
+    { tracks: [{ ...track, mediaVersion: "a".repeat(64) }] },
+  ]) {
+    state.snapshotOverride = invalid;
+    assert.ok((await run()).error);
+    assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/snapshot"]);
+    assert.equal(catalog.snapshot, accepted);
+    assert.deepEqual(await readFile(path), original);
+  }
+  state.snapshotOverride = undefined;
+  assert.equal((await run()).error, null);
+  assert.equal(state.audioRequests.length, 1);
+});
+
 test("invalid detail references keep the accepted library and its lyrics", async (t) => {
   const { run, state, client } = await modern(t);
   assert.equal((await run()).error, null);
