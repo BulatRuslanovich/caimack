@@ -8,7 +8,8 @@ Caimack streams your own music collection from a self-hosted server. Mount an
 existing MP3 or FLAC library, browse it by artist or album, and give each listener
 an account with their own playlists, favourites and history.
 
-![Caimack home screen with recommendations enabled](docs/screenshots/landing/home.webp)
+<img width="1873" height="1079" alt="image" src="https://github.com/user-attachments/assets/8486bc39-1663-4fa1-8c2c-5a7ea7bd3e81" />
+
 
 - Play albums gaplessly, seek on the waveform and follow synchronized lyrics
   when available.
