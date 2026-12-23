@@ -365,8 +365,9 @@ class LibrarySync(
             store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }, vectorsRequested = needVectors) }
             store.status.update { it.copy(total = files.size, completed = files.size - plan.count) }
             if (outstanding > 0) message(R.string.sync_downloading)
-            // A catalog accepted just before process death still needs its first reconciliation.
-            val prune = full || (data === previous && index.catalog != catalog)
+            // Only a full manifest can change the catalog revision. If its reconciliation was
+            // interrupted, a later state refresh still uses that same validated list of files.
+            val prune = full || index.catalog != catalog
             if (plan.count > 0 || prune) {
                 library.sync(
                     { required -> store.status.update { it.copy(reserveBytes = required) } },

@@ -62,7 +62,7 @@ class SyncRevisionsDeviceTest {
             val catalog = AtomicReference("c1")
             val statusCode = AtomicReference(200)
             val account = AtomicReference(user.id)
-            val corrupt = AtomicBoolean(false)
+            val favorites = AtomicReference(listOf(track.id))
             val rejectStateOnce = AtomicBoolean(false)
             val truncate = AtomicBoolean(false)
             val later = SyncAction(kind = "favorite", entityId = track.id, payload = buildJsonObject { put("value", false) })
@@ -108,7 +108,7 @@ class SyncRevisionsDeviceTest {
                     putJsonObject("waveforms") {}
                 } else {
                     status().forEach { (key, value) -> put(key, value) }
-                    putJsonArray("favoriteIds") { add(if (corrupt.get()) "unknown" else track.id) }
+                    put("favoriteIds", json.encodeToJsonElement(favorites.get()))
                     putJsonArray("playlistAssets") {}
                 }
             }
@@ -171,7 +171,7 @@ class SyncRevisionsDeviceTest {
             assertEquals(SyncOutcome.INVALID, sync.run())
             assertEquals(listOf("status"), calls.toList())
             account.set(user.id)
-            corrupt.set(true)
+            favorites.set(listOf("unknown"))
             calls.clear()
             assertEquals(SyncOutcome.INVALID, sync.run())
             assertEquals(listOf("status", "actions", "status", "state"), calls.toList())
@@ -183,7 +183,7 @@ class SyncRevisionsDeviceTest {
             assertEquals(false, restored.favorite(track.id))
 
             calls.clear()
-            corrupt.set(false)
+            favorites.set(listOf(track.id))
             assertEquals(SyncOutcome.SUCCESS, sync.run())
             assertEquals(listOf(edit.id, later.id), sent.toList())
             assertFalse(store.awaitingState())
@@ -215,6 +215,29 @@ class SyncRevisionsDeviceTest {
             assertTrue(store.retryAt > System.currentTimeMillis() + 80_000)
             assertEquals(SyncOutcome.RETRY, sync.run())
             assertTrue(calls.isEmpty())
+
+            // Simulate process death after committing a full manifest that removed a song,
+            // before the file index caught up. A newer state arrives during the restart.
+            statusCode.set(200)
+            truncate.set(false)
+            catalog.set("c3")
+            store.accept(checkNotNull(valid).with(
+                "catalogRevision" to JsonPrimitive(catalog.get()),
+                "tracks" to JsonArray(emptyList()),
+                "files" to JsonArray(emptyList()),
+                "lyrics" to JsonObject(emptyMap()),
+            ))
+            restartDownloads()
+            assertNotNull(downloads.completed(track.id))
+            val reopened = SyncStore(context, json, server).apply { session(user) }
+            assertEquals("c2", reopened.index.catalog)
+            revision.set("s3")
+            favorites.set(emptyList())
+            val worker = LibrarySync(context, reopened, server, { downloads }) { okhttp3.OkHttpClient() }
+            assertEquals(SyncOutcome.SUCCESS, worker.run(manual = true))
+            assertEquals(listOf("status", "state"), calls.toList())
+            assertEquals("c3", reopened.index.catalog)
+            assertNull(downloads.completed(track.id))
         }
     }
 }
