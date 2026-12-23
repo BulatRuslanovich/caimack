@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import okhttp3.Request
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -33,6 +34,11 @@ class OfflineAccountDeviceTest {
         val container = (context.applicationContext as CaimackApp).container
         val session =
             withTimeout(20_000) { container.session.state.first { it !is SessionState.Restoring } }
+        // The general isolated suite starts signed out. A dedicated invocation
+        // must still fail loudly if the real test account was not prepared.
+        val requested = InstrumentationRegistry.getArguments().getString("class").orEmpty()
+        if (!requested.contains(OfflineAccountDeviceTest::class.java.name))
+            assumeTrue("Requires the signed-in test server fixture", session is SessionState.SignedIn)
         assertTrue(session is SessionState.SignedIn)
         val user = (session as SessionState.SignedIn).user
         val store = container.syncStore

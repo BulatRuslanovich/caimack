@@ -187,6 +187,8 @@ cd android
 
 `OfflineAccountDeviceTest` requires a signed-in account in the isolated test
 app, active sync, and at least two synchronized tracks with offline radio.
+The full isolated suite skips this check when signed out. Running the class
+directly requires the fixture and fails if the account is missing.
 Install the isolated app from `android/` with
 `./gradlew :app:installDebug -PcaimackIsolatedUiTests=true`, then sign in and
 prepare the library before running the test.
