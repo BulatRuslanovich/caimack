@@ -53,11 +53,14 @@ internal class SyncDeviceFixture(
     }
 }
 
-internal suspend fun withLibrarySync(test: suspend SyncDeviceFixture.() -> Unit) {
+internal suspend fun withLibrarySync(
+    grantLocal: Boolean = true,
+    test: suspend SyncDeviceFixture.() -> Unit,
+) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val target = instrumentation.targetContext
     check(target.packageName.endsWith(".uitest"))
-    if (Build.VERSION.SDK_INT >= 37) instrumentation.uiAutomation.grantRuntimePermission(target.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+    if (grantLocal && Build.VERSION.SDK_INT >= 37) instrumentation.uiAutomation.grantRuntimePermission(target.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
     val connectivity = target.getSystemService(ConnectivityManager::class.java)
     @Suppress("DEPRECATION")
     val network = connectivity.allNetworks.firstOrNull { network ->
