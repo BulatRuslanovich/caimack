@@ -23,9 +23,15 @@ pub struct Library {
     pub snapshot: Snapshot,
 }
 
+#[derive(Default)]
+struct Published {
+    library: Arc<Library>,
+    revision: String,
+}
+
 #[derive(Clone)]
 pub struct EmbeddingIndex {
-    current: Arc<RwLock<Arc<Library>>>,
+    current: Arc<RwLock<Published>>,
     reload: Arc<Notify>,
     analysis_finished: Arc<Notify>,
     generation: Arc<AtomicU64>,
@@ -46,7 +52,13 @@ impl Default for EmbeddingIndex {
 
 impl EmbeddingIndex {
     pub fn library(&self) -> Arc<Library> {
-        self.current.read().map_or_else(|poisoned| Arc::clone(&poisoned.into_inner()), |current| Arc::clone(&current))
+        Arc::clone(&self.current.read().unwrap_or_else(std::sync::PoisonError::into_inner).library)
+    }
+
+    /// The background index can catch up after the database transaction has
+    /// already committed. Status must observe that publication without a scan.
+    pub fn published_revision(&self) -> String {
+        self.current.read().unwrap_or_else(std::sync::PoisonError::into_inner).revision.clone()
     }
 
     pub fn request_reload(&self) {
@@ -59,16 +71,19 @@ impl EmbeddingIndex {
         self.analysis_finished.notify_one();
     }
 
+    #[cfg(test)]
     pub(super) fn publish(&self, snapshot: Snapshot) {
+        self.publish_revision(snapshot, String::new());
+    }
+
+    fn publish_revision(&self, snapshot: Snapshot, revision: String) {
         let library = Library { generation: self.generation.fetch_add(1, Ordering::Relaxed) + 1, snapshot };
-        match self.current.write() {
-            Ok(mut current) => *current = Arc::new(library),
-            Err(poisoned) => *poisoned.into_inner() = Arc::new(library),
-        }
+        let mut current = self.current.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = Published { library: Arc::new(library), revision };
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 struct Signature {
     revision: i64,
     recording_revision: i64,
@@ -222,11 +237,16 @@ async fn refresh(
     let Some((current, mut snapshot)) = read_snapshot(db, previous).await? else { return Ok(()) };
     let matches = index.sound.for_snapshot(db, current.recording_revision).await?;
     let dismissed = sound::dismissed(db).await?;
+    // The local generation counter restarts with the process. Use the actual
+    // inputs instead, including forced reloads after duplicate dismissals.
+    let mut pairs: Vec<_> = dismissed.iter().copied().collect();
+    pairs.sort_unstable();
+    let revision = crate::sync::hash(&serde_json::to_vec(&(&current, pairs)).map_err(crate::AppError::internal)?);
     let (count, dimension) = (snapshot.len(), snapshot.dimension());
     let index = index.clone();
     tokio::task::spawn_blocking(move || {
         snapshot.set_sound_alikes(&sound::groups(&matches, &dismissed));
-        index.publish(snapshot);
+        index.publish_revision(snapshot, revision);
     })
     .await
     .map_err(crate::AppError::internal)?;

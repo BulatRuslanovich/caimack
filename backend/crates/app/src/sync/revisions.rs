@@ -16,7 +16,7 @@ pub struct Status {
     pub state_revision: String,
 }
 
-pub async fn status(db: &mut PgConnection, user: Uuid, enabled: bool) -> AppResult<Status> {
+pub async fn status(db: &mut PgConnection, user: Uuid, recommendations: Option<&str>) -> AppResult<Status> {
     // One statement is also a consistent MVCC read outside an export transaction.
     // Use the same day boundary as recommendations::listener::local_day.
     let (server_id, catalog, shared, personal, day): (Uuid, i64, i64, i64, i32) = sqlx::query_as(
@@ -36,7 +36,7 @@ pub async fn status(db: &mut PgConnection, user: Uuid, enabled: bool) -> AppResu
         server_id,
         user_id: user,
         catalog_revision: format!("c1-{catalog}"),
-        state_revision: format!("s1-{shared}-{personal}-{day}-{}", u8::from(enabled)),
+        state_revision: format!("s1-{shared}-{personal}-{day}-{}", recommendations.unwrap_or("off")),
     })
 }
 

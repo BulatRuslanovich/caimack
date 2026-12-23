@@ -50,7 +50,7 @@ struct Waveform {
 }
 
 pub async fn snapshot(db: &PgPool, storage: &Storage, user: Uuid) -> AppResult<Manifest> {
-    Ok(export(db, storage, user, false, None).await?.0)
+    Ok(export(db, storage, user, None, None).await?.0)
 }
 
 /// One MVCC view of both the version labels and their data. A state
@@ -59,7 +59,7 @@ pub async fn export(
     db: &PgPool,
     storage: &Storage,
     user: Uuid,
-    enabled: bool,
+    recommendations: Option<&str>,
     expected: Option<&str>,
 ) -> AppResult<(Manifest, Status)> {
     let mut out = Manifest::start().await?;
@@ -68,7 +68,7 @@ pub async fn export(
     }
     let mut tx = db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let revision = status(&mut tx, user, enabled).await?;
+    let revision = status(&mut tx, user, recommendations).await?;
     if let Some(expected) = expected {
         if expected != revision.catalog_revision {
             // Return the observed revision without building an obsolete state.

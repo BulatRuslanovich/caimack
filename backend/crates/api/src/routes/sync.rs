@@ -73,9 +73,13 @@ fn download(export: sync::Export, permit: SemaphorePermit<'static>) -> Response 
         .into_response()
 }
 
+fn recommendations_revision(state: &AppState) -> Option<String> {
+    state.recommendations.enabled.then(|| state.recommendations.index.published_revision())
+}
+
 async fn current(state: &AppState, user: Uuid) -> ApiResult<sync::Status> {
     let mut conn = state.db.acquire().await?;
-    Ok(sync::status(&mut conn, user, state.recommendations.enabled).await?)
+    Ok(sync::status(&mut conn, user, recommendations_revision(state).as_deref()).await?)
 }
 
 async fn status(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<impl IntoResponse> {
@@ -104,7 +108,7 @@ async fn export(state: &AppState, user: Uuid, expected: Option<&str>) -> ApiResu
     let permit = reserve_export()?;
     for _ in 0..2 {
         let (mut output, revision) =
-            sync::export(&state.db, &state.storage, user, state.recommendations.enabled, expected).await?;
+            sync::export(&state.db, &state.storage, user, recommendations_revision(state).as_deref(), expected).await?;
         if expected.is_some_and(|catalog| catalog != revision.catalog_revision) {
             return Ok(StatusCode::PRECONDITION_FAILED.into_response());
         }
@@ -247,7 +251,7 @@ mod tests {
         sqlx::query("LOCK TABLE tracks, track_embeddings IN ACCESS EXCLUSIVE MODE").execute(&mut *tx).await?;
         let mut conn = db.acquire().await?;
         sqlx::query("SET statement_timeout = '2s'").execute(&mut *conn).await?;
-        let response = sync::status(&mut conn, Uuid::now_v7(), true).await?;
+        let response = sync::status(&mut conn, Uuid::now_v7(), Some(&"a".repeat(64))).await?;
         assert!(serde_json::to_vec(&response)?.len() <= 1024);
         Ok(())
     }
