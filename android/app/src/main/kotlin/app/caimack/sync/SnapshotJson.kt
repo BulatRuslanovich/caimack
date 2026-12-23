@@ -9,10 +9,28 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.*
+
+@OptIn(ExperimentalSerializationApi::class)
+private inline fun Decoder.readObject(
+    descriptor: SerialDescriptor,
+    entry: (String, CompositeDecoder, Int) -> Unit,
+) {
+    val map = beginStructure(descriptor)
+    while (true) {
+        val keyIndex = map.decodeElementIndex(descriptor)
+        if (keyIndex == CompositeDecoder.DECODE_DONE) break
+        val name = map.decodeStringElement(descriptor, keyIndex)
+        val valueIndex = map.decodeElementIndex(descriptor)
+        require(valueIndex == keyIndex + 1) { "Missing snapshot value" }
+        entry(name, map, valueIndex)
+    }
+    map.endStructure(descriptor)
+}
 
 /** Keep per-track details encoded; only a requested track becomes a JSON tree. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -23,19 +41,12 @@ internal class SnapshotJson(private val json: Json) {
         override val descriptor = MapSerializer(String.serializer(), JsonElement.serializer()).descriptor
 
         override fun deserialize(decoder: Decoder): JsonObject {
-            val map = decoder.beginStructure(descriptor)
             val fields = linkedMapOf<String, JsonElement>()
-            while (true) {
-                val keyIndex = map.decodeElementIndex(descriptor)
-                if (keyIndex == CompositeDecoder.DECODE_DONE) break
-                val name = map.decodeStringElement(descriptor, keyIndex)
+            decoder.readObject(descriptor) { name, map, index ->
                 require(name !in fields) { "Duplicate export field" }
-                val valueIndex = map.decodeElementIndex(descriptor)
-                require(valueIndex == keyIndex + 1) { "Missing snapshot value" }
                 val serializer = if (name in details) DetailsSerializer else JsonElement.serializer()
-                fields[name] = map.decodeSerializableElement(descriptor, valueIndex, serializer)
+                fields[name] = map.decodeSerializableElement(descriptor, index, serializer)
             }
-            map.endStructure(descriptor)
             return JsonObject(fields)
         }
 
@@ -44,29 +55,32 @@ internal class SnapshotJson(private val json: Json) {
     }
 
     private object DetailsSerializer : KSerializer<JsonElement> {
-        private val encoded = MapSerializer(String.serializer(), EncodedValueSerializer).nullable
-        override val descriptor = encoded.descriptor
+        override val descriptor = MapSerializer(String.serializer(), JsonElement.serializer()).nullable.descriptor
 
         override fun deserialize(decoder: Decoder): JsonElement {
-            val values = decoder.decodeSerializableValue(encoded) ?: return JsonNull
+            if (!decoder.decodeNotNullMark()) {
+                decoder.decodeNull()
+                return JsonNull
+            }
+            val values = linkedMapOf<String, String>()
+            decoder.readObject(descriptor) { id, map, index ->
+                require(id !in values) { "Duplicate track detail" }
+                // Validate the reference while this one value is in memory.
+                // Legacy exports may explicitly mark an absent detail as null.
+                val value = map.decodeSerializableElement(descriptor, index, JsonElement.serializer())
+                if (value != JsonNull) {
+                    val reference = value.jsonObject["trackId"]
+                    require(reference == null || reference == JsonNull || reference == JsonPrimitive(id)) {
+                        "Mismatched track detail"
+                    }
+                }
+                values[id] = value.toString()
+            }
             return JsonObject(EncodedMap((decoder as JsonDecoder).json, values))
         }
 
         override fun serialize(encoder: Encoder, value: JsonElement) =
             JsonElement.serializer().serialize(encoder, value)
-    }
-
-    private object EncodedValueSerializer : KSerializer<String> {
-        override val descriptor = JsonElement.serializer().descriptor
-
-        // The JSON decoder consumes only this track, never the whole details map.
-        override fun deserialize(decoder: Decoder): String =
-            (decoder as JsonDecoder).decodeJsonElement().toString()
-
-        override fun serialize(encoder: Encoder, value: String) {
-            val jsonEncoder = encoder as JsonEncoder
-            jsonEncoder.encodeJsonElement(jsonEncoder.json.parseToJsonElement(value))
-        }
     }
 
     private class EncodedMap(private val json: Json, private val encoded: Map<String, String>) :

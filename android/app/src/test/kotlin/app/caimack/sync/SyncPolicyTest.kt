@@ -46,6 +46,24 @@ class SyncPolicyTest {
         )) assertFalse(invalid, sameDestination(base, base.resolve(invalid)!!))
     }
 
+    @Test fun rejectsAmbiguousDetailsAndDuplicateArtworkBeforeAcceptingAnExport() {
+        val reader = SnapshotJson(Json)
+        fun decode(source: String) = reader.read(source.byteInputStream())
+        val valid = """{"lyrics":{"one":{"trackId":"one","plain":"hello"},"two":null},"waveforms":null}"""
+        assertEquals(Json.parseToJsonElement(valid), decode(valid))
+        for (source in listOf(
+            """{"lyrics":{"one":{"trackId":"two"}}}""",
+            """{"lyrics":{"one":{},"one":{}}}""",
+            """{"waveforms":{"two":{"trackId":"one"}}}""",
+            """{"waveforms":{"two":[]}}""",
+            """{"waveforms":{},"waveforms":{}}""",
+        )) assertTrue(source, runCatching { decode(source) }.isFailure)
+
+        val art = buildJsonObject { put("path", "api/playlists/p/cover"); put("version", "v1") }
+        val invalid = buildJsonObject { put("assets", JsonArray(listOf(art, art))) }
+        assertThrows(IllegalArgumentException::class.java) { invalid.validateAssets() }
+    }
+
     @Test fun rejectsTruncatedOrOverBudgetDecodedExports() {
         val data = ByteArrayOutputStream().apply {
             GZIPOutputStream(this).use { it.write(ByteArray(4096)) }

@@ -60,9 +60,11 @@ private fun JsonObject.entities(field: String): Set<String> {
 }
 
 internal fun JsonObject.validateAssets() {
+    val paths = hashSetOf<String>()
     get("assets")?.jsonArray?.forEach {
         val asset = it.jsonObject
-        require(assetPath.matches(asset.requiredText("path")) && identifier.matches(asset.requiredText("version")))
+        val path = asset.requiredText("path")
+        require(paths.add(path) && assetPath.matches(path) && identifier.matches(asset.requiredText("version")))
     }
 }
 
