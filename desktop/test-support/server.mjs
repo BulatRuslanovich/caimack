@@ -456,7 +456,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           generatedAt: "2026-01-01T00:00:00Z",
           assets: [],
           vectorVersion: state.vectorVersion,
-          lyrics: state.present ? { [track.id]: text } : {},
+          lyrics: state.details ?? (state.present ? { [track.id]: text } : {}),
           waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
           radio: { tracks: [] },
           mixes: {},

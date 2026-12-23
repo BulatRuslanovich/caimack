@@ -109,7 +109,7 @@ export async function download(
       incomingEtag !== etag)
   ) {
     await response.body.cancel();
-    await rm(target, { force: true });
+    if (!exact) await rm(target, { force: true });
     throw new Error("The server returned an invalid audio range.");
   }
   if (response.status !== 206) offset = 0;

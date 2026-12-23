@@ -129,6 +129,7 @@ export function validateState(state, snapshot, favorites = false) {
         (block.albums && !block.albums.every((album) => albums.has(album.id))),
     ) ||
     !Array.isArray(assets) ||
+    new Set(assets.map((asset) => asset?.path)).size !== assets.length ||
     assets.some((asset) => {
       const match =
         /^api\/(albums|playlists|artists)\/([a-f0-9-]+)\/(cover|image)$/i.exec(

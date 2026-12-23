@@ -281,7 +281,12 @@ export class Mirror {
       oldFile?.stat.size === metadata.size &&
       (await fileHash(oldFile.path, signal)) === hash
     ) {
-      const record = { ...previous, ...metadata, hash };
+      const record = {
+        ...previous,
+        ...metadata,
+        hash,
+        mtimeMs: oldFile.stat.mtimeMs,
+      };
       this.db.set(this.prefix + "file:" + index, record);
       this.updateAudio(index, previous, record);
       await rm(partial, { force: true });
@@ -305,6 +310,7 @@ export class Mirror {
     this.db.set(journal, { record, index, previous });
     if (previousOwns) await rename(partial, target);
     else await copyExclusive(partial, target);
+    record.mtimeMs = (await fileInfo(target)).mtimeMs;
     this.commit(journal, index, record, previous);
     await rm(partial, { force: true });
     return record;
@@ -348,14 +354,15 @@ export class Mirror {
     }
   }
 
-  async text(index, name, text, signal) {
+  async text(index, name, text, signal, repair) {
     const previous = this.item(index);
     const existing = await this.existing(previous);
     if (
       previous?.desired === name &&
       previous.hash === digest(text) &&
       existing?.stat.size === previous.size &&
-      (await fileHash(existing.path, signal)) === previous.hash
+      ((!repair && existing.stat.mtimeMs === previous.mtimeMs) ||
+        (await fileHash(existing.path, signal)) === previous.hash)
     )
       return previous;
     const partial = await this.partial(index);
@@ -465,6 +472,7 @@ export async function parseSnapshot(
     if (token === TokenType.RIGHT_BRACE || token === TokenType.RIGHT_BRACKET)
       depth--;
   };
+  const references = new Map();
   let details = [];
   const flush = () => {
     if (!details.length) return;
@@ -481,8 +489,19 @@ export async function parseSnapshot(
     }
     const category =
       !stateOnly && stack.length === 2 && detailFields[stack[1].key];
-    if (category && uuid.test(key)) {
-      details.push([prefix + category + ":" + key, value]);
+    if (category) {
+      const field = category + ":" + key;
+      if (
+        !uuid.test(key) ||
+        references.has(field) ||
+        !value ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        (value.trackId != null && value.trackId !== key)
+      )
+        throw new Error("Invalid or duplicate track detail.");
+      references.set(field, key);
+      details.push([prefix + field, value]);
       if (details.length >= 16) flush();
     }
   };
@@ -494,8 +513,12 @@ export async function parseSnapshot(
     if (stateOnly) return snapshot;
     if (!sections.has("lyrics") || !sections.has("waveforms"))
       throw new Error("Incomplete detail sections.");
-    snapshot.detailCount = catalog.db.count(prefix);
-    return validate(snapshot, user, catalog.binding);
+    validate(snapshot, user, catalog.binding);
+    const ids = new Set(snapshot.tracks.map((track) => track.id));
+    if ([...references.values()].some((id) => !ids.has(id)))
+      throw new Error("Track details refer to an unknown track.");
+    snapshot.detailCount = references.size;
+    return snapshot;
   } catch (reason) {
     catalog.db.deletePrefix(prefix);
     throw reason;
@@ -1035,9 +1058,13 @@ export class LibrarySync {
           (await fileHash(saved.path, signal)) === file.fileHash)
       )
         continue;
-      const partial = await fileInfo(
-        await mirror.partial(index + ":" + file.fileHash),
-      );
+      const path = await mirror.partial(index + ":" + file.fileHash);
+      const partial = await fileInfo(path);
+      if (
+        partial?.size === file.size &&
+        (await fileHash(path, signal)) === file.fileHash
+      )
+        continue;
       count++;
       bytes +=
         file.size -
@@ -1129,11 +1156,19 @@ export class LibrarySync {
       );
       this.progress.bytes = done + file.size;
       if (record !== before) changed = true;
-      await this.companions(mirror, snapshot, track, record, signal, versions);
+      await this.companions(
+        mirror,
+        snapshot,
+        track,
+        record,
+        signal,
+        versions,
+        repair,
+      );
       this.progress.completed++;
       this.config.unfinished--;
     }
-    await this.playlists(mirror, snapshot, signal);
+    await this.playlists(mirror, snapshot, signal, repair);
     // Only the accepted full manifest authorizes pruning. Persist this
     // permission across a crash while fetching replacement files.
     if (this.db.get(mirror.prefix + "prune") === snapshot.detailsRevision) {
@@ -1309,8 +1344,6 @@ export class LibrarySync {
       },
       signal,
     );
-    record.mtimeMs = (await mirror.existing(record)).stat.mtimeMs;
-    this.db.set(mirror.prefix + "file:" + index, record);
     this.db.delete(pending);
     return record;
   }
@@ -1336,7 +1369,7 @@ export class LibrarySync {
     return { head, tail, payloadSize: result.payloadSize };
   }
 
-  async companions(mirror, snapshot, track, record, signal, versions) {
+  async companions(mirror, snapshot, track, record, signal, versions, repair) {
     const key = track.id;
     const base = record.path.replace(/\.[^.]+$/, "");
     const lyrics = this.catalog.detail(snapshot.detailsRevision, "lyrics", key);
@@ -1347,6 +1380,7 @@ export class LibrarySync {
         base + (timed ? ".lrc" : ".txt"),
         timed ? lrc(lyrics) : lyrics.plain,
         signal,
+        repair,
       );
     } else mirror.retire("lyrics:" + key);
     if (!track.hasCover) {
@@ -1358,10 +1392,12 @@ export class LibrarySync {
       : "/api/tracks/" + key + "/cover";
     const version = versions.get(asset) ?? track.mediaVersion ?? record.hash;
     const prior = mirror.item("cover:" + key);
+    const local = await mirror.existing(prior);
     if (
       prior?.version === version &&
       prior.desired === base + ".jpg" &&
-      (await mirror.existing(prior))?.stat.size === prior.size
+      local?.stat.size === prior.size &&
+      (!repair || (await fileHash(local.path, signal)) === prior.hash)
     )
       return;
     await this.assets.save(asset, { version, signal, sync: this.policy });
@@ -1380,7 +1416,7 @@ export class LibrarySync {
     );
   }
 
-  async playlists(mirror, snapshot, signal) {
+  async playlists(mirror, snapshot, signal, repair) {
     const keep = new Set();
     const write = async (key, name, ids) => {
       keep.add(key);
@@ -1393,6 +1429,7 @@ export class LibrarySync {
         name + ".m3u8",
         "#EXTM3U\n" + rows.join("\n") + "\n",
         signal,
+        repair,
       );
     };
     for (const list of snapshot.playlists) {

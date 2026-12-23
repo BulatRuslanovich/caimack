@@ -797,3 +797,24 @@ for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
     },
   );
 }
+
+test("invalid detail references keep the accepted library and its lyrics", async (t) => {
+  const { run, state, client } = await modern(t);
+  assert.equal((await run()).error, null);
+  const catalog = client().account.catalog;
+  const accepted = catalog.snapshot;
+  state.catalogRevision = "new";
+  for (const invalid of [
+    { [user.id]: { plain: "wrong" } },
+    { [track.id]: { trackId: user.id } },
+    { bad: {} },
+  ]) {
+    state.details = invalid;
+    assert.ok((await run()).error);
+    assert.equal(catalog.snapshot, accepted);
+    assert.equal(
+      catalog.detail(accepted.detailsRevision, "lyrics", track.id).plain,
+      "hello",
+    );
+  }
+});
