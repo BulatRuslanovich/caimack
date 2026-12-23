@@ -47,7 +47,8 @@ object Background {
         val jobs = app.getSystemService(JobScheduler::class.java)
         val prefs = (app as CaimackApp).container.playbackPrefs
 
-        if (prefs.autoDownloads.value && !app.container.syncStore.active) {
+        if (app.container.session.state.value is SessionState.Restoring) return
+        if (prefs.autoDownloads.value && app.container.accountKey != null && !app.container.syncStore.active) {
             jobs.schedule(
                 JobInfo.Builder(AUTO_DOWNLOAD_JOB, ComponentName(app, AutoDownloadJob::class.java))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
@@ -129,6 +130,8 @@ class AutoDownloadJob : ContainerJob() {
         if (daily.isEmpty() && liked.isEmpty()) return
         if (!active()) return
 
+        if (limit == ALL_FAVORITES || liked.size < limit)
+            container.downloads.rememberFavorites(owner, liked.mapTo(hashSetOf()) { it.id })
         val wanted = automaticSelection(liked, daily)
         val wantedIds = wanted.map { it.id }.toSet()
 

@@ -34,22 +34,29 @@ object SyncScheduler {
     internal const val SOON = 4
     internal const val ACTIVITY = 5
 
-    fun schedule(context: Context, soon: Boolean = false, activity: Boolean = false) {
+    fun schedule(context: Context, soon: Boolean = false, activity: Boolean = false, reset: Boolean = false) {
         val app = context.applicationContext as CaimackApp
         val store = app.container.syncStore
         val jobs = app.getSystemService(JobScheduler::class.java)
-        if (!store.enabled || store.paused) {
+        if (app.container.session.state.value is SessionState.Restoring) return
+        if (reset || !store.active || store.paused) {
             jobs.cancel(PERIODIC)
             jobs.cancel(SOON)
             jobs.cancel(ACTIVITY)
-            return
+            if (!store.active || store.paused) return
         }
-        val network =
-            NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
+        val policy = store.policy()
+        val network = NetworkRequest.Builder().apply {
+            if (policy.remote) {
+                removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            }
+            if (!policy.remote || policy.metered == TransferLevel.BLOCKED)
+                addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        }.build()
         if (jobs.getPendingJob(PERIODIC) == null)
             jobs.schedule(
                 JobInfo.Builder(PERIODIC, ComponentName(app, SyncJob::class.java))
@@ -63,7 +70,7 @@ object SyncScheduler {
             jobs.schedule(
                 JobInfo.Builder(jobId, ComponentName(app, SyncJob::class.java))
                     .setRequiredNetwork(network)
-                    .setMinimumLatency(if (activity) 30_000 else 2_000)
+                    .setMinimumLatency(maxOf(if (activity) 30_000L else 2_000L, store.retryAt - System.currentTimeMillis()))
                     .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .build()
             )
@@ -71,11 +78,8 @@ object SyncScheduler {
 
     fun observe(context: Context) {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val request =
-            NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-                .build()
+        val request = NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
         connectivity.registerNetworkCallback(
             request,
             object : ConnectivityManager.NetworkCallback() {
@@ -87,10 +91,11 @@ object SyncScheduler {
         schedule(context)
     }
 
-    fun start(context: Context) {
+    fun start(context: Context, repair: Boolean = false) {
         val store = (context.applicationContext as CaimackApp).container.syncStore
+        if (!store.active || store.status.value.estimate != null) return
         store.paused = false
-        ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))
+        ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java).putExtra("repair", repair))
         schedule(context)
     }
 }
@@ -107,12 +112,18 @@ class SyncJob : JobService() {
                     val state = app.session.state.first { it !is SessionState.Restoring }
                     if (state is SessionState.SignedIn) {
                         app.syncStore.session(state.user)
-                        retry = app.sync.run(activityOnly = params.jobId == SyncScheduler.ACTIVITY) in setOf(SyncOutcome.RETRY, SyncOutcome.BUSY)
+                        val result = app.sync.run(activityOnly = params.jobId == SyncScheduler.ACTIVITY)
+                        retry = result == SyncOutcome.RETRY
                     }
                 } finally {
                     android.os.Handler(mainLooper).post {
-                        if (work.remove(params) != null)
-                            jobFinished(params, retry && params.jobId in listOf(SyncScheduler.SOON, SyncScheduler.ACTIVITY) && !app.syncStore.paused)
+                        if (work.remove(params) != null) {
+                            jobFinished(params, false)
+                            if (retry && app.syncStore.retryAt > 0) {
+                                val activity = params.jobId == SyncScheduler.ACTIVITY
+                                SyncScheduler.schedule(this@SyncJob, soon = !activity, activity = activity)
+                            }
+                        }
                     }
                 }
             }
@@ -137,6 +148,7 @@ class SyncService : Service() {
         val container = (application as CaimackApp).container
         if (intent?.action == "pause") {
             container.sync.pause()
+            SyncScheduler.schedule(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -162,7 +174,8 @@ class SyncService : Service() {
                     val state = container.session.state.first { it !is SessionState.Restoring }
                     if (state is SessionState.SignedIn) {
                         container.syncStore.session(state.user)
-                        container.sync.run()
+                        val result = container.sync.run(manual = true, repair = intent?.getBooleanExtra("repair", false) == true)
+                        SyncScheduler.schedule(this@SyncService, soon = result == SyncOutcome.RETRY && container.syncStore.retryAt > 0)
                     }
                 } finally {
                     updates?.cancel()

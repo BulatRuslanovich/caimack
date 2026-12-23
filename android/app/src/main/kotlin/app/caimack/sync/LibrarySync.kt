@@ -6,10 +6,12 @@ import android.content.Context
 import android.util.AtomicFile
 import app.caimack.R
 import app.caimack.api.Track
+import app.caimack.api.User
 import app.caimack.playback.Downloads
 import app.caimack.playback.LibraryAudio
 import app.caimack.session.Server
 import java.io.IOException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,7 +23,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
-import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -30,12 +31,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 enum class SyncOutcome { SUCCESS, RETRY, UNAUTHORIZED, CONFLICT, PAUSED, BUSY, INACTIVE, INVALID }
-private class SyncHttpError(val code: Int, message: String) : IOException(message)
+private class UpdateRequired : IOException()
+private class SpaceRequired : IOException()
 
 internal class VectorRequest(source: HttpUrl, private val version: String) {
     val request = Request.Builder()
         .url(source.newBuilder().addQueryParameter("version", version).build())
-        // Compression proxies can rewrite the ETag for encoded representations.
         .header("Accept-Encoding", "identity")
         .build()
 
@@ -48,214 +49,414 @@ class LibrarySync(
     val store: SyncStore,
     private val server: Server,
     private val downloads: () -> Downloads,
+    private val onAccepted: () -> Unit = {},
     private val baseClient: () -> OkHttpClient,
 ) {
     val network = LocalNetwork(context, server)
     private val running = Mutex()
-    @Volatile private var work: Job? = null
-    @Volatile private var currentCall: Call? = null
+    @Volatile private var pass: Pass? = null
+    private data class Candidate(val owner: String, val data: JsonObject)
+    @Volatile private var staged: Candidate? = null
+    private var lastSweep = 0L
+    private var sweptOwner: String? = null
+
+    fun stop() {
+        staged = null
+        pass?.cancel()
+        store.status.update { it.copy(estimate = null) }
+    }
+
+    suspend fun awaitStopped() {
+        running.lock()
+        running.unlock()
+    }
 
     fun pause() {
         store.paused = true
-        work?.cancel()
-        currentCall?.cancel()
-        store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
+        stop()
+        message(R.string.sync_paused)
     }
 
-    suspend fun run(includeVectors: Boolean = false, activityOnly: Boolean = false): SyncOutcome = withContext(Dispatchers.IO) {
-        if (store.paused) return@withContext SyncOutcome.PAUSED
-        if (!app.caimack.ui.localNetworkGranted(context)) {
-            store.status.update { it.copy(message = context.getString(R.string.auth_local_network_denied)) }
-            return@withContext SyncOutcome.UNAUTHORIZED
+    fun confirm(accept: Boolean): Boolean {
+        if (!accept || !store.active || staged?.owner != store.downloadOwner || store.status.value.estimate == null) {
+            pause()
+            return false
         }
+        store.confirmedTransfer = true
+        store.status.update { it.copy(estimate = null) }
+        return true
+    }
+
+    private fun message(resource: Int) = store.status.update { it.copy(message = context.getString(resource)) }
+
+    suspend fun run(
+        includeVectors: Boolean = false,
+        activityOnly: Boolean = false,
+        repair: Boolean = false,
+        manual: Boolean = false,
+    ): SyncOutcome = withContext(Dispatchers.IO) {
         if (!store.active) return@withContext SyncOutcome.INACTIVE
+        if (store.paused) return@withContext SyncOutcome.PAUSED
         if (!running.tryLock()) return@withContext SyncOutcome.BUSY
-        work = currentCoroutineContext().job
-        var client: OkHttpClient? = null
-        store.status.update { it.copy(running = true, message = null, bytes = 0, totalBytes = 0) }
+        var operation: Pass? = null
         try {
-            checkActive()
-            val owner = checkNotNull(store.downloadOwner)
-            client = network.client(baseClient())
-            uploadActions(client)
-            if (activityOnly) return@withContext SyncOutcome.SUCCESS
-            var incomplete = syncSnapshot(client, owner, includeVectors)
+            val owner = store.downloadOwner ?: return@withContext SyncOutcome.INACTIVE
             val pending = store.pending()
-            if (pending.isNotEmpty()) {
-                uploadActions(client)
-                if (pending.any { it.kind != "signal" && it.kind != "history" })
-                    incomplete = syncSnapshot(client, owner, includeVectors)
+            if (activityOnly && pending.isEmpty()) return@withContext SyncOutcome.SUCCESS
+            if (!manual && !repair && store.retryAt > System.currentTimeMillis()) return@withContext SyncOutcome.RETRY
+            val route = network.route(store.policy())
+            val onlyActions = activityOnly || route.level == TransferLevel.ACTIONS
+            if (onlyActions && pending.isEmpty()) {
+                message(R.string.sync_wait_network)
+                return@withContext SyncOutcome.SUCCESS
             }
-            checkActive()
-            store.finish()
-            if (incomplete) store.status.update { it.copy(message = context.getString(R.string.sync_metadata_incomplete)) }
-            SyncOutcome.SUCCESS
+            store.status.update { it.copy(running = true, message = null, bytes = 0, totalBytes = 0) }
+            val run = Pass(owner, checkNotNull(store.boundUser), route, currentCoroutineContext().job)
+            operation = run
+            pass = run
+            route.observe { run.disconnect() }.use {
+                run.open()
+                val result = run.exchange(pending, onlyActions, repair, manual, includeVectors)
+                store.resetRetry()
+                return@withContext result
+            }
         } catch (error: CancellationException) {
-            store.status.update { it.copy(message = context.getString(R.string.sync_paused)) }
+            message(if (store.paused) R.string.sync_paused else R.string.sync_wait_network)
+            currentCoroutineContext().ensureActive()
+            if (operation?.lost == true) return@withContext SyncOutcome.RETRY
             throw error
         } catch (error: Exception) {
-            android.util.Log.w("CaimackSync", "Synchronization interrupted", error)
-            store.status.update {
-                it.copy(message = if (store.paused) context.getString(R.string.sync_paused) else error.message ?: error.javaClass.simpleName)
+            if (store.paused) return@withContext SyncOutcome.PAUSED
+            if (!store.active) return@withContext SyncOutcome.INACTIVE
+            val code = (error as? SyncHttpError)?.code
+            val (reason, outcome) = when {
+                operation?.lost == true || error is NetworkUnavailable -> R.string.sync_wait_network to SyncOutcome.RETRY
+                error is app.caimack.session.LocalHttpPolicy.Denied ->
+                    (if (error.disabled) R.string.auth_local_http_disabled else R.string.auth_non_local_http) to SyncOutcome.INVALID
+                error is LocalAccessRequired -> R.string.auth_local_network_denied to SyncOutcome.UNAUTHORIZED
+                error is WrongDestination || error is BindingMismatch -> R.string.sync_wrong_owner to SyncOutcome.INVALID
+                error is UpdateRequired -> R.string.sync_update_server to SyncOutcome.INVALID
+                error is SSLException -> R.string.sync_bad_certificate to SyncOutcome.INVALID
+                error is SpaceRequired -> R.string.sync_space_low to SyncOutcome.INVALID
+                code == 401 || code == 403 -> R.string.sync_sign_in_again to SyncOutcome.UNAUTHORIZED
+                code == 409 || code == 412 -> R.string.sync_conflict to SyncOutcome.CONFLICT
+                (code != null && code < 500 && code != 429 && code != 408) || error !is IOException ->
+                    R.string.sync_invalid to SyncOutcome.INVALID
+                else -> R.string.sync_retry to SyncOutcome.RETRY
             }
-            when {
-                store.paused -> SyncOutcome.PAUSED
-                error is SyncHttpError && error.code in listOf(401, 403) -> SyncOutcome.UNAUTHORIZED
-                error is SyncHttpError && error.code in listOf(409, 412) -> SyncOutcome.CONFLICT
-                error is IOException -> SyncOutcome.RETRY
-                else -> SyncOutcome.INVALID
-            }
+            if (outcome == SyncOutcome.RETRY && reason != R.string.sync_wait_network)
+                store.retry((error as? SyncHttpError)?.retryAfter ?: 0L)
+            val text = if (error is IOException && error.message == context.getString(R.string.sync_space_low))
+                error.message else context.getString(reason)
+            store.status.update { it.copy(message = if (code != null) "$text (HTTP $code)" else text) }
+            outcome
         } finally {
-            currentCall?.cancel()
-            currentCall = null
-            client?.dispatcher?.cancelAll()
-            client?.connectionPool?.evictAll()
-            work = null
-            store.status.update { it.copy(running = false) }
+            operation?.close()
+            pass = null
+            store.status.update { it.copy(running = false, reserveBytes = 0) }
             running.unlock()
         }
     }
 
-    private suspend fun syncSnapshot(client: OkHttpClient, owner: String, includeVectors: Boolean): Boolean {
-        val snapshot = execute(client, Request.Builder().url(url("api/sync/snapshot")).build()).use {
-            SnapshotJson(store.json).read(it.body.byteStream())
+    private inner class Pass(
+        val owner: String,
+        val user: String,
+        val route: LocalNetwork.Route,
+        private val job: Job,
+    ) {
+        private var connection: OkHttpClient? = null
+        @Volatile var lost = false
+        private val settings = store.status.value.updateVersion
+
+        fun open() {
+            connection = route.client(baseClient(), user, ::active)
         }
-        val tracks = store.json.decodeFromJsonElement<List<Track>>(snapshot.getValue("tracks")).associateBy { it.id }
-        val files = snapshot.objects("files").map { file ->
-            val id = file.string("id")
-            val version = file.string("fileHash")
-            val size = file.getValue("size").jsonPrimitive.long
-            require(version.isNotEmpty() && size > 0) { "Incomplete audio manifest" }
-            val source = url("api/sync/tracks/$id/audio").newBuilder().addQueryParameter("version", version).build()
-            LibraryAudio(tracks.getValue(id), source, version, size)
+
+        fun disconnect() {
+            lost = true
+            connection?.dispatcher?.cancelAll()
         }
-        checkActive()
-        store.accept(snapshot)
-        store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }) }
-        val library = withContext(Dispatchers.Main) { downloads().library }
-        library.sync({ required -> store.status.update { it.copy(reserveBytes = required) } }, owner, files, client, { store.active && !store.paused && store.downloadOwner == owner }) { count, bytes, total ->
-            store.status.update { it.copy(completed = count, bytes = bytes, totalBytes = total) }
+
+        fun cancel() {
+            job.cancel()
+            disconnect()
         }
-        // Existing exports stay in the user's folder. Playback can now use the private copies.
-        store.updateIndex { it.copy(files = emptyMap()) }
-        checkActive()
-        var incomplete = syncAssets(client, snapshot)
-        if (includeVectors) try {
-            syncVectors(client, snapshot.string("vectorVersion"))
-        } catch (_: IOException) {
+
+        fun close() {
+            connection?.dispatcher?.cancelAll()
+            connection?.connectionPool?.evictAll()
+        }
+
+        private fun active(): Boolean = job.isActive && !lost && !store.paused && store.active &&
+            store.downloadOwner == owner && settings == store.status.value.updateVersion
+
+        private fun checkActive() {
+            job.ensureActive()
+            if (!active()) throw NetworkUnavailable()
+        }
+
+        private fun url(path: String) = server.resolve(path) ?: throw WrongDestination()
+
+        private fun execute(request: Request): Response {
             checkActive()
-            incomplete = true
-        }
-        return incomplete
-    }
-
-    private suspend fun checkActive() {
-        currentCoroutineContext().ensureActive()
-        if (store.paused || !store.active) throw CancellationException("Sync stopped")
-    }
-
-    private fun url(path: String) = server.resolve(path) ?: throw IOException("No server address")
-
-    private suspend fun execute(
-        client: OkHttpClient,
-        request: Request,
-        allowPreconditionFailed: Boolean = false,
-    ): Response {
-        checkActive()
-        val call = client.newCall(request)
-        currentCall = call
-        checkActive()
-        val response = call.execute()
-        if (!response.isSuccessful && !(allowPreconditionFailed && response.code == 412)) {
-            val code = response.code
-            response.close()
-            throw SyncHttpError(code, if (code == 401) context.getString(R.string.sync_sign_in_again) else "Sync HTTP $code")
-        }
-        return response
-    }
-
-    private suspend fun uploadActions(client: OkHttpClient) {
-        val snapshot = store.snapshot ?: return
-        while (true) {
-            checkActive()
-            val batch = store.pending().take(100)
-            if (batch.isEmpty()) return
-            val payload = buildJsonObject {
-                put("serverId", snapshot.string("serverId"))
-                put("userId", store.boundUser)
-                put("actions", store.json.encodeToJsonElement(batch))
+            val response = checkNotNull(connection).newCall(request).execute()
+            if (!response.isSuccessful) {
+                response.use { throw SyncHttpError(it) }
             }
-            val request = Request.Builder().url(url("api/sync/actions"))
-                .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-            val result = execute(client, request).use {
-                store.json.decodeFromStream<JsonObject>(it.body.byteStream()).actionResults()
-            }
-            checkActive()
-            store.acknowledge(result, batch)
+            return response
         }
-    }
 
-    private suspend fun syncAssets(client: OkHttpClient, snapshot: JsonObject): Boolean {
-        var incomplete = false
-        val desired = snapshot.objects("assets").associate { it.string("path") to it.string("version") }
-        val previous = store.index.assets
-        val saved = previous.toMutableMap()
-        var changed = false
-        try {
-            for ((path, version) in desired) {
-                checkActive()
-                val target = store.assetFile(path, version)
-                if (previous[path] == version && target.isFile) continue
+        private fun read(url: HttpUrl): JsonObject = execute(Request.Builder().url(url).build()).use {
+            SnapshotJson(store.json).read(ExportInput(it.body.byteStream()))
+        }
+
+        private fun status(): SyncVersions {
+            message(R.string.sync_checking)
+            return try {
+                read(url("api/sync/status")).versions(user, store.serverId)
+            } catch (error: SyncHttpError) {
+                if (error.code != 404 && error.code != 405) throw error
+                val identity = read(url("api/sync/identity")).versions(user, store.serverId, legacy = true)
+                if (route.policy.remote) throw UpdateRequired()
+                identity
+            }
+        }
+
+        suspend fun exchange(
+            pending: List<SyncAction>,
+            onlyActions: Boolean,
+            repair: Boolean,
+            manual: Boolean,
+            includeVectors: Boolean,
+        ): SyncOutcome {
+            val ids = pending.mapTo(hashSetOf()) { it.id }
+            var retried = false
+            while (true) {
                 try {
-                    execute(client, Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
-                } catch (_: IOException) {
-                    checkActive()
-                    incomplete = true
-                    continue
+                    var current = status()
+                    val batch = store.pending().filter { it.id in ids }
+                    if (batch.isNotEmpty()) {
+                        message(R.string.sync_uploading)
+                        uploadActions(current.server, batch)
+                    }
+                    if (onlyActions) {
+                        checkActive()
+                        store.checked(store.status.value.unfinished)
+                        message(if (route.level == TransferLevel.ACTIONS) R.string.sync_wait_network else R.string.sync_actions_sent)
+                        return SyncOutcome.SUCCESS
+                    }
+                    if (batch.isNotEmpty() && !current.legacy) current = status()
+                    return reconcile(current, repair, manual, includeVectors)
+                } catch (error: SyncHttpError) {
+                    if (retried || (error.code != 409 && error.code != 412)) throw error
+                    retried = true
                 }
-                saved[path] = version
-                changed = true
             }
-            saved.keys.retainAll(desired.keys)
-        } finally {
-            if (saved != previous) {
-                store.updateIndex { it.copy(assets = saved) }
-                // Old assets can still belong to an archived generation. Reconcile on explicit cleanup.
-                changed = true
+        }
+
+        private fun uploadActions(identity: String, actions: List<SyncAction>) {
+            for (batch in actions.chunked(100)) {
+                val payload = buildJsonObject {
+                    put("serverId", identity)
+                    put("userId", user)
+                    put("actions", store.json.encodeToJsonElement(batch))
+                }
+                val request = Request.Builder().url(url("api/sync/actions"))
+                    .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+                val results = execute(request).use {
+                    store.json.decodeFromStream<JsonObject>(ExportInput(it.body.byteStream(), 4L shl 20)).actionResults()
+                }
+                checkActive()
+                store.acknowledge(results, batch)
             }
-            if (changed) store.artworkRevision.update { it + 1 }
         }
-        return incomplete
-    }
 
-    private suspend fun syncVectors(client: OkHttpClient, version: String) {
-        if (version.isEmpty() || (store.index.vectorVersion == version && store.vectorFile.baseFile.isFile)) return
-        val vectors = VectorRequest(url("api/sync/vectors"), version)
-        execute(client, vectors.request, allowPreconditionFailed = true).use { response ->
-            // Retry with the next snapshot if the server cannot confirm this version.
-            if (!vectors.matches(response)) return
-            save(response, store.vectorFile)
+        private fun snapshot(current: SyncVersions): JsonObject {
+            val request = Request.Builder().url(url("api/sync/snapshot")).build()
+            return execute(request).use { response ->
+                val data = SnapshotJson(store.json).read(ExportInput(response.body.byteStream()))
+                if (data.requiredText("serverId") != current.server ||
+                    data.getValue("user").jsonObject.requiredText("id") != user) throw BindingMismatch()
+                if (current.legacy) data else data.with(
+                    "catalogRevision" to JsonPrimitive(response.header("X-Caimack-Catalog-Revision")),
+                    "stateRevision" to JsonPrimitive(response.header("X-Caimack-State-Revision")),
+                ).also { it.validateVersioned(user, current.server) }
+            }
         }
-        store.updateIndex { it.copy(vectorVersion = version) }
-    }
 
-    private suspend fun save(response: Response, file: AtomicFile) {
-        val output = file.startWrite()
-        try {
-            response.body.byteStream().use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    checkActive()
-                    val count = input.read(buffer)
-                    if (count == -1) break
-                    output.write(buffer, 0, count)
+        private suspend fun reconcile(
+            current: SyncVersions,
+            repair: Boolean,
+            manual: Boolean,
+            includeVectors: Boolean,
+        ): SyncOutcome {
+            val previous = store.snapshot
+            val candidate = staged?.takeIf { it.owner == owner }?.data
+            staged = null
+            val full = repair || current.legacy || previous == null ||
+                previous.string("catalogRevision") != current.catalog || previous.string("stateRevision").isEmpty()
+            val data = when {
+                full && candidate != null && !store.awaitingState() &&
+                    candidate.string("catalogRevision") == current.catalog && candidate.string("stateRevision") == current.state ->
+                    candidate
+                full -> snapshot(current)
+                previous.string("stateRevision") != current.state || store.awaitingState() -> {
+                    val source = url("api/sync/state").newBuilder().addQueryParameter("catalogRevision", current.catalog).build()
+                    previous.replaceState(read(source), user)
+                }
+                else -> previous
+            }
+            checkActive()
+            val catalog = data.string("catalogRevision")
+            val state = data.string("stateRevision")
+            val index = store.index
+            val vectors = includeVectors || index.vectorsRequested
+            val vectorVersion = data.string("vectorVersion")
+            val needVectors = vectors && vectorVersion.isNotEmpty() &&
+                (index.vectorVersion != vectorVersion || store.vectorFile.baseFile.length() <= 0)
+            val changed = data !== previous || catalog != index.catalog || state != index.state
+            if (!changed && !manual && !repair && !needVectors && store.status.value.unfinished == 0 &&
+                sweptOwner == owner && android.os.SystemClock.elapsedRealtime() - lastSweep < 60 * 60_000L
+            ) {
+                store.checked(0)
+                store.status.update { it.copy(message = null) }
+                return SyncOutcome.SUCCESS
+            }
+
+            store.json.decodeFromJsonElement<User>(data.getValue("user"))
+            val tracks = store.json.decodeFromJsonElement<List<Track>>(data.getValue("tracks")).associateBy { it.id }
+            val identifier = Regex("[a-zA-Z0-9_-]+")
+            val files = data.objects("files").map { file ->
+                val id = file.requiredText("id")
+                val version = file.requiredText("fileHash")
+                val size = file.getValue("size").jsonPrimitive.long
+                require(size > 0 && id.matches(identifier))
+                val source = url("api/sync/tracks/$id/audio").newBuilder().addQueryParameter("version", version).build()
+                LibraryAudio(tracks.getValue(id), source, version, size)
+            }
+            val manager = withContext(Dispatchers.Main) { downloads() }
+            val library = manager.library
+            val plan = library.plan(owner, files, repair, manager::selected, ::active)
+            val desired = data.objects("assets").associate { it.string("path") to it.string("version") }
+            val missing = desired.filter { (path, version) ->
+                index.assets[path] != version || store.assetFile(path, version).length() <= 0
+            }
+            val extras = missing.size + if (needVectors) 1 else 0
+            checkActive()
+            if (route.policy.remote && plan.count > 0 && !store.confirmedTransfer) {
+                val estimate = SyncEstimate(plan.count, plan.bytes, context.filesDir.usableSpace)
+                staged = Candidate(owner, data)
+                store.paused = true
+                store.status.update { it.copy(estimate = estimate, message = context.getString(R.string.sync_confirm_needed)) }
+                return SyncOutcome.PAUSED
+            }
+            if (plan.bytes > 0 && context.filesDir.usableSpace - 32L * 1024 * 1024 < plan.bytes) throw SpaceRequired()
+            checkActive()
+            manager.retainOriginals(owner, plan.reused)
+            if (data !== previous) {
+                store.accept(data, ::checkActive)
+                checkActive()
+                onAccepted()
+            }
+            checkActive()
+            val outstanding = plan.count + extras
+            val updating = changed || outstanding != 0 || store.status.value.unfinished > 0
+            store.checked(outstanding)
+            store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }, vectorsRequested = needVectors) }
+            store.status.update { it.copy(total = files.size, completed = files.size - plan.count) }
+            if (outstanding > 0) message(R.string.sync_downloading)
+            // A catalog accepted just before process death still needs its first reconciliation.
+            val prune = full || (data === previous && index.catalog != catalog)
+            if (plan.count > 0 || prune) {
+                library.sync(
+                    { required -> store.status.update { it.copy(reserveBytes = required) } },
+                    owner, files, checkNotNull(connection), plan, prune, current.legacy, ::active,
+                ) { count, bytes, total ->
+                    store.status.update { it.copy(completed = count, bytes = bytes, totalBytes = total) }
+                    val remaining = files.size - count + extras
+                    if (remaining != store.status.value.unfinished) store.unfinished(remaining)
                 }
             }
             checkActive()
-            file.finishWrite(output)
-        } catch (error: Throwable) {
-            file.failWrite(output)
-            throw error
+            // Existing SAF exports stay in the user's folder.
+            store.updateIndex { it.copy(files = emptyMap()) }
+            var incomplete = syncAssets(desired, missing, current.legacy)
+            if (needVectors) {
+                try {
+                    syncVectors(vectorVersion)
+                    store.unfinished(store.status.value.unfinished - 1)
+                } catch (error: IOException) {
+                    if (!current.legacy || error is SyncHttpError && error.code != 412) throw error
+                    incomplete = true
+                }
+            }
+            checkActive()
+            if (incomplete) {
+                // Older servers can omit the vector ETag. Keep the pending work for the next local pass.
+                message(R.string.sync_metadata_incomplete)
+                return SyncOutcome.SUCCESS
+            }
+            store.updateIndex { it.copy(catalog = catalog, state = state, vectorsRequested = false) }
+            if (updating) store.finish() else store.status.update { it.copy(message = null) }
+            lastSweep = android.os.SystemClock.elapsedRealtime()
+            sweptOwner = owner
+            return SyncOutcome.SUCCESS
+        }
+
+        private fun syncAssets(desired: Map<String, String>, missing: Map<String, String>, legacy: Boolean): Boolean {
+            var incomplete = false
+            val previous = store.index.assets
+            val saved = previous.toMutableMap()
+            try {
+                for ((path, version) in missing) {
+                    checkActive()
+                    val target = store.assetFile(path, version)
+                    try {
+                        execute(Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
+                    } catch (error: SyncHttpError) {
+                        if (!legacy || error.code != 404) throw error
+                        incomplete = true
+                        continue
+                    }
+                    saved[path] = version
+                    store.unfinished(store.status.value.unfinished - 1)
+                }
+                saved.keys.retainAll(desired.keys)
+            } finally {
+                if (active() && saved != previous) store.updateIndex { it.copy(assets = saved) }
+                if (missing.isNotEmpty() || saved != previous) store.artworkRevision.update { it + 1 }
+            }
+            return incomplete
+        }
+
+        private fun syncVectors(version: String) {
+            val vectors = VectorRequest(url("api/sync/vectors"), version)
+            execute(vectors.request).use { response ->
+                if (!vectors.matches(response)) throw IOException("Different vector version")
+                save(response, store.vectorFile)
+            }
+            store.updateIndex { it.copy(vectorVersion = version, vectorsRequested = false) }
+        }
+
+        private fun save(response: Response, file: AtomicFile) {
+            val output = file.startWrite()
+            try {
+                response.body.byteStream().use { input ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        checkActive()
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+                checkActive()
+                if (output.channel.position() <= 0) throw IOException("Empty offline file")
+                file.finishWrite(output)
+            } catch (error: Throwable) {
+                file.failWrite(output)
+                throw error
+            }
         }
     }
 }

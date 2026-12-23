@@ -24,6 +24,8 @@ class SyncStreamingDeviceTest {
         val requests = AtomicInteger()
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/api/sync/identity" -> MockResponse.Builder()
+                    .body("""{"serverId":"sync-server","userId":"sync-user"}""").build()
                 "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
                     put("vectorVersion", "v1")
                     put("tracks", JsonArray(emptyList()))
@@ -51,7 +53,9 @@ class SyncStreamingDeviceTest {
             )) {
                 response.set { reply }
                 sync.run(includeVectors = true)
-                assertNotEquals(store.status.value.message, 0L, store.status.value.lastSync)
+                assertNotEquals(store.status.value.message, 0L, store.status.value.lastCheck)
+                assertEquals(0L, store.status.value.lastSync)
+                assertTrue(store.status.value.unfinished > 0)
                 assertEquals("", store.index.vectorVersion)
                 assertFalse(store.vectorFile.baseFile.isFile)
             }

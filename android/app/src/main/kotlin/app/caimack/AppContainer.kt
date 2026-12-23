@@ -142,7 +142,49 @@ class AppContainer(context: Context) {
 
     val syncStore = SyncStore(context.applicationContext, json, server, deferLoad = true)
     private val offlineCatalog = OfflineCatalog(syncStore) { SyncScheduler.schedule(context,soon=true) }
-    val sync by lazy { LibrarySync(context.applicationContext, syncStore, server, { downloads }) { http } }
+    val sync: LibrarySync by lazy {
+        LibrarySync(context.applicationContext, syncStore, server, { downloads }, ::syncAccepted) { http }
+    }
+
+    private fun syncAccepted() {
+        val owner = accountKey ?: return
+        val catalog = syncStore.catalogIndex() ?: return
+        val liked = catalog.byId.filterValues { it["isFavorite"]?.jsonPrimitive?.booleanOrNull == true }.keys
+        downloads.rememberFavorites(owner, liked.toSet())
+        favorites.acceptServerLikes()
+        recommendationsEnabled.value = syncStore.snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+    }
+
+    private val downloadMode = Mutex()
+
+    internal suspend fun setFullSync(context: Context, user: app.caimack.api.User, enabled: Boolean) = downloadMode.withLock {
+        val owner = checkNotNull(accountKey)
+        fun checkAccount() {
+            check(owner == accountKey && (session.state.value as? SessionState.SignedIn)?.user?.id == user.id) {
+                context.getString(R.string.sync_wrong_owner)
+            }
+        }
+        checkAccount()
+        try {
+            if (enabled) {
+                favoriteDownloads.stop()
+                downloads.stopSelective()
+                checkAccount()
+                syncStore.configure(user)
+            } else {
+                sync.pause()
+                sync.awaitStopped()
+            }
+            checkAccount()
+            syncStore.enable(enabled)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (!syncStore.active && accountKey != null) downloads.resumeSelective()
+                app.caimack.playback.Background.schedule(context)
+                SyncScheduler.schedule(context, reset = true)
+            }
+        }
+    }
 
     private val cookies = PersistentCookieJar(preferences, scope)
     val connectionPreferences = app.caimack.session.ConnectionPreferences(context.applicationContext)
@@ -162,6 +204,7 @@ class AppContainer(context: Context) {
     private data class LocalCatalogVersion(
         val downloads: Map<String, app.caimack.playback.Offline>,
         val library: Long,
+        val favorites: Long,
         val sync: Long,
         val catalog: Long,
         val artwork: Long,
@@ -171,9 +214,9 @@ class AppContainer(context: Context) {
         { (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" } },
         { downloadedCatalog.localSnapshot() }, json, edits = playbackSync::edits,
         confirmed = playbackSync::confirmed, observed = playbackSync::observed,
-        favoriteIds = { downloads.favoriteIds() },
+        favoriteIds = { if (syncStore.active) null else downloads.favoriteIds() },
         localVersion = {
-            LocalCatalogVersion(downloads.state.value, downloads.library.revision.value, syncStore.catalogRevision.value,
+            LocalCatalogVersion(downloads.state.value, downloads.library.revision.value, downloads.favoriteRevision.value, syncStore.catalogRevision.value,
                 downloadedCatalog.catalogRevision.value, downloadedCatalog.revision.value)
         }, probeConnection = ::probeLibraryConnection) }
 
@@ -292,7 +335,7 @@ class AppContainer(context: Context) {
     }
 
     fun synchronizedTracks(): List<Track> = syncStore.tracks(
-        downloads.libraryEntries().filter { it.done }.mapNotNullTo(hashSetOf()) { it.track?.id }
+        downloads.originalIds()
     )
 
     fun cachedArtwork(url: String): String? {
@@ -334,7 +377,7 @@ class AppContainer(context: Context) {
             if (owner == null || owner != accountKey) return@mapLatest app.caimack.playback.LocalLibrary()
             syncStore.session((session.state.value as? SessionState.SignedIn)?.user)
             val privateTracks = downloads.libraryEntries().filter { it.done }.mapNotNull { it.track }
-            val synced = syncStore.tracks(privateTracks.mapTo(hashSetOf()) { it.id })
+            val synced = syncStore.tracks(downloads.originalIds())
             val songs = entries.values.filter { it.done && downloads.visible(it) }.mapNotNull { it.track }
             val all = (synced + privateTracks + songs).distinctBy { it.id }
             val result = app.caimack.playback.LocalLibrary(owner, all.mapTo(hashSetOf()) { it.id }, synced,
@@ -521,23 +564,28 @@ class AppContainer(context: Context) {
         player.remoteRoute = { command -> connect.route(command) }
         player.remoteSelected = { connect.isRemote }
         scope.launch {
-            session.state.collect { state ->
+            var lastOwner: String? = null
+            combine(session.state, server.url) { state, _ -> state }.collect { state ->
                 indexesReady.await()
+                if (lastOwner != null && lastOwner != accountKey) sync.stop()
+                lastOwner = accountKey
                 tracks.refreshOwner()
                 favorites.refreshAccount()
                 if (favoriteDownloads.state.value.owner != accountKey) favoriteDownloads.stop()
                 downloads.refreshOwner()
                 syncStore.session((state as? SessionState.SignedIn)?.user)
-                if (syncStore.active || accountKey == null) downloads.stopSelective() else downloads.resumeSelective()
-                app.caimack.playback.Background.schedule(context)
+                downloadMode.withLock {
+                    if (syncStore.active || accountKey == null) downloads.stopSelective() else downloads.resumeSelective()
+                    app.caimack.playback.Background.schedule(context)
+                }
                 if (state is SessionState.SignedIn) {
                     refreshDownloadMetadata()
                     refreshLibraryConnection()
                 }
                 if(syncStore.active) {
                     recommendationsEnabled.value=syncStore.snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
-                    SyncScheduler.schedule(context,soon=true)
-                }
+                    SyncScheduler.schedule(context, soon = true)
+                } else if (state !is SessionState.Restoring) SyncScheduler.schedule(context)
             }
         }
     }

@@ -29,6 +29,7 @@ internal class SnapshotJson(private val json: Json) {
                 val keyIndex = map.decodeElementIndex(descriptor)
                 if (keyIndex == CompositeDecoder.DECODE_DONE) break
                 val name = map.decodeStringElement(descriptor, keyIndex)
+                require(name !in fields) { "Duplicate export field" }
                 val valueIndex = map.decodeElementIndex(descriptor)
                 require(valueIndex == keyIndex + 1) { "Missing snapshot value" }
                 val serializer = if (name in details) DetailsSerializer else JsonElement.serializer()
@@ -70,6 +71,7 @@ internal class SnapshotJson(private val json: Json) {
 
     private class EncodedMap(private val json: Json, private val encoded: Map<String, String>) :
         AbstractMap<String, JsonElement>() {
+        override val keys: Set<String> get() = encoded.keys
         override val size: Int get() = encoded.size
         override fun containsKey(key: String): Boolean = encoded.containsKey(key)
         override fun get(key: String): JsonElement? = encoded[key]?.let(json::parseToJsonElement)

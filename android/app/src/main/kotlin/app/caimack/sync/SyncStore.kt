@@ -62,7 +62,12 @@ data class FileIndex(
     val files: Map<String, SyncedFile> = emptyMap(),
     val assets: Map<String, String> = emptyMap(),
     val vectorVersion: String = "",
+    val catalog: String? = null,
+    val state: String? = null,
+    val vectorsRequested: Boolean = false,
 )
+
+data class SyncEstimate(val count: Int, val bytes: Long, val freeBytes: Long)
 
 data class SyncStatus(
     val enabled: Boolean = false,
@@ -75,6 +80,11 @@ data class SyncStatus(
     val rejected: Int = 0,
     val message: String? = null,
     val lastSync: Long = 0,
+    val lastCheck: Long = 0,
+    val unfinished: Int = 0,
+    val estimate: SyncEstimate? = null,
+    val paused: Boolean = false,
+    val updateVersion: Long = 0,
     val reserveBytes: Long = 0,
 )
 
@@ -159,6 +169,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
             pending = actions.size, rejected = rejected.size,
             completed = index.files.size, total = decodedTracks.size,
             lastSync = prefs.getLong("lastSync", 0),
+            lastCheck = prefs.getLong("lastCheck", 0),
+            unfinished = prefs.getInt("unfinished", 0),
+            paused = paused,
         )
         enabledState.value = enabled
         initialized = true
@@ -172,7 +185,56 @@ class SyncStore(private val context: Context, val json: Json, private val server
         get() = prefs.getBoolean("paused", false)
         set(value) {
             prefs.edit().putBoolean("paused", value).commit()
+            status.update { it.copy(paused = value) }
         }
+
+    internal fun policy(user: String? = boundUser): SyncPolicy {
+        val key = owner(server.url.value?.toString() ?: return SyncPolicy(), user ?: return SyncPolicy())
+        return SyncPolicy(
+            remote = prefs.getBoolean("remote:$key", false) && server.url.value?.isHttps == true,
+            metered = TransferLevel.entries.getOrNull(prefs.getInt("metered:$key", 0)) ?: TransferLevel.BLOCKED,
+            roaming = prefs.getBoolean("roaming:$key", false),
+        )
+    }
+
+    internal fun setPolicy(user: String, policy: SyncPolicy) {
+        val url = server.url.value ?: return
+        require(!policy.remote || url.isHttps)
+        val key = owner(url.toString(), user)
+        prefs.edit().putBoolean("remote:$key", policy.remote).putInt("metered:$key", policy.metered.ordinal)
+            .putBoolean("roaming:$key", policy.roaming).apply()
+        status.update { it.copy(updateVersion = it.updateVersion + 1, estimate = null) }
+    }
+
+    internal val serverId: String? get() = snapshot?.string("serverId") ?: prefs.getString("serverId", null)
+
+    internal var confirmedTransfer: Boolean
+        get() = prefs.getBoolean("transfer:$downloadOwner", false)
+        set(value) { prefs.edit().putBoolean("transfer:$downloadOwner", value).commit() }
+
+    internal val retryAt: Long get() = prefs.getLong("retryAt", 0)
+
+    internal fun retry(minimum: Long) {
+        val attempts = prefs.getInt("attempts", 0)
+        val now = System.currentTimeMillis()
+        val delay = retryDelay(attempts, minimum).coerceAtMost(Long.MAX_VALUE - now)
+        prefs.edit().putLong("retryAt", now + delay).putInt("attempts", attempts + 1).apply()
+    }
+
+    internal fun resetRetry() {
+        if (retryAt != 0L) prefs.edit().remove("attempts").remove("retryAt").apply()
+    }
+
+    internal fun checked(unfinished: Int) {
+        val now = System.currentTimeMillis()
+        prefs.edit().putLong("lastCheck", now).putInt("unfinished", unfinished).apply()
+        status.update { it.copy(lastCheck = now, unfinished = unfinished) }
+    }
+
+    internal fun unfinished(count: Int) {
+        prefs.edit().putInt("unfinished", count).apply()
+        status.update { it.copy(unfinished = count) }
+    }
 
     val boundAddress
         get() = prefs.getString("address", null)
@@ -222,7 +284,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         val address = server.url.value?.toString() ?: throw IOException("No server address")
         if (boundUser != user.id || boundAddress != address) {
             check(!status.value.running) { context.getString(R.string.sync_change_while_running) }
-            if (actions.isNotEmpty())
+            if (actions.isNotEmpty() || confirmed.isNotEmpty())
                 throw IOException(context.getString(R.string.sync_pending_before_change))
             val archive =
                 File(directory, "archive-${System.currentTimeMillis()}").apply { mkdirs() }
@@ -247,6 +309,10 @@ class SyncStore(private val context: Context, val json: Json, private val server
             actions = emptyList()
             confirmed = emptyList()
             rejected = emptyList()
+            resetRetry()
+            prefs.edit().remove("serverId").remove("lastCheck").remove("lastSync").remove("unfinished")
+                .remove("paused").commit()
+            status.value = SyncStatus(enabled = enabled)
         }
         prefs
             .edit()
@@ -316,7 +382,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         prefs.edit().putBoolean("enabled", value).commit()
         catalogChanged()
         enabledState.value = value
-        status.value = status.value.copy(enabled = value, message = null)
+        status.value = status.value.copy(enabled = value, message = null, estimate = null)
     }
 
     @Synchronized
@@ -344,6 +410,8 @@ class SyncStore(private val context: Context, val json: Json, private val server
     }
 
     @Synchronized fun pending(): List<SyncAction> = actions.toList()
+
+    @Synchronized fun awaitingState() = confirmed.isNotEmpty()
 
     @Synchronized fun edits(): List<SyncAction> = (confirmed + actions).distinctBy { it.id }
 
@@ -387,11 +455,13 @@ class SyncStore(private val context: Context, val json: Json, private val server
     }
 
     @Synchronized
-    fun accept(value: JsonObject) {
+    fun accept(value: JsonObject, checkOwner: () -> Unit = {}) {
         checkJournals()
         validate(value)
-        write(snapshotFile, value)
+        checkOwner()
+        write(snapshotFile, value, checkOwner)
         snapshot = value
+        prefs.edit().putString("serverId", value.string("serverId")).commit()
         unreadable.remove(snapshotFile)
         confirmedFile.delete()
         confirmed = emptyList()
@@ -402,7 +472,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private fun validate(value: JsonObject) {
         require(value["protocol"]?.jsonPrimitive?.int == 1) { "Unsupported sync protocol" }
         require(value["user"]?.jsonObject?.string("id") == boundUser) { "Different sync account" }
-        val prior = snapshot?.string("serverId")
+        val prior = serverId
         require(prior.isNullOrEmpty() || prior == value.string("serverId")) {
             "Different sync server"
         }
@@ -413,6 +483,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
         ) {
             "Incomplete library manifest"
         }
+        if (value.containsKey("catalogRevision") || value.containsKey("stateRevision"))
+            value.validateVersioned(checkNotNull(boundUser), value.string("serverId"))
+        value.validateAssets()
         val tracks = value.objects("tracks").map { it.string("id") }.toSet()
         val files = value.objects("files").map { it.string("id") }.toSet()
         require(
@@ -437,8 +510,8 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     fun finish() {
         val now = System.currentTimeMillis()
-        prefs.edit().putLong("lastSync", now).commit()
-        status.value = status.value.copy(lastSync = now, message = null)
+        prefs.edit().putLong("lastSync", now).putInt("unfinished", 0).commit()
+        status.value = status.value.copy(lastSync = now, message = null, unfinished = 0)
     }
 
     fun reportAvailable(count: Int) {
@@ -512,10 +585,11 @@ class SyncStore(private val context: Context, val json: Json, private val server
     private inline fun <reified T> read(file: AtomicFile): T? =
         recover(file) { file.openRead().use { json.decodeFromStream<T>(it) } }
 
-    private inline fun <reified T> write(file: AtomicFile, value: T) {
+    private inline fun <reified T> write(file: AtomicFile, value: T, beforeCommit: () -> Unit = {}) {
         val stream = file.startWrite()
         try {
             json.encodeToStream(value, stream)
+            beforeCommit()
             file.finishWrite(stream)
         } catch (error: Throwable) {
             file.failWrite(stream)

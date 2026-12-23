@@ -27,6 +27,8 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.update
@@ -64,7 +66,7 @@ class Downloads(
 ) {
     private val reasons = context.getSharedPreferences("download-reasons", Context.MODE_PRIVATE)
     private val queue = Mutex()
-    @Volatile private var suspended = false
+    @Volatile private var suspended = deferLoad
     private fun allowed() = !suspended && canDownload()
 
     private fun scopeKey(): String? = account()?.let {
@@ -77,17 +79,25 @@ class Downloads(
         if (tracks.isNotEmpty() && owner == scopeKey())
             reasons.edit().putStringSet("retained:$owner", retained(owner) + tracks).apply()
     }
-    internal fun selected(trackId: String): Offline? = current.value[trackId]?.takeIf(::visible)
-    internal fun favoriteIds(): Set<String>? = scopeKey()?.let { reasons.getStringSet("favorites:$it", null) }
-    internal fun rememberLike(id: String, liked: Boolean) {
-        val key = scopeKey() ?: return
-        val before = ids("favorites:$key")
-        reasons.edit().putStringSet("favorites:$key", if (liked) before + id else before - id).apply()
+    internal fun selected(trackId: String): Offline? {
+        val prefix = owner() ?: return null
+        return indexed[prefix + "manual:" + trackId] ?: indexed[prefix + "auto:" + trackId]
     }
-    internal fun rememberFavorites(owner: String, tracks: List<Track>) {
+
+    val favoriteRevision = MutableStateFlow(0L)
+    internal fun favoriteIds(): Set<String>? = scopeKey()?.let { reasons.getStringSet("favorites:$it", null) }
+    @Synchronized internal fun rememberLike(id: String, liked: Boolean) {
         val key = scopeKey() ?: return
-        if (owner != account()) return
-        reasons.edit().putStringSet("favorites:$key", tracks.mapTo(hashSetOf()) { it.id }).apply()
+        // Before the first complete selection the regular page cache is authoritative.
+        val before = reasons.getStringSet("favorites:$key", null) ?: return
+        reasons.edit().putStringSet("favorites:$key", if (liked) before + id else before - id).apply()
+        favoriteRevision.update { it + 1 }
+    }
+    @Synchronized internal fun rememberFavorites(owner: String, ids: Set<String>) {
+        val key = scopeKey() ?: return
+        if (owner != account() || reasons.getStringSet("favorites:$key", null) == ids) return
+        reasons.edit().putStringSet("favorites:$key", ids).apply()
+        favoriteRevision.update { it + 1 }
     }
     val removed = MutableStateFlow(0L)
 
@@ -115,7 +125,9 @@ class Downloads(
     }
 
     // Keep requests scoped to their Media3 account IDs until the service acknowledges them.
-    private class Submission(@Volatile var sent: Boolean = false, @Volatile var cancelled: Boolean = false)
+    private class Submission(@Volatile var sent: Boolean = false, @Volatile var cancelled: Boolean = false) {
+        @Volatile var acknowledged = false
+    }
     private val submissions = java.util.concurrent.ConcurrentHashMap<String, Submission>()
     private val preparingIds = MutableStateFlow<Set<String>>(emptySet())
     internal val preparing: StateFlow<Set<String>> = preparingIds
@@ -127,10 +139,31 @@ class Downloads(
         }
     }
 
+    // Media3 emits several transitions per file. Keep individual lookups current
+    // while publishing a single immutable UI snapshot for each burst.
+    private val main = android.os.Handler(context.mainLooper)
+    private var publicationPending = false
+
+    @androidx.annotation.MainThread
+    private fun schedulePublication() {
+        if (publicationPending) return
+        publicationPending = true
+        main.postDelayed({
+            publicationPending = false
+            refreshOwner()
+        }, 80)
+    }
+
     fun refreshOwner() {
         publishPreparing()
-        current.value = indexed.values.filter(::visible).sortedBy { it.download.request.id.contains(":manual:") }
-            .associateBy { it.track!!.id }
+        val prefix = owner()
+        val entries = mutableMapOf<String, Offline>()
+        if (prefix != null) for ((key, entry) in indexed) {
+            val track = entry.track ?: continue
+            if (key.startsWith(prefix) && (key.startsWith(prefix + "manual:") || track.id !in entries))
+                entries[track.id] = entry
+        }
+        current.value = entries
     }
 
     private fun sources(id: String) = CacheDataSource.Factory().setCache(cache)
@@ -156,11 +189,11 @@ class Downloads(
                 val id = download.request.id
                 if (submissions[id]?.sent == true) {
                     val request = submissions.remove(id)
-                    publishPreparing()
+                    request?.acknowledged = true
                     if (request?.cancelled == true && entry.pending) downloadManager.removeDownload(id)
                 }
                 if (visible(entry)) {
-                    current.update { it + (entry.track!!.id to entry) }
+                    schedulePublication()
                     if (!allowed() && entry.pending && download.stopReason == Download.STOP_REASON_NONE)
                         downloadManager.setStopReason(id, WAIT_FOR_SELECTION)
                 }
@@ -168,7 +201,7 @@ class Downloads(
 
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
                 indexed.remove(download.request.id)
-                refreshOwner()
+                schedulePublication()
             }
         })
     }
@@ -215,8 +248,18 @@ class Downloads(
 
     internal fun libraryEntries(): List<Offline> = libraryOwner()?.let(library::entries).orEmpty()
 
+    internal fun originalIds(): Set<String> {
+        val ready = libraryEntries().filter { it.done }.mapNotNullTo(hashSetOf()) { it.track?.id }
+        val key = libraryOwner() ?: return ready
+        val reused = retained(key)
+        for (track in reused) if (selected(track)?.let { it.done && it.download.request.mimeType == null } == true)
+            ready.add(track)
+        return ready
+    }
+
     fun entry(trackId: String, manual: Map<String, Offline> = current.value): Offline? =
-        libraryOwner()?.let { library.completed(it, trackId) } ?: manual[trackId]?.takeIf(::visible)
+        libraryOwner()?.let { library.completed(it, trackId) } ?:
+            if (manual === current.value) selected(trackId) else manual[trackId]?.takeIf(::visible)
 
     fun completed(trackId: String): Download? = entry(trackId)?.takeIf { it.done }?.download
 
@@ -234,6 +277,29 @@ class Downloads(
     private fun queued(track: String, prefix: String) = submissions.containsKey(prefix + "manual:" + track) ||
         submissions.containsKey(prefix + "auto:" + track)
 
+    // A stopped Media3 request retains its cache key. Discard only superseded
+    // partial automatic transfers before using the same key for the new version.
+    private suspend fun reconcileStopped(tracks: List<Track>, prefix: String, valid: () -> Boolean) {
+        val wanted = tracks.associateBy { it.id }
+        val stale = withContext(Dispatchers.Main.immediate) {
+            val removing = mutableSetOf<String>()
+            for (download in manager.currentDownloads) {
+                if (!valid()) break
+                val id = download.request.id
+                if (!id.startsWith(prefix + "auto:") || download.stopReason != WAIT_FOR_SELECTION) continue
+                val track = wanted[id.substringAfterLast(':')] ?: continue
+                if (completed(track.id) != null || indexed[id]?.track?.mediaVersion == track.mediaVersion) continue
+                removing += id
+                manager.removeDownload(id)
+            }
+            removing
+        }
+        if (stale.isEmpty()) return
+        withTimeoutOrNull(30_000) {
+            while (valid() && stale.any { indexed.containsKey(it) }) delay(25)
+        } ?: throw java.io.IOException("Timed out replacing a stopped download")
+    }
+
     suspend fun add(
         tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
         beforeDownload: suspend () -> Unit = {},
@@ -249,27 +315,40 @@ class Downloads(
         val job = currentCoroutineContext()[Job]
         fun valid() = job?.isActive == true && active() && allowed() && accountPrefix == owner()
         if (!valid()) return@withLock
+        reconcileStopped(tracks, accountPrefix, ::valid)
+        if (!valid()) return@withLock
         val batch = withContext(Dispatchers.IO) {
             missing(tracks).filterNot { queued(it.id, accountPrefix) }.associateBy { prefix + it.id }
         }
         val requests = batch.mapValues { Submission() }
-        withContext(Dispatchers.Main.immediate) {
-            if (!valid()) return@withContext
-            val existing = pinned(ownerKey)
-            val ids = tracks.mapTo(hashSetOf()) { it.id }
-            command?.apply {
-                this.owner = ownerKey
-                this.prefix = accountPrefix
-                pins = ids - existing
-            }
-            reasons.edit().putStringSet("manual:$ownerKey", existing + ids).apply()
-            submissions.putAll(requests)
-            publishPreparing()
-        }
+        val ids = tracks.mapTo(hashSetOf()) { it.id }
         try {
+            withContext(Dispatchers.Main.immediate) {
+                if (!valid()) return@withContext
+                val existing = pinned(ownerKey)
+                command?.apply {
+                    this.owner = ownerKey
+                    this.prefix = accountPrefix
+                    pins = ids - existing
+                }
+                reasons.edit().putStringSet("manual:$ownerKey", existing + ids).apply()
+                submissions.putAll(requests)
+                publishPreparing()
+                // Explicitly selected, already queued automatic transfers keep
+                // their cache keys and still require an unmetered connection.
+                manager.currentDownloads.filter {
+                    it.stopReason == WAIT_FOR_SELECTION && it.request.id.startsWith(accountPrefix) &&
+                        it.request.id.substringAfterLast(':') in ids && completed(it.request.id.substringAfterLast(':')) == null
+                }.forEach { manager.setStopReason(it.request.id, Download.STOP_REASON_NONE) }
+            }
             if (!valid() || batch.isEmpty()) return@withLock
             withContext(Dispatchers.IO) { beforeDownload() }
+            val window = ArrayDeque<Submission>()
             for ((id, track) in batch) {
+                while (window.size >= 24) {
+                    if (!valid()) return@withLock
+                    if (window.first().acknowledged) window.removeFirst() else delay(25)
+                }
                 val submission = requests.getValue(id)
                 if (!valid()) break
                 if (submission.cancelled || completed(track.id) != null) continue
@@ -280,6 +359,7 @@ class Downloads(
                             return@withContext
                         DownloadService.sendAddDownload(context, OfflineService::class.java, request, false)
                         submission.sent = true
+                        window.addLast(submission)
                         command?.created?.add(track.id)
                     }
                 } catch (error: kotlinx.coroutines.CancellationException) { throw error }
@@ -331,6 +411,7 @@ class Downloads(
         val prefix = owner() ?: return@withLock added
         fun valid() = prefix == owner() && active() && allowed()
         if (!valid()) return@withLock added
+        reconcileStopped(tracks, prefix, ::valid)
         withContext(Dispatchers.Main) {
             if (!valid()) return@withContext
             val wanted = tracks.associateBy { it.id }
@@ -364,7 +445,7 @@ class Downloads(
         added
     }
 
-    fun pruneAutomatic(wanted: Set<String>, active: () -> Boolean) {
+    suspend fun pruneAutomatic(wanted: Set<String>, active: () -> Boolean): Unit = queue.withLock {
         val key = scopeKey() ?: return
         if (!active() || !allowed()) return
         val stale = obsoleteAutomatic(automaticIds(), wanted, pinned(key), retained(key))
@@ -382,7 +463,10 @@ class Downloads(
         return owned
     }
 
+    private var resumedFor: String? = null
+
     suspend fun stopSelective() = withContext(Dispatchers.Main.immediate) {
+        resumedFor = null
         suspended = true
         manager.pauseDownloads()
         manager.currentDownloads.forEach { manager.setStopReason(it.request.id, WAIT_FOR_SELECTION) }
@@ -393,14 +477,18 @@ class Downloads(
         suspended = false
         if (!allowed()) return@withContext
         val prefix = owner() ?: return@withContext
+        if (resumedFor == prefix) return@withContext
+        resumedFor = prefix
+        val manual = pinned(scopeKey() ?: return@withContext)
         manager.currentDownloads.forEach { download ->
             val request = download.request
-            if (!request.id.startsWith(prefix)) {
+            val id = request.id.substringAfterLast(':')
+            val resume = request.id.startsWith(prefix) && completed(id) == null &&
+                (request.id.startsWith(prefix + "manual:") || id in manual)
+            if (!resume && download.stopReason == Download.STOP_REASON_NONE)
                 manager.setStopReason(request.id, WAIT_FOR_SELECTION)
-            } else if (request.id.startsWith(prefix + "manual:") && download.stopReason == WAIT_FOR_SELECTION &&
-                completed(request.id.substringAfterLast(':')) == null) {
+            else if (resume && download.stopReason == WAIT_FOR_SELECTION)
                 manager.setStopReason(request.id, Download.STOP_REASON_NONE)
-            }
         }
         manager.resumeDownloads()
     }
@@ -435,6 +523,7 @@ class Downloads(
     }
 
     internal fun release() {
+        main.removeCallbacksAndMessages(null)
         if (libraryDelegate.isInitialized()) library.release()
         manager.release()
         executor.shutdownNow()

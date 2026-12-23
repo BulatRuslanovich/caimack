@@ -334,8 +334,9 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
             }
             // The page cache is bounded. An automatic copy pinned by a full
             // favorites download can predate the like and its cached page.
-            favoriteIds?.forEach { id ->
-                tracks[id]?.let { tracks[id] = JsonObject(it + ("isFavorite" to JsonPrimitive(true))) }
+            if (favoriteIds != null) tracks.replaceAll { id, track ->
+                val liked = JsonPrimitive(id in favoriteIds)
+                if (track["isFavorite"] == liked) track else JsonObject(track + ("isFavorite" to liked))
             }
             val mergedSaved = rows(saved ?: local["savedLibrary"]).distinctBy { it["kind"] to it["id"] }
             return OfflineCatalog.view(JsonObject(local + mapOf(

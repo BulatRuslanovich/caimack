@@ -309,10 +309,11 @@ internal fun FavoriteDownloadAction(total: Int) {
     val state by operation.state.collectAsStateWithLifecycle()
     val likes by container.favorites.state.collectAsStateWithLifecycle()
     val removed by container.downloads.removed.collectAsStateWithLifecycle()
+    val revision by container.downloads.favoriteRevision.collectAsStateWithLifecycle()
     val current = state.takeIf { it.owner == container.accountKey }
     val pending = current?.running == true
     val done = current != null && !pending && current.total == total && total > 0 &&
-        current.completed == total && current.removed == removed && current.likes == likes
+        current.completed == total && current.removed == removed && current.likes == likes && current.revision == revision
     val palette = LocalPalette.current
     val offline by container.libraryCache.offline.collectAsStateWithLifecycle()
     val enabled = pending || (!done && !offline && !LocalOfflineLibrary.current)

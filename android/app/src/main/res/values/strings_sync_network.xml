@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<resources>
+    <string name="sync_network">Sync network</string>
+    <string name="sync_lan_only">Local network only</string>
+    <string name="sync_remote">Local network and internet (HTTPS)</string>
+    <string name="sync_https_only">To sync over the internet, set up HTTPS with a trusted certificate on your server and sign in at its HTTPS address.</string>
+    <string name="sync_metered">Mobile and metered networks</string>
+    <string name="sync_blocked">Blocked</string>
+    <string name="sync_actions">Actions and history only</string>
+    <string name="sync_roaming">Allow in roaming</string>
+    <string name="sync_metered_warning">Downloading and resuming original audio can consume many gigabytes. Allow full synchronization on mobile and metered networks?</string>
+    <string name="sync_allow">Allow</string>
+    <string name="sync_checking">Checking library</string>
+    <string name="sync_uploading">Sending changes</string>
+    <string name="sync_downloading">Downloading files</string>
+    <string name="sync_wait_network">Waiting for an allowed network</string>
+    <string name="sync_ready">Synchronized</string>
+    <string name="sync_actions_sent">Changes sent. Files will be checked during the next full sync.</string>
+    <string name="sync_wrong_owner">The server, account or destination changed. Check the address and sign in again.</string>
+    <string name="sync_update_server">Update Caimack on the server to sync over the internet.</string>
+    <string name="sync_bad_certificate">Cannot verify the HTTPS connection. Check the certificate and server address.</string>
+    <string name="sync_conflict">The library changed during synchronization. Try again later.</string>
+    <string name="sync_invalid">The server returned incomplete or unsupported data. Check the server version and retry.</string>
+    <string name="sync_retry">Transfer interrupted. Check your connection and free space. Synchronization will retry automatically.</string>
+    <string name="sync_confirm_needed">Confirm the first download in Settings → Downloads.</string>
+    <string name="sync_estimate">Originals to download — %1$d tracks, about %2$s. Free space — %3$s. Artwork and other data require extra space.</string>
+    <string name="sync_continue_download">Download originals</string>
+    <string name="sync_last_check">Last checked %1$s</string>
+    <string name="sync_last_complete">Last complete update %1$s</string>
+    <string name="sync_counts">Queued actions — %1$d · Unfinished files — %2$d</string>
+    <string name="sync_size_progress">%1$s of %2$s</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_repair">Check and repair</string>
+    <string name="sync_resume">Resume</string>
+    <string name="sync_rejected">Rejected actions — %1$d</string>
+</resources>

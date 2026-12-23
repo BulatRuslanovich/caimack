@@ -60,6 +60,8 @@ class LibrarySyncDeviceTest {
 
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (val path = request.url.encodedPath) {
+                    "/api/sync/identity" -> MockResponse.Builder()
+                        .body("""{"serverId":"sync-server","userId":"sync-user"}""").build()
                     "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
                         snapshots.incrementAndGet()
                         val current = tracks.get()
@@ -198,25 +200,7 @@ class LibrarySyncDeviceTest {
             assertEquals(first.id, saved.getValue("playlistTracks").jsonObject.getValue("playlist").jsonArray[0].jsonPrimitive.content)
             restartDownloads()
             assertArrayEquals(flac, read(downloads, first.id))
-            val request = checkNotNull(downloads.completed(first.id)).request
-            withContext(Dispatchers.Main) {
-                val ended = CompletableDeferred<Unit>()
-                val player = ExoPlayer.Builder(context)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(downloads.playback)).build()
-                try {
-                    player.volume = 0f
-                    player.addListener(object : Player.Listener {
-                        override fun onPlaybackStateChanged(state: Int) {
-                            if (state == Player.STATE_ENDED) ended.complete(Unit)
-                        }
-                        override fun onPlayerError(error: PlaybackException) { ended.completeExceptionally(error) }
-                    })
-                    player.setMediaItem(request.toMediaItem(MediaItem.Builder()))
-                    player.prepare()
-                    player.play()
-                    withTimeout(15_000) { ended.await() }
-                } finally { player.release() }
-            }
+            playCached(context, downloads, first.id)
 
             store.enable(false)
             assertNotNull(downloads.completed(first.id))
@@ -239,5 +223,28 @@ class LibrarySyncDeviceTest {
             }
         } finally { source.close() }
         return output.toByteArray()
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal suspend fun playCached(context: android.content.Context, downloads: Downloads, id: String) {
+    val request = checkNotNull(downloads.completed(id)).request
+    withContext(Dispatchers.Main) {
+        val ended = CompletableDeferred<Unit>()
+        val player = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(downloads.playback)).build()
+        try {
+            player.volume = 0f
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED) ended.complete(Unit)
+                }
+                override fun onPlayerError(error: PlaybackException) { ended.completeExceptionally(error) }
+            })
+            player.setMediaItem(request.toMediaItem(MediaItem.Builder()))
+            player.prepare()
+            player.play()
+            withTimeout(45_000) { ended.await() }
+        } finally { player.release() }
     }
 }

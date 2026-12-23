@@ -21,12 +21,16 @@ import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.scheduler.Requirements
 import app.caimack.R
 import app.caimack.api.Track
+import app.caimack.sync.SyncHttpError
+import app.caimack.sync.validateAudio
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
@@ -41,7 +45,16 @@ internal fun Cache.covered(key: String, length: Long): Boolean =
 
 internal data class LibraryAudio(val track: Track, val url: HttpUrl, val version: String, val size: Long)
 
-/** Uses the standard Media3 cache and downloader, with a queue controlled by the LAN sync job. */
+internal data class AudioPlan(
+    val reused: Set<String>,
+    val corrupt: Set<String>,
+    val count: Int,
+    val bytes: Long,
+)
+
+internal class RestartAudio : IOException("Restarting partial download")
+
+/** Uses the standard Media3 cache and downloader, with a queue controlled by the sync job. */
 @OptIn(UnstableApi::class)
 internal class LibraryDownloads(
     private val context: Context,
@@ -56,6 +69,8 @@ internal class LibraryDownloads(
     @Volatile private var connection: Connection? = null
     private val index = DefaultDownloadIndex(database, "Library")
     private val byTrack = ConcurrentHashMap<String, List<Offline>>()
+    private val verified = ConcurrentHashMap<String, Long>()
+    @Volatile private var failure: IOException? = null
     private val changes = MutableStateFlow(0L)
     val revision = changes.asStateFlow()
 
@@ -83,7 +98,15 @@ internal class LibraryDownloads(
 
                 override fun download(progressListener: Downloader.ProgressListener?) {
                     if (canceled) throw InterruptedException()
-                    downloader.download(progressListener)
+                    try {
+                        downloader.download(progressListener)
+                    } catch (error: IOException) {
+                        if (generateSequence<Throwable>(error) { it.cause }.none { it is RestartAudio }) throw error
+                        if (canceled) throw InterruptedException()
+                        downloader.remove()
+                        downloader = downloaders.createDownloader(request)
+                        downloader.download(progressListener)
+                    }
                     if (canceled) throw InterruptedException()
                     try {
                         verify(cacheSources, request)
@@ -103,11 +126,16 @@ internal class LibraryDownloads(
                 override fun remove() = downloader.remove()
             }
         }.apply {
-            // Media3's default requires validated Internet. The job supplies a bound Wi-Fi/Ethernet client.
+            // The sync job supplies its own route and retry policy.
+            minRetryCount = 1
             requirements = Requirements(0)
             maxParallelDownloads = 2
             addListener(object : DownloadManager.Listener {
                 override fun onDownloadChanged(manager: DownloadManager, download: Download, error: Exception?) {
+                    if (error != null) {
+                        val cause = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<SyncHttpError>().firstOrNull()
+                        if (cause != null) failure = cause
+                    }
                     remember(download)
                     changes.value++
                 }
@@ -130,7 +158,11 @@ internal class LibraryDownloads(
 
     private fun trackId(request: DownloadRequest) = request.id.substringAfter(':').substringBeforeLast(':')
 
-    private fun verify(sources: CacheDataSource.Factory, request: DownloadRequest) {
+    private fun verify(
+        sources: CacheDataSource.Factory,
+        request: DownloadRequest,
+        expected: String = request.id.substringAfterLast(':'),
+    ) {
         val source = sources.createDataSourceForRemovingDownload()
         val digest = MessageDigest.getInstance("SHA-256")
         try {
@@ -146,7 +178,7 @@ internal class LibraryDownloads(
             source.close()
         }
         val actual = digest.digest().toHexString()
-        if (actual != request.id.substringAfterLast(':')) throw IOException("Downloaded audio checksum mismatch")
+        if (actual != expected) throw IOException("Downloaded audio checksum mismatch")
     }
 
     private fun remember(download: Download, intact: Boolean = true) {
@@ -186,24 +218,98 @@ internal class LibraryDownloads(
         }
     }
 
+    suspend fun plan(
+        owner: String,
+        files: List<LibraryAudio>,
+        repair: Boolean,
+        selected: (String) -> Offline?,
+        active: () -> Boolean,
+    ): AudioPlan = withContext(Dispatchers.IO) {
+        val reused = mutableSetOf<String>()
+        val corrupt = mutableSetOf<String>()
+        val sources = CacheDataSource.Factory().setCache(cache)
+        var count = 0
+        var bytes = 0L
+        for (file in files) {
+            currentCoroutineContext().ensureActive()
+            if (!active()) throw CancellationException("Library sync stopped")
+            val key = "$owner:${file.track.id}:${file.version}"
+            val present = byTrack[file.track.id]?.find {
+                it.download.request.id == key && it.download.state == Download.STATE_COMPLETED
+            }
+            if (present != null) {
+                if (cache.covered("library:$key", file.size)) {
+                    if (!repair && present.intact) continue
+                    try {
+                        verify(sources, present.download.request)
+                        if (!present.intact) {
+                            remember(present.download)
+                            changes.value++
+                        }
+                        continue
+                    } catch (_: IOException) {
+                        // Defer discarding corrupt spans until the user accepts the transfer.
+                        corrupt.add(key)
+                    }
+                }
+                if (present.intact) {
+                    remember(present.download, intact = false)
+                    changes.value++
+                }
+            }
+            val other = selected(file.track.id)
+            if (other != null && other.done && other.track?.mediaVersion == file.version &&
+                other.download.bytesDownloaded == file.size && other.download.request.mimeType == null
+            ) {
+                val request = other.download.request
+                val cacheKey = request.customCacheKey
+                if (cacheKey != null && cache.covered(cacheKey, file.size) &&
+                    (!repair && verified[key] == other.download.updateTimeMs ||
+                        runCatching { verify(sources, request, file.version) }.isSuccess)
+                ) {
+                    verified[key] = other.download.updateTimeMs
+                    reused.add(file.track.id)
+                    continue
+                }
+            }
+            ++count
+            val cached = if (key in corrupt) 0L else cache.getCachedBytes("library:$key", 0, file.size)
+            bytes = Math.addExact(bytes, file.size - cached)
+        }
+        AudioPlan(reused, corrupt, count, bytes)
+    }
+
     suspend fun sync(
         reserve: (Long) -> Unit,
         owner: String,
         files: List<LibraryAudio>,
         client: OkHttpClient,
+        plan: AudioPlan,
+        prune: Boolean,
+        legacy: Boolean,
         active: () -> Boolean,
         progress: (completed: Int, bytes: Long, totalBytes: Long) -> Unit,
     ) {
-        val wanted = files.associateBy { "$owner:${it.track.id}:${it.version}" }
-        withContext(Dispatchers.IO) {
-            for ((id, file) in wanted) {
-                val entry = byTrack[file.track.id]?.find { it.download.request.id == id && it.done } ?: continue
-                if (!cache.covered("library:$id", file.size)) {
-                    remember(entry.download, intact = false)
-                    changes.value++
-                }
-            }
+        val wanted = files.filterNot { it.track.id in plan.reused }.associateBy { "$owner:${it.track.id}:${it.version}" }
+        for (key in plan.corrupt) {
+            if (!active()) throw CancellationException("Library sync stopped")
+            if (key in wanted) cache.removeResource("library:$key")
         }
+        val manifest = files.associateBy { it.url }
+        val guarded = client.newBuilder().addInterceptor { chain ->
+            failure?.let { throw it }
+            val request = chain.request()
+            val file = manifest[request.url] ?: throw IOException("Unlisted audio")
+            val response = chain.proceed(request)
+            try {
+                validateAudio(response, file, legacy)
+                response
+            } catch (error: IOException) {
+                response.close()
+                if (error is SyncHttpError) failure = error
+                throw error
+            }
+        }.build()
         val trackIds = files.mapTo(hashSetOf()) { it.track.id }
         val totalBytes = files.sumOf { it.size }
         withContext(Dispatchers.Main) {
@@ -222,20 +328,23 @@ internal class LibraryDownloads(
             fun entry(id: String, file: LibraryAudio) = byTrack[file.track.id].orEmpty()
                 .firstOrNull { it.download.request.id == id }
 
-            previous.filterKeys { it !in trackIds && it !in pinned(owner) }.values.flatten()
-                .forEach { manager.removeDownload(it.download.request.id) }
+            if (prune && active()) {
+                val protected = pinned(owner)
+                previous.filterKeys { it !in trackIds && it !in protected }.values.flatten()
+                    .forEach { manager.removeDownload(it.download.request.id) }
+            }
 
-            var completed = 0
-            var bytes = 0L
+            var completed = plan.reused.size
+            var bytes = files.sumOf { if (it.track.id in plan.reused) it.size else 0L }
             val pending = wanted.filter { (id, file) ->
                 if (entry(id, file)?.done == true) {
                     completed++
                     bytes += file.size
-                    removeOtherVersions(file.track.id, id)
+                    if (prune) removeOtherVersions(file.track.id, id)
                     false
                 } else {
                     // Keep the last complete version playable while replacing it.
-                    previous[file.track.id].orEmpty().filter { !it.done && it.download.request.id != id }
+                    if (prune) previous[file.track.id].orEmpty().filter { !it.done && it.download.request.id != id }
                         .forEach { manager.removeDownload(it.download.request.id) }
                     true
                 }
@@ -243,7 +352,8 @@ internal class LibraryDownloads(
             progress(completed, bytes, totalBytes)
 
             var failed = 0
-            connection = Connection(client, active)
+            failure = null
+            connection = Connection(guarded, active)
             try {
                 for (batch in pending.entries.chunked(BATCH_SIZE)) {
                     if (!active()) throw CancellationException("Library sync stopped")
@@ -280,6 +390,7 @@ internal class LibraryDownloads(
                         } else failed++
                     }
                     progress(completed, bytes, totalBytes)
+                    failure?.let { throw it }
                     if (failed > 0 && withContext(Dispatchers.IO) { context.filesDir.usableSpace } < required)
                         throw IOException(context.getString(R.string.sync_space_low))
                 }

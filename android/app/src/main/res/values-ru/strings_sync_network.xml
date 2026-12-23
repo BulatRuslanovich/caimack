@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<resources>
+    <string name="sync_network">Сеть синхронизации</string>
+    <string name="sync_lan_only">Только локальная сеть</string>
+    <string name="sync_remote">Локальная сеть и интернет (HTTPS)</string>
+    <string name="sync_https_only">Для синхронизации через интернет настройте HTTPS с доверенным сертификатом и войдите по HTTPS-адресу сервера.</string>
+    <string name="sync_metered">Мобильные и лимитные сети</string>
+    <string name="sync_blocked">Запрещено</string>
+    <string name="sync_actions">Только действия и история</string>
+    <string name="sync_roaming">Разрешить в роуминге</string>
+    <string name="sync_metered_warning">Загрузка и докачка оригиналов могут израсходовать много гигабайт. Разрешить полную синхронизацию в мобильных и лимитных сетях?</string>
+    <string name="sync_allow">Разрешить</string>
+    <string name="sync_checking">Проверяем медиатеку</string>
+    <string name="sync_uploading">Отправляем изменения</string>
+    <string name="sync_downloading">Скачиваем файлы</string>
+    <string name="sync_wait_network">Ожидаем разрешённую сеть</string>
+    <string name="sync_ready">Синхронизировано</string>
+    <string name="sync_actions_sent">Изменения отправлены. Файлы проверим при следующей полной синхронизации.</string>
+    <string name="sync_wrong_owner">Сменился сервер, аккаунт или адрес назначения. Проверьте адрес и войдите заново.</string>
+    <string name="sync_update_server">Для синхронизации через интернет обновите Caimack на сервере.</string>
+    <string name="sync_bad_certificate">Не удалось проверить соединение HTTPS. Проверьте сертификат и адрес сервера.</string>
+    <string name="sync_conflict">Медиатека изменилась во время синхронизации. Повторите попытку позже.</string>
+    <string name="sync_invalid">Сервер вернул неполные данные или неизвестный формат. Проверьте версию сервера и повторите попытку.</string>
+    <string name="sync_retry">Передача прервана. Проверьте сеть и свободное место. Синхронизация повторится автоматически.</string>
+    <string name="sync_confirm_needed">Подтвердите первую загрузку в разделе «Настройки → Загрузки».</string>
+    <string name="sync_estimate">Осталось скачать оригиналы %1$d треков, примерно %2$s. Свободно %3$s. Обложкам и другим данным потребуется дополнительное место.</string>
+    <string name="sync_continue_download">Скачать оригиналы</string>
+    <string name="sync_last_check">Последняя проверка %1$s</string>
+    <string name="sync_last_complete">Последнее полное обновление %1$s</string>
+    <string name="sync_counts">Действий в очереди — %1$d · Незавершённых файлов — %2$d</string>
+    <string name="sync_size_progress">%1$s из %2$s</string>
+    <string name="sync_now">Синхронизировать сейчас</string>
+    <string name="sync_repair">Проверить и восстановить</string>
+    <string name="sync_resume">Возобновить</string>
+    <string name="sync_rejected">Отклонено действий — %1$d</string>
+</resources>

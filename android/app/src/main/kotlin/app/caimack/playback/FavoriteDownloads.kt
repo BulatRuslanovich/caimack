@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,7 @@ internal data class FavoriteProgress(
     val errors: Int = 0,
     val listError: Boolean = false,
     val removed: Long = 0,
+    val revision: Long = 0,
     val likes: Map<String, Boolean> = emptyMap(),
 )
 
@@ -42,7 +44,7 @@ internal class FavoriteDownloads(private val container: AppContainer) {
         val initial = FavoriteProgress(owner, collecting = true, running = true,
             removed = downloads.removed.value, likes = container.favorites.state.value)
         progress.value = initial
-        work = container.scope.launch(start = CoroutineStart.LAZY) {
+        val task = container.scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val tracks = container.api.favoriteSelection(ALL_FAVORITES, ::active)
                 ensureActive()
@@ -51,11 +53,19 @@ internal class FavoriteDownloads(private val container: AppContainer) {
                     progress.value = FavoriteProgress()
                     return@launch
                 }
-                downloads.rememberFavorites(owner, tracks)
                 val ids = tracks.map { it.id }
-                val ready = initial.copy(collecting = false, total = tracks.size)
+                downloads.rememberFavorites(owner, ids.toSet())
+                val ready = initial.copy(collecting = false, total = tracks.size,
+                    revision = downloads.favoriteRevision.value)
                 progress.value = ready.copy(completed = ids.count { downloads.completed(it) != null })
-                downloads.addManual(tracks, container.settings.value, ::active, command)
+                coroutineScope {
+                    val posting = launch { downloads.addManual(tracks, container.settings.value, ::active, command) }
+                    while (posting.isActive) {
+                        delay(350)
+                        if (!active()) throw CancellationException()
+                        progress.value = ready.copy(completed = ids.count { downloads.completed(it) != null })
+                    }
+                }
                 while (true) {
                     ensureActive()
                     if (!active()) throw CancellationException()
@@ -79,7 +89,15 @@ internal class FavoriteDownloads(private val container: AppContainer) {
             } catch (_: Exception) {
                 progress.value = initial.copy(collecting = false, running = false, listError = true)
             }
-        }.also { it.start() }
+        }
+        work = task
+        // Cancellation may arrive before the dispatcher enters the try block.
+        task.invokeOnCompletion { error ->
+            if (error is CancellationException) synchronized(this) {
+                if (work === task) progress.compareAndSet(initial, FavoriteProgress())
+            }
+        }
+        task.start()
     }
 
     private class UserCancellation : CancellationException("Cancelled by user")
