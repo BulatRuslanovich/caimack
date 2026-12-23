@@ -53,8 +53,11 @@ internal class SyncDeviceFixture(
     }
 }
 
+internal enum class SyncRestart { PREPARE, RESTORE }
+
 internal suspend fun withLibrarySync(
     grantLocal: Boolean = true,
+    restart: SyncRestart? = null,
     test: suspend SyncDeviceFixture.() -> Unit,
 ) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -71,10 +74,18 @@ internal suspend fun withLibrarySync(
     }
     val address = network?.let { connectivity.getLinkProperties(it)?.linkAddresses }
         ?.firstOrNull { it.address is Inet4Address && LocalNetwork.isLocal(it.address) }?.address?.hostAddress
-    assumeNotNull(address)
+    val restoring = restart == SyncRestart.RESTORE
+    if (!restoring) assumeNotNull(address)
 
-    val name = "sync-${UUID.randomUUID()}"
-    val directory = File(target.cacheDir, name).apply { mkdirs() }
+    val name = if (restart != null) "sync-playback-restart" else "sync-${UUID.randomUUID()}"
+    val directory = File(target.cacheDir, name)
+    fun cleanup() {
+        target.deleteSharedPreferences("$name-library-sync")
+        directory.deleteRecursively()
+    }
+    if (restart == SyncRestart.PREPARE) cleanup()
+    if (restoring) check(directory.isDirectory) { "Run the transfer test with offlinePlayback first" }
+    else check(directory.mkdirs())
     val isolated = object : ContextWrapper(target) {
         override fun getFilesDir() = directory
         override fun getDatabasePath(name: String) = File(directory, name)
@@ -83,19 +94,29 @@ internal suspend fun withLibrarySync(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(directory, "server.preferences_pb") }
     val server = Server(prefs)
-    val web = MockWebServer().apply { start(InetAddress.getByName("0.0.0.0"), 0) }
-    server.remember(web.url("/").newBuilder().host(checkNotNull(address)).build().toString())
+    val web = MockWebServer()
+    if (restoring) {
+        server.restore()
+    } else {
+        web.start(InetAddress.getByName("0.0.0.0"), 0)
+        server.remember(web.url("/").newBuilder().host(checkNotNull(address)).build().toString())
+    }
     val fixture = withContext(Dispatchers.Main) { SyncDeviceFixture(isolated, server, web) }
+    var keep = false
     try {
-        fixture.store.configure(fixture.user)
-        fixture.store.enable(true)
+        if (restoring) {
+            fixture.store.session(checkNotNull(fixture.store.offlineUser()))
+        } else {
+            fixture.store.configure(fixture.user)
+            fixture.store.enable(true)
+        }
         fixture.test()
+        keep = restart == SyncRestart.PREPARE
     } finally {
-        fixture.sync.pause()
+        if (!keep) fixture.sync.pause()
         withContext(Dispatchers.Main) { fixture.downloads.release() }
-        web.close()
+        if (!restoring) web.close()
         scope.coroutineContext.job.cancelAndJoin()
-        target.deleteSharedPreferences("$name-library-sync")
-        directory.deleteRecursively()
+        if (!keep) cleanup()
     }
 }

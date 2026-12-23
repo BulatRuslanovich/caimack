@@ -138,6 +138,30 @@ class OfflineTrafficDeviceTest {
             assertTrue(traffic.isEmpty())
         }
     }
+
+    @Test fun playsAfterProcessRestartInAirplaneMode() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("restoreOffline") == "true")
+        withLibrarySync(grantLocal = false, restart = SyncRestart.RESTORE) {
+            val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+            assertNull(connectivity.activeNetwork)
+            assertEquals(1, android.provider.Settings.Global.getInt(
+                context.contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0,
+            ))
+            assertTrue(store.active)
+            val snapshot = checkNotNull(store.snapshot)
+            val tracks = snapshot.objects("tracks")
+            val initial = args.getString("trackCount")?.toInt() ?: 2500
+            assertEquals(initial + 2, tracks.size)
+            assertEquals(true, store.favorite(tracks.first().string("id")))
+            val playlist = snapshot.objects("playlists").single().string("id")
+            val members = snapshot.getValue("playlistTracks").jsonObject.getValue(playlist).jsonArray
+            assertEquals(tracks[initial - 1].getValue("id"), members.first())
+            for (song in listOf(tracks.first(), tracks.last())) {
+                playCached(context, downloads, song.string("id"))
+            }
+        }
+    }
     // END versioned client
 
     @Test fun measuresLibraryTransfers() = runBlocking {
@@ -156,7 +180,11 @@ class OfflineTrafficDeviceTest {
                 Json.parseToJsonElement(it.body.string()).jsonObject
             }
         }
-        withLibrarySync {
+        withLibrarySync(
+            // BEGIN versioned client
+            restart = if (args.getString("offlinePlayback") == "true") SyncRestart.PREPARE else null,
+            // END versioned client
+        ) {
             val fixture = select("first")
             val count = fixture.getValue("count").jsonPrimitive.int
             val account = json.decodeFromJsonElement<User>(fixture.getValue("user"))
@@ -253,25 +281,12 @@ class OfflineTrafficDeviceTest {
                 // END versioned client
             }
             // BEGIN versioned client
-            val offline = args.getString("offlinePlayback") == "true"
-            if (offline) {
-                val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
-                InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
-                    putString("stream", "\nWaiting for airplane mode\n")
-                })
-                kotlinx.coroutines.withTimeout(60_000) {
-                    while (connectivity.activeNetwork != null || android.provider.Settings.Global.getInt(
-                        context.contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0,
-                    ) != 1) kotlinx.coroutines.delay(100)
-                }
-            }
             restartDownloads()
             val restored = SyncStore(context, json, server).apply { session(account) }
             val songs = restored.snapshot!!.objects("tracks")
             for (song in listOf(songs.first(), songs.last())) {
                 val id = song.string("id")
                 assertNotNull(downloads.completed(id))
-                if (offline) playCached(context, downloads, id)
             }
             // END versioned client
         }
