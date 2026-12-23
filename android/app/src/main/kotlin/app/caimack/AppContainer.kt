@@ -248,7 +248,11 @@ class AppContainer(context: Context) {
 
     val session = Session(api, server, cookies, json, { deviceName }, syncStore::offlineUser,
         onLogin = { user -> syncStore.login(user); loggingOut = false },
-        onLogout = { loggingOut = true; syncStore.logout() })
+        onLogout = {
+            loggingOut = true
+            favoriteDownloads.stop()
+            syncStore.logout()
+        })
 
     private data class ArtworkIndex(val owner: String, val paths: Map<String, String>)
     private val artworkIndex = MutableStateFlow<ArtworkIndex?>(null)
@@ -317,8 +321,21 @@ class AppContainer(context: Context) {
 
     internal val favoriteDownloads = app.caimack.playback.FavoriteDownloads(this)
 
-    val downloads by lazy {
-        Downloads(context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey }, deferLoad = true) { !syncStore.active }
+    val downloads: Downloads by lazy {
+        Downloads(
+            context.applicationContext, http, server, json, { syncStore.downloadOwner }, { accountKey },
+            deferLoad = true,
+            prepareMode = {
+                indexesReady.await()
+                downloadMode.withLock { applyDownloadMode() }
+            },
+        ) { !loggingOut && !syncStore.active }
+    }
+
+    private suspend fun applyDownloadMode() {
+        val user = (session.state.value as? SessionState.SignedIn)?.user?.takeUnless { loggingOut }
+        syncStore.session(user)
+        if (user == null || syncStore.active) downloads.stopSelective() else downloads.resumeSelective()
     }
 
     internal val streamCache by lazy { StreamCache(context.applicationContext, http, ::playbackOwner) }
@@ -574,9 +591,8 @@ class AppContainer(context: Context) {
                 favorites.refreshAccount()
                 if (favoriteDownloads.state.value.owner != accountKey) favoriteDownloads.stop()
                 downloads.refreshOwner()
-                syncStore.session((state as? SessionState.SignedIn)?.user)
                 downloadMode.withLock {
-                    if (syncStore.active || accountKey == null) downloads.stopSelective() else downloads.resumeSelective()
+                    applyDownloadMode()
                     app.caimack.playback.Background.schedule(context)
                 }
                 if (state is SessionState.SignedIn) {

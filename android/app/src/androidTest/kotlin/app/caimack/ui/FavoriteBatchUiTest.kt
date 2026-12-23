@@ -224,6 +224,26 @@ class FavoriteBatchUiTest {
         assertTrue(songs.all { downloads.completed(it.id) != null })
     }
 
+    @Test fun requestsAfterLoginReconcileThePausedQueueWithoutBypassingFullSync() = library(2) { songs ->
+        // Recreate the window after login where the previous session left Media3 paused.
+        runBlocking { downloads.stopSelective() }
+        automatic(songs.take(1))
+        val next = songs.takeLast(1)
+        runBlocking {
+            container.setFullSync(context, signedIn(), true)
+            container.sync.pause()
+            assertTrue(downloads.addInBackground(next, original).isEmpty())
+            downloads.add(next, original, { true })
+            assertTrue(downloads.pinned(checkNotNull(container.syncStore.downloadOwner)).isEmpty())
+            assertEquals(listOf(songs.first().id), audio.toList())
+            container.setFullSync(context, signedIn(), false)
+            downloads.stopSelective()
+            downloads.add(next, original, { true })
+        }
+        compose.waitUntil(20_000) { downloads.completed(next.single().id) != null }
+        assertEquals(songs.map { it.id }, audio.toList())
+    }
+
     @Test fun duplicatePageDoesNotPinOrQueuePartialResults() = library(201) { songs ->
         automatic(songs.take(1))
         audio.clear()

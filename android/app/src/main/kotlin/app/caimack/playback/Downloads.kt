@@ -62,12 +62,22 @@ class Downloads(
     private val libraryOwner: () -> String?,
     private val account: () -> String? = libraryOwner,
     deferLoad: Boolean = false,
+    private val prepareMode: suspend () -> Unit = {},
     private val canDownload: () -> Boolean,
 ) {
     private val reasons = context.getSharedPreferences("download-reasons", Context.MODE_PRIVATE)
     private val queue = Mutex()
     @Volatile private var suspended = deferLoad
     private fun allowed() = !suspended && canDownload()
+
+    private suspend fun queueOwner(): String? {
+        val prefix = owner() ?: return null
+        if (!canDownload()) return null
+        // Login publishes the session before the download-mode collector necessarily runs.
+        // Wait for the owner's index and recheck the binding after the suspension.
+        prepareMode()
+        return prefix.takeIf { it == owner() && allowed() }
+    }
 
     private fun scopeKey(): String? = account()?.let {
         if ('|' in it) sha256(it.substringBeforeLast('|') + "\n" + it.substringAfterLast('|')) else it
@@ -309,7 +319,7 @@ class Downloads(
         tracks: List<Track>, settings: UserSettings, active: () -> Boolean,
         command: ManualBatch?, beforeDownload: suspend () -> Unit = {},
     ) = queue.withLock {
-        val accountPrefix = owner() ?: return@withLock
+        val accountPrefix = queueOwner() ?: return@withLock
         val ownerKey = scopeKey() ?: return@withLock
         val prefix = accountPrefix + "manual:"
         val job = currentCoroutineContext()[Job]
@@ -408,7 +418,7 @@ class Downloads(
 
     suspend fun addInBackground(tracks: List<Track>, settings: UserSettings, active: () -> Boolean = { true }): List<String> = queue.withLock {
         val added = mutableListOf<String>()
-        val prefix = owner() ?: return@withLock added
+        val prefix = queueOwner() ?: return@withLock added
         fun valid() = prefix == owner() && active() && allowed()
         if (!valid()) return@withLock added
         reconcileStopped(tracks, prefix, ::valid)
