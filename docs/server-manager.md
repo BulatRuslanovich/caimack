@@ -124,9 +124,7 @@ and read the target [release notes](releases.md#release-notes) first.
 ./caimack.sh doctor
 ```
 
-`./caimack.sh monitoring on`, `off`, or `status` manages the Linux exporter.
-See [LAN monitoring](../deploy/monitoring/README.md) to control both computers
-from Windows and [diagnostics](operations.md#logs-and-request-ids) for log filters.
+See [diagnostics](operations.md#logs-and-request-ids) for log filters.
 
 `update` pulls new images and recreates changed containers. A pinned version stays
 pinned unless another version is supplied. In a standalone, utility-managed

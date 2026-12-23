@@ -23,7 +23,6 @@ of the app.
 | [Optional recommendations module](mert.md) | Enable MERT on NVIDIA or AMD and diagnose the worker. |
 | [Configuration](configuration.md) | Environment variables, defaults and Compose overrides. |
 | [Operations](operations.md) | Back up, restore and diagnose a server. |
-| [LAN monitoring](../deploy/monitoring/README.md) | Monitor the Linux server from a Windows PC using Grafana. |
 | [Database migrations](../db/README.md) | Apply the schema, upgrade older deployments, and run database tests. |
 
 ## Music library
