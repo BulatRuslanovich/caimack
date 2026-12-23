@@ -165,6 +165,7 @@ class AppContainer(context: Context) {
             }
         }
         checkAccount()
+        val restoringAutomatic = !enabled && syncStore.active
         try {
             if (enabled) {
                 favoriteDownloads.stop()
@@ -180,7 +181,7 @@ class AppContainer(context: Context) {
         } finally {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 if (!syncStore.active && accountKey != null) downloads.resumeSelective()
-                app.caimack.playback.Background.schedule(context)
+                app.caimack.playback.Background.schedule(context, restoringAutomatic)
                 SyncScheduler.schedule(context, reset = true)
             }
         }

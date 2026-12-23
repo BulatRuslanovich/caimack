@@ -51,7 +51,9 @@ unmetered connection. Lowering the limit only removes obsolete automatic
 copies. Manual copies and originals from full sync stay available.
 
 Full library sync takes over while enabled, even when paused. Disabling it
-restores the saved automatic settings and schedule.
+restores the saved automatic settings and schedule. The restored job first
+becomes eligible in the last hour of its six-hour interval. Switching modes
+does not start a batch download.
 
 ## Browse and play offline
 

@@ -42,21 +42,27 @@ object Background {
     const val EXTRA_OPEN = "app.caimack.OPEN"
     const val OPEN_RECAP = "recap"
 
-    fun schedule(context: Context) {
+    fun schedule(context: Context, restoringAutomatic: Boolean = false) {
         val app = context.applicationContext
         val jobs = app.getSystemService(JobScheduler::class.java)
         val prefs = (app as CaimackApp).container.playbackPrefs
 
         if (app.container.session.state.value is SessionState.Restoring) return
         if (prefs.autoDownloads.value && app.container.accountKey != null && !app.container.syncStore.active) {
-            jobs.schedule(
-                JobInfo.Builder(AUTO_DOWNLOAD_JOB, ComponentName(app, AutoDownloadJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
-                    .setRequiresCharging(true)
-                    .setPeriodic(TimeUnit.HOURS.toMillis(6))
-                    .setPersisted(true)
-                    .build(),
-            )
+            // Replacing a periodic job restarts its scheduling window. On return
+            // from full sync the default full-interval flex could run immediately.
+            if (jobs.getPendingJob(AUTO_DOWNLOAD_JOB) == null || restoringAutomatic) {
+                val period = TimeUnit.HOURS.toMillis(6)
+                val flex = if (restoringAutomatic) TimeUnit.HOURS.toMillis(1) else period
+                jobs.schedule(
+                    JobInfo.Builder(AUTO_DOWNLOAD_JOB, ComponentName(app, AutoDownloadJob::class.java))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                        .setRequiresCharging(true)
+                        .setPeriodic(period, flex)
+                        .setPersisted(true)
+                        .build(),
+                )
+            }
         } else {
             jobs.cancel(AUTO_DOWNLOAD_JOB)
         }
