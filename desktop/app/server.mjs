@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lookup } from "node:dns/promises";
-import { request as http } from "node:http";
-import { request as https } from "node:https";
+import { Agent as HttpAgent, request as http } from "node:http";
+import { Agent as HttpsAgent, request as https } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 
@@ -28,6 +28,13 @@ for (const [address, prefix] of [
 }
 
 export class Unavailable extends Error {}
+
+// One connection pool per run. A policy or account change aborts its
+// requests, including any refresh, and closes all idle sockets.
+export function syncAgent(server) {
+  const Agent = new URL(server).protocol === "https:" ? HttpsAgent : HttpAgent;
+  return new Agent({ keepAlive: true, maxSockets: 4, maxFreeSockets: 2 });
+}
 
 export function serverOrigin(value, allowHttp) {
   const url = new URL(value);
@@ -104,7 +111,7 @@ export async function network(
         method,
         headers: { ...headers, "accept-encoding": gzip ? "gzip" : "identity" },
         ...(addresses && { lookup: agentLookup }),
-        ...((addresses || sync) && { agent: false }),
+        ...((addresses || sync) && { agent: sync?.agent ?? false }),
         signal,
       },
       (message) => {
@@ -143,9 +150,7 @@ export async function network(
     request.setTimeout(sync || lan ? 180000 : 20000, () =>
       request.destroy(new Error("Server connection timed out.")),
     );
-    request.on("error", (reason) =>
-      reject(new Unavailable(reason.message, { cause: reason })),
-    );
+    request.on("error", (reason) => reject(reason));
     if (body instanceof ReadableStream) {
       const source = Readable.fromWeb(body);
       source.on("error", (reason) => request.destroy(reason));
@@ -211,6 +216,13 @@ export class ServerSession {
       });
     } catch (reason) {
       options.signal?.throwIfAborted();
+      if (
+        options.sync &&
+        /CERT|TLS|SSL|VERIFY|SELF_SIGNED/.test(reason.code ?? "")
+      )
+        throw new Error("Cannot verify the TLS certificate.", {
+          cause: reason,
+        });
       throw new Unavailable(reason.message, { cause: reason });
     }
     try {
@@ -293,6 +305,8 @@ export class ServerSession {
         this.state.set("user", account);
       } else {
         await response.body?.cancel();
+        if (sync && ![401, 403].includes(response.status))
+          throw httpError(response);
         if (!sync && response.status === 401) await this.clear();
       }
       return response.status;
@@ -306,7 +320,12 @@ export class ServerSession {
     const response = await this.raw(path, options);
     if (response.status !== 401 || options.body instanceof ReadableStream)
       return response;
-    if ((await this.refresh(options)) !== 200) return response;
+    try {
+      if ((await this.refresh(options)) !== 200) return response;
+    } catch (reason) {
+      await response.body?.cancel();
+      throw reason;
+    }
     await response.body?.cancel();
     return this.raw(path, options);
   }

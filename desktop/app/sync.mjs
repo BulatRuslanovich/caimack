@@ -5,7 +5,7 @@ import {
   mergeState,
   stateFields,
 } from "./revisions.mjs";
-import { Unavailable } from "./server.mjs";
+import { syncAgent, Unavailable } from "./server.mjs";
 import { JSONParser, TokenType } from "@streamparser/json";
 import { randomUUID } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
@@ -521,7 +521,9 @@ export class LibrarySync {
     this.catalog = catalog;
     this.assets = assets;
     this.coverToJpeg = coverToJpeg;
-    this.failures = this.retryAt = 0;
+    const retry = db.get(scope + ":sync-retry", {});
+    this.failures = retry.failures ?? 0;
+    this.retryAt = retry.retryAt ?? 0;
     this.config = {
       remote: false,
       manual: false,
@@ -644,15 +646,17 @@ export class LibrarySync {
     this.actionTimer = setTimeout(
       () => {
         this.actionTimer = null;
-        if (this.automatic()) this.start(false, true);
+        if (this.retryAt > Date.now()) this.schedule(0);
+        else if (this.automatic()) this.start(false, true);
       },
-      Math.max(delay, this.retryAt - Date.now()),
+      Math.min(2_147_483_647, Math.max(delay, this.retryAt - Date.now())),
     );
     this.actionTimer.unref();
   }
 
   start(repair = false, automatic = false) {
     if (
+      (automatic && (!this.automatic() || this.retryAt > Date.now())) ||
       !this.config.enabled ||
       this.config.paused ||
       !this.config.folder ||
@@ -666,6 +670,7 @@ export class LibrarySync {
     this.policy = Object.freeze({
       server: this.server.settings.server,
       generation: this.server.generation,
+      agent: syncAgent(this.server.settings.server),
       userId: this.user.id,
       remote: !!this.config.remote,
     });
@@ -685,7 +690,10 @@ export class LibrarySync {
     this.work = this.run(signal, repair, automatic)
       .then(() => {
         if (signal.aborted) return;
-        this.failures = this.retryAt = 0;
+        if (this.retryAt) {
+          this.db.delete(this.scope + ":sync-retry");
+          this.failures = this.retryAt = 0;
+        }
         if (this.catalog.pendingCount) next = 1500;
       })
       .catch((reason) => {
@@ -707,9 +715,14 @@ export class LibrarySync {
             backoff * (0.75 + Math.random() / 2),
           );
           this.retryAt = Date.now() + next;
+          this.db.set(this.scope + ":sync-retry", {
+            failures: this.failures,
+            retryAt: this.retryAt,
+          });
         }
       })
       .finally(() => {
+        this.policy.agent.destroy();
         this.controller = null;
         this.work = null;
         if (next !== undefined) this.schedule(next);
@@ -784,7 +797,10 @@ export class LibrarySync {
         this.progress.phase = "checking";
         let status = await this.statusCheck(signal);
         const confirmed = new Set(this.catalog.acknowledged());
-        const sending = pending.filter((item) => !confirmed.has(item.id));
+        const remaining = new Set(this.catalog.outbox().map((item) => item.id));
+        const sending = pending.filter(
+          (item) => remaining.has(item.id) && !confirmed.has(item.id),
+        );
         if (sending.length) {
           if (!this.catalog.binding)
             throw new Error(
@@ -948,6 +964,10 @@ export class LibrarySync {
         );
         this.sweptAt = Date.now();
       }
+      if (!this.config.unfinished) {
+        this.progress.completed = this.progress.total;
+        this.progress.bytes = this.progress.trackBytes;
+      }
       this.progress.phase = this.config.unfinished ? "waiting" : "ready";
     } finally {
       if (
@@ -1099,13 +1119,16 @@ export class LibrarySync {
       const track = tracks.get(file.id);
       const before = mirror.item("audio:" + file.id);
       const done = this.progress.bytes;
-      const record = await this.audio(mirror, file, track, signal, repair);
+      const record = await this.audio(
+        mirror,
+        file,
+        track,
+        signal,
+        repair,
+        before,
+      );
       this.progress.bytes = done + file.size;
-      if (
-        record !== before &&
-        (before?.hash !== record.hash || before?.path !== record.path)
-      )
-        changed = true;
+      if (record !== before) changed = true;
       await this.companions(mirror, snapshot, track, record, signal, versions);
       this.progress.completed++;
       this.config.unfinished--;
@@ -1173,7 +1196,7 @@ export class LibrarySync {
     return true;
   }
 
-  async audio(mirror, file, track, signal, repair) {
+  async audio(mirror, file, track, signal, repair, previous) {
     const { id, size, fileHash: expected, audioVersion, extension } = file;
     const index = "audio:" + id;
     const desired = join(
@@ -1181,7 +1204,6 @@ export class LibrarySync {
       safeName(track.albumTitle || "Singles"),
       safeName(track.title) + " [" + id.slice(0, 8) + "]." + extension,
     );
-    const previous = mirror.item(index);
     const existing = await mirror.existing(previous);
     if (
       existing &&

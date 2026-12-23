@@ -746,3 +746,54 @@ test("confirmed changes survive a failed state read without resending actions", 
   assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/state"]);
   assert.equal(client().account.catalog.pendingCount, 0);
 });
+
+test("sync refresh checks redirects and ownership before rotating the shared session", async (t) => {
+  const { run, state, client, restart } = await modern(t);
+  assert.equal((await run()).error, null);
+  state.statusCode = 401;
+  for (const [mode, pattern] of [
+    ["redirect", /redirected/],
+    ["other", /another account/],
+    ["busy", /429/],
+  ]) {
+    state.refresh = mode;
+    assert.match((await run()).error, pattern);
+    assert.deepEqual(state.routes, ["/api/sync/status", "/api/auth/refresh"]);
+  }
+  const retry = client().account.sync.retryAt;
+  assert.ok(retry > Date.now() + 110_000);
+  await restart();
+  const sync = client().account.sync;
+  assert.equal(sync.retryAt, retry);
+  sync.start(false, true);
+  assert.equal(sync.work, null);
+  state.statusCode = 200;
+  assert.equal((await run()).error, null);
+  assert.equal(sync.retryAt, 0);
+});
+
+for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
+  test(
+    "resume handles " + mode + " without publishing corrupt audio",
+    async (t) => {
+      const { run, state, client } = await modern(t);
+      state.cutAudio = true;
+      assert.ok((await run()).error);
+      state[mode] = true;
+      const resumed = await run();
+      const mirror = client().account.sync.mirror;
+      if (mode !== "ignoreRange") {
+        assert.ok(resumed.error);
+        assert.equal(mirror.item("audio:" + track.id) == null, true);
+        state[mode] = false;
+        assert.equal((await run()).error, null);
+      } else assert.equal(resumed.error, null);
+      assert.equal(state.audioRequests[1], "bytes=8-");
+      const file = mirror.item("audio:" + track.id);
+      assert.equal(
+        (await readFile(join(mirror.root, file.path))).toString(),
+        "firststable encoded music data",
+      );
+    },
+  );
+}

@@ -46,12 +46,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
   const account = { ...user, isAdmin };
   const state = {
     online: true,
-    routes:[],
-    stateRevision:"s1",
-    catalogRevision:"c1",
-    modern:false,
-    gzip:false,
-    traffic:[] ,
+    routes: [],
+    stateRevision: "s1",
+    catalogRevision: "c1",
+    modern: false,
+    gzip: false,
+    traffic: [],
     tag: "first",
     present: true,
     favorite: false,
@@ -153,21 +153,33 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     const url = new URL(request.url, "http://127.0.0.1");
     const path = url.pathname;
     state.routes.push(path);
-    const revisions={
-      statusVersion:1, serverId:state.serverId??serverId, userId:user.id,
-      stateRevision:state.stateRevision, catalogRevision:state.catalogRevision
+    const revisions = {
+      statusVersion: 1,
+      serverId: state.serverId ?? serverId,
+      userId: user.id,
+      stateRevision: state.stateRevision,
+      catalogRevision: state.catalogRevision,
     };
-    const personal={
-      user:account,settings:{quality:"Original",timeZone:"UTC"},
-      recent:[],savedLibrary:[],libraryFolders:[],libraryOrder:{},
-      playlists:state.playlists??[], playlistTracks:state.playlistTracks??{},playlistTrackAddedAt:{},
-      recommendationsEnabled:false,mixes:{},radio:{tracks:[]},feed:{blocks:[]},
+    const personal = {
+      user: account,
+      settings: { quality: "Original", timeZone: "UTC" },
+      recent: [],
+      savedLibrary: [],
+      libraryFolders: [],
+      libraryOrder: {},
+      playlists: state.playlists ?? [],
+      playlistTracks: state.playlistTracks ?? {},
+      playlistTrackAddedAt: {},
+      recommendationsEnabled: false,
+      mixes: {},
+      radio: { tracks: [] },
+      feed: { blocks: [] },
     };
     const json = (value, status = 200, extra) => {
-      const gzip=state.gzip && request.headers["accept-encoding"]==="gzip";
+      const gzip = state.gzip && request.headers["accept-encoding"] === "gzip";
       response.writeHead(status, {
         "Content-Type": "application/json",
-        ...(gzip && {"Content-Encoding":"gzip"}),
+        ...(gzip && { "Content-Encoding": "gzip" }),
         ...extra,
       });
       const body = JSON.stringify(value);
@@ -177,20 +189,26 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           return response.write(partial, () => response.destroy());
         return response.end(partial);
       }
-      const bytes=gzip?gzipSync(body):Buffer.from(body);
-      state.traffic.push({path,wire:bytes.length,decoded:Buffer.byteLength(body)});
-      response.end(state.badGzip && gzip ? bytes.subarray(0,-2) : bytes);
+      const bytes = gzip ? gzipSync(body) : Buffer.from(body);
+      state.traffic.push({
+        path,
+        wire: bytes.length,
+        decoded: Buffer.byteLength(body),
+      });
+      response.end(state.badGzip && gzip ? bytes.subarray(0, -2) : bytes);
     };
     const bytes = (buffer, list, type) => {
       const etag = '"' + sha(buffer) + '"';
       const start = /^bytes=(\d+)-$/.exec(request.headers.range ?? "")?.[1];
       list.push(request.headers.range ?? null);
-      if (start && Number(start) < buffer.length) {
+      if (start && Number(start) < buffer.length && !state.ignoreRange) {
         response.writeHead(206, {
-          ETag: etag,
+          ETag: state.badVersion ? '"different"' : etag,
           "Content-Type": type,
           "Content-Length": buffer.length - Number(start),
-          "Content-Range": `bytes ${start}-${buffer.length - 1}/${buffer.length}`,
+          "Content-Range": state.badRange
+            ? "bytes 0-5/6"
+            : `bytes ${start}-${buffer.length - 1}/${buffer.length}`,
         });
         response.end(buffer.subarray(Number(start)));
       } else {
@@ -200,10 +218,10 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           "Content-Type": type,
           ...(!gate?.unknownSize && { "Content-Length": buffer.length }),
         });
-        if (state.cutAudio && list===state.audioRequests) {
-          state.cutAudio=false;
-          response.write(buffer.subarray(0,8));
-          setTimeout(()=>response.destroy(),50);
+        if (state.cutAudio && list === state.audioRequests) {
+          state.cutAudio = false;
+          response.write(buffer.subarray(0, 8));
+          setTimeout(() => response.destroy(), 50);
         } else if (gate) {
           state.streamGate = null;
           response.write(buffer.subarray(0, 4096));
@@ -224,6 +242,14 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         : json({ detail: "Incorrect credentials" }, 401);
     }
     if (path === "/api/auth/refresh") {
+      if (state.refresh === "redirect")
+        return response.writeHead(307, { Location: "/api/elsewhere" }).end();
+      if (state.refresh === "other")
+        return json({ ...account, id: track.id }, 200, {
+          "Set-Cookie": "ms_access=other",
+        });
+      if (state.refresh === "busy")
+        return json({}, 429, { "Retry-After": "120" });
       return request.headers.cookie?.includes("ms_refresh=fixture-refresh")
         ? json(account, 200, { "Set-Cookie": cookies })
         : json({ detail: "Signed out" }, 401);
@@ -261,15 +287,18 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           ? {
               // Keep the downloaded track out of the online shelf so the offline
               // restart still exercises the Downloads fallback.
-              blocks: state.present && otherTracks.length
-                ? [{
-                    key: "topTracks",
-                    baseKey: "topTracks",
-                    zone: "Browse",
-                    layout: "Chart",
-                    tracks: otherTracks.slice(0, 10),
-                  }]
-                : [],
+              blocks:
+                state.present && otherTracks.length
+                  ? [
+                      {
+                        key: "topTracks",
+                        baseKey: "topTracks",
+                        zone: "Browse",
+                        layout: "Chart",
+                        tracks: otherTracks.slice(0, 10),
+                      },
+                    ]
+                  : [],
               stats,
             }
           : {
@@ -335,7 +364,9 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       return json(
         {
           uploaded: [],
-          failed: [{ fileName, code: "conflict", reason: "Already in library" }],
+          failed: [
+            { fileName, code: "conflict", reason: "Already in library" },
+          ],
         },
         409,
       );
@@ -346,7 +377,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         {
           id: "yandex",
           name: "Yandex Music",
-          capabilities: { tracks: true, albums: true, playlist: true, audio: true },
+          capabilities: {
+            tracks: true,
+            albums: true,
+            playlist: true,
+            audio: true,
+          },
           status: "ready",
           audioStatus: "ready",
         },
@@ -356,8 +392,24 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         {
           source: "yandex",
           groups: [
-            [{ source: "yandex", id: "1", title: "Yandex Track", artist: artist.name, duration: 65 }],
-            [{ source: "yandex", id: "2", title: "Another Yandex Track", artist: artist.name, duration: 185 }],
+            [
+              {
+                source: "yandex",
+                id: "1",
+                title: "Yandex Track",
+                artist: artist.name,
+                duration: 65,
+              },
+            ],
+            [
+              {
+                source: "yandex",
+                id: "2",
+                title: "Another Yandex Track",
+                artist: artist.name,
+                duration: 185,
+              },
+            ],
           ],
         },
         200,
@@ -365,44 +417,60 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       );
     if (path === "/api/favorites")
       return json(pagina(state.favorite ? [currentTrack()] : []));
-    if (path==="/api/sync/status" && state.modern) return json(revisions,state.statusCode??200);
-    if (path==="/api/sync/state") {
-      if (url.searchParams.get("catalogRevision")!==state.catalogRevision) return json({},412);
+    if (path === "/api/sync/status" && state.modern)
+      return json(revisions, state.statusCode ?? 200);
+    if (path === "/api/sync/state") {
+      if (url.searchParams.get("catalogRevision") !== state.catalogRevision)
+        return json({}, 412);
       if (state.conflict) {
-        state.conflict=false;
-        state.catalogRevision+="x";
-        return json({},412);
+        state.conflict = false;
+        state.catalogRevision += "x";
+        return json({}, 412);
       }
-      return json({...revisions,...personal,favoriteIds:state.favorite?[track.id]:[],playlistAssets:[],...state.override});
-    }
-    if(path==="/api/sync/identity") return json({serverId,userId:user.id});
-    if (path === "/api/sync/snapshot")
       return json({
-        protocol: 1,
-        serverId,
-        user: account,
-        tracks: state.present ? [currentTrack()] : [],
-        files: state.present && !state.malformed ? [file()] : [],
-        albums: [],
-        artists: [],
-        playlists: [],
-        genres: [],
-        savedLibrary: [],
-        libraryFolders: [],
-        libraryOrder: {},
-        playlistTracks: {},
-        generatedAt: "2026-01-01T00:00:00Z",
-        assets: [],
-        vectorVersion: state.vectorVersion,
-        lyrics: state.present ? { [track.id]: text } : {},
-        waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
-        radio: { tracks: [] },
-        mixes: {},
-        ...(state.modern && {...personal,assets:state.assets??[]}),
-      },200,state.modern && !state.noHeaders ? {
-        "X-Caimack-Catalog-Revision":state.headerRevision??state.catalogRevision,
-        "X-Caimack-State-Revision":state.stateRevision,
-      }:{});
+        ...revisions,
+        ...personal,
+        favoriteIds: state.favorite ? [track.id] : [],
+        playlistAssets: [],
+        ...state.override,
+      });
+    }
+    if (path === "/api/sync/identity")
+      return json({ serverId, userId: user.id });
+    if (path === "/api/sync/snapshot")
+      return json(
+        {
+          protocol: 1,
+          serverId,
+          user: account,
+          tracks: state.present ? [currentTrack()] : [],
+          files: state.present && !state.malformed ? [file()] : [],
+          albums: [],
+          artists: [],
+          playlists: [],
+          genres: [],
+          savedLibrary: [],
+          libraryFolders: [],
+          libraryOrder: {},
+          playlistTracks: {},
+          generatedAt: "2026-01-01T00:00:00Z",
+          assets: [],
+          vectorVersion: state.vectorVersion,
+          lyrics: state.present ? { [track.id]: text } : {},
+          waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
+          radio: { tracks: [] },
+          mixes: {},
+          ...(state.modern && { ...personal, assets: state.assets ?? [] }),
+        },
+        200,
+        state.modern && !state.noHeaders
+          ? {
+              "X-Caimack-Catalog-Revision":
+                state.headerRevision ?? state.catalogRevision,
+              "X-Caimack-State-Revision": state.stateRevision,
+            }
+          : {},
+      );
     if (path === "/api/sync/vectors") {
       state.vectorRequests.push(url.searchParams.get("version"));
       const etag =
