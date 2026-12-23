@@ -25,8 +25,8 @@ import app.caimack.session.SessionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -92,18 +92,18 @@ abstract class ContainerJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val container = (application as CaimackApp).container
         work = container.scope.launch {
-            val session = container.session.state.first { it !is SessionState.Restoring }
-            if (session is SessionState.SignedIn) {
-                try {
-                    run()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.w("Caimack", "${javaClass.simpleName} failed", error)
-                }
+            try {
+                val session = container.session.state.first { it !is SessionState.Restoring }
+                if (session is SessionState.SignedIn) run()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("Caimack", "${javaClass.simpleName} failed", error)
+            } finally {
+                // A changed limit or owner can cancel just the selection. Only onStopJob
+                // cancels this coroutine and releases the job on the scheduler's side.
+                if (isActive) jobFinished(params, false)
             }
-            ensureActive()
-            jobFinished(params, false)
         }
         return true
     }
