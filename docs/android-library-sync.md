@@ -162,8 +162,8 @@ binding, rejected actions, merged playlist changes and separate audio/tag
 versions. Android unit tests cover offline catalog contracts and network address
 restrictions.
 
-See [offline traffic measurements](offline-traffic.md) for the shared Android
-and Desktop fixture and the HTTPS, idle and resume checks.
+Use the [local sync fixture](../scripts/offline/README.md) to test HTTPS,
+network restrictions and interrupted downloads on Android and Desktop.
 
 ### Fixture-based device checks
 

@@ -25,7 +25,7 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Optional two-client traffic fixture. See docs/offline-traffic.md. */
+/** Optional two-client traffic fixture. See scripts/offline/README.md. */
 class OfflineTrafficDeviceTest {
     private class Metric {
         val calls = AtomicLong()

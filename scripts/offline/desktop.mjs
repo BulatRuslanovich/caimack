@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Run from the repository root with Node 24. See docs/offline-traffic.md.
+// Run from the repository root with Node 24. See scripts/offline/README.md.
 import assert from "node:assert/strict";
 import { readFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
