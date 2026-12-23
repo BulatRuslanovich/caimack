@@ -139,20 +139,27 @@ pub async fn export(
     ).bind(user);
     out.array("recent", recent.fetch(&mut *tx)).await?;
 
-    let assets = sqlx::query_as::<_, (String, String)>(if expected.is_some() {
-        "SELECT 'api/playlists/'||id||'/cover', cover_path FROM playlists
-         WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)"
-    } else {
-        "SELECT 'api/albums/'||id||'/cover',cover_path FROM albums WHERE cover_path IS NOT NULL
-         UNION ALL SELECT 'api/artists/'||id||'/image',image_path FROM artists WHERE image_path IS NOT NULL
-         UNION ALL SELECT 'api/playlists/'||id||'/cover',cover_path FROM playlists
-          WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)"
-    })
-    .bind(user);
+    let assets = sqlx::query_as::<_, (String, String, Option<String>)>(
+        "SELECT url, path, fingerprint FROM (
+           SELECT 'api/playlists/'||id||'/cover' AS url, cover_path AS path FROM playlists
+           WHERE cover_path IS NOT NULL AND (user_id=$1 OR is_public)
+           UNION ALL SELECT 'api/albums/'||id||'/cover',cover_path FROM albums
+           WHERE $2 AND cover_path IS NOT NULL
+           UNION ALL SELECT 'api/artists/'||id||'/image',image_path FROM artists
+           WHERE $2 AND image_path IS NOT NULL
+         ) visible LEFT JOIN sync_image_index USING(path)",
+    )
+    .bind(user)
+    .bind(expected.is_none());
     let assets = assets
         .fetch(&mut *tx)
-        .map_ok(|(path, file)| async move {
-            Ok(revisions::fingerprint(storage, &file).await.map(|version| Asset { path, version }))
+        .map_ok(|(path, file, indexed)| async move {
+            // Existing installations can export before the first post-upgrade scan.
+            let version = match indexed {
+                Some(version) => Some(version),
+                None => revisions::fingerprint(storage, &file).await,
+            };
+            Ok(version.filter(|value| !value.is_empty()).map(|version| Asset { path, version }))
         })
         .try_buffered(8)
         .try_filter_map(|asset| ready(Ok(asset)));

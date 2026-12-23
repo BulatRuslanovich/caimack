@@ -69,13 +69,15 @@ pub(super) async fn fill_missing(
         .await?;
         let Some(set) = set else { continue };
         let mut cover = PreparedCover::save(storage, COVER_DIRECTORY, &set).await?;
+        let mut tx = db.begin().await?;
         let updated = sqlx::query("UPDATE albums SET cover_path = $2 WHERE id = $1 AND cover_path IS NULL")
             .bind(id)
             .bind(cover.path())
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
         if updated.rows_affected() > 0 {
-            cover.persist();
+            cover.publish(&mut tx).await?;
+            tx.commit().await?;
             tracing::debug!(album_id = %id, "Album cover loaded from the music folder");
         }
         handled.insert(id);

@@ -136,7 +136,7 @@ impl Target {
         };
         // Once COMMIT is sent its outcome can be unknown to a cancelled request.
         if let Some(cover) = &mut prepared {
-            cover.persist();
+            cover.publish(&mut tx).await?;
         }
         tx.commit().await?;
         if let Some(old) = old {

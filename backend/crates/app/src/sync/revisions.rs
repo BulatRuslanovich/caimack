@@ -42,8 +42,7 @@ pub async fn status(db: &mut PgConnection, user: Uuid, enabled: bool) -> AppResu
 
 pub(super) async fn fingerprint(storage: &Storage, file: &str) -> Option<String> {
     let path = storage.resolve(file).ok()?;
-    let bytes = tokio::fs::read(path).await.ok()?;
-    Some(super::hash(&bytes))
+    tokio::task::spawn_blocking(move || crate::storage::hash_file(&path)).await.ok()?.ok().map(|(_, hash)| hash)
 }
 
 /// The scanner, never status, handles edits made outside the application.

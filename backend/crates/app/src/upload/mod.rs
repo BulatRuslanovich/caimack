@@ -217,11 +217,11 @@ impl Uploads {
         };
         // A lost COMMIT acknowledgement can still mean the track was published.
         // Leave its files available once the transaction can become visible.
+        if let Some(mut cover) = cover {
+            cover.publish(&mut tx).await?;
+        }
         if let Some(mut upload) = cleanup {
             upload.persist();
-        }
-        if let Some(mut cover) = cover {
-            cover.persist();
         }
         tx.commit().await.map_err(|error| AppError::internal(UnconfirmedCommit(error)))?;
         Ok(saved)

@@ -198,14 +198,7 @@ impl Storage {
 
     pub async fn save_renditions(&self, directory: &str, owner: Uuid, renditions: &[Rendition]) -> AppResult<String> {
         let full_path = format!("{directory}/{}.webp", owner.simple());
-        let base_edge = renditions
-            .iter()
-            .map(|r| r.edge)
-            .filter(|&edge| edge != LARGE_EDGE)
-            .max()
-            .or_else(|| renditions.iter().map(|r| r.edge).max())
-            .ok_or_else(|| AppError::Internal(anyhow::anyhow!("An image needs at least one rendition")))?;
-
+        let base_edge = base_rendition(renditions)?.edge;
         for rendition in renditions {
             let relative = if rendition.edge == base_edge {
                 full_path.clone()
@@ -309,6 +302,15 @@ async fn write_hashed(
     file.flush().await.context("Could not write the upload")?;
 
     Ok((size, hex_lower(&hasher.finalize())))
+}
+
+pub(crate) fn base_rendition(renditions: &[Rendition]) -> AppResult<&Rendition> {
+    renditions
+        .iter()
+        .filter(|image| image.edge != LARGE_EDGE)
+        .max_by_key(|image| image.edge)
+        .or_else(|| renditions.iter().max_by_key(|image| image.edge))
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("An image needs at least one rendition")))
 }
 
 pub fn hash_file(path: &Path) -> std::io::Result<(i64, String)> {
