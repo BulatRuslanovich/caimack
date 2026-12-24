@@ -55,6 +55,7 @@ class LibraryTree(
 ) : MediaLibrarySession.Callback {
     private val lifetime = kotlinx.coroutines.SupervisorJob(container.scope.coroutineContext[kotlinx.coroutines.Job])
     private val commands = java.util.concurrent.atomic.AtomicLong()
+    private val appPackage = context.packageName
 
     fun release() { lifetime.cancel() }
 
@@ -96,6 +97,16 @@ class LibraryTree(
             !session.isAutomotiveController(controller) && !session.isAutoCompanionController(controller)) {
             val book = container.audiobookPlayback.state.value
             if (book != null && (book.playing || book.buffering)) return SessionError.ERROR_INVALID_STATE
+        }
+        // App commands are counted at the tap, before the controller posts them to the session.
+        if (controller.packageName != appPackage || session.isMediaNotificationController(controller)) {
+            when (playerCommand) {
+                Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP, Player.COMMAND_SET_MEDIA_ITEM,
+                Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD -> container.player.requests.invalidate()
+            }
         }
         if (playerCommand == Player.COMMAND_SEEK_TO_NEXT || playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
             onExplicitNext()

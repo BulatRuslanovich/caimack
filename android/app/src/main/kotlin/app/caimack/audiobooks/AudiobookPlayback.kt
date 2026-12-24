@@ -47,6 +47,7 @@ internal class AudiobookPlayback(
     private val account: () -> AudiobookAccount?,
     private val stopMusic: suspend () -> Unit,
     private val routeBook: (ConnectCommand.PlayAudiobook) -> Boolean,
+    private val cancelPendingMusic: () -> Unit,
 ) {
     private var connection: ListenableFuture<MediaController>? = null
     private var start: Job? = null
@@ -73,12 +74,14 @@ internal class AudiobookPlayback(
 
     fun toggle(book: Audiobook) {
         val active = state.value
+        if (active?.bookId == book.id) cancelPendingMusic()
         if (active?.bookId == book.id && route(active, playing = !active.playing, keepPosition = true)) return
         if (active?.bookId == book.id && (active.playing || active.buffering)) controller()?.pause()
         else play(book)
     }
 
     fun play(book: Audiobook, chapterId: String? = null) {
+        cancelPendingMusic()
         val visible = remote
         if (visible != null && localState == null) {
             val target = chapterId ?: book.progress?.takeUnless { it.completed }?.chapterId ?: book.chapters.firstOrNull()?.id ?: return
@@ -123,6 +126,7 @@ internal class AudiobookPlayback(
     }
 
     suspend fun receiveHandoff(command: ConnectCommand.PlayAudiobook) {
+        cancelPendingMusic()
         val owner = checkNotNull(account())
         start?.cancel()
         val player = connect()

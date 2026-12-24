@@ -29,7 +29,6 @@ import androidx.core.content.edit
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.Track
 import app.caimack.session.SessionState
 import app.caimack.ui.Appearance
@@ -52,6 +51,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -519,22 +519,23 @@ class WidgetActions : BroadcastReceiver() {
             LIKE -> like(context)
             MY_RADIO, DAILY_MIX -> {
                 val done = goAsync()
-                container.scope.launch {
+                val requested = player.requests.begin()
+                container.scope.launch(Dispatchers.Main) {
                     try {
                         val session = container.session.state.first { it !is SessionState.Restoring }
+                        if (!requested()) return@launch
                         if (session !is SessionState.SignedIn) {
                             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             return@launch
                         }
+                        val current = container.beginPlaybackRequest()
                         runCatching { container.refreshCapabilities() }
-                        if (!container.recommendationsEnabled.value) return@launch
+                        if (!current() || !container.recommendationsEnabled.value) return@launch
                         if (intent.action == MY_RADIO) {
-                            runCatching { container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) }.getOrNull()
-                                ?.takeIf { it.tracks.isNotEmpty() }
-                                ?.let { player.playMyRadio(it) }
+                            container.startRadioIfCurrent(current)
                         } else {
                             runCatching { container.api.homeMix("daily").tracks }.getOrNull()
-                                ?.takeIf { it.isNotEmpty() }
+                                ?.takeIf { current() && it.isNotEmpty() }
                                 ?.let { player.play(it, 0, "widget") }
                         }
                     } finally {

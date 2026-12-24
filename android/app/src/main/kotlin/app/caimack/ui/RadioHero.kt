@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.Track
 import kotlinx.coroutines.launch
 
@@ -112,15 +111,12 @@ internal fun RadioHero(candidates: List<Track>) {
                         if (active) container.player.toggle()
                         else {
                             starting = true
+                            val current = container.beginPlaybackRequest()
                             scope.launch {
                                 try {
-                                    val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
-                                    if (batch.tracks.isEmpty()) Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
-                                    else container.player.playMyRadio(batch)
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
+                                    container.startRadioIfCurrent(current) {
+                                        Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
+                                    }
                                 } finally { starting = false }
                             }
                         }

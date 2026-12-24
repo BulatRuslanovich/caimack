@@ -23,6 +23,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.session.legacy.MediaBrowserCompat as LegacyBrowser
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
+import app.caimack.api.ConnectCommand
 import app.caimack.api.Paged
 import app.caimack.api.RadioBatch
 import app.caimack.api.RecommendedTrack
@@ -40,6 +41,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -345,12 +348,79 @@ class CarMediaSessionDeviceTest {
         }
     }
 
+    @Test fun delayedTrackRadioCannotOverrideANewerAlbumOrPause() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture(radioRequest = {
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }) {
+            val player = container.player
+            val original = player.remoteRoute
+            val commands = mutableListOf<ConnectCommand>()
+            onMain { player.remoteRoute = { commands.add(it) } }
+            try {
+                runBlocking {
+                    val radio = async(Dispatchers.Main) {
+                        container.startRadioIfCurrent(container.beginPlaybackRequest(), songs.first()) {
+                            fail("A superseded radio request reported an error")
+                        }
+                    }
+                    try {
+                        assertTrue(started.await(10, TimeUnit.SECONDS))
+                        onMain {
+                            player.play(voice, 1)
+                            player.pause()
+                        }
+                    } finally {
+                        release.countDown()
+                    }
+                    radio.await()
+                    assertEquals(2, commands.size)
+                    assertEquals(voice.map { it.id }, (commands.first() as ConnectCommand.Play).trackIds)
+                    assertEquals(ConnectCommand.SetPlaying(false), commands.last())
+
+                    withContext(Dispatchers.Main) {
+                        container.startRadioIfCurrent(container.beginPlaybackRequest(), songs.first())
+                    }
+                    assertEquals(ConnectCommand.StartRadio(songs.first().id), commands.last())
+                }
+            } finally {
+                onMain { player.remoteRoute = original }
+            }
+        }
+    }
+
+    @Test fun replayingTheSameSeedInANewQueueStillPrefetchesAutoplay() {
+        val requests = AtomicInteger()
+        fixture(radioRequest = { requests.incrementAndGet() }) {
+            val player = container.player
+            val previous = container.radio.autoplay.value
+            try {
+                runBlocking { container.refreshCapabilities() }
+                container.radio.setAutoplay(true)
+                repeat(2) {
+                    val before = requests.get()
+                    onMain { player.play(songs.take(1), 0) }
+                    await {
+                        requests.get() > before && player.state.value.queue.map { it.id } == songs.map { it.id } &&
+                            player.state.value.playing
+                    }
+                }
+            } finally {
+                container.radio.setAutoplay(previous)
+                onMain { player.stop() }
+            }
+        }
+    }
+
     private fun fixture(
         saved: Boolean = false,
         search: (RecordedRequest) -> List<Track> = { voice },
         online: AtomicBoolean = AtomicBoolean(true),
         audiobookRequest: (() -> Unit)? = null,
         musicRequest: () -> Unit = {},
+        radioRequest: () -> Unit = {},
         offlineStream: () -> Unit = {},
         test: () -> Unit,
     ) {
@@ -370,7 +440,10 @@ class CarMediaSessionDeviceTest {
                         "/api/me/settings" -> json(UserSettings())
                         "/api/favorites" -> json(Paged(songs, songs.size, 1, 200))
                         "/api/search" -> json(SearchResults(tracks = search(request)))
-                        "/api/recommendations/radio" -> json(RadioBatch(tracks = songs.map(::RecommendedTrack)))
+                        "/api/recommendations/radio" -> {
+                            radioRequest()
+                            json(RadioBatch(tracks = songs.map(::RecommendedTrack)))
+                        }
                         "/api/experiments/audiobooks" -> MockResponse.Builder()
                             .body("""{"enabled":${audiobookRequest != null}}""").build()
                         "/api/audiobooks" -> json(listOf(book))

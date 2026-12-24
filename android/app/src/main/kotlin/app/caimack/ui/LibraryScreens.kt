@@ -246,7 +246,8 @@ internal fun TrackPage(
     val failure = stringResource(R.string.error_load)
     var preparing by remember(key) { mutableStateOf(false) }
     // Only the collection key and a compact identity survive Activity recreation.
-    val player by LocalContainer.current.player.state.collectAsStateWithLifecycle()
+    val container = LocalContainer.current
+    val player by container.player.state.collectAsStateWithLifecycle()
     var preparedKey by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var preparedRevision by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var preparedIds by remember(key) { mutableStateOf<List<String>?>(null) }
@@ -260,10 +261,16 @@ internal fun TrackPage(
     val prepare: () -> Unit = {
         if (!preparing) {
             preparing = true
+            val current = container.beginPlaybackRequest()
             preparation = scope.launch {
                 try {
-                    val tracks = collectionTracks { withNetworkRetries { load(it) } }
-                    if (tracks.isNotEmpty()) {
+                    val tracks = collectionTracks { page ->
+                        withNetworkRetries {
+                            if (!current()) throw CancellationException("Playback selection changed")
+                            load(page)
+                        }
+                    }
+                    if (current() && tracks.isNotEmpty()) {
                         val ids = tracks.map { it.id }
                         preparedIds = ids
                         preparedKey = key
@@ -271,7 +278,7 @@ internal fun TrackPage(
                         play(tracks, 0)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { snackbar.showSnackbar(failure) }
+                catch (_: Exception) { if (current()) snackbar.showSnackbar(failure) }
                 finally { preparing = false }
             }
         }

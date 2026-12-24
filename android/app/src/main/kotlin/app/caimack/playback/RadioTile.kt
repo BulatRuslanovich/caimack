@@ -15,13 +15,11 @@ import android.service.quicksettings.TileService
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.session.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class RadioTile : TileService() {
     private val container get() = (application as CaimackApp).container
@@ -45,16 +43,16 @@ class RadioTile : TileService() {
             return
         }
 
-        container.scope.launch {
+        val requested = container.player.requests.begin()
+        container.scope.launch(Dispatchers.Main) {
             val session = container.session.state.first { it !is SessionState.Restoring }
-            if (session !is SessionState.SignedIn) return@launch withContext(Dispatchers.Main) { openApp() }
+            if (!requested()) return@launch
+            if (session !is SessionState.SignedIn) return@launch openApp()
 
-            withContext(Dispatchers.Main) { note(R.string.radio_tile_starting) }
-            val batch = runCatching { container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) }.getOrNull()
-            withContext(Dispatchers.Main) {
-                if (batch == null || batch.tracks.isEmpty()) note(R.string.radio_tile_failed)
-                else container.player.playMyRadio(batch)
-            }
+            val current = container.beginPlaybackRequest()
+            note(R.string.radio_tile_starting)
+            container.startRadioIfCurrent(current) { note(R.string.radio_tile_failed) }
+            if (!current()) render(container.player.state.value)
         }
     }
 

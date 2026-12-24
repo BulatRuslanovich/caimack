@@ -90,6 +90,7 @@ class PlaybackService : MediaLibraryService() {
     private var saveWarnings: Job? = null
     private val fellBack = mutableSetOf<String>()
     private val ticks = Handler(Looper.getMainLooper())
+    private var radioGeneration = -1L
     private var radioSeed: String? = null
     private var radioRequest: Job? = null
     private var radioReactions: Job? = null
@@ -174,11 +175,7 @@ class PlaybackService : MediaLibraryService() {
                 if (event.endReason == "interrupted" || !RadioPolicy.reactsTo(event.type, event.listenedSeconds)) return@collect
                 if (event.type == "trackPlayed" && !progressed.add(event.trackId.orEmpty())) return@collect
                 if (container.radio.state.value.notes.isEmpty()) return@collect
-                radioRefresh?.cancel()
-                radioRefresh = container.scope.launch(Dispatchers.Main) {
-                    delay(350)
-                    continueWithRadio(container, player, refresh = true)
-                }
+                scheduleRadioRefresh(container, player, current)
             }
         }
         exclusive = ExclusiveSession(
@@ -726,8 +723,23 @@ class PlaybackService : MediaLibraryService() {
         container.sleepTimer.cancel()
     }
 
+    private fun scheduleRadioRefresh(container: AppContainer, player: ExoPlayer, generation: Long) {
+        radioRefresh?.cancel()
+        radioRefresh = container.scope.launch(Dispatchers.Main) {
+            delay(350)
+            if (container.radio.state.value.generation == generation) continueWithRadio(container, player, refresh = true)
+        }
+    }
+
     private fun continueWithRadio(container: AppContainer, player: ExoPlayer, refresh: Boolean = false) {
-        if (container.radio.state.value.downloadedOnly) return
+        val state = container.radio.state.value
+        // A new queue may start on the very same song as the one it replaced.
+        if (radioGeneration != state.generation) {
+            radioRequest?.cancel()
+            radioSeed = null
+            radioGeneration = state.generation
+        }
+        if (state.downloadedOnly) return
         if (container.connect.isRemote || container.libraryCache.offline.value) return
         if (player.currentMediaItem?.offlineQueue == true || (container.syncStore.active && !container.sync.network.available())) return
         if (!container.radio.autoplay.value || player.repeatMode != Player.REPEAT_MODE_OFF || player.mediaItemCount == 0) return
@@ -758,7 +770,6 @@ class PlaybackService : MediaLibraryService() {
         if (!container.recommendationsEnabled.value) return
         radioRequest?.cancel()
         radioSeed = seed
-        val state = container.radio.state.value
         val notes = state.notes
         val retained = if (refresh) RadioPolicy.retained(order, player.currentMediaItemIndex) { index ->
             player.getMediaItemAt(index).radioEntry() != null ||
@@ -780,19 +791,15 @@ class PlaybackService : MediaLibraryService() {
             val fresh = batch.tracks.map { it.track }.filter { it.id !in excluded }
             if (fresh.isEmpty()) return@launch
 
-            fresh.forEach { container.tracks[it.id] = it }
             withContext(Dispatchers.Main) {
-                if (container.radio.state.value.generation != state.generation ||
+                if (container.radio.state.value.generation != state.generation || container.connect.isRemote ||
                     !container.radio.autoplay.value || player.repeatMode != Player.REPEAT_MODE_OFF) return@withContext
                 if (idsOf(player) != queued || player.currentMediaItem?.mediaId != seed || player.shuffleModeEnabled != shuffled) {
                     radioSeed = null
-                    radioRefresh?.cancel()
-                    radioRefresh = container.scope.launch(Dispatchers.Main) {
-                        delay(350)
-                        continueWithRadio(container, player, refresh = true)
-                    }
+                    scheduleRadioRefresh(container, player, state.generation)
                     return@withContext
                 }
+                fresh.forEach { container.tracks[it.id] = it }
                 if (refresh) {
                     queued.indices.reversed().filter { it !in retained }.forEach { player.removeMediaItem(it) }
                 }
@@ -963,6 +970,7 @@ class PlaybackService : MediaLibraryService() {
             container.tracks[track.id] = track
             return resolve(container, track.toMediaItem(container.media))
         }
+        container.player.requests.onCommand(command)
         when (command) {
             is ConnectCommand.PlayAudiobook -> error("Audiobook command reached the music renderer")
             is ConnectCommand.SetPlaying -> {
@@ -981,7 +989,9 @@ class PlaybackService : MediaLibraryService() {
             is ConnectCommand.SetShuffle -> player.shuffleModeEnabled = command.shuffle
             is ConnectCommand.SetRepeat -> player.repeatMode = repeatModeOf(command.repeat)
             is ConnectCommand.Play -> {
+                val current = container.beginPlaybackRequest()
                 val tracks = container.connect.lookup(command.trackIds)
+                check(current()) { "Playback selection changed" }
                 container.tracks.stage(tracks)
                 signals.tracker.checkpoint()
                 signals.tracker.discard()
@@ -1024,9 +1034,11 @@ class PlaybackService : MediaLibraryService() {
             ConnectCommand.Clear -> { container.radio.reset(); player.pause(); player.stop(); player.clearMediaItems() }
             ConnectCommand.ClearUpcoming -> player.clearUpcomingItems()
             is ConnectCommand.StartRadio -> {
+                val current = container.beginPlaybackRequest()
                 val seed = command.seedTrackId?.let { container.connect.lookup(listOf(it)).single() }
                 val mode = if (command.seedTrackId == null) "personal" else "track"
                 val batch = container.radio(RadioRequest(command.seedTrackId, emptyList(), radioMode = mode))
+                check(current()) { "Playback selection changed" }
                 val tracks = listOfNotNull(seed) + batch.tracks.map { it.track }.filter { it.id != seed?.id }
                 check(tracks.isNotEmpty()) { "The radio is empty" }
                 container.radio.start(command.seedTrackId, batch)

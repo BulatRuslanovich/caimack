@@ -419,7 +419,7 @@ class AppContainer(context: Context) {
     internal val audiobookPlayback by lazy {
         AudiobookPlayback(context.applicationContext, scope, audiobookStore, {
             if (audiobooksEnabled.value) audiobookAccount() else null
-        }, connect::pauseForAudiobook, connect::routeBook)
+        }, connect::pauseForAudiobook, connect::routeBook, player.requests::invalidate)
     }
 
     private fun applyAudiobookExperiment(enabled: Boolean) {
@@ -639,6 +639,33 @@ class AppContainer(context: Context) {
             activityWriter.drain()
             signals.send()
             playbackSync.flush()
+        }
+    }
+
+    internal fun beginPlaybackRequest(): () -> Boolean {
+        val current = player.requests.begin()
+        val sameDevice = connect.captureSelection()
+        val owner = accountKey
+        return { current() && sameDevice() && accountKey == owner }
+    }
+
+    // The caller reserves the request at the tap, before dispatching any work.
+    internal suspend fun startRadioIfCurrent(current: () -> Boolean, seed: Track? = null, onFailure: () -> Unit = {}) {
+        if (!current()) return
+        val batch = withContext(Dispatchers.IO) {
+            val mode = if (seed == null) "personal" else "track"
+            try {
+                radio(RadioRequest(seed?.id, emptyList(), radioMode = mode))
+            } catch (_: Exception) {
+                ensureActive()
+                null
+            }
+        }
+        if (!current()) return
+        when {
+            batch == null || (seed == null && batch.tracks.isEmpty()) -> onFailure()
+            seed != null -> player.startRadio(seed, batch)
+            else -> player.playMyRadio(batch)
         }
     }
 

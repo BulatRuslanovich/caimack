@@ -401,6 +401,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
 
     suspend fun command(command: ConnectCommand, revision: Long? = null) {
         val target = current.value.selectedId ?: return
+        container.player.requests.onCommand(command)
         send(target, command, revision, command.musicHandoff())
     }
 
@@ -409,6 +410,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         if (target == null) {
             container.player.enqueueAll(tracks)
         } else {
+            if (tracks.isNotEmpty()) container.player.requests.invalidate()
             val selected = selection
             for (track in tracks) {
                 send(target, ConnectCommand.Enqueue(track.id, next = false), expectedSelection = selected)

@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.TasteRuleRequest
 import app.caimack.api.Track
 import kotlinx.coroutines.Dispatchers
@@ -116,13 +115,10 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
         }
         TrackDownloadAction(track, onDismiss)
         if (!downloadedOnly && recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
+            val current = container.beginPlaybackRequest()
             onDismiss()
-            container.scope.launch {
-                val radio = runCatching { container.radio(RadioRequest(track.id, emptyList(), radioMode = "track")) }.getOrNull()
-                withContext(Dispatchers.Main) {
-                    if (radio == null) say(resources.getString(R.string.radio_failed))
-                    else container.player.startRadio(track, radio)
-                }
+            container.scope.launch(Dispatchers.Main) {
+                container.startRadioIfCurrent(current, track) { say(resources.getString(R.string.radio_failed)) }
             }
         }
 

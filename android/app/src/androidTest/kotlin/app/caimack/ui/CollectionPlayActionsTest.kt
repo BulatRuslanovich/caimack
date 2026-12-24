@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.AppContainer
 import app.caimack.CaimackApp
 import app.caimack.R
 import app.caimack.api.ConnectCommand
+import app.caimack.api.Paged
 import app.caimack.api.Track
 import app.caimack.playback.PlayerState
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -91,5 +95,43 @@ class CollectionPlayActionsTest {
         compose.onNodeWithContentDescription(playLabel).assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription(pauseLabel).assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, starts); assertEquals(listOf("b", "c", "a"), state.queue.map { it.id }) }
+    }
+
+    @Test fun lateCollectionResponseCannotReplaceAnExplicitTrackSelection() {
+        container = (context.applicationContext as CaimackApp).container
+        previousRoute = container.player.remoteRoute
+        val selections = mutableListOf<String>()
+        container.player.remoteRoute = { command ->
+            if (command is ConnectCommand.Play) selections += command.trackIds[command.index]
+            true
+        }
+        publish(PlayerState())
+        val response = CompletableDeferred<Unit>()
+        val snackbar = SnackbarHostState()
+        var loads = 0
+        compose.setContent {
+            CaimackTheme {
+                CompositionLocalProvider(LocalContainer provides container, LocalSnackbar provides snackbar) {
+                    TrackPage("delayed-collection", null, "Empty", null, { list, index ->
+                        container.player.play(list, index)
+                    }) { page ->
+                        if (++loads == 2) response.await()
+                        Paged(tracks, tracks.size, page, tracks.size)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(playLabel).performClick()
+        compose.onNodeWithText(context.getString(R.string.tracks_preparing)).assertIsDisplayed()
+        compose.onNodeWithText("b").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("b"), selections)
+            response.complete(Unit)
+        }
+        compose.onNodeWithText(context.getString(R.string.tracks_preparing)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("b"), selections) }
+        // A fresh play-all action should still work.
+        compose.onNodeWithContentDescription(playLabel).performClick()
+        compose.runOnIdle { assertEquals(listOf("b", "a"), selections) }
     }
 }

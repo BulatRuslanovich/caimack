@@ -166,6 +166,10 @@ class Downloads(
 
     fun refreshOwner() {
         publishPreparing()
+        current.value = indexedEntries()
+    }
+
+    private fun indexedEntries(): Map<String, Offline> {
         val prefix = owner()
         val entries = mutableMapOf<String, Offline>()
         if (prefix != null) for ((key, entry) in indexed) {
@@ -173,7 +177,7 @@ class Downloads(
             if (key.startsWith(prefix) && (key.startsWith(prefix + "manual:") || track.id !in entries))
                 entries[track.id] = entry
         }
-        current.value = entries
+        return entries
     }
 
     private fun sources(id: String) = CacheDataSource.Factory().setCache(cache)
@@ -273,7 +277,8 @@ class Downloads(
 
     fun completed(trackId: String): Download? = entry(trackId)?.takeIf { it.done }?.download
 
-    fun tracks(): List<Track> = (libraryEntries() + current.value.values.filter(::visible))
+    // A media browser can open Downloads as soon as completed() succeeds, before the next UI snapshot.
+    fun tracks(): List<Track> = (libraryEntries() + indexedEntries().values)
         .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     internal class ManualBatch {

@@ -197,7 +197,7 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
     fun startRadio() {
         editing = Editing.None
         radioLoading = true
-        val sameDevice = container.connect.captureSelection()
+        val current = container.beginPlaybackRequest()
         scope.launch {
             val sessionId = UUID.randomUUID().toString()
             playlistResult { container.radio(RadioRequest(null, emptyList(), sessionId = sessionId, playlistId = loaded.id, radioMode = "playlist")) }
@@ -206,14 +206,14 @@ private fun PlaylistContent(loaded: PlaylistDetail, play: (List<Track>, Int) -> 
                         playlist.tracks.find { it.id == id } ?:
                             playlistResult { container.api.lookupTracks(TrackLookup(listOf(id))).firstOrNull() }.getOrNull()
                     }
-                    if (!sameDevice()) return@onSuccess
+                    if (!current()) return@onSuccess
                     when {
                         batch.playlistSeedCount == 0 -> say(resources.getString(R.string.playlist_radio_no_audio))
                         seed == null && batch.tracks.isEmpty() -> say(resources.getString(R.string.playlist_radio_empty))
                         else -> container.player.startPlaylistRadio(loaded.id, sessionId, seed, batch)
                     }
                 }
-                .onFailure { say(resources.getString(R.string.radio_failed)) }
+                .onFailure { if (current()) say(resources.getString(R.string.radio_failed)) }
             radioLoading = false
         }
     }
