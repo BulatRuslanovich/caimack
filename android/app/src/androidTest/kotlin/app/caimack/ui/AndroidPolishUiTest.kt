@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
@@ -12,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -22,6 +24,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
+import app.caimack.R
+import app.caimack.audiobooks.Audiobook
+import app.caimack.audiobooks.AudiobookCatalog
+import app.caimack.audiobooks.AudiobookChapter
+import app.caimack.audiobooks.AudiobookProgress
 import app.caimack.api.Track
 import app.caimack.api.LyricLine
 import app.caimack.api.LyricWord
@@ -51,6 +58,51 @@ class AndroidPolishUiTest {
         File(context.cacheDir, "polish-$name.png").outputStream().use {
             instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun continueBookUsesThePagePaletteAndKeepsChapterAndPlayVisible() {
+        val book = Audiobook("book", "Марсианин", author = "Энди Уир", narrator = "Игорь Князев",
+            durationMs = 45_200_000, chapters = listOf(
+                AudiobookChapter("one", "Перелёт", 8_000_000, 0, "/one"),
+                AudiobookChapter("two", "На Марсе", 37_200_000, 0, "/two"),
+            ), progress = AudiobookProgress("two", 600_000, 1))
+        val catalog = AudiobookCatalog(books = listOf(book), ready = true)
+        val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag("ru")) }
+        val localized = context.createConfigurationContext(config)
+        var width by mutableIntStateOf(360)
+        var destination: Any? = null
+        compose.setContent {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val density = Density(constraints.maxWidth.toFloat() / width)
+                CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config,
+                    LocalDensity provides density, LocalContainer provides container, LocalNavigate provides { destination = it }) {
+                    CaimackTheme(dark = width >= 600, colorway = Colorway.Midnight) {
+                        Surface(Modifier.testTag("book-section"), color = LocalPalette.current.background) {
+                            LazyColumn { homeAudiobook(catalog) }
+                        }
+                    }
+                }
+            }
+        }
+        for (size in listOf(360, 800)) {
+            compose.runOnIdle { width = size }
+            val title = compose.onNodeWithText(book.title, useUnmergedTree = true).assertIsDisplayed()
+            val chapter = compose.onNodeWithText("На Марсе", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            val play = compose.onNodeWithContentDescription(localized.getString(R.string.action_play)).assertIsDisplayed()
+            val titleBounds = title.fetchSemanticsNode().boundsInRoot
+            val chapterBounds = chapter.fetchSemanticsNode().boundsInRoot
+            if (size < 600) assertTrue(chapterBounds.top >= titleBounds.bottom)
+            else assertTrue(chapterBounds.left >= titleBounds.right)
+            assertTrue(play.fetchSemanticsNode().boundsInRoot.left >= titleBounds.right)
+            val bitmap = compose.onNodeWithTag("book-section").captureToImage().asAndroidBitmap()
+            val background = paletteOf(Colorway.Midnight, dark = size >= 600).background
+            assertEquals(background.toArgb(), bitmap.getPixel(bitmap.width / 2, bitmap.height - 2))
+            File(context.cacheDir, "polish-book-$size.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        compose.onNodeWithText(book.title).performClick()
+        compose.runOnIdle { assertEquals(AudiobookRoute(book.id), destination) }
     }
 
     @Test fun versionWarningCanBeDismissed() {

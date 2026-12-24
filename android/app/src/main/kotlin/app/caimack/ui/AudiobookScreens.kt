@@ -18,6 +18,7 @@ import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,7 +42,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +104,7 @@ fun AudiobookBrowse(downloadedOnly: Boolean, homeFilters: @Composable () -> Unit
         if (!downloadedOnly) inProgress.firstOrNull()?.let { book ->
             item("continue") {
                 BookHeader(R.string.audiobook_continue)
-                BookHero(book, catalog)
+                ContinueBook(book, catalog)
             }
         }
         if (!catalog.ready && books.isEmpty()) item("loading") { BookLoading() }
@@ -125,7 +125,7 @@ internal fun LazyListScope.homeAudiobook(catalog: AudiobookCatalog) {
     val latest = catalog.books.inProgress().firstOrNull() ?: return
     item("audiobook-home-continue") {
         BookHeader(R.string.audiobook_continue_home)
-        BookHero(latest, catalog)
+        ContinueBook(latest, catalog)
     }
 }
 
@@ -150,24 +150,6 @@ private fun BookHeader(title: Int) {
 @Composable
 private fun BookLoading() {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { RecordLoading(32.dp) }
-}
-
-@Composable
-private fun BoxScope.BookBackdrop(cover: String?, title: String, palette: Palette) {
-    if (cover == null) return
-    Cover(cover, title, Modifier.matchParentSize().blur(14.dp), book = true)
-    Box(
-        Modifier.matchParentSize()
-            .background(Brush.horizontalGradient(
-                0f to palette.background.copy(alpha = .62f),
-                .34f to palette.background.copy(alpha = .84f),
-                1f to palette.background.copy(alpha = .97f),
-            ))
-            .background(Brush.verticalGradient(
-                .35f to palette.background.copy(alpha = 0f),
-                1f to palette.background.copy(alpha = .82f),
-            )),
-    )
 }
 
 @Composable
@@ -203,49 +185,56 @@ private fun BoxScope.BookHeaderBackdrop(cover: String?, title: String) {
 }
 
 @Composable
-private fun BookHero(book: Audiobook, catalog: AudiobookCatalog) {
-    val palette = LocalPalette.current
-    val hero = if (palette.dark) palette else paletteOf(LocalColorway.current, dark = true)
+private fun ContinueBook(book: Audiobook, catalog: AudiobookCatalog) {
     val navigate = LocalNavigate.current
-    val cover = audiobookCover(book)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(Radius.row)
+            .clickable { navigate(AudiobookRoute(book.id)) }.padding(vertical = 5.dp),
+    ) {
+        val wide = maxWidth >= 600.dp
+        val positionWidth = minOf(maxWidth * .4f, 440.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(audiobookCover(book), book.title, Modifier.size(if (wide) 72.dp else 64.dp), book = true)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(book.title, style = Type.body, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    BookByline(book, maxLines = 2)
+                }
+                if (wide) BookPosition(book, Modifier.width(positionWidth))
+                BookPlay(book, catalog)
+            }
+            if (!wide) BookPosition(book, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun BookPosition(book: Audiobook, modifier: Modifier) {
+    val palette = LocalPalette.current
     val progress = book.progress ?: return
     val chapterIndex = book.chapters.indexOfFirst { it.id == progress.chapterId }
     val chapter = book.chapters.getOrNull(chapterIndex)
-    val elapsed = book.elapsedMs(progress).coerceIn(0, book.durationMs)
-    val secondary = hero.foreground.copy(alpha = .84f)
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(Radius.hero).background(hero.raised)
-            .clickable { navigate(AudiobookRoute(book.id)) },
-    ) {
-        BookBackdrop(cover, book.title, hero)
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(cover, book.title, Modifier.size(72.dp), book = true)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(book.title, style = Type.section, color = hero.foreground, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    book.author?.let { Text(it, style = Type.small, color = secondary) }
-                    book.narrator?.let { Text(stringResource(R.string.audiobook_narrator, it), style = Type.small, color = secondary) }
-                }
-                CompositionLocalProvider(LocalPalette provides hero) { BookPlay(book, catalog, prominent = true) }
-            }
-            if (chapter != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(chapterHeading(chapterIndex + 1, chapter.title),
-                        style = Type.small, color = hero.foreground)
-                    if (chapter.durationMs > 0) {
-                        val position = progress.positionMs.coerceIn(0, chapter.durationMs)
-                        val fraction = position.fractionOf(chapter.durationMs)
-                        val label = stringResource(R.string.audiobook_chapter_position)
-                        Text(chapterTime(position, chapter.durationMs),
-                            style = Type.tiny, color = secondary)
-                        PlayerProgressTrack(fraction, hero.primary, hero.borderStrong,
-                            Modifier.padding(top = 4.dp).progressSemantics(fraction).semantics { contentDescription = label })
-                    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (chapter != null) {
+            val position = progress.positionMs.coerceIn(0, chapter.durationMs.coerceAtLeast(0))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(chapterHeading(chapterIndex + 1, chapter.title), Modifier.weight(1f),
+                    style = Type.small, color = palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (chapter.durationMs > 0) {
+                    Text(chapterTime(position, chapter.durationMs), style = Type.tiny, color = palette.muted)
                 }
             }
-            if (book.durationMs > 0) {
-                Text(bookSummary(book, elapsed, progress.completed), style = Type.tiny, color = secondary)
+            if (chapter.durationMs > 0) {
+                val fraction = position.fractionOf(chapter.durationMs)
+                val label = stringResource(R.string.audiobook_chapter_position)
+                PlayerProgressTrack(fraction, palette.primary, palette.borderStrong,
+                    Modifier.height(3.dp).progressSemantics(fraction).semantics { contentDescription = label })
             }
+        }
+        if (book.durationMs > 0) {
+            val elapsed = book.elapsedMs(progress).coerceIn(0, book.durationMs)
+            Text(bookSummary(book, elapsed, progress.completed), style = Type.tiny, color = palette.muted)
         }
     }
 }
@@ -278,10 +267,10 @@ internal fun BookRow(book: Audiobook, catalog: AudiobookCatalog, open: (() -> Un
 }
 
 @Composable
-private fun BookByline(book: Audiobook) {
+private fun BookByline(book: Audiobook, maxLines: Int = 1) {
     val narrator = book.narrator?.let { stringResource(R.string.audiobook_narrator, it) }
     val byline = listOfNotNull(book.author, narrator).joinToString(" · ")
-    if (byline.isNotBlank()) Text(byline, style = Type.small, color = LocalPalette.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (byline.isNotBlank()) Text(byline, style = Type.small, color = LocalPalette.current.muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -304,16 +293,12 @@ private fun BookProgress(book: Audiobook) {
 }
 
 @Composable
-private fun BookPlay(book: Audiobook, catalog: AudiobookCatalog, prominent: Boolean = false) {
+private fun BookPlay(book: Audiobook, catalog: AudiobookCatalog) {
     val playback = LocalContainer.current.audiobookPlayback
     val state by playback.state.collectAsStateWithLifecycle()
     val playing = state?.let { it.bookId == book.id && (it.playing || it.buffering) } == true
     val enabled = playing || catalog.canPlay(book)
     val palette = LocalPalette.current
-    if (prominent && enabled) {
-        CollectionTransportButton(playing, enabled, size = 48.dp, iconSize = 20.dp) { playback.toggle(book) }
-        return
-    }
     IconButton(onClick = { playback.toggle(book) }, enabled = enabled) {
         Icon(
             if (playing) Lucide.Pause else Lucide.Play,
