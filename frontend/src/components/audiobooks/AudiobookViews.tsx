@@ -172,7 +172,13 @@ function Credits({ book }: { book: Audiobook }) {
   );
 }
 
-function BookProgress({ book }: { book: Audiobook }) {
+function BookProgress({
+  book,
+  meterClassName = "max-w-90",
+}: {
+  book: Audiobook;
+  meterClassName?: string;
+}) {
   const t = useT();
   const { totalDuration } = useFormat();
   const elapsed = elapsedBookMs(book);
@@ -188,7 +194,7 @@ function BookProgress({ book }: { book: Audiobook }) {
       <PlayerProgressMeter
         percent={percent}
         label={t("audiobooks.progress")}
-        className="max-w-90"
+        className={meterClassName}
       />
       <span className="mt-1.5 block truncate text-xs text-faint">
         {book.progress.completed
@@ -360,30 +366,31 @@ function ContinueBook({ book, home = false }: { book: Audiobook; home?: boolean 
   const chapter = book.chapters.find((item) => item.id === book.progress?.chapterId);
 
   return (
-    <section className="min-w-0 space-y-3.5">
-      <h2 className="text-heading font-semibold">
-        {t(home ? "audiobooks.continueAtHome" : "audiobooks.continue")}
-      </h2>
-      <div className="relative isolate flex items-center gap-5 overflow-hidden rounded-2xl border border-border bg-card p-4 max-sm:gap-3 max-sm:p-3">
-        {artwork && (
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 -z-10 scale-110 bg-cover bg-center opacity-25 blur-xl"
-            style={{ backgroundImage: `url("${artwork}")` }}
-          />
-        )}
-        <AudiobookCover book={book} artwork={artwork} className="w-32 max-sm:w-19" />
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <h3 className="line-clamp-2 text-xl font-semibold wrap-anywhere max-sm:text-base">
-            <PrefetchLink href={audiobookHref(book.id)}>{book.title}</PrefetchLink>
+    <Section
+      title={t(home ? "audiobooks.continueAtHome" : "audiobooks.continue")}
+      className={cn(styles.continuation, "min-w-0 gap-3.5")}
+    >
+      <div className={styles.resume}>
+        <AudiobookCover book={book} artwork={artwork} className="size-18 max-sm:size-16" />
+        <div className="min-w-0 space-y-1">
+          <h3 className="line-clamp-2 font-semibold wrap-anywhere" title={book.title}>
+            <PrefetchLink href={audiobookHref(book.id)} className="hover:underline">
+              {book.title}
+            </PrefetchLink>
           </h3>
           <Credits book={book} />
-          {chapter && <p className="truncate text-xs text-muted-foreground">{chapter.title}</p>}
-          <BookProgress book={book} />
         </div>
-        <PlayBookButton book={book} hero />
+        <div className={cn(styles.position, "min-w-0 space-y-1.5")}>
+          {chapter && (
+            <p className="truncate text-sm text-muted-foreground" title={chapter.title}>
+              {chapter.title}
+            </p>
+          )}
+          <BookProgress book={book} meterClassName="w-full" />
+        </div>
+        <PlayBookButton book={book} />
       </div>
-    </section>
+    </Section>
   );
 }
 
