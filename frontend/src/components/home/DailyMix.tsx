@@ -119,13 +119,13 @@ export function DailyMix<T extends string>({
                   )}
                   className="daily-preview-track group"
                 >
-                  <span className="relative size-10 overflow-hidden rounded-sm">
+                  <span className="relative size-11 overflow-hidden rounded-md">
                     <TrackCover track={track} />
                     <PlayBadge
                       size={8}
                       playing={playing}
                       visible={current}
-                      className="absolute top-1 left-1"
+                      className="absolute inset-0 m-auto"
                     />
                   </span>
                   <span className="min-w-0">
@@ -139,7 +139,7 @@ export function DailyMix<T extends string>({
                       <PlayingGlyph />
                       {track.title}
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block truncate text-[0.8125rem] text-muted-foreground">
                       {formatArtists(track)}
                     </span>
                   </span>
