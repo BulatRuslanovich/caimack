@@ -87,7 +87,7 @@ fun Toggle(
 }
 @Composable
 fun NowPlayingBars(color: Color, modifier: Modifier = Modifier) {
-    val bars = if (systemMotionEnabled()) {
+    val bars = if (LocalTabVisible.current && systemMotionEnabled()) {
         val transition = rememberInfiniteTransition(label = "now-playing")
         NOW_PLAYING_RHYTHM.map { (period, peak) ->
             transition.animateFloat(

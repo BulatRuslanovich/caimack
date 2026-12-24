@@ -202,15 +202,16 @@ fun TrackRow(
 
     if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist, downloadedOnly = downloadedOnly) { actions = false }
 
-    val tone = if (current) LocalNowPlayingTone.current else Color.Transparent
+    val currentTone = if (current) LocalNowPlayingTone.current else null
     val accent = palette.primary
     Row(
         Modifier
             .fillMaxWidth()
             .clip(Radius.row)
             .then(
-                if (!current) Modifier
+                if (currentTone == null) Modifier
                 else Modifier.drawBehind {
+                    val tone = currentTone.value
                     drawRect(palette.card)
                     drawRect(Brush.horizontalGradient(0f to tone.copy(alpha = tone.alpha * 0.22f), 0.45f to Color.Transparent))
                     drawRoundRect(

@@ -7,6 +7,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.compositionLocalOf
@@ -155,7 +157,7 @@ fun CoverTone.color(palette: Palette, colorway: Colorway, alpha: Float = 1f): Co
 /** Fullscreen artwork lighting has no dependency on the application colourway. */
 fun CoverTone.playerColor(): Color = oklch(0.56, min(chroma * 1.5, 0.16) * 0.5, hue)
 
-val LocalNowPlayingTone = compositionLocalOf { Color.Unspecified }
+internal val LocalNowPlayingTone = compositionLocalOf<State<Color>> { mutableStateOf(Color.Unspecified) }
 internal val LocalNowPlayingCoverTone = compositionLocalOf<PlayerBackdropTone?> { null }
 
 private val tones by lazy { LruCache<String, Optional>(400) }

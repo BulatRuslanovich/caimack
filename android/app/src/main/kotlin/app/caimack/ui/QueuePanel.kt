@@ -123,11 +123,17 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
     val dragged = drag.dragged
 
     val entries = order.entries
-    val current = entries.indexOfFirst { order.sourceIndex(it.key) == state.index }.coerceAtLeast(0)
+    val current = order.visibleIndex(state.index).coerceAtLeast(0)
     // Do not dispose the active handle when it crosses the current track.
     val held = dragged ?: drag.landed
-    val firstShown = if (showHistory) 0 else minOf(current, entries.indexOfFirst { it.key == held }.takeIf { it >= 0 } ?: current)
-    val seedTitle = state.queue.firstOrNull { it.id == radio.seedTrackId }?.title
+    val firstShown = when {
+        showHistory -> 0
+        held == null -> current
+        else -> entries.indexOfFirst { it.key == held }.takeIf { it in 0 until current } ?: current
+    }
+    val seedTitle = remember(state.queue, radio.seedTrackId) {
+        radio.seedTrackId?.let { seed -> state.queue.firstOrNull { it.id == seed }?.title }
+    }
     val radioLabel = seedTitle?.let { stringResource(R.string.queue_radio_from, it) }
         ?: stringResource(R.string.queue_similar)
     val upNextLabel = stringResource(R.string.queue_up_next)

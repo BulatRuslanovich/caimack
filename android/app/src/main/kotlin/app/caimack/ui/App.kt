@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ import app.caimack.api.Track
 import app.caimack.api.PlaybackCollection
 import app.caimack.api.User
 import app.caimack.audiobooks.Audiobook
+import app.caimack.audiobooks.AudiobookPlaybackState
 import app.caimack.playback.PlayerState
 import kotlin.reflect.KClass
 import kotlinx.coroutines.delay
@@ -194,11 +196,12 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
     val playback by playbackState
     val sync by container.syncStore.enabledState.collectAsStateWithLifecycle()
     val librarySync by remember(container) { derivedStateOf { sync && container.syncStore.active } }
-    val audiobookPlayback by container.audiobookPlayback.state.collectAsStateWithLifecycle()
+    val audiobookPlayback = container.audiobookPlayback.state.collectAsStateWithLifecycle()
     val audiobookCatalog by container.audiobookStore.state.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val activeAudiobook by remember(container) {
-        derivedStateOf { if (audiobooksEnabled) audiobookCatalog.books.firstOrNull { it.id == audiobookPlayback?.bookId } else null }
+    val bookId by remember(audiobookPlayback) { derivedStateOf { audiobookPlayback.value?.bookId } }
+    val activeAudiobook = remember(audiobooksEnabled, bookId, audiobookCatalog.books) {
+        if (audiobooksEnabled && bookId != null) audiobookCatalog.books.firstOrNull { it.id == bookId } else null
     }
     val bookCover = audiobookCover(activeAudiobook)
     val toneEnabled by container.appearance.coverTone.collectAsStateWithLifecycle()
@@ -207,7 +210,11 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
     val artworkRevision by container.artworkIndexRevision.collectAsStateWithLifecycle()
     val syncArtworkRevision by container.syncStore.artworkRevision.collectAsStateWithLifecycle()
     val resolveArtwork = remember(container, user.id) { container::cachedArtwork }
+    val systemMotion = systemMotionEnabled()
+    val playerEffects by container.appearance.playerEffects.collectAsStateWithLifecycle()
     CompositionLocalProvider(
+        LocalSystemMotion provides systemMotion,
+        LocalPlayerMotion provides (systemMotion && playerEffects),
         LocalRowPlayback provides playbackState,
         LocalLibrarySync provides librarySync,
         LocalArtworkRevision provides (artworkRevision + syncArtworkRevision),
@@ -227,7 +234,7 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
         CaimackTheme(dark = dark, colorway = colorway, palette = palette) {
             Surface(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
-                    AppContent(user, playback, activeAudiobook, bookCover, toneEnabled, tone, applySystemBars)
+                    AppContent(user, playback, activeAudiobook, audiobookPlayback, bookCover, toneEnabled, tone, applySystemBars)
                     if (newYear) {
                         NewYearSnow(if (dark) Color(0xFFE9F9EE) else Color(0xFF5E8A7B), Modifier.matchParentSize())
                     }
@@ -243,6 +250,7 @@ private fun AppContent(
     user: User,
     playback: PlayerState,
     activeAudiobook: Audiobook?,
+    audiobookPlayback: State<AudiobookPlaybackState?>,
     bookCover: String?,
     toneEnabled: Boolean,
     coverTone: PlayerBackdropTone?,
@@ -295,9 +303,7 @@ private fun AppContent(
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val audiobookPlayback by container.audiobookPlayback.state.collectAsStateWithLifecycle()
     val openAudiobook by container.audiobookPlayback.openFromNotification.collectAsStateWithLifecycle()
-    val bookPlayback = audiobookPlayback?.takeIf { it.bookId == activeAudiobook?.id }
     val catalog by container.localLibrary.collectAsStateWithLifecycle()
     val localLibrary = catalog.takeIf { it.account == container.accountKey } ?: app.caimack.playback.LocalLibrary()
     val availableTracks = localLibrary.trackIds
@@ -327,7 +333,7 @@ private fun AppContent(
     val play: (List<Track>, Int) -> Unit = { tracks, index -> playTracks(tracks, index, false) }
     val playDownloads: (List<Track>, Int) -> Unit = { tracks, index -> playTracks(tracks, index, true) }
 
-    val hasPlayback = bookPlayback != null || playback.current != null
+    val hasPlayback = activeAudiobook != null || playback.current != null
     val full = expanded && hasPlayback
     val playerVisibility = remember { MutableTransitionState(false) }
     playerVisibility.targetState = full
@@ -344,7 +350,7 @@ private fun AppContent(
     val tone = coverTone?.takeIf { toneEnabled }?.let { CoverTone(it.hue, it.chroma) }
     val toneTarget = if (colorway == Colorway.Graphite && palette.dark) Color.Transparent else tone?.color(palette, colorway) ?: Color.Transparent
     val motion = playerMotionEnabled()
-    val nowPlayingTone by animateColorAsState(toneTarget, tween(if (motion) 900 else 0), label = "tone")
+    val nowPlayingTone = animateColorAsState(toneTarget, tween(if (motion) 900 else 0), label = "tone")
 
     LaunchedEffect(Unit) { container.player.connect() }
 
@@ -440,6 +446,7 @@ private fun AppContent(
             BottomBar(nav, swipeModifier)
         },
         miniPlayer = {
+            val bookPlayback = audiobookPlayback.value?.takeIf { it.bookId == activeAudiobook?.id }
             if (activeAudiobook != null && bookPlayback != null) {
                 AudiobookMiniPlayer(activeAudiobook, bookPlayback, bookCover,
                     onOpen = { expanded = true })
@@ -531,6 +538,7 @@ private fun AppContent(
         exit = slideOutVertically(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0, easing = FastOutSlowInEasing)) { it },
     ) {
         CompositionLocalProvider(LocalFullPlayerVisibility provides this) {
+            val bookPlayback = audiobookPlayback.value?.takeIf { it.bookId == activeAudiobook?.id }
             if (activeAudiobook != null && bookPlayback != null) {
                 AudiobookFullPlayer(activeAudiobook, bookPlayback, bookCover,
                     onOpenBook = { navigate(AudiobookRoute(activeAudiobook.id)) }, onClose = { expanded = false })

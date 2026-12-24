@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +48,6 @@ import app.caimack.R
 import app.caimack.api.Recap
 import app.caimack.api.RecapTrack
 import app.caimack.api.Track
-import app.caimack.playback.matchesCollection
 import java.text.NumberFormat
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -336,8 +336,9 @@ internal fun SummarySlide(recap: Recap) {
     val player = LocalContainer.current.player
     val state by player.state.collectAsStateWithLifecycle()
     val colors = LocalRecapColors.current
-    val tracks = recap.topTracks.map { it.track }
-    val matchesTop = matchesCollection(tracks.map { it.id }, state.queue.map { it.id }, state.current?.id, displayedRadio().notes.keys)
+    val tracks = remember(recap.topTracks) { recap.topTracks.map { it.track } }
+    val ids = remember(tracks) { tracks.map { it.id } }
+    val matchesTop = rememberCollectionActive(ids, state, displayedRadio().notes.keys)
     val playing = matchesTop && state.playing
     val month = monthName(recap.year, recap.month).replaceFirstChar { it.titlecase(currentLocale()) }
     val title = stringResource(R.string.recap_summary_eyebrow, month)

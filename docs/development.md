@@ -184,6 +184,30 @@ APK without the flag. The
 [synchronization guide](android-library-sync.md#protocol-and-verification)
 lists focused device tests for the offline pipeline.
 
+### Measure Android UI work with a large library
+
+Run the following commands from `android/` with one connected test device.
+The test uses synthetic data and requires no music server.
+
+```bash
+./gradlew connectedDebugAndroidTest -PcaimackIsolatedUiTests=true -Pandroid.testInstrumentationRunnerArguments.class=app.caimack.ui.LargeLibraryPerformanceTest
+adb logcat -d -s CaimackPerf:I
+```
+
+Each run reports median main-thread CPU time in microseconds across 15 samples
+after five warm-ups. The queue tests update one title and reverse the order of
+10,000 tracks. The other timings cover a play/pause button update and a 20-folder
+scroll jump in a library of 10,000 albums across 500 folders. These UI samples
+include Compose test synchronization.
+
+When ART exposes its allocation counter, the queue tests also report mean
+managed bytes allocated per update over 20 updates. The counter includes all
+threads in the process and test overhead. It does not measure retained heap size.
+
+Compare several runs on the same device with the same build type and screen
+settings. The timings are diagnostic. Use frame traces on a physical device
+to assess smoothness during continuous gestures.
+
 ## Production builds and shared contracts
 
 Build the web standalone output with `npm run build --prefix frontend`. It

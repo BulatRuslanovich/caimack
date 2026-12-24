@@ -217,6 +217,7 @@ fun Empty(title: String, description: String? = null) {
 }
 @Composable
 fun RecordLoading(size: Dp) {
+    if (!LocalTabVisible.current) return
     val palette = LocalPalette.current
     val festive = LocalNewYearActive.current
     val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null

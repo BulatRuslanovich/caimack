@@ -21,7 +21,7 @@ class ToneInvalidationTest {
             ObserveTone { observed = it }
         }
         compose.setContent {
-            CompositionLocalProvider(LocalNowPlayingTone provides tone.value, content = content)
+            CompositionLocalProvider(LocalNowPlayingTone provides tone, content = content)
         }
         compose.runOnIdle {
             assertEquals(1, unrelatedCompositions.get())
@@ -40,6 +40,6 @@ class ToneInvalidationTest {
 }
 
 @Composable private fun ObserveTone(onTone: (Color) -> Unit) {
-    val current = LocalNowPlayingTone.current
+    val current = LocalNowPlayingTone.current.value
     SideEffect { onTone(current) }
 }

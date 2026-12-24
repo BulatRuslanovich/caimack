@@ -297,6 +297,14 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             val availableFolders = remember(eligible, folders, downloadedOnly) {
                 if (downloadedOnly) libraryFolderAncestors(eligible, folders) else emptySet()
             }
+            // Build the contents once per library change instead of scanning the catalog for every visible folder.
+            val foldersByKey = remember(folders) { folders.associateBy { "folder:${it.id}" } }
+            val itemsByFolder = remember(eligible, folders.isEmpty()) {
+                if (folders.isEmpty()) emptyMap() else eligible.asSequence().filter { it.folderId != null }.groupBy { it.folderId }
+            }
+            val childCounts = remember(folders, downloadedOnly, availableFolders) {
+                folders.asSequence().filter { !downloadedOnly || it.id in availableFolders }.groupingBy { it.parentId }.eachCount()
+            }
             val shown = remember(eligible, folderId, filter, query) {
                 eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) &&
                     (query.isEmpty() || "${it.title} ${it.subtitle}".contains(query, ignoreCase = true)) }
@@ -306,6 +314,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     savedBooks.filter { !downloadedOnly || it.id in audiobookCatalog.downloaded }.matchingAudiobooks(query)
                 } else emptyList()
             }
+            val booksByKey = remember(shownBooks) { shownBooks.associateBy { "audiobook:${it.id}" } }
             val shownFolders = remember(folders, filter, downloadedOnly, availableFolders, query, folderId, alphabetical) {
                 val matches = folders.filter {
                     filter != "audiobook" && (!downloadedOnly || it.id in availableFolders) &&
@@ -429,13 +438,13 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                             grid = grid, paired = pairShortcuts, first = key == visibleKeys.first()) { nav.navigate(DownloadsRoute) }
                     }
                     else -> if (key.startsWith("folder:")) {
-                        folders.find { "folder:${it.id}" == key }?.let { folder ->
-                            val items = eligible.filter { it.folderId == folder.id }
-                            val childCount = folders.count { it.parentId == folder.id && (!downloadedOnly || it.id in availableFolders) }
+                        foldersByKey[key]?.let { folder ->
+                            val items = itemsByFolder[folder.id].orEmpty()
+                            val childCount = childCounts[folder.id] ?: 0
                             LibraryFolderView(folder, folders, items, order[folder.id].orEmpty(), childCount, grid) { selectedFolder = folder.id }
                         }
                     } else if (key.startsWith("audiobook:")) {
-                        shownBooks.find { it.id == key.substringAfter(':') }?.let { book ->
+                        booksByKey[key]?.let { book ->
                             LibraryAudiobookCard(book, audiobookCatalog, grid) { nav.navigate(AudiobookRoute(book.id)) }
                         }
                     } else libraryByKey[key]?.let { item -> LibraryItemView(item, library, folders, nav, grid, downloadedOnly) }
@@ -448,12 +457,16 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
 private data class LibraryEntryOrder(val key: String, val title: String, val savedAtMs: Long)
 
 private fun libraryItemKeys(items: List<LibraryItem>, books: List<Audiobook>, alphabetical: Boolean): List<String> {
-    val entries = items.map {
-        LibraryEntryOrder("${it.kind}:${it.id}", it.title, if (alphabetical) 0L else Instant.parse(it.savedAt).toEpochMilli())
-    } +
-        books.map { LibraryEntryOrder("audiobook:${it.id}", it.title, it.savedAtMs ?: 0L) }
-    return (if (alphabetical) entries.sortedBy { it.title.lowercase() } else entries.sortedByDescending { it.savedAtMs })
-        .map { it.key }
+    val entries = ArrayList<LibraryEntryOrder>(items.size + books.size)
+    for (item in items) {
+        entries += LibraryEntryOrder("${item.kind}:${item.id}", if (alphabetical) item.title.lowercase() else "",
+            if (alphabetical) 0L else Instant.parse(item.savedAt).toEpochMilli())
+    }
+    for (book in books) {
+        entries += LibraryEntryOrder("audiobook:${book.id}", if (alphabetical) book.title.lowercase() else "", book.savedAtMs ?: 0L)
+    }
+    if (alphabetical) entries.sortBy { it.title } else entries.sortByDescending { it.savedAtMs }
+    return entries.map { it.key }
 }
 
 @Composable

@@ -2,14 +2,21 @@
 package app.caimack.playback
 
 internal fun matchesCollection(collection: List<String>, queue: List<String>, current: String?, automatic: Set<String> = emptySet()): Boolean {
-    val members = collection.toSet()
-    val queued = queue.filter { it in members || it !in automatic }
-    if (current == null || collection.isEmpty() || collection.size != queued.size || current !in collection) return false
-    val counts = collection.groupingBy { it }.eachCount().toMutableMap()
-    for (id in queued) {
-        val count = counts[id] ?: return false
-        if (count == 0) return false
+    if (current == null || collection.isEmpty() || collection.size > queue.size) return false
+    if (automatic.isEmpty() && collection.size != queue.size) return false
+    if (current !in collection) return false
+    if (collection == queue) return true
+
+    val counts = HashMap<String, Int>(collection.size)
+    for (id in collection) counts[id] = (counts[id] ?: 0) + 1
+    var remaining = collection.size
+    for (id in queue) {
+        val count = counts[id]
+        if (count == null && id in automatic) continue
+        // Keep exhausted members in the map so an extra occurrence still fails.
+        if (count == null || count == 0) return false
         counts[id] = count - 1
+        remaining--
     }
-    return true
+    return remaining == 0
 }
