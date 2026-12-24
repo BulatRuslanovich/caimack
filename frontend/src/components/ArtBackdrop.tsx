@@ -4,25 +4,28 @@
 
 import { createContext, useContext, useMemo, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import type { BackdropTone } from "@/lib/coverTone";
 import type { ArtworkDirection } from "@/lib/playback/useArtworkNavigation";
 import { useCoverTone } from "@/lib/useCoverTone";
 import { useArtworkTransition } from "@/lib/visuals/useArtworkTransition";
 import { backdropPalette } from "@/lib/visuals/backdropPalette";
-import { PLAYER_BACKDROP, backdropRgb, playerBackdropSurface } from "@/lib/visuals/playerBackdrop";
+import {
+  PLAYER_BACKDROP,
+  backdropRgb,
+  playerBackdropSurface,
+  type PlayerTone,
+} from "@/lib/visuals/playerBackdrop";
 import { useArtworkScene } from "./ArtworkScene";
 
 export const HeaderBackdropHost = createContext<HTMLDivElement | null>(null);
 
-function paletteStyle(
-  tone: BackdropTone | null,
-  mode: "stage" | "header" | "player",
-): CSSProperties {
+function paletteStyle(tone: PlayerTone | null, mode: "stage" | "header" | "player"): CSSProperties {
   if (mode === "player" || mode === "header") {
     const { top, bottom } = playerBackdropSurface(tone);
+    const secondary = tone?.secondary ? playerBackdropSurface(tone.secondary).top : bottom;
     return {
       "--art-color": `rgb(${backdropRgb(top).join(" ")})`,
       "--art-bottom": `rgb(${backdropRgb(bottom).join(" ")})`,
+      "--art-secondary": `rgb(${backdropRgb(secondary).join(" ")})`,
       "--art-duration": `${PLAYER_BACKDROP.transitionMs}ms`,
     } as CSSProperties;
   }

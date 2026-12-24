@@ -30,6 +30,9 @@ it.each([
   expect(markup).not.toContain('value="new-year"');
   expect(markup).not.toContain(en["settings.newYear"]);
   expect(markup).toContain('data-colorway-preview="midnight"');
+  expect(markup).toContain('data-colorway-preview="lagoon"');
+  expect(markup).toContain('data-colorway-preview="iris"');
+  expect(markup).toContain("Espresso");
   const experiment = renderToStaticMarkup(
     <I18nProvider initialLocale="en" initialDictionary={en}>
       <WinterSettings />

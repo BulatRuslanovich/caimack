@@ -66,18 +66,24 @@
 }
 
 .art-backdrop[data-mode="header"] .art-backdrop-palette {
-  --header-tint: 60%;
+  --header-tint: 82%;
   opacity: var(--tone-on);
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--art-color) var(--header-tint), var(--background)),
-    color-mix(in oklab, var(--art-color) calc(var(--header-tint) / 2), var(--background)) 62%,
-    var(--background)
-  );
+  background:
+    radial-gradient(
+      ellipse 70% 100% at 12% 0%,
+      color-mix(in oklab, var(--art-color) var(--header-tint), var(--background)),
+      transparent
+    ),
+    linear-gradient(
+      165deg,
+      color-mix(in oklab, var(--art-secondary) calc(var(--header-tint) * 0.75), var(--background)),
+      color-mix(in oklab, var(--art-bottom) calc(var(--header-tint) / 2), var(--background)) 52%,
+      var(--background)
+    );
 }
 
 :root[data-theme="light"] .art-backdrop[data-mode="header"] .art-backdrop-palette {
-  --header-tint: 25%;
+  --header-tint: 31%;
 }
 
 /* Effects are optional overlays over the solid cover colour. */

@@ -56,7 +56,7 @@ internal fun rememberSettledPlayerTone(url: String?, loaded: LoadedPlayerTone?):
 internal fun rememberCoverPalette(dark: Boolean, tone: PlayerBackdropTone?): Palette {
     if (tone == null) return paletteOf(Colorway.Cover, dark)
     val target = remember(tone) { coverPaletteSeed(tone) }
-    val duration = if (systemMotionEnabled()) 320 else 0
+    val duration = if (systemMotionEnabled()) 900 else 0
     val seed by animateColorAsState(target, tween(duration), label = "cover palette")
     return remember(dark, seed) { coverPalette(dark, seed) }
 }

@@ -85,8 +85,9 @@
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    color-mix(in oklab, var(--cover-light) 14%, transparent),
-    transparent 36%
+    color-mix(in oklab, var(--cover-light) 16%, transparent),
+    color-mix(in oklab, var(--cover-light) 7%, transparent) 48%,
+    color-mix(in oklab, var(--cover-light) 11%, transparent)
   );
   opacity: var(--cover-light-gain);
 }
@@ -117,14 +118,6 @@
   background: var(--primary);
 }
 
-.transport-main {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-.transport-main:hover {
-  background: var(--action-hover);
-  color: var(--action-foreground);
-}
 .player-shell .transport-main {
   width: 2.75rem;
   height: 2.75rem;

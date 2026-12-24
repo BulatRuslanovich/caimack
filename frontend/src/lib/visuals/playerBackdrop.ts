@@ -35,6 +35,8 @@ export const PLAYER_BACKDROP = {
 
 type Triple = [number, number, number];
 export type CoverSwatch = BackdropTone & { rgb: Triple; share: number };
+export type PlayerTone = BackdropTone & { secondary?: BackdropTone };
+const SECONDARY = { minimumShare: 0.05, minimumChroma: 0.04, hueSeparation: 50 };
 const distance = (a: Triple, b: Triple) => a.reduce((sum, v, i) => sum + (v - b[i]) ** 2, 0);
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
@@ -164,8 +166,21 @@ export function selectPlayerTone(palette: CoverSwatch[]): BackdropTone | null {
   };
 }
 
-export function playerBackdropTone(pixels: ArrayLike<number>): BackdropTone | null {
-  return selectPlayerTone(coverPalette(pixels));
+export function playerBackdropTone(pixels: ArrayLike<number>): PlayerTone | null {
+  const swatches = coverPalette(pixels);
+  const primary = selectPlayerTone(swatches);
+  if (!primary) return null;
+
+  // Use only distinct colour fields in the same sample. Ignore small details and noise.
+  const secondary = selectPlayerTone(
+    swatches.filter(
+      (swatch) =>
+        swatch.share >= SECONDARY.minimumShare &&
+        swatch.chroma >= SECONDARY.minimumChroma &&
+        Math.abs(((swatch.hue - primary.hue + 540) % 360) - 180) >= SECONDARY.hueSeparation,
+    ),
+  );
+  return secondary ? { ...primary, secondary } : primary;
 }
 
 function linearRgb({ lightness: l, chroma: c, hue }: BackdropTone): Triple {

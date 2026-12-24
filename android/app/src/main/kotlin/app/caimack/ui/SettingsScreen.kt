@@ -534,6 +534,8 @@ private fun colorwayName(colorway: Colorway) = when (colorway) {
     Colorway.Plum -> R.string.settings_colorway_plum
     Colorway.Studio -> R.string.settings_colorway_studio
     Colorway.Dodo -> R.string.settings_colorway_dodo
+    Colorway.Lagoon -> R.string.settings_colorway_lagoon
+    Colorway.Iris -> R.string.settings_colorway_iris
     Colorway.Cover -> R.string.settings_colorway_cover
     Colorway.NewYear -> R.string.settings_colorway_new_year
 }

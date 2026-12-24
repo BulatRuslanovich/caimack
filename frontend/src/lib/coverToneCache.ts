@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { BackdropTone, CoverTone } from "./coverTone";
+import type { PlayerTone } from "./visuals/playerBackdrop";
 
 type Profiles = {
   accent: CoverTone | null;
   backdrop: BackdropTone | null;
-  player: BackdropTone | null;
+  player: PlayerTone | null;
 };
 export type CoverToneKind = keyof Profiles;
 export type CoverTones = Partial<Profiles>;
