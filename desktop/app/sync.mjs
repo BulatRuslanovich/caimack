@@ -5,7 +5,11 @@ import {
   mergeState,
   stateFields,
 } from "./revisions.mjs";
-import { syncAgent, Unavailable } from "./server.mjs";
+import {
+  syncAgent,
+  interruptedTransfer,
+  retryableTransfer,
+} from "./server.mjs";
 import { JSONParser, TokenType } from "@streamparser/json";
 import { randomUUID } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
@@ -656,7 +660,13 @@ export class LibrarySync {
     const file = await this.mirror.existing(record).catch(() => null);
     return (
       file &&
-      serveFile(request, file.path, record.contentType, `"${record.hash}"`)
+      serveFile(
+        request,
+        file.path,
+        record.contentType,
+        `"${record.hash}"`,
+        record.size,
+      )
     );
   }
 
@@ -729,10 +739,10 @@ export class LibrarySync {
         this.progress.error = reason.message;
         this.progress.phase = [401, 403].includes(status)
           ? "login"
-          : reason instanceof Unavailable
+          : interruptedTransfer(reason)
             ? "waiting"
             : "error";
-        if (status === 429 || status >= 500 || reason instanceof Unavailable) {
+        if (retryableTransfer(reason)) {
           const backoff = Math.min(
             900000,
             5000 * 2 ** Math.min(this.failures++, 8),
@@ -1276,7 +1286,8 @@ export class LibrarySync {
       (await fileHash(existing.path, signal)) === expected
     ) {
       await copyFile(existing.path, target);
-      patched = true;
+      patched = (await fileHash(target, signal)) === expected;
+      if (!patched) await rm(target, { force: true });
     } else if (
       existing &&
       previous.audioVersion === audioVersion &&
@@ -1305,8 +1316,8 @@ export class LibrarySync {
         if (!patched) await rm(target, { force: true });
       }
     }
-    if (!patched) {
-      await download(
+    for (let attempt = 0; !patched; attempt++) {
+      const result = await download(
         (headers) =>
           this.server.request(root + "/audio?version=" + expected, {
             signal,
@@ -1328,10 +1339,11 @@ export class LibrarySync {
           },
         },
       );
-    }
-    if ((await fileHash(target, signal)) !== expected) {
+      if ((await fileHash(target, signal)) === expected) break;
       await rm(target, { force: true });
-      throw new Error("Checksum failed for " + track.title);
+      // Only a damaged prefix warrants one clean transfer.
+      if (!result.resumed || attempt > 0)
+        throw new Error("Checksum failed for " + track.title);
     }
     tags ??= await this.tags(root, expected, audioVersion, size, signal);
     const record = await mirror.publish(

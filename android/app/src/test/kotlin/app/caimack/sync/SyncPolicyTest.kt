@@ -80,14 +80,16 @@ class SyncPolicyTest {
     @Test fun checksAudioRangeLengthAndVersionBeforePassingAnyBytesToMedia3() {
         val file = LibraryAudio(Track("a", "One", "b", "Two", durationSeconds = 1),
             "https://music.example/api/sync/tracks/a/audio?version=v1".toHttpUrl(), "v1", 10)
-        fun check(code: Int = 206, range: String = "bytes 5-9/10", etag: String = "\"v1\"", bytes: Int = 5) {
-            val request = Request.Builder().url(file.url).header("Range", "bytes=5-").build()
+        fun check(code: Int = 206, range: String = "bytes 5-9/10", etag: String = "\"v1\"", bytes: Int = 5, resume: Boolean = true) {
+            val request = Request.Builder().url(file.url).apply { if (resume) header("Range", "bytes=5-") }.build()
             val response = Response.Builder().code(code).request(request).protocol(Protocol.HTTP_1_1).message("")
                 .header("Content-Range", range).header("ETag", etag).body(ByteArray(bytes).toResponseBody()).build()
             response.use { validateAudio(it, file, false) }
         }
         check()
         assertThrows(RestartAudio::class.java) { check(code = 200) }
+        assertThrows(RestartAudio::class.java) { check(code = 416) }
+        assertEquals(416, assertThrows(SyncHttpError::class.java) { check(code = 416, resume = false) }.code)
         assertThrows(IOException::class.java) { check(etag = "\"v2\"") }
         assertThrows(IOException::class.java) { check(range = "bytes 4-9/10") }
         assertThrows(IOException::class.java) { check(range = "bytes 5-9/11") }

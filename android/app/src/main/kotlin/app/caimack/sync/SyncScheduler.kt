@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 object SyncScheduler {
-    private const val PERIODIC = 3
+    internal const val PERIODIC = 3
     internal const val SOON = 4
     internal const val ACTIVITY = 5
 
@@ -118,8 +118,11 @@ class SyncJob : JobService() {
                 } finally {
                     android.os.Handler(mainLooper).post {
                         if (work.remove(params) != null) {
-                            jobFinished(params, false)
-                            if (retry && app.syncStore.retryAt > 0) {
+                            // A replacement network can arrive while this job is still registered.
+                            // Keep the one-shot job in that case, even without an HTTP backoff.
+                            val waitingForNetwork = retry && app.syncStore.retryAt <= System.currentTimeMillis()
+                            jobFinished(params, waitingForNetwork && params.jobId != SyncScheduler.PERIODIC)
+                            if (retry && !waitingForNetwork) {
                                 val activity = params.jobId == SyncScheduler.ACTIVITY
                                 SyncScheduler.schedule(this@SyncJob, soon = !activity, activity = activity)
                             }
@@ -175,7 +178,7 @@ class SyncService : Service() {
                     if (state is SessionState.SignedIn) {
                         container.syncStore.session(state.user)
                         val result = container.sync.run(manual = true, repair = intent?.getBooleanExtra("repair", false) == true)
-                        SyncScheduler.schedule(this@SyncService, soon = result == SyncOutcome.RETRY && container.syncStore.retryAt > 0)
+                        SyncScheduler.schedule(this@SyncService, soon = result == SyncOutcome.RETRY)
                     }
                 } finally {
                     updates?.cancel()

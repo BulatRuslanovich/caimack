@@ -59,7 +59,7 @@ class SyncRouteDeviceTest {
                             response.addHeader("ETag", "\"$hash\"").body(Buffer().write(bytes, offset, bytes.size - offset))
                             if (offset > 0) response.code(206)
                                 .addHeader("Content-Range", "bytes " + offset + "-" + bytes.lastIndex + "/" + bytes.size)
-                            else response.throttleBody(8192, 200, TimeUnit.MILLISECONDS)
+                            else if (offsets.size == 1) response.throttleBody(8192, 200, TimeUnit.MILLISECONDS)
                         }
                         else -> response.code(404)
                     }
@@ -82,11 +82,13 @@ class SyncRouteDeviceTest {
                 val stopped = web.requestCount
                 assertEquals(SyncOutcome.RETRY, sync.run(manual = true))
                 assertEquals(stopped, web.requestCount)
+                restartDownloads()
                 shell("svc wifi enable")
                 withTimeout(40_000) { while (!active(NetworkCapabilities.TRANSPORT_WIFI)) delay(200) }
                 assertEquals(SyncOutcome.SUCCESS, sync.run(manual = true))
                 assertEquals(0, offsets.first())
-                assertTrue(offsets.last() in 1 until bytes.size)
+                assertEquals(offsets.toString(), 2, offsets.size)
+                assertTrue(offsets.toString(), offsets.last() in 1 until bytes.size)
                 assertNotNull(downloads.completed(track.id))
             } finally {
                 shell("svc wifi enable")

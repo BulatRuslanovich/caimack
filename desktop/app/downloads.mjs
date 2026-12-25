@@ -10,7 +10,7 @@ import {
   serveFile,
   transfer,
 } from "./files.mjs";
-import { httpError } from "./server.mjs";
+import { httpError, retryableTransfer } from "./server.mjs";
 import { digest, uuid } from "./storage.mjs";
 
 const manifestType = "application/vnd.apple.mpegurl";
@@ -217,6 +217,7 @@ export class Downloads {
         if (!isTrack(track) || this.removing.has(track.id)) continue;
         const old = this.item(track.id);
         this.catalog.rememberTrack(track);
+        if (automatic && old?.retryAt > Date.now()) continue;
         if (old && old.status !== "failed") {
           if (old.automatic && !automatic) {
             this.db.set(this.prefix + track.id, { ...old, automatic: false });
@@ -229,9 +230,11 @@ export class Downloads {
           ...old,
           track,
           quality,
-          automatic,
+          automatic: automatic && old?.automatic !== false,
           status: "queued",
           error: null,
+          failures: 0,
+          retryAt: null,
           bytes: old?.bytes ?? 0,
           total: old?.total ?? null,
         });
@@ -246,8 +249,12 @@ export class Downloads {
     for (const item of this.entries()) {
       if (this.jobs.size >= 2) break;
       const { id } = item.track;
+      const retry =
+        item.status === "failed" &&
+        item.retryAt != null &&
+        item.retryAt <= Date.now();
       if (
-        item.status !== "queued" ||
+        (item.status !== "queued" && !retry) ||
         this.jobs.has(id) ||
         this.removing.has(id)
       )
@@ -255,7 +262,7 @@ export class Downloads {
       const controller = new AbortController();
       const work = {
         controller,
-        item: { ...item, status: "running" },
+        item: { ...item, status: "running", retryAt: null, error: null },
         done: null,
       };
       this.jobs.set(id, work);
@@ -264,8 +271,15 @@ export class Downloads {
       work.done = this.run(work)
         .catch((error) => {
           const paused = controller.signal.aborted;
+          const failures = work.item.failures ?? 0;
+          // The existing online tick picks up due work, including after a restart.
+          const retry = !paused && failures < 3 && retryableTransfer(error);
           this.db.set(this.prefix + id, {
             ...work.item,
+            failures: retry ? failures + 1 : failures,
+            retryAt: retry
+              ? Date.now() + Math.max(error.retryMs ?? 0, 12000 * 2 ** failures)
+              : null,
             status: paused ? "queued" : "failed",
             error: paused ? null : error.message,
           });
@@ -343,14 +357,18 @@ export class Downloads {
         },
       );
       signal.throwIfAborted();
-      signal?.throwIfAborted();
       await rename(part, target);
       item.source = "original";
       item.bytes = result.size;
       item.total = result.size;
     }
     signal.throwIfAborted();
-    this.db.set(this.prefix + id, { ...item, status: "complete", error: null });
+    this.db.set(this.prefix + id, {
+      ...item,
+      status: "complete",
+      error: null,
+      failures: 0,
+    });
     this.refreshDetails(item.track);
   }
 
@@ -417,6 +435,7 @@ export class Downloads {
       await rm(hlsDirectory, { recursive: true, force: true });
       item.variantVersion = version;
       item.hlsAssets = {};
+      item.hlsSizes = {};
       delete item.partialAsset;
       item.bytes = 0;
       item.total = null;
@@ -428,7 +447,11 @@ export class Downloads {
     for (const name of new Set(names)) {
       const filename = join(hlsDirectory, name);
       const stat = item.hlsAssets[name] && (await fileInfo(filename));
-      if (stat) {
+      if (
+        stat &&
+        stat.size > 0 &&
+        stat.size === (item.hlsSizes?.[name] ?? stat.size)
+      ) {
         complete += stat.size;
         continue;
       }
@@ -453,6 +476,7 @@ export class Downloads {
       );
       await rename(filename + ".part", filename);
       item.hlsAssets[name] = item.partialAsset.type ?? "audio/mp4";
+      (item.hlsSizes ??= {})[name] = result.size;
       delete item.partialAsset;
       complete += result.size;
       item.bytes = complete;
@@ -461,6 +485,7 @@ export class Downloads {
     await writeFile(join(hlsDirectory, "playlist.m3u8"), playlistText, {
       mode: 0o600,
     });
+    item.playlistSize = Buffer.byteLength(playlistText);
     item.variant = variant.path;
     item.variantInfo = variant.info;
     item.total = complete;
@@ -529,18 +554,39 @@ export class Downloads {
     if (item?.status !== "complete") return null;
     if (version && item.track.mediaVersion !== version) return null;
     const directory = this.path(id);
+    const damaged = () => {
+      const current = this.item(id);
+      if (!this.removing.has(id) && current?.status === "complete") {
+        this.db.set(this.prefix + id, {
+          ...current,
+          status: "failed",
+          error: "The downloaded audio is missing or incomplete.",
+        });
+        this.revision++;
+      }
+      return null;
+    };
+    const serveAudio = async (file, type, etag, size) => {
+      const response = await serveFile(request, file, type, etag, size);
+      return response ?? damaged();
+    };
     if (resource === "stream" && item.source === "original") {
-      return serveFile(
-        request,
+      return serveAudio(
         join(directory, "original"),
         item.contentType,
         item.etag,
+        item.total,
       );
     }
     if (item.source !== "hls") return null;
     const hlsDirectory = join(directory, "hls");
     if (resource === "hls/master.m3u8") {
-      if (!(await fileInfo(join(hlsDirectory, "playlist.m3u8")))) return null;
+      const playlist = await fileInfo(join(hlsDirectory, "playlist.m3u8"));
+      if (
+        !playlist?.size ||
+        (item.playlistSize != null && item.playlistSize !== playlist.size)
+      )
+        return damaged();
       return new Response(
         "#EXTM3U\n#EXT-X-VERSION:7\n" +
           item.variantInfo +
@@ -551,10 +597,11 @@ export class Downloads {
       );
     }
     if (resource === "hls/" + item.variant) {
-      return serveFile(
-        request,
+      return serveAudio(
         join(hlsDirectory, "playlist.m3u8"),
         manifestType,
+        undefined,
+        item.playlistSize,
       );
     }
     const file = resource.split("/").at(-1);
@@ -563,7 +610,12 @@ export class Downloads {
       resource === "hls/" + variantPath + "/" + file &&
       Object.hasOwn(item.hlsAssets, file)
     ) {
-      return serveFile(request, join(hlsDirectory, file), item.hlsAssets[file]);
+      return serveAudio(
+        join(hlsDirectory, file),
+        item.hlsAssets[file],
+        undefined,
+        item.hlsSizes?.[file],
+      );
     }
     return null;
   }

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import { Client } from "../app/client.mjs";
+import { download } from "../app/files.mjs";
 import { origin, serverOrigin } from "../app/server.mjs";
 import { Storage } from "../app/storage.mjs";
 import { Mirror, safeName } from "../app/sync.mjs";
@@ -261,6 +262,39 @@ test("offline home preserves playable feed cards and falls back to downloads", a
   assert.deepEqual(await home(), { blocks: [], downloads: [], radio: [] });
 });
 
+test("insufficient space preserves the saved prefix without requesting audio", async (t) => {
+  const { folder } = await context(t);
+  const file = join(folder, "track.part");
+  await writeFile(file, "prefix");
+  await assert.rejects(
+    download(() => assert.fail("unexpected request"), file, {
+      etag: '"original"',
+      total: Number.MAX_SAFE_INTEGER,
+      exact: true,
+    }),
+    { code: "ENOSPC" },
+  );
+  assert.equal(await readFile(file, "utf8"), "prefix");
+});
+
+test("a transient failure resumes on the online tick after restart and backoff", async (t) => {
+  const { state, request, client, restart } = await context(t);
+  state.interrupted = true;
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "failed");
+  const retryAt = client().account.downloads.item(track.id).retryAt;
+  assert.ok(retryAt > Date.now());
+  await restart();
+  client().markOnline(true);
+  assert.equal(client().account.downloads.jobs.size, 0);
+  t.mock.method(Date, "now", () => retryAt + 1);
+  client().account.downloads.pump();
+  client().account.downloads.pump();
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.deepEqual(state.streamRequests, [null, "bytes=4096-"]);
+  assert.equal(client().account.downloads.item(track.id).retryAt, null);
+});
+
 test("individual download resumes by range and plays after a restart without the server", async (t) => {
   const { state, request, client, restart } = await context(t);
   state.interrupted = true;
@@ -318,6 +352,58 @@ test("individual download resumes by range and plays after a restart without the
     200,
   );
   assert.equal(client().status().downloads.length, 0);
+});
+
+for (const hls of [false, true]) {
+  test(
+    "a truncated " +
+      (hls ? "segment" : "original") +
+      " can be downloaded again",
+    async (t) => {
+      const { state, request, client, restart } = await context(t);
+      state.quality = hls ? "Normal" : "Original";
+      const add = async () => {
+        await request("/desktop/downloads", { tracks: [track] });
+        await waitFor(
+          () => client().status().downloads[0]?.status === "complete",
+        );
+      };
+      await add();
+      const file = join(
+        client().account.downloads.path(track.id),
+        hls ? "hls/media.m4s" : "original",
+      );
+      await writeFile(file, state.wave.subarray(0, 10));
+      await restart();
+      const path =
+        "/api/tracks/" + track.id + (hls ? "/hls/normal/media.m4s" : "/stream");
+      const audio = await request(path);
+      assert.ok(Buffer.from(await audio.arrayBuffer()).equals(state.wave));
+      assert.equal(client().status().downloads[0].status, "failed");
+      assert.equal(client().status().localTracks[track.id], undefined);
+      await add();
+      assert.ok((await readFile(file)).equals(state.wave));
+    },
+  );
+}
+
+test("repairing a missing playlist keeps its intact HLS segments", async (t) => {
+  const { state, request, client } = await context(t);
+  state.quality = "Normal";
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  const playlist = join(
+    client().account.downloads.path(track.id),
+    "hls/playlist.m3u8",
+  );
+  await rm(playlist);
+  const master = await request("/api/tracks/" + track.id + "/hls/master.m3u8");
+  await master.body?.cancel();
+  assert.equal(client().status().downloads[0].status, "failed");
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.match(await readFile(playlist, "utf8"), /#EXT-X-ENDLIST/);
+  assert.deepEqual(state.streamRequests, [null]);
 });
 
 test("popular search serves the last library ranking when the server is offline", async (t) => {
@@ -676,8 +762,10 @@ test("incomplete audio resumes by range from the accepted catalog without a seco
   const { run, state, restart, client } = await modern(t);
   state.cutAudio = true;
   assert.ok((await run()).error);
+  assert.ok(client().account.sync.retryAt > Date.now());
   await restart();
   assert.equal((await run()).error, null);
+  assert.equal(client().account.sync.retryAt, 0);
   assert.deepEqual(state.audioRequests, [null, "bytes=8-"]);
   assert.ok(!state.routes.includes("/api/sync/snapshot"));
   const mirror = client().account.sync.mirror;
@@ -686,6 +774,38 @@ test("incomplete audio resumes by range from the accepted catalog without a seco
   assert.equal(state.audioRequests.length, 3);
   assert.ok(!state.routes.includes("/api/sync/snapshot"));
 });
+
+for (const mode of ["rejectRange", "corruptPrefix", "corruptComplete"]) {
+  test("sync recovers in one pass from " + mode, async (t) => {
+    const { run, state, client, restart } = await modern(t);
+    state.cutAudio = true;
+    assert.ok((await run()).error);
+    const mirror = client().account.sync.mirror;
+    const index = "audio:" + track.id;
+    const part = await mirror.partial(
+      mirror.db.get(mirror.prefix + "partial:" + index),
+    );
+    const expected = "firststable encoded music data";
+    if (mode === "rejectRange") state.rejectRange = true;
+    else
+      await writeFile(
+        part,
+        Buffer.alloc(mode === "corruptPrefix" ? 8 : expected.length),
+      );
+    await restart();
+    assert.equal((await run()).error, null);
+    assert.deepEqual(
+      state.audioRequests,
+      mode === "corruptComplete" ? [null, null] : [null, "bytes=8-", null],
+    );
+    const saved = client().account.sync.mirror;
+    assert.equal(
+      await readFile(join(saved.root, saved.item(index).path), "utf8"),
+      expected,
+    );
+    assert.ok(!state.routes.includes("/api/sync/snapshot"));
+  });
+}
 
 test("invalid status, revisions and gzip do not replace the catalog or trigger a fallback", async (t) => {
   const { run, state, client, request } = await modern(t);

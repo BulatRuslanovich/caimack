@@ -21,6 +21,8 @@ import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.scheduler.Requirements
 import app.caimack.R
 import app.caimack.api.Track
+import app.caimack.sync.SYNC_RESERVE_BYTES
+import app.caimack.sync.SpaceRequired
 import app.caimack.sync.SyncHttpError
 import app.caimack.sync.validateAudio
 import java.io.IOException
@@ -29,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -357,12 +360,14 @@ internal class LibraryDownloads(
             try {
                 for (batch in pending.entries.chunked(BATCH_SIZE)) {
                     if (!active()) throw CancellationException("Library sync stopped")
-                    val required = batch.sumOf { (id, file) ->
+                    fun remainingBytes() = batch.sumOf { (id, file) ->
                         (file.size - cache.getCachedBytes("library:$id", 0, file.size)).coerceAtLeast(0)
-                    } + 32L * 1024 * 1024
+                    }
+                    val required = Math.addExact(remainingBytes(), SYNC_RESERVE_BYTES)
                     reserve(required)
                     if (withContext(Dispatchers.IO) { context.filesDir.usableSpace } < required)
-                        throw IOException(context.getString(R.string.sync_space_low))
+                        throw SpaceRequired()
+                    val previousFailures = failed
                     if (!active()) throw CancellationException("Library sync stopped")
                     batch.forEach { (id, file) ->
                         manager.addDownload(
@@ -391,14 +396,19 @@ internal class LibraryDownloads(
                     }
                     progress(completed, bytes, totalBytes)
                     failure?.let { throw it }
-                    if (failed > 0 && withContext(Dispatchers.IO) { context.filesDir.usableSpace } < required)
-                        throw IOException(context.getString(R.string.sync_space_low))
+                    // Space already consumed by successful files is no longer needed for a retry.
+                    if (failed > previousFailures && withContext(Dispatchers.IO) {
+                            context.filesDir.usableSpace - SYNC_RESERVE_BYTES < remainingBytes()
+                        }) throw SpaceRequired()
                 }
                 reserve(0)
                 awaitIdle(manager)
             } finally {
                 manager.pauseDownloads()
                 connection = null
+                // Pause is asynchronous. Let the writer commit the final span before
+                // another pass or a reopened cache observes its length.
+                withContext(NonCancellable) { awaitIdle(manager) }
             }
             if (failed > 0) throw IOException(context.getString(R.string.sync_audio_failed, failed))
         }

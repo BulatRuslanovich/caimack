@@ -38,6 +38,44 @@ import org.junit.Test
 
 @OptIn(UnstableApi::class)
 class LibrarySyncDeviceTest {
+    @Test fun lowSpaceAfterPlanningDoesNotScheduleNetworkRetriesOrLosePendingFiles() = runBlocking {
+        val checks = java.util.concurrent.atomic.AtomicInteger()
+        withLibrarySync(usableSpace = { if (checks.incrementAndGet() == 2) 0L else 1L shl 30 }) {
+            val audio = ByteArray(4096) { it.toByte() }
+            val track = Track("track", "Title", "artist", "Artist", durationSeconds = 1)
+            val requests = java.util.concurrent.atomic.AtomicInteger()
+            web.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                    "/api/sync/identity" -> MockResponse.Builder()
+                        .body("""{"serverId":"sync-server","userId":"sync-user"}""").build()
+                    "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
+                        put("tracks", json.encodeToJsonElement(listOf(track)))
+                        putJsonArray("files") {
+                            addJsonObject {
+                                put("id", track.id)
+                                put("fileHash", sha256(audio))
+                                put("size", audio.size)
+                            }
+                        }
+                    }.toString()).build()
+                    "/api/sync/tracks/track/audio" -> {
+                        requests.incrementAndGet()
+                        MockResponse.Builder().body(Buffer().write(audio)).build()
+                    }
+                    else -> MockResponse.Builder().code(404).build()
+                }
+            }
+            assertEquals(SyncOutcome.INVALID, sync.run())
+            assertEquals(context.getString(app.caimack.R.string.sync_space_low), store.status.value.message)
+            assertEquals(0L, store.retryAt)
+            assertEquals(1, store.status.value.unfinished)
+            assertEquals(0, requests.get())
+            assertEquals(SyncOutcome.SUCCESS, sync.run())
+            assertEquals(1, requests.get())
+            assertArrayEquals(audio, read(downloads, track.id))
+        }
+    }
+
     @Test fun synchronizesToTheDownloadCacheAndKeepsPlaybackAndMetadataOffline() = runBlocking {
         withLibrarySync {
             val fixtures = InstrumentationRegistry.getInstrumentation().context.assets

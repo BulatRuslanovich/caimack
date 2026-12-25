@@ -201,6 +201,12 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       const etag = '"' + sha(buffer) + '"';
       const start = /^bytes=(\d+)-$/.exec(request.headers.range ?? "")?.[1];
       list.push(request.headers.range ?? null);
+      if (start && state.rejectRange) {
+        response.writeHead(416, {
+          "Content-Range": "bytes */" + buffer.length,
+        });
+        return response.end();
+      }
       if (start && Number(start) < buffer.length && !state.ignoreRange) {
         response.writeHead(206, {
           ETag: state.badVersion ? '"different"' : etag,

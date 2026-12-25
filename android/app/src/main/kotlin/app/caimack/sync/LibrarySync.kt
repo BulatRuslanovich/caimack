@@ -11,6 +11,7 @@ import app.caimack.playback.Downloads
 import app.caimack.playback.LibraryAudio
 import app.caimack.session.Server
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.*
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -32,7 +35,8 @@ import okhttp3.Response
 
 enum class SyncOutcome { SUCCESS, RETRY, UNAUTHORIZED, CONFLICT, PAUSED, BUSY, INACTIVE, INVALID }
 private class UpdateRequired : IOException()
-private class SpaceRequired : IOException()
+internal class SpaceRequired : IOException()
+internal const val SYNC_RESERVE_BYTES = 32L * 1024 * 1024
 
 internal class VectorRequest(source: HttpUrl, private val version: String) {
     val request = Request.Builder()
@@ -146,8 +150,7 @@ class LibrarySync(
             }
             if (outcome == SyncOutcome.RETRY && reason != R.string.sync_wait_network)
                 store.retry((error as? SyncHttpError)?.retryAfter ?: 0L)
-            val text = if (error is IOException && error.message == context.getString(R.string.sync_space_low))
-                error.message else context.getString(reason)
+            val text = context.getString(reason)
             store.status.update { it.copy(message = if (code != null) "$text (HTTP $code)" else text) }
             outcome
         } finally {
@@ -167,13 +170,25 @@ class LibrarySync(
         private var connection: OkHttpClient? = null
         @Volatile var lost = false
         private val settings = store.status.value.updateVersion
+        // Dispatcher.cancelAll() no longer sees a call once headers have been delivered.
+        private val transfers = ConcurrentHashMap.newKeySet<Call>()
 
         fun open() {
-            connection = route.client(baseClient(), user, ::active)
+            connection = route.client(baseClient(), user, ::active).newBuilder()
+                .eventListener(object : EventListener() {
+                    override fun callStart(call: Call) {
+                        transfers.add(call)
+                        if (!active()) call.cancel()
+                    }
+
+                    override fun callEnd(call: Call) { transfers.remove(call) }
+                    override fun callFailed(call: Call, ioe: IOException) { transfers.remove(call) }
+                }).build()
         }
 
         fun disconnect() {
             lost = true
+            transfers.forEach { it.cancel() }
             connection?.dispatcher?.cancelAll()
         }
 
@@ -350,7 +365,7 @@ class LibrarySync(
                 store.status.update { it.copy(estimate = estimate, message = context.getString(R.string.sync_confirm_needed)) }
                 return SyncOutcome.PAUSED
             }
-            if (plan.bytes > 0 && context.filesDir.usableSpace - 32L * 1024 * 1024 < plan.bytes) throw SpaceRequired()
+            if (plan.bytes > 0 && context.filesDir.usableSpace - SYNC_RESERVE_BYTES < plan.bytes) throw SpaceRequired()
             checkActive()
             manager.retainOriginals(owner, plan.reused)
             if (data !== previous) {

@@ -29,6 +29,25 @@ for (const [address, prefix] of [
 
 export class Unavailable extends Error {}
 
+export function interruptedTransfer(error) {
+  // The socket may close after headers, while the response body is being saved.
+  return (
+    error instanceof Unavailable ||
+    ["ECONNRESET", "ETIMEDOUT", "ERR_STREAM_PREMATURE_CLOSE"].includes(
+      error.code,
+    )
+  );
+}
+
+export function retryableTransfer(error) {
+  return (
+    interruptedTransfer(error) ||
+    error.status === 408 ||
+    error.status === 429 ||
+    error.status >= 500
+  );
+}
+
 // One connection pool per run. A policy or account change aborts its
 // requests, including any refresh, and closes all idle sockets.
 export function syncAgent(server) {

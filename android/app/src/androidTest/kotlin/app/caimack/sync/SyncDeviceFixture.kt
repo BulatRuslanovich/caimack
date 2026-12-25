@@ -58,6 +58,7 @@ internal enum class SyncRestart { PREPARE, RESTORE }
 internal suspend fun withLibrarySync(
     grantLocal: Boolean = true,
     restart: SyncRestart? = null,
+    usableSpace: (() -> Long)? = null,
     test: suspend SyncDeviceFixture.() -> Unit,
 ) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -78,7 +79,9 @@ internal suspend fun withLibrarySync(
     if (!restoring) assumeNotNull(address)
 
     val name = if (restart != null) "sync-playback-restart" else "sync-${UUID.randomUUID()}"
-    val directory = File(target.cacheDir, name)
+    val directory = object : File(target.cacheDir, name) {
+        override fun getUsableSpace() = usableSpace?.invoke() ?: super.getUsableSpace()
+    }
     fun cleanup() {
         target.deleteSharedPreferences("$name-library-sync")
         directory.deleteRecursively()
