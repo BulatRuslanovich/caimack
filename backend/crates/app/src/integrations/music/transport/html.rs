@@ -21,7 +21,8 @@ fn capture<'a>(regex: &Regex, input: &'a str) -> Option<&'a str> {
 }
 
 pub(in super::super) fn clean(value: &str) -> String {
-    let value = TAGS.as_ref().map_or_else(|| std::borrow::Cow::Borrowed(value), |tags| tags.replace_all(value, ""));
+    let value = TAGS.as_ref().map_or(std::borrow::Cow::Borrowed(value), |tags| tags.replace_all(value, ""));
+
     html_escape::decode_html_entities(&value).trim().to_owned()
 }
 
