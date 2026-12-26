@@ -115,6 +115,24 @@ uses the same Cargo configuration with disposable PostgreSQL for runtime tests.
 The Deezer and LRCLIB live tests are opt-in.
 [Database migration and test procedures](../db/README.md)
 
+## Continuous integration
+
+The [CI workflow](../.github/workflows/ci.yml) runs on pushes to `master`
+and on pull requests. The [component checks](../.github/workflows/checks.yml)
+use the [path rules](../scripts/ci/checks.py) to select Rust, Web and Desktop,
+Android, server tools and the website. A move across components checks both
+sides. An unavailable Git base triggers a full run.
+
+A new push can replace an older check for the same component. Unrelated
+checks continue. A new pull request revision replaces the entire previous
+run because the comparison covers the full pull request.
+
+**CI Complete** verifies that every selected component passed. A failed
+plan, cancellation or unexpected skip fails the check. For a full run,
+choose **Actions → CI → Run workflow** or run
+`gh workflow run ci.yml --ref master`. This does not publish a release.
+Tags trigger a separate [full verification](releases.md) of the tagged commit.
+
 ## Preview the project website
 
 Build the landing page and documentation with Python 3.14, then open the local
@@ -126,8 +144,9 @@ python scripts/pages/build.py
 python -m http.server --directory out/pages 8000
 ```
 
-The [GitHub Pages workflow](../.github/workflows/pages.yml) checks the build on
-pull requests and deploys website changes from `master`. The repository uses
+CI calls the [Pages build](../.github/workflows/pages.yml) for website changes
+and deploys the artifact after CI succeeds on `master`. For a manual deployment,
+run CI on `master` with `publish_pages` enabled. The repository uses
 **Settings → Pages → Source → GitHub Actions** for publishing.
 
 ## Music integration modules

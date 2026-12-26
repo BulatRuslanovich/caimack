@@ -1,16 +1,15 @@
 name: Images
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
   packages: write
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   image:
@@ -35,7 +34,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -48,6 +49,15 @@ jobs:
         run: node scripts/release/image-plan.mjs "$COMPONENT"
 
       - uses: docker/setup-buildx-action@v3
+
+      - name: Verify the tag still points to the checked commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          [[ "$current" == "$SOURCE_SHA" && "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]] ||
+            { echo "::error::Release tag moved"; exit 1; }
 
       - uses: docker/login-action@v3
         with:
@@ -103,7 +113,7 @@ jobs:
           target: runtime
           build-contexts: ${{ matrix.contexts }}
           build-args: |
-            CAIMACK_SOURCE_URL=https://github.com/${{ github.repository }}/tree/${{ github.sha }}
+            CAIMACK_SOURCE_URL=https://github.com/${{ github.repository }}/tree/${{ inputs.source_sha }}
             ${{ matrix.build_args }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

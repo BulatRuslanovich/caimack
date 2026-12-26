@@ -1,22 +1,14 @@
 name: Frontend CI
 
 on:
-  push:
-    branches: [master]
-    paths: &client-paths
-      - "frontend/**"
-      - "desktop/**"
-      - ".github/workflows/frontend-ci.yml"
-  pull_request:
-    branches: [master]
-    paths: *client-paths
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -27,6 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:

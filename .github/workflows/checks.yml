@@ -1,0 +1,113 @@
+name: Component checks
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      # An absent base always requests all components, including for release tags.
+      base_sha:
+        type: string
+        default: ''
+      upload_pages:
+        type: boolean
+        default: false
+    outputs:
+      verified_sha:
+        value: ${{ jobs.complete.outputs.verified_sha }}
+      deploy_pages:
+        value: ${{ jobs.complete.outputs.deploy_pages }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.select.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ inputs.base_sha == '' && 1 || 0 }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - id: select
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: python3 scripts/ci/checks.py plan
+
+  backend:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'backend')
+    concurrency:
+      group: check-backend-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/backend-ci.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
+  frontend:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'frontend')
+    concurrency:
+      group: check-frontend-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/frontend-ci.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
+  android:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'android')
+    concurrency:
+      group: check-android-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/android-ci.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
+  tools:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'tools')
+    concurrency:
+      group: check-tools-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/server-tools-ci.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
+  pages:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'pages')
+    concurrency:
+      group: check-pages-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/pages.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      upload: ${{ inputs.upload_pages }}
+
+  complete:
+    name: CI Complete
+    needs: [plan, backend, frontend, android, tools, pages]
+    if: always()
+    runs-on: ubuntu-latest
+    outputs:
+      verified_sha: ${{ steps.verify.outputs.verified_sha }}
+      deploy_pages: ${{ inputs.upload_pages && needs.pages.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - id: verify
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          FULL_CHECK: ${{ inputs.base_sha == '' }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          python3 scripts/ci/checks.py verify
+          echo "verified_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"

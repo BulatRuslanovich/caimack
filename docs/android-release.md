@@ -88,12 +88,13 @@ in the APK for private repositories.
 ## Retry a release after a CI fix
 
 Commit the corrected workflow to the default branch (`master`). In GitHub, open
-**Actions → Android release → Run workflow**, select **master** as the workflow
+**Actions → Release → Run workflow**, select **master** as the workflow
 branch, and enter the existing release tag in **release_tag**, for example
 `v1.2.3`. No new tag or version bump is required.
 
-The workflow definition comes from the selected branch; application sources are
-checked out from `refs/tags/<release_tag>`. Version validation, artifact names,
+The workflow definition comes from the selected branch. The workflow resolves
+`refs/tags/<release_tag>` once and runs all component checks on that commit.
+Manual runs skip Docker image publication. Version validation, artifact names,
 the APK source URL and the Telegram caption use the selected tag and its actual
 commit. The normal test, signing, artifact, GitHub Release and Telegram delivery
 steps still run. The release tools are checked out from the workflow's own commit

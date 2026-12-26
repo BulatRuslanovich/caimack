@@ -2,8 +2,9 @@
 
 # Releases
 
-A version tag triggers the Docker image and app release workflows. The app
-release workflow accepts stable tags of the form `vX.Y.Z`.
+A version tag starts the [Release workflow](../.github/workflows/android-release.yml).
+Stable tags of the form `vX.Y.Z` release apps and images. Prerelease tags
+such as `v1.2.3-rc.1` run the checks and publish images only.
 Run the release script from the repository root with Node.js and Git and a clean
 checkout. Commit the application changes before creating the release.
 
@@ -32,12 +33,30 @@ git push origin HEAD
 git push origin vX.Y.Z
 ```
 
+## Release checks
+
+The workflow resolves the tag to a commit and runs the full
+[component checks](../.github/workflows/checks.yml) on that commit. This
+works even if the branch CI is still running or checked only a subset.
+The release requires a successful **CI Complete** for the same SHA.
+The website is built without deployment.
+
+For stable tags, Desktop packaging runs alongside Android Media3 tests.
+The signed APK build waits for Media3. Both app builds must succeed before
+image publication starts. The GitHub Release and Telegram delivery wait
+for all images. The workflow rechecks the tag before publishing.
+
+If a check fails, inspect the failed job first. Retry transient errors
+from the original run. If the source needs fixing, release a new version.
+The [manual app retry](android-release.md#retry-a-release-after-a-ci-fix)
+verifies the existing tag again and leaves registry images untouched.
+
 ## Where artifacts appear
 
 | Workflow | Artifacts |
 | --- | --- |
 | [Images](../.github/workflows/images.yml) | API, web, MERT CUDA, and MERT ROCm images in GHCR. Branch pushes do not publish images. |
-| [Android release](../.github/workflows/android-release.yml) | Signed ARM64 APK and staged [desktop packages](desktop.md#releases) attached to the GitHub Release. APK delivery also uses the configured Telegram group. |
+| [Release](../.github/workflows/android-release.yml) | Signed ARM64 APK and staged [desktop packages](desktop.md#releases) attached to the GitHub Release. APK delivery also uses the configured Telegram group. |
 
 For example, a stable image tag `v1.2.3` publishes `1.2.3`, `1.2`, `latest`, and
 a commit SHA tag. Prerelease tags do not update `latest`. Set

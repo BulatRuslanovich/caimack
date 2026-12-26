@@ -4,6 +4,9 @@ run-name: Desktop ${{ inputs.release_tag || github.ref_name }}
 on:
   workflow_call:
     inputs:
+      source_sha:
+        required: true
+        type: string
       release_tag:
         description: Existing version tag to build (for example v1.2.3)
         required: true
@@ -40,7 +43,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v7

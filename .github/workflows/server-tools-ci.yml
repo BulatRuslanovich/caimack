@@ -1,25 +1,11 @@
 name: Server tools CI
 
 on:
-  push:
-    branches: [master]
-    paths: &tool-paths
-      - "caimack.sh"
-      - "Makefile"
-      - "mert/**"
-      - "tests/**"
-      - "scripts/release/**"
-      - "extensions/vk-music/**"
-      - "frontend/src/integrations/vk/**"
-      - ".github/workflows/images.yml"
-      - ".github/workflows/android-release.yml"
-      - ".github/workflows/server-tools-ci.yml"
-      - "*compose*.yml"
-      - "deploy/compose*.yml"
-      - ".env.example"
-      - "backend/.env.example"
-  pull_request:
-    paths: *tool-paths
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -29,6 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "24"

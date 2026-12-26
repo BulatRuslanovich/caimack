@@ -1,11 +1,11 @@
 name: Android checks
 
 on:
-  pull_request:
-    paths: &android-paths ["android/**", "frontend/package.json", ".github/workflows/android-*.yml"]
-  push:
-    branches: [master]
-    paths: *android-paths
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
   workflow_dispatch:
 
 permissions:
@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

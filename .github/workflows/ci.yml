@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_pages:
+        description: Deploy the website after a successful full check on master
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# PRs cover the entire change set. Pushes only supersede work for the same component.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    with:
+      source_sha: ${{ github.sha }}
+      base_sha: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+      upload_pages: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish_pages) }}
+
+  deploy:
+    needs: checks
+    if: needs.checks.outputs.deploy_pages == 'true' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    concurrency: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
