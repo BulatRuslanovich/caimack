@@ -11,16 +11,22 @@ class ComponentChecks(unittest.TestCase):
     def test_scopes_and_shared_inputs(self):
         examples = {
             "db/migrations/0031_example.sql": {"backend"},
-            "desktop/app/main.mjs": {"frontend"},
-            "frontend/package.json": {"frontend", "android"},
-            "frontend/src/integrations/vk/index.ts": {"tools", "frontend"},
+            "desktop/app/main.mjs": {"desktop"},
+            "desktop/package-lock.json": {"desktop"},
+            "frontend/package.json": {"frontend", "desktop", "android"},
+            "frontend/package-lock.json": {"frontend", "desktop"},
+            "frontend/src/integrations/vk/index.ts": {"tools", "frontend", "desktop"},
+            "android/app/src/main/kotlin/app/caimack/ui/Theme.kt": {"android", "frontend"},
             "backend/.env.example": {"backend", "tools"},
             "android/app/src/main/res/font/onest_variable.ttf": {"android", "pages"},
-            "frontend/public/logo-dark.svg": {"frontend", "pages"},
+            "frontend/public/logo-dark.svg": {"frontend", "desktop", "pages"},
             "scripts/release/check_media3.py": {"android", "tools"},
             "deploy/compose.dev.yml": {"tools"},
             "docker-compose.images.yml": {"tools"},
             ".github/workflows/images.yml": {"tools"},
+            ".github/workflows/frontend-ci.yml": {"frontend"},
+            ".github/workflows/desktop-ci.yml": {"desktop"},
+            ".github/workflows/desktop-release.yml": {"desktop", "tools"},
             ".github/workflows/checks.yml": set(PATHS),
             "scripts/ci/checks.py": set(PATHS),
             "README.md": set(),
@@ -33,7 +39,7 @@ class ComponentChecks(unittest.TestCase):
     def test_diff_keeps_both_sides_of_moves_and_handles_unusual_names(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, b"backend/a\nfile\0frontend/b\0")
         base, head = "a" * 40, "b" * 40
-        self.assertEqual(plan(base, head), ["backend", "frontend"])
+        self.assertEqual(plan(base, head), ["backend", "desktop", "frontend"])
         self.assertIn("--no-renames", run.call_args.args[0])
         self.assertEqual(run.call_args.args[0][-3:], [base, head, "--"])
 
@@ -64,6 +70,17 @@ class ComponentChecks(unittest.TestCase):
             jobs["backend"]["result"] = result
             with self.assertRaises(ValueError):
                 verify(jobs, full=False)
+
+    def test_shared_renderer_requires_both_clients(self):
+        jobs = {name: {"result": "skipped"} for name in PATHS}
+        required = select(["frontend/src/desktop/Link.tsx"])
+        self.assertEqual(required, ["desktop", "frontend"])
+        jobs["plan"] = {"result": "success", "outputs": {"components": json.dumps(required)}}
+        jobs["desktop"]["result"] = jobs["frontend"]["result"] = "success"
+        verify(jobs, full=False)
+        for name in required:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                verify({**jobs, name: {"result": "skipped"}}, full=False)
 
     def test_release_requires_all_checks_and_a_successful_plan(self):
         jobs = {name: {"result": "success"} for name in PATHS}

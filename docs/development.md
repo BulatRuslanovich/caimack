@@ -119,9 +119,14 @@ The Deezer and LRCLIB live tests are opt-in.
 
 The [CI workflow](../.github/workflows/ci.yml) runs on pushes to `master`
 and on pull requests. The [component checks](../.github/workflows/checks.yml)
-use the [path rules](../scripts/ci/checks.py) to select Rust, Web and Desktop,
+use the [path rules](../scripts/ci/checks.py) to select Rust, Web, Desktop,
 Android, server tools and the website. A move across components checks both
 sides. An unavailable Git base triggers a full run.
+
+[Web](../.github/workflows/frontend-ci.yml) and [Desktop](../.github/workflows/desktop-ci.yml)
+run independently. Changes under `frontend/` trigger both because the desktop
+renderer uses the web sources. Changes confined to `desktop/` trigger only
+Desktop. Changes to Android's `Theme.kt` also run the web palette tests.
 
 A new push can replace an older check for the same component. Unrelated
 checks continue. A new pull request revision replaces the entire previous
@@ -184,10 +189,9 @@ when upgrading. The old manifest and filename discovery steps are gone.
   then run `make apk` for
   `android/app/build/outputs/apk/release/app-release.apk`.
 - **Desktop.** See [build and test](desktop.md#build-and-test) for the Electron
-  commands and platform packages. Frontend CI checks the desktop catalog and
-  builds the shared renderer on web or desktop changes. With web dependencies
-  installed, the desktop CI step needs only production npm dependencies
-  (`npm ci --omit=dev --ignore-scripts` in a clean `desktop/` checkout).
+  commands and platform packages. Desktop CI runs the Node tests with only
+  production dependencies (`npm ci --omit=dev --ignore-scripts` in a clean
+  `desktop/` checkout), then installs web dependencies to build the renderer.
   Install all desktop dependencies before running Electron locally.
 
 Run connected Android tests in the separate `app.caimack.uitest` app so test

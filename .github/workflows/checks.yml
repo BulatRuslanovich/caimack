@@ -59,6 +59,16 @@ jobs:
     with:
       source_sha: ${{ inputs.source_sha }}
 
+  desktop:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.components), 'desktop')
+    concurrency:
+      group: check-desktop-${{ inputs.base_sha && github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
+    uses: ./.github/workflows/desktop-ci.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+
   android:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.components), 'android')
@@ -92,7 +102,7 @@ jobs:
 
   complete:
     name: CI Complete
-    needs: [plan, backend, frontend, android, tools, pages]
+    needs: [plan, backend, frontend, desktop, android, tools, pages]
     if: always()
     runs-on: ubuntu-latest
     outputs:
