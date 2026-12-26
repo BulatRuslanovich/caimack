@@ -11,8 +11,24 @@ permissions:
   contents: read
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        working-directory: backend
+        run: cargo fmt --all --check
+
   advisories:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: backend
@@ -32,7 +48,9 @@ jobs:
         run: cargo deny --locked --all-features check advisories
 
   rust:
+    needs: format
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
@@ -49,15 +67,18 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgres://music:music@127.0.0.1:5432/music
+      SQLX_CLI_VERSION: "0.9.0"
+      RUST_BACKTRACE: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -66,14 +87,57 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Migrate the database
-        run: cargo run --locked -- migrate
+      - name: Restore PostgreSQL SQLx CLI
+        uses: actions/cache@v5
+        id: sqlx
+        with:
+          path: ${{ runner.temp }}/sqlx-cli/bin
+          key: cargo-sqlx-postgres-${{ runner.os }}-${{ runner.arch }}-${{ env.SQLX_CLI_VERSION }}
 
-      - name: Check formatting
-        run: cargo fmt --all --check
+      - name: Install PostgreSQL SQLx CLI
+        if: steps.sqlx.outputs.cache-hit != 'true'
+        run: |
+          cargo install sqlx-cli --locked --version "=$SQLX_CLI_VERSION" --bin cargo-sqlx \
+            --no-default-features --features postgres --root "$RUNNER_TEMP/sqlx-cli" --debug
+
+      - name: Add SQLx CLI to PATH
+        run: echo "$RUNNER_TEMP/sqlx-cli/bin" >> "$GITHUB_PATH"
+
+      - name: Apply migrations to a fresh database and repeat
+        run: |
+          cargo run --locked -- migrate
+          cargo run --locked -- migrate
+
+      - name: Upgrade a separate database from the previous stable release
+        shell: bash
+        run: |
+          # Exclude tags on HEAD so a release never tests an upgrade from itself.
+          previous=$(git tag --merged HEAD --sort=-version:refname \
+            --format='%(refname:short) %(objectname) %(*objectname)' |
+            awk -v head="$(git rev-parse HEAD)" '
+              !found && $1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $2 != head && $3 != head { print $1; found=1 }')
+          if [[ -z "$previous" ]]; then
+            echo "No previous stable release in this history"
+            exit 0
+          fi
+          echo "Checking upgrade from $previous"
+          git -C .. archive "$previous" db/migrations | tar -x -C "$RUNNER_TEMP"
+          export DATABASE_URL="${DATABASE_URL}_upgrade"
+          cargo sqlx database create
+          cargo sqlx migrate run --source "$RUNNER_TEMP/db/migrations"
+          cargo run --locked -- migrate
+
+      - name: Verify SQLx metadata against the migrated database
+        env:
+          SQLX_OFFLINE: "false"
+        run: |
+          cargo sqlx prepare --check --workspace -- --all-features --all-targets --locked
+          # SQLx only warns about deleted queries left in the offline cache.
+          diff -u <(cd .sqlx && printf '%s\n' query-*.json) \
+                  <(cd target/sqlx-prepare-check && printf '%s\n' query-*.json)
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --all-features --locked
+        run: cargo test --workspace --all-features --locked --no-fail-fast
