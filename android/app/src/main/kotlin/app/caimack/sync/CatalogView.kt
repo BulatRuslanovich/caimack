@@ -18,6 +18,7 @@ internal class CatalogView(
     val byId: Map<String, JsonObject> = tracks.associateBy { it.string("id") },
 ) {
     val ordered by lazy { tracks.sortedWith(titleOrder) }
+    val search by lazy { CatalogSearchIndex(this) }
 
     fun resolve(ids: List<JsonElement>?) = ids.orEmpty().mapNotNull { byId[it.jsonPrimitive.content] }
 }
@@ -36,14 +37,9 @@ internal fun readCatalog(
     val data by lazy { view.data }
     val query = url.queryParameter("q").orEmpty().lowercase().trim()
     val tracks by lazy { view.tracks }
-    fun matches(value: JsonObject) =
-        query.isEmpty() ||
-            listOf("title", "name", "artistName", "albumTitle").any {
-                value.string(it).lowercase().contains(query)
-            }
-    val ordered by lazy { if (query.isEmpty()) view.ordered else tracks.filter(::matches).sortedWith(titleOrder) }
-    val albums by lazy { data.objects("albums").filter(::matches) }
-    val artists by lazy { data.objects("artists").filter(::matches) }
+    fun filtered(kind: String) =
+        if (query.isEmpty()) data.objects(kind) else view.search.items(kind, query, ranked = false)
+    val ordered by lazy { if (query.isEmpty()) view.ordered else filtered("tracks").sortedWith(titleOrder) }
     fun page(items: List<JsonElement>): Result {
         val size = (url.queryParameter("pageSize")?.toIntOrNull() ?: 50).coerceIn(1, MAX_PAGE_SIZE)
         val page = (url.queryParameter("page")?.toIntOrNull() ?: 1).coerceAtLeast(1)
@@ -96,7 +92,11 @@ internal fun readCatalog(
             val full = (data["mixes"] as? JsonObject)?.get(kind)
             result(full ?: preview?.let { buildJsonObject { put("tracks", it["tracks"] ?: JsonArray(emptyList())) } })
         }
-        path == "tracks" || path == "search/tracks" -> {
+        path == "search" -> Result(view.search.preview(query,
+            (url.queryParameter("limit")?.toIntOrNull() ?: 8).coerceIn(1, 50)))
+        path == "search/tracks" || path == "search/albums" ||
+            path == "search/artists" || path == "search/genres" -> page(view.search.items(parts[1], query))
+        path == "tracks" -> {
             val sort = url.queryParameter("sort").orEmpty().lowercase()
             page(
                 when (sort) {
@@ -155,13 +155,13 @@ internal fun readCatalog(
                 Result(code = 404)
             else result(data["waveforms"]?.jsonObject?.get(id))
         }
-        path == "albums" || path == "search/albums" -> page(albums)
+        path == "albums" -> page(filtered("albums"))
         parts.size == 2 && parts[0] == "albums" ->
             result(
                 find(data.objects("albums"), id)
                     ?.with("tracks" to JsonArray(albumTracks(id)))
             )
-        path == "artists" || path == "search/artists" -> page(artists)
+        path == "artists" -> page(filtered("artists"))
         parts.size >= 2 && parts[0] == "artists" -> {
             val credited = tracks.filter {
                 it.string("artistId") == id ||
@@ -212,22 +212,6 @@ internal fun readCatalog(
                 "trackAddedAt" to (data["playlistTrackAddedAt"]?.jsonObject?.get(id) ?: buildJsonObject {}),
             ))
         }
-        path == "search" ->
-            Result(
-                buildJsonObject {
-                    val limit =
-                        (url.queryParameter("limit")?.toIntOrNull() ?: 8).coerceIn(1, 100)
-                    put("tracks", JsonArray(ordered.take(limit)))
-                    put("albums", JsonArray(albums.take(limit)))
-                    put("artists", JsonArray(artists.take(limit)))
-                    put("playlists", JsonArray(playlists.filter { it.string("name").contains(query, ignoreCase = true) }
-                        .sortedBy { !it.string("name").startsWith(query, ignoreCase = true) }.take(limit)))
-                    put(
-                        "genres",
-                        JsonArray(data.objects("genres").filter(::matches).take(limit)),
-                    )
-                }
-            )
         else -> null
     }
 }

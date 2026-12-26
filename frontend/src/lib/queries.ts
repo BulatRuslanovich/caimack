@@ -30,7 +30,16 @@ function keepPreviousOf<TData>(id: string | null): PlaceholderDataFunction<TData
   return (previous, query) => (query?.queryKey[1] === id ? previous : undefined);
 }
 
-export const SEARCH_MIN_LENGTH = 3;
+export function isSearchable(value: string) {
+  return Array.from(value.trim()).length >= 2;
+}
+
+// An unfiltered library can stay visible during the first search. Once a
+// term has been applied, never show its matches for a different term.
+function canKeepCatalogPage(key: readonly unknown[] | undefined, q?: string) {
+  const previous = key?.at(-1) as { q?: string } | undefined;
+  return !previous?.q || previous.q === q;
+}
 const DETAIL_GC_MS = 10 * 60_000;
 const SEARCH_GC_MS = 2 * 60_000;
 const MAX_PREFETCH_TRACKS = 500;
@@ -136,7 +145,8 @@ export const queries = {
       queryKey: ["tracks", params],
       ...(params.q ? { gcTime: SEARCH_GC_MS } : {}),
       queryFn: ({ signal }) => api.tracks(params, signal),
-      placeholderData: keepPreviousData,
+      placeholderData: (previous, query) =>
+        canKeepCatalogPage(query?.queryKey, params.q) ? previous : undefined,
     }),
 
   albums: (
@@ -151,7 +161,8 @@ export const queries = {
     queryOptions({
       queryKey: ["albums", params],
       queryFn: ({ signal }) => api.albums(params, signal),
-      placeholderData: keepPreviousData,
+      placeholderData: (previous, query) =>
+        canKeepCatalogPage(query?.queryKey, params.q) ? previous : undefined,
     }),
 
   album: (id: string) =>
@@ -189,7 +200,8 @@ export const queries = {
         ),
       initialPageParam: 1,
       getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
-      placeholderData: keepPreviousData,
+      placeholderData: (previous, query) =>
+        canKeepCatalogPage(query?.queryKey, q) ? previous : undefined,
     }),
 
   artistsFeed: ({ q }: { q?: string } = {}) =>
@@ -200,7 +212,8 @@ export const queries = {
         api.artists({ page: pageParam, pageSize: CARD_PAGE_SIZE, q }, signal),
       initialPageParam: 1,
       getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
-      placeholderData: keepPreviousData,
+      placeholderData: (previous, query) =>
+        canKeepCatalogPage(query?.queryKey, q) ? previous : undefined,
     }),
 
   artist: (id: string, page = 1) =>
@@ -226,7 +239,7 @@ export const queries = {
       queryKey: ["search", q],
       queryFn: ({ signal }) => api.search(q, 25, signal),
       gcTime: SEARCH_GC_MS,
-      enabled: q.length >= SEARCH_MIN_LENGTH,
+      enabled: isSearchable(q),
       meta: { handlesError: true },
     }),
 
@@ -241,8 +254,9 @@ export const queries = {
       queryKey: ["search", tab, q, params],
       queryFn: ({ signal }) => api.searchTab(tab, q, params, signal),
       gcTime: SEARCH_GC_MS,
-      enabled: q.length >= SEARCH_MIN_LENGTH,
-      placeholderData: (previous, query) => (query?.queryKey[1] === tab ? previous : undefined),
+      enabled: isSearchable(q),
+      placeholderData: (previous, query) =>
+        query?.queryKey[1] === tab && query.queryKey[2] === q ? previous : undefined,
     }),
 
   favorites: (params: PageParams) =>

@@ -25,6 +25,24 @@ take `page` and `pageSize`, with defaults of 1 and 50 and a maximum page size
 of 200. Follow the envelope's `items`, `total`, `page`, `pageSize` and
 `totalPages`. Collection-specific endpoints may use a different contract.
 
+## Catalog search
+
+`GET /api/search?q=...` requires at least two characters after trimming.
+The preview and the category pages under `/api/search/` prefer exact names,
+then prefixes, word starts and substrings. Search treats `ё` and `е` as
+equivalent and recognizes `ft.`, `feat.` and `featuring`. Brackets and dashes
+separate words, so `echo remix` can match `Echo (Remix)`. A single word of
+5–32 letters or digits can also match a whole field with one insertion,
+deletion, substitution or adjacent swap.
+
+Track search includes the main artist, guest credits, album and genre.
+Each track ID appears once in its category. Different recordings can share
+a title. The optional `top` item also belongs to its category, so clients
+displaying a separate top card should omit that ID from the preview list.
+Catalog filters preserve the requested sort order. Offline search uses the
+local snapshot and breaks ties by name and ID where server play counts
+are unavailable.
+
 ## Looking up a playback queue
 
 `POST /api/tracks/lookup` takes `{"ids": [...]}` with at most 500 IDs per

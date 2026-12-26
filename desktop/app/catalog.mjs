@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { digest, uuid } from "./storage.mjs";
 import { isTrack } from "./downloads.mjs";
+import { filterCatalog, searchCatalog } from "./catalog-search.mjs";
 
 const browse =
   /^\/api\/(config|me\/(?:library(?:\/folders|\/order)?|settings)|home\/(?:feed|mixes\/(?:daily|new|top))|library\/overview|tracks(?:\/[0-9a-f-]+\/(?:lyrics|waveform))?|artists(?:\/[0-9a-f-]+(?:\/top-tracks)?)?|albums(?:\/[0-9a-f-]+)?|genres(?:\/[0-9a-f-]+\/tracks)?|playlists(?:\/(?:public|[0-9a-f-]+))?|favorites|search(?:\/(?:popular|tracks|albums|artists|genres))?|history(?:\/recent)?|recommendations\/rules)$/i;
@@ -14,10 +15,6 @@ const lower = (value) =>
   String(value ?? "")
     .normalize("NFKC")
     .toLocaleLowerCase();
-const includes = (q, ...texts) =>
-  !q || texts.some((text) => lower(text).includes(q));
-const trackMatch = (track, q) =>
-  includes(q, track.title, track.artistName, track.albumTitle, track.genreName);
 const byName = (field) => (a, b) =>
   String(a[field] ?? "").localeCompare(String(b[field] ?? ""));
 const latest = (a, b) =>
@@ -874,20 +871,14 @@ export class Catalog {
     if (path === "/api/search/popular") return exact ?? popularSearch(view);
     if (path === "/api/recommendations/rules") return view.rules;
     if (path === "/api/tracks")
-      return page(
-        trackSort(
-          tracks.filter((track) => trackMatch(track, q)),
-          params,
-        ),
-        params,
-      );
+      return page(trackSort(filterCatalog(view, q, "tracks"), params), params);
     if (path === "/api/tracks/shuffle") {
       const limit = Math.max(
         1,
         Math.min(500, Number(params.get("limit")) || 100),
       );
       const available = trackSort(
-        tracks.filter((track) => ready(track.id) && trackMatch(track, q)),
+        filterCatalog(view, q, "tracks").filter((track) => ready(track.id)),
         params,
       );
       return shuffle(available).slice(0, limit);
@@ -895,12 +886,8 @@ export class Catalog {
     if (path === "/api/albums") {
       const albumArtist = params.get("artistId");
       return page(
-        albums
-          .filter(
-            (album) =>
-              (!albumArtist || album.artistId === albumArtist) &&
-              includes(q, album.title, album.artistName),
-          )
+        filterCatalog(view, q, "albums")
+          .filter((album) => !albumArtist || album.artistId === albumArtist)
           .sort(
             params.get("recentFirst") === "true" ? latest : byName("title"),
           ),
@@ -917,9 +904,7 @@ export class Catalog {
     }
     if (path === "/api/artists")
       return page(
-        artists
-          .filter((artist) => includes(q, artist.name))
-          .sort(byName("name")),
+        filterCatalog(view, q, "artists").sort(byName("name")),
         params,
       );
     if (resource === "artists" && byArtist.has(id)) {
@@ -966,29 +951,12 @@ export class Catalog {
         : (exact ?? { ...playlist, tracks: [] });
     }
     if (resource === "search") {
-      const search = {
-        tracks: () =>
-          tracks.filter((item) => trackMatch(item, q)).sort(byName("title")),
-        artists: () =>
-          artists.filter((item) => includes(q, item.name)).sort(byName("name")),
-        albums: () =>
-          albums
-            .filter((item) => includes(q, item.title, item.artistName))
-            .sort(byName("title")),
-        genres: () =>
-          genres.filter((item) => includes(q, item.name)).sort(byName("name")),
-      };
-      if (own(search, id)) return page(search[id](), params);
       const limit = Math.min(
-        100,
+        50,
         Math.max(1, Number(params.get("limit")) || 12),
       );
-      return Object.fromEntries(
-        Object.entries(search).map(([kind, find]) => [
-          kind,
-          find().slice(0, limit),
-        ]),
-      );
+      const found = searchCatalog(view, q, id, limit);
+      return Array.isArray(found) ? page(found, params) : found;
     }
     if (path === "/api/home/feed")
       return (

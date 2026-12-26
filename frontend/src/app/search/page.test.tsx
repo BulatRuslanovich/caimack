@@ -171,6 +171,22 @@ it("finds audiobooks by title, author and narrator from the filter and All", () 
   expect(render("tab=audiobooks&q=nonexistent")).toContain("search.nothingFound");
 });
 
+it("keeps the top track out of the preview and preserves distinct versions", () => {
+  const track = { id: "first", title: "First tone" } as Track;
+  const remix = { id: "second", title: "First tone (Remix)" } as Track;
+  const results: SearchResults = {
+    tracks: [track, remix],
+    artists: [],
+    albums: [],
+    genres: [],
+    top: { kind: "Track", track },
+  };
+  const markup = render("q=first", { results });
+  expect(markup).toContain("data-top-result");
+  expect(markup).not.toContain("<li>First tone</li>");
+  expect(markup).toContain("<li>First tone (Remix)</li>");
+});
+
 it("shows a sole matching track once when it is also the top result", () => {
   const track = { id: "first", title: "First tone" } as Track;
   const results: SearchResults = {

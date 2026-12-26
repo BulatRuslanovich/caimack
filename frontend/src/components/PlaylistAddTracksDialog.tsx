@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 import { useT } from "@/contexts/I18nContext";
 import { api } from "@/lib/api";
 import { formatArtists } from "@/lib/format";
-import { queries, SEARCH_MIN_LENGTH } from "@/lib/queries";
+import { isSearchable, queries } from "@/lib/queries";
 import type { PlaylistDetail, Track } from "@/lib/types";
 import { useInvalidate } from "@/lib/useInvalidate";
 import { useRecommendations } from "@/lib/useRecommendations";
@@ -45,7 +45,7 @@ export function PlaylistAddTracksDialog({
 
   const search = useQuery({
     ...queries.searchTab("tracks", searchTerm, { page, pageSize: 25 }),
-    enabled: query === searchTerm && searchTerm.length >= SEARCH_MIN_LENGTH,
+    enabled: query === searchTerm && isSearchable(searchTerm),
     placeholderData: undefined,
   });
   const suggestions = useQuery({
@@ -139,7 +139,7 @@ export function PlaylistAddTracksDialog({
           <LoadError message={t("playlists.changeFailed")} />
         </div>
       )}
-      {query.length >= SEARCH_MIN_LENGTH && (
+      {isSearchable(query) && (
         <div className="mt-3">
           {query !== searchTerm ? (
             <Loading size="s" />

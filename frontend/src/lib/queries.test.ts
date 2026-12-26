@@ -15,6 +15,45 @@ import { CARD_PAGE_SIZE } from "./pageSizes";
 import type { Album, LibraryMap, Paged } from "./types";
 
 describe("library navigation cache", () => {
+  it("counts two characters in the same way as the catalog", () => {
+    expect(queries.search("Ёж").enabled).toBe(true);
+    expect(queries.search("🎵").enabled).toBe(false);
+  });
+
+  it("keeps a page while paging but drops it when the search changes", () => {
+    const client = new QueryClient();
+    const current = queries.tracks({ q: "echo", page: 1 });
+    const page = { items: [], total: 3, totalPages: 3, pageSize: 1, page: 1 };
+    client.setQueryData(current.queryKey, page);
+    const observer = new QueryObserver(client, { ...current, enabled: false });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      observer.setOptions({ ...queries.tracks({ q: "echo", page: 2 }), enabled: false });
+      expect(observer.getCurrentResult().data).toEqual(page);
+      observer.setOptions({ ...queries.tracks({ q: "nova", page: 1 }), enabled: false });
+      expect(observer.getCurrentResult().data).toBeUndefined();
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("cancels the previous search when typing moves the observer to another term", () => {
+    const client = new QueryClient();
+    const request = vi.spyOn(api, "search").mockImplementation(() => new Promise(() => {}));
+    const observer = new QueryObserver(client, queries.search("echo"));
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      observer.setOptions(queries.search("echo remix"));
+      expect(request.mock.calls[0][2]?.aborted).toBe(true);
+      expect(request.mock.calls[1][2]?.aborted).toBe(false);
+    } finally {
+      unsubscribe();
+      client.clear();
+      request.mockRestore();
+    }
+  });
+
   it("warms only bounded full details and forwards cancellation", async () => {
     const client = new QueryClient();
     const request = vi.spyOn(api, "playlist").mockImplementation(() => new Promise(() => {}));
