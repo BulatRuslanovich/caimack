@@ -159,6 +159,13 @@ impl Taste {
     }
 }
 
+fn credit_shares(artists: &[Uuid]) -> impl Iterator<Item = (Uuid, f64)> + '_ {
+    artists.iter().enumerate().filter_map(|(position, &artist)| {
+        let share = if position == 0 { 1.0 } else { 0.5 };
+        (!artists[..position].contains(&artist)).then_some((artist, share))
+    })
+}
+
 pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
     let mut artists: HashMap<Uuid, f64> = HashMap::new();
     let mut genres: HashMap<Uuid, f64> = HashMap::new();
@@ -170,17 +177,18 @@ pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
         let meta = snapshot.meta(row);
         let Some(allowed) = listener.rules.weight(meta) else { continue };
 
-        for (position, artist) in meta.artists.iter().enumerate() {
-            let share = if position == 0 { 1.0 } else { 0.5 };
-            *artists.entry(*artist).or_default() += signal.score * share;
-            *artist_plays.entry(*artist).or_default() += signal.plays;
+        // Use the same diminishing returns as the sound profile. A downrank
+        // should reduce positive evidence without softening negative feedback.
+        let weight = if signal.score > 0.0 { signal.score.ln_1p() * allowed } else { -(-signal.score).ln_1p() };
+        for (artist, share) in credit_shares(&meta.artists) {
+            *artists.entry(artist).or_default() += weight * share;
+            *artist_plays.entry(artist).or_default() += signal.plays;
         }
         if let Some(genre) = meta.genre_id {
-            *genres.entry(genre).or_default() += signal.score;
+            *genres.entry(genre).or_default() += weight;
         }
         if signal.score > 0.0 && !signal.rejected() {
-            let weight = signal.score.ln_1p() * (1.0 + 4.0 * signal.time_bonus());
-            positive.push((row, weight * allowed));
+            positive.push((row, weight * (1.0 + 4.0 * signal.time_bonus())));
         }
     }
     positive.sort_by_key(|&(row, _)| row);
@@ -312,9 +320,8 @@ pub fn score(snapshot: &Snapshot, listener: &Listener, taste: &Taste, row: usize
 
 pub fn behaviour(taste: &Taste, artists: &[Uuid], genre: Option<Uuid>) -> f64 {
     let (mut total, mut weight) = (0.0, 0.0);
-    for (position, artist) in artists.iter().enumerate() {
-        if let Some(score) = taste.artists.get(artist) {
-            let share = if position == 0 { 1.0 } else { 0.5 };
+    for (artist, share) in credit_shares(artists) {
+        if let Some(score) = taste.artists.get(&artist) {
             total += score * share;
             weight += share;
         }
@@ -364,6 +371,34 @@ mod tests {
         let listener = listener(&[(1, 1.0, 1)]);
         assert_eq!(taste(&original, &listener).fit, [0.5, 0.5, 0.5]);
         assert_eq!(taste(&reordered, &listener).fit, [0.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn one_looped_song_does_not_drown_out_a_broader_preference() {
+        let snapshot = library();
+        let listener = listener(&[(1, 10.0, 10), (2, 10.0, 10), (3, 100.0, 100)]);
+        assert_eq!(taste(&snapshot, &listener).top_artists()[0].0, Uuid::from_u128(10));
+    }
+
+    #[test]
+    fn repeated_credits_and_reduced_preferences_apply_once_to_the_profile() {
+        let mut track = crate::snapshot::tests::meta(1, 10, "a");
+        let artist = track.artist();
+        let guest = Uuid::from_u128(20);
+        let genre = Uuid::from_u128(30);
+        track.artists.extend([artist, guest, guest]);
+        track.genre_id = Some(genre);
+        let snapshot = Snapshot::new(1, vec![(track, vec![1.0])]);
+        let mut listener = listener(&[(1, 0.5, 2)]);
+        let normal = taste(&snapshot, &listener);
+        assert!(!normal.is_established(artist));
+        assert!(!normal.is_established(guest));
+        assert_eq!(normal.artists[&artist], normal.genres[&genre]);
+        assert_eq!(behaviour(&normal, &[artist, guest], None), behaviour(&normal, &[artist, guest, guest], None));
+        listener.rules = Rules::new([], [artist]);
+        let reduced = taste(&snapshot, &listener);
+        assert!(reduced.artists[&artist] < normal.artists[&artist]);
+        assert!(reduced.genres[&genre] < normal.genres[&genre]);
     }
 
     #[test]

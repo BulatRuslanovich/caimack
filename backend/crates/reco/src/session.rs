@@ -55,12 +55,14 @@ impl Session {
         let floor = now - WINDOW_SECONDS;
         let mut evidence: HashMap<usize, (f32, f32)> = HashMap::new();
         let mut previous = None;
+        let mut provisional = None;
         let mut successful = std::collections::HashSet::new();
         for event in events.iter().filter(|event| event.at >= floor && event.at <= now) {
             if previous.is_some_and(|at| event.at - at > IDLE_SECONDS) {
                 session = Self::default();
                 evidence.clear();
                 successful.clear();
+                provisional = None;
             }
             previous = Some(event.at);
             let Some(row) = snapshot.row_of(event.track) else { continue };
@@ -69,12 +71,13 @@ impl Session {
                 session.familiar_run = if discovery { 0 } else { session.familiar_run + 1 };
             }
             if matches!(event.action, Action::Started | Action::RadioStart(_)) {
+                provisional = None;
                 session.current = Some(event.track);
                 session.heard.retain(|id| *id != event.track);
                 session.heard.push(event.track);
             }
             let rating = rating(event);
-            if rating > 0.0 && event.action != Action::Started {
+            if rating > 0.0 && !matches!(event.action, Action::Started | Action::Queued) {
                 session.last_good = Some(event.track);
                 successful.insert(event.track);
             }
@@ -87,12 +90,20 @@ impl Session {
             }
             #[expect(clippy::cast_precision_loss, reason = "bounded age in seconds")]
             let decay = 0.5_f32.powf((now - event.at) as f32 / HALF_LIFE_SECONDS);
-            let entry = evidence.entry(row).or_default();
-            if event.action == Action::Skipped && rating < 0.0 && !successful.contains(&event.track) {
-                // Browsing contributes a provisional start signal. A quick
-                // skip cancels it, even when it happened within three seconds.
-                entry.0 = 0.0;
+            // Only the current manual start is provisional. Earlier starts need
+            // actual listening or an explicit action to influence this session.
+            if event.action == Action::Started {
+                if rating > 0.0 {
+                    provisional = Some((row, rating * decay));
+                }
+                continue;
             }
+            if provisional.is_some_and(|(started, _)| started == row)
+                && (rating != 0.0 || matches!(event.action, Action::Completed | Action::Skipped))
+            {
+                provisional = None;
+            }
+            let entry = evidence.entry(row).or_default();
             if event.action == Action::Unliked {
                 entry.0 = 0.0;
                 successful.remove(&event.track);
@@ -115,6 +126,10 @@ impl Session {
             return Self::default();
         }
         let mut centre = vec![0.0; snapshot.dimension()];
+        if let Some((row, rating)) = provisional {
+            let entry = evidence.entry(row).or_default();
+            entry.0 = entry.0.max(rating);
+        }
         let mut strength = 0.0_f32;
         // Stable accumulation keeps identical requests reproducible.
         let mut evidence: Vec<_> = evidence.into_iter().collect();
@@ -233,6 +248,38 @@ mod tests {
         let session = Session::build(&library, &[event(1, Action::Liked, 100), event(2, Action::Liked, 1400)], 1401);
         assert!(session.affinity(&library, 1) > session.affinity(&library, 0));
         assert_eq!(Session::build(&library, &[event(1, Action::Liked, 100)], 1401).successes, 0);
+    }
+
+    #[test]
+    fn queuing_music_does_not_count_as_successful_playback() {
+        let library = snapshot(&[(1, 1, "a", [1.0, 0.0, 0.0]), (2, 2, "b", [0.0, 1.0, 0.0])]);
+        let session = Session::build(&library, &[event(1, Action::Liked, 990), event(2, Action::Queued, 999)], 1000);
+        assert_eq!(session.last_good, Some(Uuid::from_u128(1)));
+        assert_eq!(session.successes, 1);
+        assert!(session.affinity(&library, 1) > 0.0);
+    }
+
+    #[test]
+    fn browsing_without_listening_does_not_outweigh_a_like() {
+        let library = snapshot(&[
+            (1, 1, "a", [1.0, 0.0, 0.0]),
+            (2, 2, "b", [0.0, 1.0, 0.0]),
+            (3, 3, "c", [0.0, 1.0, 0.0]),
+            (4, 4, "d", [0.0, 1.0, 0.0]),
+            (5, 5, "e", [0.0, 1.0, 0.0]),
+            (6, 6, "f", [0.0, 1.0, 0.0]),
+        ]);
+        let mut events = vec![event(1, Action::Liked, 990)];
+        events.extend((2..=6).map(|id| Event { chosen: true, listened: 0, ..event(id, Action::Started, 999) }));
+        let session = Session::build(&library, &events, 1000);
+        eprintln!(
+            "like vs browsing affinity: {:.3} vs {:.3}",
+            session.affinity(&library, 0),
+            session.affinity(&library, 1)
+        );
+        assert!(session.affinity(&library, 0) > session.affinity(&library, 1));
+        assert_eq!(session.successes, 1);
+        assert_eq!(session.heard.len(), 5);
     }
 
     #[test]

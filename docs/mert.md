@@ -130,7 +130,7 @@ not been configured; it does not prevent running the ordinary CPU deployment.
    duplicate limits and uses tempo, key and loudness for transitions. Android's
    server-prepared offline station is refreshed by sync.
 
-### Radio policy 3
+### Radio policy 4
 
 The listener profile uses 180 days of account history with a 45-day half-life.
 Tracks with at least two near-complete plays or a favourite receive a bonus.
@@ -139,6 +139,19 @@ Repeated recent skips extend the time penalty, even for an old favourite.
 A near-complete play clears the recent skip streak for that song. A client
 replay notification alone adds no positive weight. A confirmed return from
 browsing can earn extra credit. Favourite membership is counted once.
+
+Only the current manual start contributes provisional interest. Starting a
+different track clears that provisional signal. Queuing a song can influence
+the session without counting as a successful play. After repeated skips,
+automatic continuations can return to the last successful track. Choosing
+a new song or playlist keeps the station anchored to that choice.
+
+Artist and genre preferences use a logarithmic scale per recording to limit
+the influence of repeated plays. Each credit counts once per track. A request
+to hear less of a track reduces its positive contribution to the profile.
+Personal radio breaks score ties by listener, day and track ID. Queue ordering
+discourages consecutive appearances by the same artist, including guests,
+while preserving the selected tracks and discovery positions.
 
 The profile gives small bonuses to music that worked in the same six-hour
 period on a weekday or weekend in the listener's time zone. It also learns

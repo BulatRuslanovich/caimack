@@ -19,8 +19,6 @@ const DIVERSITY: f64 = 0.3;
 const FOR_YOU_EXPLORE: f64 = 0.25;
 const DISCOVER_EXPLORE: f64 = 0.6;
 
-const OWN_TRACKS_ON_ARTIST_SHELF: usize = 2;
-
 const MIN_ARTIST_SHARE: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,17 +201,26 @@ pub fn home(snapshot: &Snapshot, listener: &Listener, taste: &Taste) -> Vec<Shel
     for artist in rotated_top_artists(taste, seed("becauseYouListened")) {
         let Some(centre) = snapshot.centre_of(artist) else { continue };
         let similarities = snapshot.affinities(&centre);
-        let (own, others): (Vec<Candidate>, Vec<Candidate>) =
-            all.iter().partition(|c| snapshot.meta(c.row).is_by(artist));
-        let mut pool: Vec<Candidate> = own
-            .into_iter()
-            .filter(|c| !c.familiar)
-            .take(OWN_TRACKS_ON_ARTIST_SHELF)
-            .map(|c| Candidate { score: 2.0 + c.score, ..c })
+        // Let compose apply the artist cap after ranking and cross-shelf exclusions.
+        let pool: Vec<_> = all
+            .iter()
+            .filter_map(|&candidate| {
+                let meta = snapshot.meta(candidate.row);
+                let score = if meta.is_by(artist) {
+                    if candidate.familiar {
+                        return None;
+                    }
+                    if listener.rules.verdict(meta) == crate::rules::Verdict::Allowed {
+                        2.0 + candidate.score
+                    } else {
+                        candidate.score
+                    }
+                } else {
+                    candidate.score * (1.0 + f64::from(similarities[candidate.row]))
+                };
+                Some(Candidate { score, ..candidate })
+            })
             .collect();
-        pool.extend(
-            others.into_iter().map(|c| Candidate { score: c.score * (1.0 + f64::from(similarities[c.row])), ..c }),
-        );
 
         let key = format!("becauseYouListened:{artist}");
         let picks = pick(&pool, &key, 0.0, Some(SHELF_SIZE / 3), &used);
@@ -316,6 +323,27 @@ mod tests {
         let picks = compose(&snapshot, &pool, 12, 0.0, 7, None);
         assert_eq!(picks.len(), 12);
         assert_eq!(picks.iter().filter(|p| snapshot.meta(p.row).is_by(Uuid::from_u128(500))).count(), MAX_PER_ARTIST);
+    }
+
+    #[test]
+    fn artist_shelf_fills_its_slots_from_the_best_remaining_tracks() {
+        let snapshot = Snapshot::new(
+            1,
+            (0..40u128)
+                .map(|id| {
+                    let artist = if id < 8 { 100 } else { id + 100 };
+                    (meta(id, artist, &format!("t{id}")), vec![1.0])
+                })
+                .collect(),
+        );
+        let mut listener = listener(&[(0, 3.0, 3)]);
+        listener.rules = crate::rules::Rules::new([], [Uuid::from_u128(1), Uuid::from_u128(2)]);
+        let shelves = home(&snapshot, &listener, &taste(&snapshot, &listener));
+        let artist = shelves.iter().find(|s| s.base_key() == "becauseYouListened").unwrap();
+        let ShelfItems::Tracks(picks) = &artist.items else { panic!("expected tracks") };
+        let own: Vec<_> = picks.iter().filter(|pick| pick.row < 8).collect();
+        assert_eq!(own.len(), 2);
+        assert!(own.iter().all(|pick| pick.row > 2));
     }
 
     #[test]
