@@ -26,7 +26,7 @@ the checked-in SQL metadata, just like CI. `make backend` includes this step.
 When developing new SQL queries that cannot compile yet, prepare a current
 development database with `(cd backend && cargo sqlx migrate run --source ../db/migrations)`
 and then run `make sqlx`. This target sets `SQLX_OFFLINE=false` to override
-the Cargo default for compilation. Only this workflow
+the Cargo default for compilation. Refreshing or checking the metadata
 requires `sqlx-cli` with PostgreSQL support.
 
 ## Upgrade an older fork database
@@ -52,6 +52,22 @@ upgrade.
 Add a new numbered migration for each schema change. Keep deployed migration
 files and their checksums intact. When a change affects a compile-time checked
 query, run `make sqlx` and include the updated metadata.
+
+[Backend CI](../.github/workflows/backend-ci.yml) runs the application migrator
+twice on a fresh PostgreSQL database. It also creates a second database from
+the latest stable release tag in the current branch's history, excluding tags
+on the commit under test, and upgrades it with the current binary. Keep SQL
+files in LF format because line endings affect migration checksums.
+
+To check the committed query metadata without rewriting it, set `DATABASE_URL`
+to a migrated development database and run this from the repository root.
+
+```bash
+(cd backend && SQLX_OFFLINE=false cargo sqlx prepare --check --workspace -- --all-features --all-targets --locked)
+```
+
+CI also rejects leftover metadata files for deleted queries. Run the full
+database tests with the following command.
 
 ```bash
 make test-db

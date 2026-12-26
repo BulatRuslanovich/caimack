@@ -47,13 +47,25 @@ struct Job {
     moves: sqlx::types::Json<Vec<Move>>,
 }
 
+// A child forked by another thread can briefly hold a copy of the descriptor.
+// Explicitly unlock at the end of the operation instead of waiting for the last close.
+pub(super) struct LibraryLock(File);
+
+impl Drop for LibraryLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "Could not release the library lock");
+        }
+    }
+}
+
 // Scanning and renaming use the same OS lock, including across API processes.
-pub(super) async fn lock(storage: &Storage) -> anyhow::Result<Option<File>> {
+pub(super) async fn lock(storage: &Storage) -> anyhow::Result<Option<LibraryLock>> {
     let path = storage.resolve(".file-names.lock")?;
     tokio::task::spawn_blocking(move || {
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(LibraryLock(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
         }

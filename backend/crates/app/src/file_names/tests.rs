@@ -65,6 +65,19 @@ async fn path(db: &PgPool, id: Uuid) -> sqlx::Result<String> {
 }
 
 #[tokio::test]
+async fn releasing_the_library_lock_does_not_wait_for_duplicate_handles() -> anyhow::Result<()> {
+    let (_folder, storage) = folder()?;
+    let guard = lock(&storage).await?.context("initial lock")?;
+    let duplicate = guard.0.try_clone()?;
+    assert!(lock(&storage).await?.is_none());
+    drop(guard);
+    let _next = lock(&storage).await?.context("lock immediately after release")?;
+    drop(duplicate);
+    assert!(lock(&storage).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn names_are_portable_unicode_and_bounded() -> anyhow::Result<()> {
     assert_eq!(stem("Артист / Band", "Трек: \"Live\"?\n."), Some("Артист Band - Трек Live".into()));
     assert!(stem("Unknown Artist", "Track").is_none());

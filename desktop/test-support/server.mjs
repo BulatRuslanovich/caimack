@@ -225,9 +225,10 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           ...(!gate?.unknownSize && { "Content-Length": buffer.length }),
         });
         if (state.cutAudio && list === state.audioRequests) {
-          state.cutAudio = false;
+          const cut = state.cutAudio;
+          state.cutAudio = null;
           response.write(buffer.subarray(0, 8));
-          setTimeout(() => response.destroy(), 50);
+          void cut.then(() => response.destroy());
         } else if (gate) {
           state.streamGate = null;
           response.write(buffer.subarray(0, 4096));

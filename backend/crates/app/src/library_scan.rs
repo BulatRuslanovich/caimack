@@ -1072,9 +1072,15 @@ mod tests {
         let track: Uuid = sqlx::query_scalar("SELECT id FROM tracks").fetch_one(&db).await?;
         sqlx::query("DELETE FROM library_files").execute(&db).await?;
         scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
+        let recovered: Uuid =
+            sqlx::query_scalar("SELECT track_id FROM library_files WHERE path='song.flac'").fetch_one(&db).await?;
+        assert_eq!(recovered, track);
         std::fs::rename(original, library.join("renamed.flac"))?;
-        for _ in 0..2 {
+        for expected_checked in [3, 4] {
             scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
+            let status = scanner.status(Lang::En).await;
+            assert_eq!(status.checked, expected_checked, "the scan must inspect the renamed file");
+            assert_eq!(status.moved, 1, "the move must be applied exactly once");
             let files: Vec<(Uuid, String, String)> =
                 sqlx::query_as("SELECT t.id,t.file_path,f.path FROM tracks t JOIN library_files f ON f.track_id=t.id")
                     .fetch_all(&db)

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import { Client } from "../app/client.mjs";
-import { download } from "../app/files.mjs";
+import { download, fileInfo } from "../app/files.mjs";
 import { origin, serverOrigin } from "../app/server.mjs";
 import { Storage } from "../app/storage.mjs";
 import { Mirror, safeName } from "../app/sync.mjs";
@@ -696,7 +696,24 @@ async function modern(t) {
     await client().account.sync.work;
     return client().status().sync;
   };
-  return { ...ctx, run };
+  // Cut the connection only when the prefix is on disk. A fixed delay could
+  // leave a zero-byte file and silently exercise a fresh download instead.
+  const interruptAudio = async () => {
+    const cut = Promise.withResolvers();
+    state.cutAudio = cut.promise;
+    const [interrupted] = await Promise.all([
+      run(),
+      waitFor(async () => {
+        const mirror = client().account.sync.mirror;
+        const key = mirror?.db.get(mirror.prefix + "partial:audio:" + track.id);
+        if (!key) return false;
+        const part = await mirror.partial(key);
+        return (await fileInfo(part))?.size === 8;
+      }).finally(cut.resolve),
+    ]);
+    assert.ok(interrupted.error);
+  };
+  return { ...ctx, run, interruptAudio };
 }
 
 test("idle status, state-only updates and recovery preserve local detail and audio", async (t) => {
@@ -759,9 +776,8 @@ test("idle status, state-only updates and recovery preserve local detail and aud
 });
 
 test("incomplete audio resumes by range from the accepted catalog without a second snapshot", async (t) => {
-  const { run, state, restart, client } = await modern(t);
-  state.cutAudio = true;
-  assert.ok((await run()).error);
+  const { run, state, restart, client, interruptAudio } = await modern(t);
+  await interruptAudio();
   assert.ok(client().account.sync.retryAt > Date.now());
   await restart();
   assert.equal((await run()).error, null);
@@ -777,9 +793,8 @@ test("incomplete audio resumes by range from the accepted catalog without a seco
 
 for (const mode of ["rejectRange", "corruptPrefix", "corruptComplete"]) {
   test("sync recovers in one pass from " + mode, async (t) => {
-    const { run, state, client, restart } = await modern(t);
-    state.cutAudio = true;
-    assert.ok((await run()).error);
+    const { run, state, client, restart, interruptAudio } = await modern(t);
+    await interruptAudio();
     const mirror = client().account.sync.mirror;
     const index = "audio:" + track.id;
     const part = await mirror.partial(
@@ -896,9 +911,8 @@ for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
   test(
     "resume handles " + mode + " without publishing corrupt audio",
     async (t) => {
-      const { run, state, client } = await modern(t);
-      state.cutAudio = true;
-      assert.ok((await run()).error);
+      const { run, state, client, interruptAudio } = await modern(t);
+      await interruptAudio();
       state[mode] = true;
       const resumed = await run();
       const mirror = client().account.sync.mirror;
