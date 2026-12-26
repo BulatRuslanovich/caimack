@@ -28,7 +28,9 @@ vi.mock("@/lib/useFormat", () => ({ useFormat: () => ({ playedAt: () => "" }) })
 vi.mock("./Cover", () => ({ TrackCover: () => null }));
 vi.mock("./ArtistLinks", () => ({ ArtistLinks: () => null }));
 vi.mock("./PrefetchLink", () => ({
-  PrefetchLink: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  PrefetchLink: ({ children, title }: { children: React.ReactNode; title?: string }) => (
+    <span title={title}>{children}</span>
+  ),
 }));
 vi.mock("./TrackMenu", () => ({
   TrackMenu: ({ trigger }: { trigger: React.ReactNode }) => trigger,
@@ -50,6 +52,21 @@ const tracks = ["First", "Second"].map(
 beforeEach(() => sortable.mockClear());
 
 describe("catalog track rows", () => {
+  it("keeps full names available and only offsets the heading for rows with artwork", () => {
+    const track = {
+      ...tracks[0],
+      title: "Над крышами старого города (длинная концертная версия)",
+      albumId: "album",
+      albumTitle: "Ночные прогулки по городу",
+    };
+    const markup = renderToStaticMarkup(<TrackList tracks={[track]} />);
+    expect(markup).toContain(`title="${track.title}"`);
+    expect(markup).toContain(`title="${track.albumTitle}"`);
+    expect(markup).toContain("track-heading-with-cover");
+    const plain = renderToStaticMarkup(<TrackList tracks={[track]} showCover={false} />);
+    expect(plain).not.toContain("track-heading-with-cover");
+  });
+
   it("places the time column before the trailing track menu", () => {
     const markup = renderToStaticMarkup(<TrackList tracks={tracks.slice(0, 1)} />);
     expect(markup).toMatch(/>column\.duration<.*aria-label="column\.actions"/);

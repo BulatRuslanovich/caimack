@@ -14,6 +14,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -176,7 +180,7 @@ internal fun Loading() {
     if (!LocalTabVisible.current) return
     var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(180); show = true }
-    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp).height(44.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().progressSemantics().padding(vertical = 64.dp).height(44.dp), contentAlignment = Alignment.Center) {
         if (show) RecordLoading(44.dp)
     }
 }
@@ -185,7 +189,8 @@ internal fun Loading() {
 private fun RefreshFailure(retry: () -> Unit) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(palette.card).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(stringResource(R.string.error_refresh), style = Type.small, color = palette.muted)
+        Text(stringResource(R.string.error_refresh), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = Type.small, color = palette.foreground)
         TextButton(onClick = retry) { Text(stringResource(R.string.action_try_again)) }
     }
 }
@@ -198,7 +203,8 @@ fun Failure(retry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Lucide.TriangleAlert, null, tint = palette.warning, modifier = Modifier.size(32.dp))
-        Text(stringResource(R.string.error_load), style = Type.track, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.error_load), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = Type.track, textAlign = TextAlign.Center)
         androidx.compose.material3.Button(onClick = retry) { Text(stringResource(R.string.action_try_again)) }
     }
 }

@@ -60,6 +60,54 @@ class AndroidPolishUiTest {
         }
     }
 
+    @Test fun trackRowsKeepLongTitlesAndActionsApartWithLargeText() {
+        val track = Track("long", "Над крышами старого города (длинная концертная версия, лето 2026)",
+            "artist", "Оркестр городских улиц и Дальний берег", albumTitle = "Ночные прогулки", durationSeconds = 3857)
+        var width by mutableIntStateOf(320)
+        val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag("ru")) }
+        val localized = context.createConfigurationContext(config)
+        compose.setContent {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val density = Density(constraints.maxWidth.toFloat() / width, if (width == 320) 1.3f else 1f)
+                CompositionLocalProvider(
+                    LocalContext provides localized,
+                    LocalConfiguration provides Configuration(config).apply { screenWidthDp = width },
+                    LocalDensity provides density, LocalContainer provides container,
+                    LocalRowPlayback provides remember { mutableStateOf(PlayerState()) },
+                    LocalAvailableTracks provides setOf(track.id), LocalLibrarySync provides false,
+                    LocalLibraryDensity provides if (width == 360) LibraryDensity.Compact else LibraryDensity.Comfortable,
+                ) {
+                    CaimackTheme(dark = width != 360) {
+                        Surface(Modifier.fillMaxSize(), color = LocalPalette.current.background) {
+                            Column(Modifier.testTag("catalog-rows").padding(vertical = 40.dp)) {
+                                TrackRow(track, {}, index = 105, showAlbum = true)
+                                TrackRow(track.copy(id = "short", title = "Шум дождя", artistName = "Линия воды", durationSeconds = 183), {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (size in listOf(320, 360, 480)) {
+            compose.runOnIdle { width = size }
+            val title = compose.onNodeWithText(track.title, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val time = compose.onNodeWithText("1:04:17", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val badge = compose.onNodeWithContentDescription(localized.getString(R.string.downloads_available), useUnmergedTree = true)
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(badge.right <= title.left)
+            val menu = compose.onAllNodesWithContentDescription(localized.getString(R.string.menu_more), useUnmergedTree = true)[0]
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(title.right <= menu.left + 1.dp)
+            assertTrue(time.right <= menu.left + 1.dp)
+            if (size < 380) assertTrue(time.top >= title.bottom - 1.dp)
+            else assertTrue(time.left >= title.right - 1.dp)
+            val bitmap = compose.onNodeWithTag("catalog-rows").captureToImage().asAndroidBitmap()
+            File(context.cacheDir, "polish-catalog-$size.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+    }
+
     @Test fun continueBookUsesThePagePaletteAndKeepsChapterAndPlayVisible() {
         val book = Audiobook("book", "Марсианин", author = "Энди Уир", narrator = "Игорь Князев",
             durationMs = 45_200_000, chapters = listOf(

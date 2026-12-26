@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { keepOpenOnToast } from "./sonner";
 
 export const Sheet = DialogPrimitive.Root;
+export const SheetTrigger = DialogPrimitive.Trigger;
 export const SheetTitle = DialogPrimitive.Title;
 
 export function SheetContent({

@@ -197,4 +197,8 @@ private fun MosaicTile(tile: CoverTile, modifier: Modifier) {
 }
 
 fun artistsOf(track: Track): String = track.artists?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name } ?: track.artistName
-fun durationOf(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+fun durationOf(seconds: Int): String {
+    val total = seconds.coerceAtLeast(0)
+    return if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60)
+    else "%d:%02d".format(total / 60, total % 60)
+}

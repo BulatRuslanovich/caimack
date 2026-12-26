@@ -410,7 +410,11 @@ export function TrackList({
             #
           </Caption>
         )}
-        <TrackColumnHeader column="title" sort={sort}>
+        <TrackColumnHeader
+          column="title"
+          sort={sort}
+          className={showCover ? "track-heading-with-cover" : undefined}
+        >
           {t("column.title")}
         </TrackColumnHeader>
         {visibleAlbum && (
@@ -638,7 +642,11 @@ const TrackRowContent = memo(function TrackRowContent({
       aria-rowindex={index + 2}
       data-striped={index % 2 === 0 || undefined}
       tabIndex={focused ? 0 : -1}
-      onDoubleClick={play}
+      onDoubleClick={(event) => {
+        if (window.matchMedia("(pointer: coarse)").matches) return;
+        if ((event.target as HTMLElement).closest("a, button")) return;
+        play();
+      }}
       onClick={(event) => {
         if (!window.matchMedia("(pointer: coarse)").matches) return;
         if ((event.target as HTMLElement).closest("a, button")) return;
@@ -716,10 +724,15 @@ const TrackRowContent = memo(function TrackRowContent({
         )}
       </span>
 
-      <span className="flex min-w-0 items-center gap-3" role="cell">
+      <span className="track-identity flex min-w-0 items-center" role="cell">
         {showCover && <TrackCover track={track} size={40} className="library-track-cover" />}
         <span className="flex min-w-0 flex-col">
-          <span className={cn(playbackTitleClass, isCurrent && "text-primary")}>{track.title}</span>
+          <span
+            className={cn("track-name", playbackTitleClass, isCurrent && "text-primary")}
+            title={track.title}
+          >
+            {track.title}
+          </span>
           {(showArtist || showSpec) && (
             <span className="flex min-w-0 items-center gap-2">
               {showArtist && (
@@ -741,7 +754,11 @@ const TrackRowContent = memo(function TrackRowContent({
           className="track-album-cell library-secondary truncate text-sm max-md:hidden"
           role="cell"
         >
-          {track.albumId && <Link href={`/albums/${track.albumId}`}>{track.albumTitle}</Link>}
+          {track.albumId && (
+            <Link href={`/albums/${track.albumId}`} title={track.albumTitle ?? undefined}>
+              {track.albumTitle}
+            </Link>
+          )}
         </span>
       )}
 

@@ -558,12 +558,14 @@ internal fun SheetRow(label: String, icon: ImageVector, enabled: Boolean = true,
     val palette = LocalPalette.current
     val tint = if (enabled) palette.muted else palette.faint
     Row(
-        Modifier.fillMaxWidth().clip(Radius.row).clickable(enabled = enabled, onClick = hapticClick(PlayerHaptic.Button, onClick)).padding(horizontal = 12.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(Radius.row).clickable(enabled = enabled, role = Role.Button,
+            onClick = hapticClick(PlayerHaptic.Button, onClick)).heightIn(min = 48.dp).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, null, tint = tint)
-        Text(label, style = Type.small.copy(fontWeight = FontWeight.Medium), color = tint)
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(label, Modifier.weight(1f), style = Type.small.copy(fontWeight = FontWeight.Medium),
+            color = if (enabled) palette.foreground else tint)
     }
 }
 

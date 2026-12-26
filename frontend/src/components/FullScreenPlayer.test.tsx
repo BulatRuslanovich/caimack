@@ -18,6 +18,7 @@ function passthrough({ children }: { children?: ReactNode }) {
 }
 vi.mock("@radix-ui/react-dialog", () => ({
   Root: passthrough,
+  Trigger: passthrough,
   Portal: passthrough,
   Content: passthrough,
   Title: passthrough,

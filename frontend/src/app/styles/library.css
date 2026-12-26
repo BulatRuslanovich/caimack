@@ -107,7 +107,16 @@
 }
 
 .library-track-list {
+  --track-art-gap: 0.75rem;
   padding: 0.25rem 0;
+}
+
+.track-identity {
+  gap: var(--track-art-gap);
+}
+
+.track-heading-with-cover {
+  padding-inline-start: calc(var(--library-cover-size) + var(--track-art-gap));
 }
 
 .library-track-list > .library-track-list-header {
@@ -511,6 +520,19 @@
 }
 
 @media (width < 768px) {
+  .library-track-list {
+    --track-art-gap: 0.5rem;
+  }
+
+  :root:not([data-library-density="compact"]) .track-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.3125;
+  }
+
   :root {
     --library-card-min: 8.75rem;
     --library-card-gap: 0.75rem;

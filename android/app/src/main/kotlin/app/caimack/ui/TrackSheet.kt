@@ -35,7 +35,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -189,11 +188,11 @@ internal fun TrackActionSheet(track: Track, onDismiss: () -> Unit, content: @Com
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.size(44.dp))
+                Cover(trackCover(track), track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title, Modifier.size(52.dp), thumbnail = true)
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, style = Type.small.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, style = Type.track, color = palette.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    soundOf(track)?.let { Text(it, style = Type.small, color = palette.muted, maxLines = 1) }
+                    soundOf(track)?.let { Text(it, style = Type.tiny, color = palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)

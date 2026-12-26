@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
@@ -46,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -198,7 +201,9 @@ fun TrackRow(
     val available = !LocalOfflineLibrary.current || track.id in LocalAvailableTracks.current
     val current by remember(playback, track.id) { derivedStateOf { playback.value.current?.id == track.id } }
     val playing = current && playback.value.playing
-    var actions by remember { mutableStateOf(false) }
+    val narrow = LocalConfiguration.current.screenWidthDp < 380 || LocalDensity.current.fontScale > 1.15f
+    val duration = remember(track.durationSeconds) { durationOf(track.durationSeconds) }
+    var actions by remember(track.id, checked) { mutableStateOf(false) }
 
     if (actions && checked == null) TrackSheet(track, onRemoveFromPlaylist, downloadedOnly = downloadedOnly) { actions = false }
 
@@ -239,20 +244,26 @@ fun TrackRow(
             .heightIn(min = 48.dp)
             .padding(start = inset, top = density.rowPadding, bottom = density.rowPadding, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 12.dp),
     ) {
         index?.let {
-            Box(Modifier.width(22.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.widthIn(min = 22.dp, max = 48.dp), contentAlignment = Alignment.CenterEnd) {
                 if (playing) NowPlayingBars(palette.primary)
-                else Text("$it", style = Type.small, color = if (current) palette.primary else palette.faint, textAlign = TextAlign.End)
+                else Text("$it", style = Type.small, color = if (current) palette.primary else palette.faint,
+                    textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(Modifier.size(density.coverSize)) {
-            Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.fillMaxSize(), thumbnail = true, fadeIn = false)
+            Cover(trackCover(track), track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title, Modifier.fillMaxSize(), thumbnail = true, fadeIn = false)
             if (playing && index == null && !playbackInTitle) {
                 Box(Modifier.fillMaxSize().clip(Radius.cover).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     NowPlayingBars(Color.White)
                 }
+            }
+            if (showDownloadBadge && checked == null) {
+                Icon(Lucide.CircleArrowDown, stringResource(R.string.downloads_available),
+                    tint = palette.primary, modifier = Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp)
+                        .background(palette.background, CircleShape).padding(2.dp).size(14.dp))
             }
         }
         Column(Modifier.weight(1f)) {
@@ -263,26 +274,28 @@ fun TrackRow(
                 color = if (current) palette.primary else palette.foreground,
                 maxLines = 2,
             )
-            Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(artistsOf(track), Modifier.weight(1f), style = Type.small, color = palette.muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (narrow) Text(duration, style = Type.tiny, color = palette.faint, maxLines = 1)
+            }
             if (showAlbum) track.albumTitle?.takeIf { it.isNotBlank() && it != track.title }?.let {
                 Text(it, style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             selectionNote?.let { Text(it, style = Type.tiny, color = palette.muted) }
         }
-        Text(remember(track.durationSeconds) { durationOf(track.durationSeconds) }, style = Type.tiny, color = palette.faint)
+        if (!narrow) Text(duration, style = Type.tiny, color = palette.faint, maxLines = 1)
         if (checked != null) {
             Checkbox(checked, onCheckedChange = null, enabled = selectionEnabled, modifier = Modifier.padding(horizontal = 12.dp))
-        } else Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                if (showDownloadBadge) {
-                    Icon(Lucide.CircleArrowDown, stringResource(R.string.downloads_available), tint = palette.primary, modifier = Modifier.fillMaxSize())
-                }
-            }
+        } else {
             Icon(
                 Lucide.EllipsisVertical,
                 stringResource(R.string.menu_more),
                 tint = palette.faint,
-                modifier = Modifier.clip(CircleShape).clickable(enabled = available) { haptic(PlayerHaptic.Button); actions = true }.padding(15.dp).size(18.dp),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(enabled = available, role = Role.Button) {
+                    haptic(PlayerHaptic.Button)
+                    actions = true
+                }.padding(14.dp),
             )
         }
     }
