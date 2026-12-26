@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*)::int AS \"tracks!\",\n                  (SELECT COUNT(*) FROM albums)::int AS \"albums!\",\n                  COALESCE(SUM(duration_seconds), 0)::bigint AS \"duration_seconds!\",\n                  COALESCE(SUM(file_size), 0)::bigint AS \"total_bytes!\"\n           FROM tracks",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tracks!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "albums!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "duration_seconds!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "total_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0b4aec18edd0149ea4878e102a45135cb601f6f8735dc2e0a6ef25766c8dfb9a"
+}

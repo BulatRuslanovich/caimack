@@ -589,6 +589,37 @@ async fn revisions(db: &PgPool, user: Uuid) -> anyhow::Result<app::sync::Status>
 }
 
 #[sqlx::test(migrations = "../../../db/migrations")]
+async fn catalog_batches_only_advance_sync_for_committed_changes(db: PgPool) -> anyhow::Result<()> {
+    let (user, _, _) = fixture(&db).await?;
+    let before = revisions(&db, user).await?;
+    let insert = "INSERT INTO genres(id,name,normalized_name,created_at)
+                  SELECT md5(i::text)::uuid, 'Genre '||i, 'genre '||i, now() FROM generate_series(1,100) i
+                  ON CONFLICT DO NOTHING";
+    let mut tx = db.begin().await?;
+    sqlx::query(insert).execute(&mut *tx).await?;
+    assert_eq!(before, revisions(&db, user).await?);
+    tx.rollback().await?;
+    assert_eq!(before, revisions(&db, user).await?);
+
+    let counter = "SELECT sum(changes)::bigint FROM sync_revision_counters WHERE scope='catalog'";
+    let start: i64 = sqlx::query_scalar(counter).fetch_one(&db).await?;
+    sqlx::query(insert).execute(&db).await?;
+    let added = revisions(&db, user).await?;
+    assert_ne!(before.catalog_revision, added.catalog_revision);
+    assert_eq!(before.state_revision, added.state_revision);
+    sqlx::query(insert).execute(&db).await?;
+    sqlx::query("UPDATE genres SET name = 'empty' WHERE false").execute(&db).await?;
+    assert_eq!(added, revisions(&db, user).await?);
+    sqlx::query("UPDATE genres SET name = upper(name)").execute(&db).await?;
+    let edited = revisions(&db, user).await?;
+    assert_ne!(added.catalog_revision, edited.catalog_revision);
+    sqlx::query("DELETE FROM genres").execute(&db).await?;
+    assert_ne!(edited.catalog_revision, revisions(&db, user).await?.catalog_revision);
+    assert_eq!(sqlx::query_scalar::<_, i64>(counter).fetch_one(&db).await?, start + 3);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
 async fn revisions_isolate_accounts_and_follow_playlist_visibility(db: PgPool) -> anyhow::Result<()> {
     let (a, _, tracks) = fixture(&db).await?;
     let b = Uuid::now_v7();

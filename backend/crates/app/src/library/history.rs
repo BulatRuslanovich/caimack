@@ -71,6 +71,11 @@ pub async fn recent(db: &PgPool, user: Uuid, page: PageRequest) -> AppResult<Pag
     )
     .fetch_one(db)
     .await?;
+    let items = recent_items(db, user, page).await?;
+    Ok(Paged::new(items, total, page))
+}
+
+pub(crate) async fn recent_items(db: &PgPool, user: Uuid, page: PageRequest) -> AppResult<Vec<TrackDto>> {
     let ids = sqlx::query_scalar!(
         r#"SELECT track_id AS "track_id!" FROM listening_history WHERE user_id = $1
            GROUP BY track_id ORDER BY max(played_at) DESC LIMIT $2 OFFSET $3"#,
@@ -81,8 +86,7 @@ pub async fn recent(db: &PgPool, user: Uuid, page: PageRequest) -> AppResult<Pag
     .fetch_all(db)
     .await?;
 
-    let items = tracks::ordered_unique(db, user, &ids).await?;
-    Ok(Paged::new(items, total, page))
+    tracks::ordered_unique(db, user, &ids).await
 }
 
 pub async fn record(db: &PgPool, user: Uuid, request: RecordPlayRequest) -> AppResult<()> {

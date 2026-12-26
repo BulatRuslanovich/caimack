@@ -84,6 +84,7 @@ to exercise enrichment jobs against PostgreSQL. See the
 | `0011` | Keeps rich lyrics and provider backoff across tag-only exports. Recording or metadata changes still invalidate matches. |
 | `0013` | Saved audiobooks and the latest listening checkpoint per account and book. |
 | `0017` | Shared [library map](../docs/library-map.md) cache keyed by layout version, audio model, and window strategy. |
+| `0031` | Batches offline catalog revision updates for tracks, credits, albums, artists, and genres. Clients compare revision tokens for equality. The size of a revision change does not indicate how many rows changed. |
 
 Saved library writes use `PUT` or `DELETE /api/me/library/{kind}/{id}` and
 are idempotent. Saving again preserves the original save time. Private

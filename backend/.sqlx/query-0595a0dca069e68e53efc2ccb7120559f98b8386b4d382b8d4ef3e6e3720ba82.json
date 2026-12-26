@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM favorites WHERE user_id = $1",
+  "query": "SELECT count(*)::int AS \"count!\" FROM favorites WHERE user_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "count!",
-        "type_info": "Int8",
+        "type_info": "Int4",
         "origin": "Expression"
       }
     ],
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "081466a6c81e8fe54b036e2decca5b57f1ae020359b087c740330ef6e417ceef"
+  "hash": "0595a0dca069e68e53efc2ccb7120559f98b8386b4d382b8d4ef3e6e3720ba82"
 }

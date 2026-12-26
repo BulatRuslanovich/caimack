@@ -3,9 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use moka::sync::Cache;
 use serde::Serialize;
 use sqlx::PgPool;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::dto::{AlbumDto, ArtistDto, GenreDto, TrackDto};
@@ -13,7 +14,8 @@ use super::{albums, artists, genres, tracks};
 use crate::AppResult;
 use crate::storage::Storage;
 
-const TOP_GENRE_COUNT: usize = 8;
+const TOP_GENRE_COUNT: i64 = 8;
+const STATS_TTL: Duration = Duration::from_secs(60);
 const MAX_SECTION_SIZE: i64 = 50;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -27,14 +29,18 @@ pub struct LibraryStats {
     pub favorite_count: i32,
 }
 
-#[derive(Clone)]
-pub struct StatsCache(Arc<Cache<Uuid, LibraryStats>>);
-
-impl Default for StatsCache {
-    fn default() -> Self {
-        Self(Arc::new(Cache::builder().max_capacity(1_000).time_to_live(Duration::from_secs(60)).build()))
-    }
+#[derive(Clone, Copy)]
+struct CatalogTotals {
+    measured_at: Instant,
+    tracks: i32,
+    albums: i32,
+    duration_seconds: i64,
+    total_bytes: i64,
+    free_bytes: i64,
 }
+
+#[derive(Clone, Default)]
+pub struct StatsCache(Arc<Mutex<Option<CatalogTotals>>>);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,43 +66,58 @@ pub async fn overview(
     let mut album_query = albums::select();
     album_query.push(" ORDER BY a.created_at DESC LIMIT ").push_bind(size);
 
-    let (stats, recent_tracks, recent_albums, recent_artists, mut top_genres) = tokio::try_join!(
+    let (stats, recent_tracks, recent_albums, recent_artists, top_genres) = tokio::try_join!(
         stats(db, storage, cache, user),
         tracks::fetch(db, track_query),
         albums::fetch(db, album_query),
         artists::fetch_where(db, |_| {}, "a.created_at DESC", size),
-        genres::list(db),
+        genres::top(db, TOP_GENRE_COUNT),
     )?;
-    top_genres.sort_by(|a, b| b.track_count.cmp(&a.track_count).then_with(|| a.name.cmp(&b.name)));
-    top_genres.truncate(TOP_GENRE_COUNT);
 
     Ok(LibraryOverviewDto { stats, recent_tracks, recent_albums, recent_artists, top_genres })
 }
 
 pub async fn stats(db: &PgPool, storage: &Storage, cache: &StatsCache, user: Uuid) -> AppResult<LibraryStats> {
-    if let Some(cached) = cache.0.get(&user) {
+    let totals = catalog_totals(db, storage, cache).await?;
+    let favorite_count =
+        sqlx::query_scalar!(r#"SELECT count(*)::int AS "count!" FROM favorites WHERE user_id = $1"#, user)
+            .fetch_one(db)
+            .await?;
+    Ok(LibraryStats {
+        track_count: totals.tracks,
+        album_count: totals.albums,
+        total_duration_seconds: totals.duration_seconds,
+        total_bytes: totals.total_bytes,
+        free_bytes: totals.free_bytes,
+        favorite_count,
+    })
+}
+
+async fn catalog_totals(db: &PgPool, storage: &Storage, cache: &StatsCache) -> AppResult<CatalogTotals> {
+    // Let concurrent requests share one refresh. Waiters hold no pool connections.
+    let mut entry = cache.0.lock().await;
+    if let Some(cached) = entry.filter(|totals| totals.measured_at.elapsed() < STATS_TTL) {
         return Ok(cached);
     }
 
     let row = sqlx::query!(
-        r#"SELECT (SELECT COUNT(*) FROM tracks)::int                              AS "tracks!",
-                  (SELECT COUNT(*) FROM albums)::int                              AS "albums!",
-                  (SELECT COALESCE(SUM(duration_seconds), 0) FROM tracks)::bigint AS "duration_seconds!",
-                  (SELECT COALESCE(SUM(file_size), 0) FROM tracks)::bigint        AS "total_bytes!",
-                  (SELECT COUNT(*) FROM favorites WHERE user_id = $1)::int        AS "favorites!""#,
-        user
+        r#"SELECT COUNT(*)::int AS "tracks!",
+                  (SELECT COUNT(*) FROM albums)::int AS "albums!",
+                  COALESCE(SUM(duration_seconds), 0)::bigint AS "duration_seconds!",
+                  COALESCE(SUM(file_size), 0)::bigint AS "total_bytes!"
+           FROM tracks"#
     )
     .fetch_one(db)
     .await?;
 
-    let stats = LibraryStats {
-        track_count: row.tracks,
-        album_count: row.albums,
-        total_duration_seconds: row.duration_seconds,
+    let stats = CatalogTotals {
+        measured_at: Instant::now(),
+        tracks: row.tracks,
+        albums: row.albums,
+        duration_seconds: row.duration_seconds,
         total_bytes: row.total_bytes,
         free_bytes: i64::try_from(storage.available_bytes().await.unwrap_or(0)).unwrap_or(i64::MAX),
-        favorite_count: row.favorites,
     };
-    cache.0.insert(user, stats);
+    *entry = Some(stats);
     Ok(stats)
 }

@@ -11,6 +11,42 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 #[sqlx::test(migrations = "../../../db/migrations")]
+async fn overview_matches_full_genre_ranking_and_distinct_covers(db: PgPool) -> anyhow::Result<()> {
+    use app::catalog::{genres, overview};
+    use app::storage::Storage;
+
+    let dir = tempfile::tempdir()?;
+    let storage = Storage::open(dir.path())?;
+    let user = Uuid::now_v7();
+    let empty = overview::overview(&db, &storage, &overview::StatsCache::default(), user, 10).await?;
+    assert!(empty.top_genres.is_empty());
+    assert_eq!((empty.stats.total_bytes, empty.stats.total_duration_seconds), (0, 0));
+    sqlx::raw_sql(
+        "INSERT INTO genres(id,name,normalized_name,created_at)
+         SELECT md5('g'||i)::uuid, 'Genre '||i, 'genre '||i, now() FROM generate_series(1,12) i;
+         INSERT INTO artists(id,name,normalized_name,created_at) VALUES (md5('artist')::uuid,'Artist','artist',now());
+         INSERT INTO albums(id,title,normalized_title,artist_id,created_at,cover_path)
+         SELECT md5('a'||i)::uuid,'Album '||i,'album '||i,md5('artist')::uuid,now(),
+                CASE WHEN i > 1 THEN 'cover'||i END FROM generate_series(1,7) i;
+         INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,genre_id,duration_seconds,
+                            file_path,original_file_name,mime_type,file_size,content_hash,created_at)
+         SELECT md5(i::text)::uuid,'Song','song',md5('artist')::uuid,md5('a'||((i%7)+1))::uuid,
+                md5('g12')::uuid,180,i||'.mp3',i||'.mp3','audio/mpeg',100,md5(i::text),now()
+         FROM generate_series(1,14) i;",
+    )
+    .execute(&db)
+    .await?;
+    let mut all = genres::list(&db).await?;
+    all.sort_by(|a, b| b.track_count.cmp(&a.track_count).then_with(|| a.name.cmp(&b.name)));
+    let page = overview::overview(&db, &storage, &overview::StatsCache::default(), user, 3).await?;
+    assert_eq!((page.stats.track_count, page.stats.album_count), (14, 7));
+    assert_eq!((page.stats.total_bytes, page.stats.total_duration_seconds), (1400, 2520));
+    assert_eq!(page.top_genres[0].cover_album_ids.len(), 4);
+    assert_eq!(serde_json::to_value(page.top_genres)?, serde_json::to_value(&all[..8])?);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
 async fn popular_search_ranks_tracks_and_aggregates_plays_by_album_and_credited_artist(db: PgPool) -> AppResult<()> {
     let listener = Uuid::now_v7();
     sqlx::query(

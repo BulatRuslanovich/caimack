@@ -25,7 +25,7 @@ pub use self::mix::{HomeMixDto, MixKind};
 const MINIMUM_BLOCK: usize = 4;
 const MINIMUM_HERO: usize = 5;
 const HERO_TRACKS: usize = 20;
-const MOSAIC: usize = 4;
+const MOSAIC: i64 = 4;
 const QUICK_PLACES: usize = 5;
 const QUICK_PLAYLISTS: usize = 2;
 const SHELF_PRIORITY: [&str; 3] = ["forYou", "becauseYouListened", "discover"];
@@ -100,11 +100,11 @@ impl Recommendations {
     ) -> AppResult<HomeFeedDto> {
         let size = section_size.clamp(1, 50);
 
-        let (stats, recently_added, recently_played, (favorites, favorite_count), new_albums, own_playlists) = tokio::try_join!(
+        let (stats, recently_added, recently_played, favorites, new_albums, own_playlists) = tokio::try_join!(
             overview::stats(&self.db, storage, stats, user),
             self.recently_added(user, size),
             self.recently_played(user, size),
-            self.favorites(user, size),
+            self.favorites(user, size.min(MOSAIC)),
             self.new_albums(size),
             self.own_playlists(user, size),
         )?;
@@ -134,9 +134,9 @@ impl Recommendations {
                 tracks: Some(mix.iter().take(HERO_TRACKS).cloned().collect()),
                 ..HomeBlockDto::new("dailyMix", Layout::Hero, Zone::Lead)
             }),
-            (favorite_count > 0).then(|| HomeBlockDto {
-                total_count: Some(favorite_count),
-                tracks: Some(favorites.into_iter().take(MOSAIC).collect()),
+            (stats.favorite_count > 0).then(|| HomeBlockDto {
+                total_count: Some(i64::from(stats.favorite_count)),
+                tracks: Some(favorites),
                 ..HomeBlockDto::new("favorites", Layout::Tile, Zone::Quick)
             }),
             (!quick_places.is_empty() || !quick_playlists.is_empty()).then(|| HomeBlockDto {
@@ -172,20 +172,17 @@ impl Recommendations {
 
     async fn recently_played(&self, user: Uuid, size: i64) -> AppResult<Vec<TrackDto>> {
         let page = PageRequest::new(Some(1), Some(i32::try_from(size).unwrap_or(50)));
-        Ok(history::recent(&self.db, user, page).await?.items)
+        history::recent_items(&self.db, user, page).await
     }
 
-    async fn favorites(&self, user: Uuid, size: i64) -> AppResult<(Vec<TrackDto>, i64)> {
+    async fn favorites(&self, user: Uuid, size: i64) -> AppResult<Vec<TrackDto>> {
         let mut query = tracks::select(user);
         query
             .push(" JOIN favorites fav ON fav.track_id = t.id AND fav.user_id = ")
             .push_bind(user)
             .push(" ORDER BY fav.created_at DESC LIMIT ")
             .push_bind(size);
-        let count = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM favorites WHERE user_id = $1"#, user)
-            .fetch_one(&self.db);
-        let (favorites, count) = tokio::try_join!(tracks::fetch(&self.db, query), async { Ok(count.await?) })?;
-        Ok((favorites, count))
+        tracks::fetch(&self.db, query).await
     }
 
     async fn new_albums(&self, size: i64) -> AppResult<Vec<AlbumDto>> {
@@ -253,8 +250,21 @@ async fn feed_without_personal_shelves_skips_the_listener(db: sqlx::PgPool) -> a
          FROM generate_series(1,8) i;"
     ).execute(&db).await?;
     recommendations.enabled = false;
-    let feed = recommendations.feed(&storage, &StatsCache::default(), user, 20).await?;
+    let cache = StatsCache::default();
+    let feed = recommendations.feed(&storage, &cache, user, 20).await?;
     assert_eq!(feed.blocks.iter().map(|block| block.key.as_str()).collect::<Vec<_>>(), ["newArrivals"]);
     assert_eq!(feed.stats.track_count, 8);
+    sqlx::query("INSERT INTO favorites(user_id,track_id,created_at) SELECT $1,id,now() FROM tracks")
+        .bind(user)
+        .execute(&db)
+        .await?;
+    let feed = recommendations.feed(&storage, &cache, user, 20).await?;
+    let favorites = feed.blocks.iter().find(|block| block.key == "favorites").expect("favorites tile");
+    assert_eq!(feed.stats.favorite_count, 8);
+    assert_eq!(favorites.total_count, Some(8));
+    assert_eq!(favorites.tracks.as_ref().map(Vec::len), Some(4));
+    let other = overview::stats(&db, &storage, &cache, Uuid::now_v7()).await?;
+    assert_eq!(other.favorite_count, 0);
+    assert_eq!(other.track_count, 8);
     Ok(())
 }
