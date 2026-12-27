@@ -9,6 +9,16 @@ apply immediately to the catalog, the scanner and connected clients. If you
 edit the database directly, restart the API to reload the setting. Turning
 the experiment off keeps the files and saved progress.
 
+When you turn audiobooks off, the server stops the current scan, releases
+the in-memory catalog and clears audiobook playback from Connect. Clients
+stop book playback and downloads. Music playback and the music queue stay
+available. An offline device uses its last known setting until it reconnects.
+
+Turning audiobooks back on starts a fresh scan. Clients keep completed
+downloads and sync any pending listening positions once the catalog is ready.
+Playback resumes only when you choose a book. During the initial scan the
+API can return HTTP 503 after five seconds. Retry once the scan finishes.
+
 ## Listen and download
 
 1. Open **Audiobooks** in the web sidebar or choose **Audiobooks** on Android

@@ -213,6 +213,16 @@ internal class AudiobookPlayback(
         }
     }
 
+    fun disconnect() {
+        pauseForMusic()
+        sleepTimer.cancel()
+        openFromNotification.value = false
+        remote = null
+        publish(null)
+        connection?.let { MediaController.releaseFuture(it) }
+        connection = null
+    }
+
     fun publish(playback: AudiobookPlaybackState?) {
         localState = playback
         current.value = playback ?: remote
@@ -233,7 +243,9 @@ internal class AudiobookPlayback(
         val pending = connection?.takeUnless { it.isCancelled || (it.isDone && controller() == null) }
             ?: MediaController.Builder(context, SessionToken(context, ComponentName(context, AudiobookService::class.java)))
                 .setListener(object : MediaController.Listener {
-                    override fun onDisconnected(controller: MediaController) { connection = null }
+                    override fun onDisconnected(controller: MediaController) {
+                        if (controller === controller()) connection = null
+                    }
                 })
                 .buildAsync().also { connection = it }
         pending.addListener({

@@ -100,12 +100,10 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     val api = catalogApi()
     val palette = LocalPalette.current
     var selectedFilter by rememberSaveable { mutableStateOf(initialFilter) }
-    val audiobookCatalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
+    val audiobookCatalog = if (audiobooksEnabled) browsingAudiobooks() else remember { AudiobookCatalog() }
     val filter = if (!audiobooksEnabled && selectedFilter == "audiobook") "all" else selectedFilter
-    val savedBooks = remember(audiobooksEnabled, audiobookCatalog.books) {
-        if (audiobooksEnabled) audiobookCatalog.books.filter { it.saved } else emptyList()
-    }
+    val savedBooks = remember(audiobookCatalog.books) { audiobookCatalog.books.filter { it.saved } }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     val available = LocalAvailableCollections.current
     val availableTracks = LocalAvailableTracks.current

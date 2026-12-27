@@ -82,7 +82,6 @@ internal fun HomeScreen(
 ) {
     val container = LocalContainer.current
     val enabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val catalog = browsingAudiobooks()
     val selected = if (category == "audiobooks" && !enabled) "all" else category
     fun select(category: String) {
         onFilterChange(if (category == selected) "all" else category, false)
@@ -127,7 +126,7 @@ internal fun HomeScreen(
     when {
         selected == "audiobooks" -> AudiobookBrowse(downloads, filters)
         selected == "music" && downloads -> DownloadedMusicHome(filters)
-        else -> MusicHome(nav, catalog.takeIf { enabled && selected == "all" }, filters)
+        else -> MusicHome(nav, if (enabled && selected == "all") browsingAudiobooks() else null, filters)
     }
 }
 

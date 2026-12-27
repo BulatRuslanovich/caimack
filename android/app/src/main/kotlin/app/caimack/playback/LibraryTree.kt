@@ -95,7 +95,7 @@ class LibraryTree(
             controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
             !session.player.playWhenReady &&
             !session.isAutomotiveController(controller) && !session.isAutoCompanionController(controller)) {
-            val book = container.audiobookPlayback.state.value
+            val book = container.activeBookPlayer?.state?.value
             if (book != null && (book.playing || book.buffering)) return SessionError.ERROR_INVALID_STATE
         }
         // App commands are counted at the tap, before the controller posts them to the session.

@@ -14,7 +14,7 @@ import { useToggleFavorite } from "@/lib/useToggleFavorite";
 import { HeartIcon, ListVideoIcon, SkipForwardIcon } from "lucide-react";
 import Link from "next/link";
 import { ArtistLinks } from "./ArtistLinks";
-import { DeferredFullPlayer } from "./FullPlayerLoader";
+import { DeferredFullPlayer, loadFullPlayer } from "./FullPlayerLoader";
 import { PlaybackDevices, PlaybackDeviceStatus } from "./PlaybackDevices";
 import { PlayPauseButton } from "./PlayPauseButton";
 import { PlayerBar } from "./PlayerBar";
@@ -72,6 +72,7 @@ export function Player() {
 
   return (
     <PlayerBar
+      loadExpanded={loadFullPlayer}
       label={t("player.nowPlaying")}
       artworkUrl={trackCoverUrl(currentTrack, "thumb")}
       artwork={(expanded) => (

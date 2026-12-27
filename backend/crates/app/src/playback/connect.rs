@@ -570,6 +570,15 @@ impl ConnectRegistry {
         Ok(())
     }
 
+    pub fn clear_books(&self) -> AppResult<()> {
+        for account in self.lock()?.values_mut() {
+            if account.audiobook.take().is_some() {
+                account.notify();
+            }
+        }
+        Ok(())
+    }
+
     pub fn report_book(
         &self,
         user: Uuid,
@@ -752,6 +761,10 @@ mod tests {
         hub.report_book(user, "web", web.id, Some(book.clone()), true).unwrap();
         music.is_playing = false;
         registry.report_connected(user, "phone", phone.id, music.clone()).unwrap();
+        hub.clear_books().unwrap();
+        assert_eq!(hub.snapshot(user).unwrap().playback.unwrap().state.track_ids, music.track_ids);
+        assert!(hub.snapshot(user).unwrap().audiobook.is_none());
+        hub.report_book(user, "web", web.id, Some(book.clone()), true).unwrap();
         hub.report_book(user, "phone", phone.id, None, false).unwrap();
         assert_eq!(hub.snapshot(user).unwrap().audiobook.unwrap().state, book);
         hub.unregister(user, "web", web.id);

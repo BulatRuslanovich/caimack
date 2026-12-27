@@ -352,6 +352,7 @@ async function shell(event, request) {
 
 async function pinnedPages() {
   const paths = new Set(["/", "/audiobooks", "/audiobooks?view=catalog"]);
+  if (!(await caches.has(AUDIOBOOK_CACHE))) return new Set([self.location.origin + "/"]);
   const books = await caches.open(AUDIOBOOK_CACHE);
   for (const key of await books.keys()) {
     const match = /^\/__caimack\/audiobooks\/[^/]+\/([^/]+)\/book$/.exec(new URL(key.url).pathname);

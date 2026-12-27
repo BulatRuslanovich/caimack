@@ -272,7 +272,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) {
                     // A book selected while this track buffers is a newer playback request.
-                    audiobookHandoff = container.audiobookPlayback.prepareMusicHandoff()
+                    audiobookHandoff = container.activeBookPlayer?.prepareMusicHandoff()
                     if (player.playerError != null) player.prepare()
                 } else {
                     audiobookHandoff = null
