@@ -95,7 +95,11 @@ earlier stable tag in the release's history. Use Conventional Commit subjects
 such as `feat(search): add genre filters` and `fix(android): restore playback`
 to put entries under **New features** and **Bug fixes**. The notes also group
 breaking changes (`!` or a `BREAKING CHANGE:` footer), performance, refactoring,
-documentation, maintenance and other changes. A comparison link opens the full
+documentation, maintenance and other changes. Counts reflect listed changes
+after filtering. Each short SHA links to the full commit on GitHub. A summarized
+pull request links to its merge commit. Refactoring, maintenance and other
+changes are collapsible, with the first section always visible.
+A comparison link opens the full
 changelog. Descriptions already saved in GitHub are kept on retry, including
 notes written in a draft.
 

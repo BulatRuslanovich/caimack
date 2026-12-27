@@ -43,10 +43,10 @@ class ReleaseNotesTests(unittest.TestCase):
         self.commit("feat: unrelated release")
         self.git("tag", "v1.3.0")
         self.git("switch", "main")
-        self.commit("feat(search): add genre filters")
+        feature = self.commit("feat(search): add genre filters")
         self.git("tag", "v1.4.0-rc.1")
         self.git("switch", "-c", "fixes")
-        self.commit("fix(android): restore playback")
+        fix = self.commit("fix(android): restore playback")
         self.git("switch", "main")
         self.git("merge", "--no-ff", "--no-edit", "fixes")
         self.commit("chore(release): v1.4.0")
@@ -55,8 +55,11 @@ class ReleaseNotesTests(unittest.TestCase):
         self.commit("feat: next release")
 
         self.assertEqual(
-            "## New features\n\n- **search** · add genre filters\n\n"
-            "## Bug fixes\n\n- **android** · restore playback\n\n"
+            "**2 changes** since `v1.2.10`\n\n"
+            "## ✨ New features (1)\n\n- **search** · add genre filters "
+            f"[`{feature[:8]}`](https://github.com/owner/caimack/commit/{feature})\n\n"
+            "## 🐛 Bug fixes (1)\n\n- **android** · restore playback "
+            f"[`{fix[:8]}`](https://github.com/owner/caimack/commit/{fix})\n\n"
             "[Full changelog](https://github.com/owner/caimack/compare/v1.2.10...v1.4.0)\n",
             self.notes("v1.4.0"),
         )
@@ -72,8 +75,13 @@ class ReleaseNotesTests(unittest.TestCase):
         head = self.commit('Revert "feat: old feature"', "-m", f"This reverts commit {previous}.")
 
         notes = self.notes("HEAD")
-        self.assertIn("## Breaking changes\n\n- **config** · rename the setting\n- **api** · drop version one", notes)
-        self.assertIn('## Other changes\n\n- Revert "feat: old feature"\n- Keep \\[library\\] rows stable', notes)
+        self.assertIn("**4 changes** since `v1.0.0`", notes)
+        self.assertIn("## ⚠️ Breaking changes (2)\n\n- **config** · rename the setting", notes)
+        self.assertIn("\n- **api** · drop version one", notes)
+        self.assertIn('<details>\n<summary><strong>📦 Other changes (2)</strong></summary>\n\n'
+                      '- Revert "feat: old feature"', notes)
+        self.assertIn("- Keep \\[library\\] rows stable", notes)
+        self.assertIn("\n\n</details>\n\n[Full changelog]", notes)
         self.assertIn(f"/compare/v1.0.0...{head}", notes)
         self.assertNotIn("temporary behavior", notes)
 
@@ -82,7 +90,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("tag", "v1.0.0")
 
         notes = self.notes("v1.0.0")
-        self.assertIn("## New features\n\n- start Caimack", notes)
+        self.assertIn("**1 change**\n\n## ✨ New features (1)\n\n- start Caimack", notes)
         self.assertIn("[Commit history](https://github.com/owner/caimack/commits/v1.0.0)", notes)
 
     def test_partial_pr_uses_the_merge_summary_and_keeps_mainline_commits(self):
@@ -96,10 +104,12 @@ class ReleaseNotesTests(unittest.TestCase):
         self.commit("fix: preserve queue order")
         self.git("merge", "--no-ff", "contributor", "-m", "Merge pull request #54 from user/contributor",
                  "-m", "feat(android): improve queue controls", "-m", "Keep playback history.")
+        merge = self.git("rev-parse", "HEAD")
         preview = self.notes("HEAD")
         self.git("tag", "v1.1.0")
         for notes in (preview, self.notes("v1.1.0")):
             self.assertEqual(1, notes.count("**android** · improve queue controls"))
+            self.assertIn(f"improve queue controls [`{merge[:8]}`](https://github.com/owner/caimack/commit/{merge})", notes)
             self.assertNotIn("discard earlier tracks", notes)
             self.assertNotIn("add queue actions", notes)
             self.assertIn("preserve queue order", notes)
@@ -114,8 +124,20 @@ class ReleaseNotesTests(unittest.TestCase):
                  "-m", "Protocol changes")
 
         notes = self.notes("HEAD")
-        self.assertIn("## Breaking changes\n\n- **api** · change the protocol", notes)
+        self.assertIn("## ⚠️ Breaking changes (1)\n\n- **api** · change the protocol", notes)
         self.assertNotIn("Merge pull request", notes)
+
+    def test_maintenance_only_release_keeps_first_section_visible(self):
+        self.commit("ci: update <tools> & checks")
+        notes = self.notes("HEAD")
+        self.assertIn("## 🛠️ Maintenance (1)\n\n- update &lt;tools&gt; &amp; checks", notes)
+        self.assertNotIn("<details>", notes)
+
+    def test_empty_preview_keeps_history_link_without_counts(self):
+        self.commit("chore(release): v1.0.0")
+        self.git("tag", "v1.0.0")
+        notes = self.notes("HEAD")
+        self.assertTrue(notes.startswith("No changes to list for this release.\n\n[Full changelog]"))
 
 
 if __name__ == "__main__":

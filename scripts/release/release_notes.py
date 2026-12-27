@@ -3,6 +3,7 @@ import argparse
 from html import escape
 import re
 import subprocess
+import sys
 
 
 VERSION = re.compile(r"v(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)")
@@ -11,15 +12,16 @@ BREAKING = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
 REVERT = re.compile(r"^This reverts commit ([0-9a-f]+)\.$", re.MULTILINE)
 PULL_REQUEST = re.compile(r"Merge pull request #\d+ from .+")
 SECTIONS = {
-    "breaking": "Breaking changes",
-    "feat": "New features",
-    "fix": "Bug fixes",
-    "perf": "Performance",
-    "refactor": "Refactoring",
-    "docs": "Documentation",
-    "maintenance": "Maintenance",
-    "other": "Other changes",
+    "breaking": "⚠️ Breaking changes",
+    "feat": "✨ New features",
+    "fix": "🐛 Bug fixes",
+    "perf": "⚡ Performance",
+    "docs": "📚 Documentation",
+    "refactor": "🔧 Refactoring",
+    "maintenance": "🛠️ Maintenance",
+    "other": "📦 Other changes",
 }
+DETAILS = {"refactor", "maintenance", "other"}
 
 
 def git(*args):
@@ -74,6 +76,7 @@ def release_notes(ref, repository):
     ), None)
     history = f"refs/tags/{base}..{revision}" if base else revision
 
+    url = f"https://github.com/{repository}"
     commits = dict(release_commits(history, revision))
     reverted = set()
     sections = {key: [] for key in SECTIONS}
@@ -98,13 +101,27 @@ def release_notes(ref, repository):
             kind = "maintenance"
 
         label = f"**{markdown(scope)}** · " if scope else ""
-        sections.get(kind, sections["other"]).append(f"- {label}{markdown(summary)}")
+        link = f"[`{oid[:8]}`]({url}/commit/{oid})"
+        sections.get(kind, sections["other"]).append(f"- {label}{markdown(summary)} {link}")
 
-    blocks = [f"## {title}\n\n" + "\n".join(sections[key]) for key, title in SECTIONS.items() if sections[key]]
-    if not blocks:
+    total = sum(map(len, sections.values()))
+    blocks = []
+    if total:
+        count = "1 change" if total == 1 else f"{total} changes"
+        blocks.append(f"**{count}**" + (f" since `{base}`" if base else ""))
+        for key, title in SECTIONS.items():
+            entries = sections[key]
+            if not entries:
+                continue
+            heading = f"{title} ({len(entries)})"
+            items = "\n".join(entries)
+            if key in DETAILS and len(blocks) > 1:
+                blocks.append(f"<details>\n<summary><strong>{heading}</strong></summary>\n\n{items}\n\n</details>")
+            else:
+                blocks.append(f"## {heading}\n\n{items}")
+    else:
         blocks.append("No changes to list for this release.")
 
-    url = f"https://github.com/{repository}"
     end = ref if target is not None else revision
     if base:
         blocks.append(f"[Full changelog]({url}/compare/{base}...{end})")
@@ -121,6 +138,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
         parser.error("--repository must have the form owner/repository")
     try:
+        sys.stdout.reconfigure(encoding="utf-8")
         print(release_notes(args.ref, args.repository))
     except ValueError as error:
         parser.exit(1, f"{error}\n")
