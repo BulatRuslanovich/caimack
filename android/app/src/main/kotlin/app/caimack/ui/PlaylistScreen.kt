@@ -86,10 +86,9 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PlaylistScreen(id: String, play: (List<Track>, Int) -> Unit, onBack: () -> Unit, downloadedOnly: Boolean = false, account: @Composable () -> Unit) {
     val container = LocalContainer.current
-    val api = catalogApi()
     val local = LocalOfflineLibrary.current
     LoadCollection("playlist:$id", {
-        api.playlist(id).also { playlist ->
+        container.years.playlist(id).also { playlist ->
             if (!local) kotlinx.coroutines.withContext(Dispatchers.IO) { container.downloadedCatalog.remember(playlist) }
         }
     }, onBack, account) { loaded ->

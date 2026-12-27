@@ -131,21 +131,22 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: Boolean = false, audiobooks: AudiobookCatalog? = null) {
+private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: NavController? = null, audiobooks: AudiobookCatalog? = null) {
     val container = LocalContainer.current
     val library by container.localLibrary.collectAsStateWithLifecycle()
     val tracks = library.takeIf { it.account == container.accountKey }?.availableTracks.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(top = 4.dp, bottom = 20.dp)) {
         if (filters != null) item("home-filters") { filters() }
-        if (fallback && tracks.isNotEmpty()) item("personal-radio") { RadioHero(tracks) }
-        if (fallback && tracks.isNotEmpty()) item {
+        if (fallback != null && tracks.isNotEmpty()) item("personal-radio") { RadioHero(tracks) }
+        if (fallback != null) item("year") { YearBanner { fallback.navigate(PlaylistRoute(it)) } }
+        if (fallback != null && tracks.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.home_downloaded), Modifier.weight(1f), style = Type.section)
                 CollectionPlayButton(tracks.map { it.id }, downloadedOnly = true) { container.player.play(tracks, 0, "home:downloads", downloadedOnly = true) }
             }
         }
         if (audiobooks != null) homeAudiobook(audiobooks)
-        if (tracks.isEmpty()) item { Empty(stringResource(if (fallback) R.string.home_empty_downloads else R.string.downloads_empty_title)) }
+        if (tracks.isEmpty()) item { Empty(stringResource(if (fallback != null) R.string.home_empty_downloads else R.string.downloads_empty_title)) }
         itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
             TrackRow(track, downloadedOnly = true, playbackInTitle = true, onClick = { container.player.play(tracks, index, "home:downloads", downloadedOnly = true) })
         }
@@ -186,7 +187,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
             }
         },
         error = { retry ->
-            if (offline) DownloadedMusicHome(filters, fallback = true, audiobooks = audiobooks)
+            if (offline) DownloadedMusicHome(filters, fallback = nav, audiobooks = audiobooks)
             else HomeFeed(emptyList(), nav, audiobooks, filters) { Failure(retry) }
         },
         loading = {
@@ -199,7 +200,7 @@ private fun MusicHome(nav: NavController, audiobooks: AudiobookCatalog?, filters
             val sections = blocks.filterNot { it.baseKey == "newAlbums" }
             if (offline) offlineHomeBlocks(sections, library.takeIf { it.account == container.accountKey } ?: LocalLibrary()) else sections
         }
-        if (offline && visible.isEmpty()) DownloadedMusicHome(filters, fallback = true, audiobooks = audiobooks)
+        if (offline && visible.isEmpty()) DownloadedMusicHome(filters, fallback = nav, audiobooks = audiobooks)
         else HomeFeed(visible, nav, audiobooks, filters, if (visible.isEmpty()) {
             { Empty(stringResource(R.string.home_empty_title)) }
         } else null)
@@ -264,6 +265,7 @@ private fun HomeFeed(
     ) {
         if (filters != null) item("home-filters") { filters() }
         if (showRadio && status == null) item("personal-radio") { RadioHero(if (offline) localTracks else blocks.flatMap { it.tracks.orEmpty() }) }
+        item("year") { YearBanner { nav.navigate(PlaylistRoute(it)) } }
 
         blocks.firstOrNull { it.baseKey == "quickTiles" && (!it.tracks.isNullOrEmpty() || !it.albums.isNullOrEmpty()) }?.let { quick ->
             item("quick") {

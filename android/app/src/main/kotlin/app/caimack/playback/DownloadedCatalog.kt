@@ -21,12 +21,12 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
     private var metadataFor: String? = null
     private var cachedMetadata: JsonObject = buildJsonObject {}
 
-    internal fun artworkIndex(available: List<Track>): Map<String, String> {
+    internal fun artworkIndex(available: List<Track>, extraPaths: List<String> = emptyList()): Map<String, String> {
         val account = identity() ?: return emptyMap()
         val server = address() ?: return emptyMap()
-        val paths = DownloadedArtwork.paths(available) + playlists(account).map { "api/playlists/${it.id}/cover" }
+        val paths = DownloadedArtwork.paths(available) + playlists(account).map { "api/playlists/${it.id}/cover" } + extraPaths
         return buildMap {
-            paths.forEach { path -> artwork.asset(server, path, account)?.let { put(path, it) } }
+            paths.distinct().forEach { path -> artwork.asset(server, path, account)?.let { put(path, it) } }
         }
     }
 
@@ -82,11 +82,24 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
     }
 
     @Synchronized
-    fun remember(playlist: PlaylistDetail) {
-        val key = identity() ?: return
+    fun remember(playlist: PlaylistDetail, account: String? = identity()) {
+        val key = account?.takeIf { it == identity() } ?: return
         val data = metadata(key)
         val all = playlists(key).filterNot { it.id == playlist.id } + playlist
         write(key, JsonObject(data + ("playlists" to json.encodeToJsonElement(all))))
+    }
+
+    internal fun playlist(id: String) = playlists().firstOrNull { it.id == id }
+
+    internal fun yearRecap(): YearRecap? = identity()?.let { metadata(it)["yearRecap"] }
+        ?.let { runCatching { json.decodeFromJsonElement<YearRecap>(it) }.getOrNull() }
+
+    @Synchronized
+    internal fun remember(recap: YearRecap, account: String) {
+        if (account != identity()) return
+        val data = metadata(account)
+        val value = json.encodeToJsonElement(recap)
+        if (data["yearRecap"] != value) write(account, JsonObject(data + ("yearRecap" to value)))
     }
 
     @Synchronized

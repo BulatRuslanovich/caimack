@@ -192,7 +192,7 @@ private fun CenteredArt(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun storyWindowHeight() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+internal fun storyWindowHeight() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
 
 @Composable
 private fun PlayableCover(track: Track, tracks: List<Track>) {
@@ -335,7 +335,6 @@ internal fun DiscoveriesSlide(recap: Recap, count: Int) {
 internal fun SummarySlide(recap: Recap) {
     val player = LocalContainer.current.player
     val state by player.state.collectAsStateWithLifecycle()
-    val colors = LocalRecapColors.current
     val tracks = recap.topTracks.map { it.track }
     val matchesTop = matchesCollection(tracks.map { it.id }, state.queue.map { it.id }, state.current?.id, displayedRadio().notes.keys)
     val playing = matchesTop && state.playing
@@ -350,6 +349,19 @@ internal fun SummarySlide(recap: Recap) {
 
     Caption(recap.year.toString())
     StoryHeading(title)
+    SummaryFacts(facts)
+    RecapPosterActions(title, recap.year, recap.month, facts) {
+        if (tracks.isNotEmpty()) {
+            RecapAction(stringResource(if (playing) R.string.action_pause else R.string.recap_play_top), if (playing) Lucide.Pause else Lucide.Play) {
+                if (matchesTop) player.toggle() else player.play(tracks, 0, "recap")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SummaryFacts(facts: List<Pair<String, String>>) {
+    val colors = LocalRecapColors.current
     Column(Modifier.fillMaxWidth()) {
         facts.forEachIndexed { index, (label, value) ->
             Divider()
@@ -359,13 +371,6 @@ internal fun SummarySlide(recap: Recap) {
             }
         }
         Divider()
-    }
-    RecapPosterActions(title, recap.year, recap.month, facts) {
-        if (tracks.isNotEmpty()) {
-            RecapAction(stringResource(if (playing) R.string.action_pause else R.string.recap_play_top), if (playing) Lucide.Pause else Lucide.Play) {
-                if (matchesTop) player.toggle() else player.play(tracks, 0, "recap")
-            }
-        }
     }
 }
 

@@ -387,6 +387,7 @@ private fun AppContent(
         LocalSnackbar provides snackbar,
         LocalNewYearOverlayInset provides if (newYear && !warnVersion && !appUpdate.showBanner) NewYearGarlandInset else 0.dp,
     ) {
+    YearHost { navigate(PlaylistRoute(it)) }
     SettingsDrawer(
         open = account,
         swipes = swipes,

@@ -41,6 +41,7 @@ import type {
   PlaylistTrackChanges,
   RadioBatch,
   RecommendationStats,
+  YearRecap,
   Recap,
   SearchPopular,
   SearchResults,
@@ -366,6 +367,8 @@ export const api = {
   removeTasteRule: (id: string) =>
     request<void>(`/recommendations/rules/${id}`, { method: "DELETE" }),
 
+  yearRecap: (signal?: AbortSignal) =>
+    request<YearRecap>("/me/year-recap", { method: "POST", signal }),
   recap: async () => (await request<Recap | undefined>("/recap")) ?? null,
 
   invitation: (token: string) => request<{ expiresAt: string }>(`/auth/invitations/${token}`),

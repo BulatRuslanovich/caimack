@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { PlaySource } from "@/lib/playback/playSource";
 import { useShelfImpression } from "@/lib/useShelfImpression";
 import { queries } from "@/lib/queries";
+import { useBrowserOffline } from "@/lib/useBrowserOffline";
 import type { HomeBlock, Track } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useT } from "@/contexts/I18nContext";
@@ -23,6 +24,7 @@ import { blockHref, blockNote, blockSubjectHref, blockTitle } from "./blockMeta"
 import { DailyMix, HERO_PREVIEW_SIZE } from "./DailyMix";
 import { capFiveOnMobile, deferredSection, dropOrphanRow, listPanel } from "./layout";
 import { MixCover } from "./MixCover";
+import { YearBanner } from "./YearBanner";
 import { RecapBanner } from "./RecapBanner";
 import { QuickTiles } from "./QuickTiles";
 import { RadioHero } from "./RadioHero";
@@ -53,6 +55,7 @@ function OfflineHome({ status }: { status: DesktopStatus }) {
   });
   return (
     <>
+      {home.data && !home.data.blocks.length && !home.data.downloads.length && <YearBanner />}
       <Query
         result={home}
         isEmpty={(data) => !data.blocks.length && !data.downloads.length}
@@ -65,6 +68,7 @@ function OfflineHome({ status }: { status: DesktopStatus }) {
             <div className="home-page">
               <div className="home-listening-stage">
                 <RadioHero tracks={radio} offline />
+                <YearBanner />
                 <div className="home-daily-selection">
                   <DailyMix
                     title={t("home.downloaded")}
@@ -90,10 +94,24 @@ function OfflineHome({ status }: { status: DesktopStatus }) {
 function OnlineHome() {
   const t = useT();
   const { isAdmin } = useAuth();
-  const feed = useQuery({ ...queries.homeFeed(), select: withoutNewAlbums });
+  const browserOffline = useBrowserOffline();
+  const feed = useQuery({
+    ...queries.homeFeed(),
+    select: withoutNewAlbums,
+    meta: { hasOfflineFallback: browserOffline },
+  });
+
+  if (browserOffline && !feed.data)
+    return (
+      <>
+        <YearBanner />
+        <AudiobookHome />
+      </>
+    );
 
   return (
     <>
+      {!feed.isPending && !feed.data?.blocks.length && <YearBanner />}
       <Query
         result={feed}
         isEmpty={(data) => data.blocks.length === 0}
@@ -191,6 +209,7 @@ function Blocks({
           recentAlbums={recentAlbums}
           offline={offline}
         />
+        <YearBanner />
         {quick.length > 0 && <QuickTiles blocks={quick} />}
         {lead.length > 0 && (
           <div className="home-daily-selection">

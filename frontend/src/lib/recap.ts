@@ -1,5 +1,147 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { Track, YearSong, YearStory } from "./types";
+
+// The time tiebreaker determines the order, but the quiz asks only about play counts.
+export function yearQuiz(songs: YearSong[], answer?: string) {
+  const winners = songs.filter((song) => song.plays === songs[0].plays);
+  const hit = winners.find(({ track }) => track.id === answer) ?? winners[0];
+  const choices = songs
+    .slice(0, Math.max(4, winners.length))
+    .sort((a, b) => a.track.id.slice(-2).localeCompare(b.track.id.slice(-2)));
+  return { winners, hit, choices, playable: choices.length >= 4 };
+}
+
+// Keep the first play and quiz answer exclusive to their own slides. Allocate all
+// the records at once so flipping a sleeve never changes another slide's music.
+export function yearPreviews(
+  story: YearStory,
+  playlist: Track[],
+  answer?: string,
+  playable: (id: string) => boolean = () => true,
+) {
+  const { topTracks, firstTrack, topArtists, topAlbums } = story;
+  const quiz = yearQuiz(topTracks, answer);
+  const ids = new Set<string>();
+  const songs = new Set<string>();
+  const reserve = (track: Track) => {
+    if (ids.has(track.id)) return false;
+    ids.add(track.id);
+    const key = JSON.stringify([
+      track.artistName.trim().toLowerCase(),
+      track.title.trim().toLowerCase(),
+    ]);
+    if (songs.has(key)) return false;
+    songs.add(key);
+    return true;
+  };
+  const winner = quiz.hit.track;
+  reserve(winner);
+  const hit = (!quiz.playable || answer) && playable(winner.id) ? winner : undefined;
+  const tied = quiz.playable
+    ? quiz.winners
+        .map(({ track }) => track)
+        .filter(reserve)
+        .filter(({ id }) => playable(id))
+    : [];
+  const first = playable(firstTrack.id) && reserve(firstTrack) ? firstTrack : undefined;
+
+  // The mix may arrive mid-story. Append it after the tracks already in the recap.
+  const pool = [
+    ...topTracks.map(({ track }) => track),
+    ...topArtists.map(({ topTrack }) => topTrack),
+    ...topAlbums.map(({ track }) => track),
+    ...playlist,
+  ].filter((track) => playable(track.id) && reserve(track));
+  function take(matches: (track: Track) => boolean = () => true) {
+    const index = pool.findIndex(matches);
+    return index < 0 ? undefined : pool.splice(index, 1)[0];
+  }
+  const afterQuiz = () => take() ?? (answer ? tied.shift() : undefined);
+  const record = (i: number) => {
+    const item = topAlbums[i];
+    return item && take((track) => track.albumId === item.album.id || track.id === item.track.id);
+  };
+  const leadRecord = record(0);
+  const artist = topArtists[0];
+  const performer =
+    artist &&
+    take(
+      (track) =>
+        track.artistId === artist.artist.id ||
+        track.id === artist.topTrack.id ||
+        !!track.artists?.some(({ id }) => id === artist.artist.id),
+    );
+  const opening = take();
+  const ranking = topTracks.length > 1 ? afterQuiz() : undefined;
+  const race =
+    topArtists.length > 1
+      ? (take(({ id }) => id === topArtists[1].topTrack.id) ?? afterQuiz())
+      : undefined;
+  const records = topAlbums.map((_, i) => (i === 0 ? leadRecord : record(i)));
+  const minutes = take();
+  const scale = take();
+  const era = story.decade || story.topGenres.length ? afterQuiz() : undefined;
+  const calendar = afterQuiz();
+  const galaxy = story.galaxy.length ? afterQuiz() : undefined;
+  return {
+    quiz,
+    hit,
+    first,
+    records,
+    performer,
+    opening,
+    ranking,
+    race,
+    minutes,
+    scale,
+    era,
+    calendar,
+    galaxy,
+  };
+}
+
+// Interpolate the same smooth fade as the Android renderer on the audio clock.
+export function schedulePreviewGain(
+  gain: AudioParam,
+  now: number,
+  elapsed: number,
+  duration: number,
+) {
+  gain.cancelScheduledValues(0);
+  gain.value = 0;
+  const remaining = duration - elapsed;
+  if (remaining <= 0) return;
+  const steps = Math.ceil(remaining * 100);
+  const curve = Float32Array.from({ length: steps + 1 }, (_, i) => {
+    const time = elapsed + (remaining * i) / steps;
+    const t = Math.max(0, Math.min(1, time / 0.65, (duration - time) / 1.2));
+    return 0.68 * t * t * (3 - 2 * t);
+  });
+  gain.setValueCurveAtTime(curve, now, remaining);
+}
+
+// The galaxy spins around Y. Prefer different heights so the names stay apart through the turn.
+export function galaxyLabels(stars: YearStory["galaxy"]): number[] {
+  const labels: number[] = [];
+  for (const spacing of [0.2, 0]) {
+    for (const [index, star] of stars.entries()) {
+      if (!star.artist.trim()) continue;
+      if (
+        labels.some(
+          (i) =>
+            stars[i].artist === star.artist ||
+            Math.abs(stars[i].position[1] - star.position[1]) < spacing,
+        )
+      )
+        continue;
+      labels.push(index);
+      if (labels.length === 3) return labels;
+    }
+  }
+  return labels;
+}
+
 export type Daypart = "morning" | "day" | "evening" | "night";
 
 export function daypartOf(hour: number): Daypart {

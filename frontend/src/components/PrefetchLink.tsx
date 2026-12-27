@@ -12,6 +12,7 @@ import { isDesktop } from "@/desktop/runtime";
 /** Warm both the route code and its query data on intent, never every link in a list. */
 export function PrefetchLink<T extends string>({
   trackCount,
+  cachedPage,
   onPointerLeave,
   onBlur,
   onTouchEnd,
@@ -24,6 +25,7 @@ export function PrefetchLink<T extends string>({
 }: Omit<ComponentProps<typeof Link>, "href"> & {
   href: Route<T> | UrlObject;
   trackCount?: number;
+  cachedPage?: boolean;
 }) {
   const [intent, setIntent] = useState(false);
   const client = useQueryClient();
@@ -79,7 +81,8 @@ export function PrefetchLink<T extends string>({
           !isDesktop &&
           !navigator.onLine &&
           typeof props.href === "string" &&
-          (isAudiobookPath(event.currentTarget.pathname) ||
+          (cachedPage ||
+            isAudiobookPath(event.currentTarget.pathname) ||
             (isAudiobookPath(location.pathname) && props.href === "/")) &&
           event.button === 0 &&
           !event.metaKey &&

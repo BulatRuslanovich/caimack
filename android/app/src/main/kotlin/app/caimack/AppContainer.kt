@@ -236,6 +236,7 @@ class AppContainer(context: Context) {
     val sleepTimer = SleepTimer()
 
     val openRecap = MutableStateFlow(false)
+    internal val years = YearRecaps(context, this)
 
     val radio = RadioSession(context)
 
@@ -423,25 +424,27 @@ class AppContainer(context: Context) {
         playbackSync.start(scope)
         scope.launch {
             indexesReady.await()
-            combine(localLibrary, downloadedCatalog.revision, syncStore.artworkRevision) { library, _, _ -> library }
-                .collectLatest { library ->
-                    val owner = library.account ?: return@collectLatest
-                    if (owner != accountKey) return@collectLatest
-                    kotlinx.coroutines.delay(150)
-                    val paths = downloadedCatalog.artworkIndex(library.availableTracks).toMutableMap()
-                    if (syncStore.downloadOwner != null) syncStore.index.assets.forEach { (path, version) ->
-                        val file = syncStore.assetFile(path, version)
-                        if (file.isFile) paths[path] = file.toURI().toString()
-                    }
-                    library.availableTracks.forEach { track ->
-                        paths["api/albums/${track.albumId}/cover"]?.let { paths.putIfAbsent("api/tracks/${track.id}/cover", it) }
-                    }
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (owner == accountKey) {
-                        artworkIndex.value = ArtworkIndex(owner, paths)
-                        artworkIndexRevision.value++
-                    }
+            combine(localLibrary, downloadedCatalog.revision, syncStore.artworkRevision, years.edition) { library, _, _, edition ->
+                library to edition
+            }.collectLatest { (library, edition) ->
+                val owner = library.account ?: return@collectLatest
+                if (owner != accountKey) return@collectLatest
+                kotlinx.coroutines.delay(150)
+                val artwork = edition?.takeIf { it.account == owner }?.artwork.orEmpty()
+                val paths = downloadedCatalog.artworkIndex(library.availableTracks, artwork).toMutableMap()
+                if (syncStore.downloadOwner != null) syncStore.index.assets.forEach { (path, version) ->
+                    val file = syncStore.assetFile(path, version)
+                    if (file.isFile) paths[path] = file.toURI().toString()
                 }
+                library.availableTracks.forEach { track ->
+                    paths["api/albums/${track.albumId}/cover"]?.let { paths.putIfAbsent("api/tracks/${track.id}/cover", it) }
+                }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (owner == accountKey) {
+                    artworkIndex.value = ArtworkIndex(owner, paths)
+                    artworkIndexRevision.value++
+                }
+            }
         }
         scope.launch(Dispatchers.Main) {
             combine(session.state, server.url) { state, address ->

@@ -5,6 +5,9 @@ use std::io::Cursor;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 
+mod year;
+pub use year::year_cover;
+
 pub const LARGE_EDGE: u32 = 1024;
 pub const FULL_EDGE: u32 = 640;
 pub const THUMB_EDGE: u32 = 256;
@@ -60,6 +63,11 @@ fn square_webp_set_limited(bytes: &[u8], edges: &[u32], max_pixels: u64) -> Resu
     }
     let square = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side);
 
+    render_square(&square, edges)
+}
+
+fn render_square(square: &DynamicImage, edges: &[u32]) -> Result<Vec<Rendition>, ImageError> {
+    let side = square.width();
     plan_renditions(edges, side)
         .into_iter()
         .map(|(edge, target)| {

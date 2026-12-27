@@ -107,6 +107,9 @@ interface CaimackApi {
     @GET("api/recap")
     suspend fun recap(): Response<Recap>
 
+    @POST("api/me/year-recap")
+    suspend fun yearRecap(): YearRecap
+
     @GET("api/me/settings")
     suspend fun settings(): UserSettings
 
@@ -184,7 +187,7 @@ interface CaimackApi {
     suspend fun publicPlaylists(): List<Playlist>
 
     @GET("api/playlists/{id}")
-    suspend fun playlist(@Path("id") id: String): PlaylistDetail
+    suspend fun playlist(@Path("id") id: String, @Tag read: CatalogRead? = null): PlaylistDetail
 
     @POST("api/playlists/{id}/tracks")
     suspend fun addToPlaylist(@Path("id") id: String, @Body request: AddTracksRequest)

@@ -123,6 +123,8 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     createdAt: track.createdAt,
     updatedAt: track.createdAt,
   };
+  const yearId = "bbbbbbb2-0000-4000-8000-000000000003";
+  const yearTracks = () => [...otherTracks.slice(0, 1), currentTrack()];
   const genre = { id: "rock", name: "Rock", trackCount, coverAlbumIds: [] };
   const text = {
     trackId: track.id,
@@ -300,6 +302,56 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       });
     if (path === "/api/albums") return json(pagina(albums));
     if (path === "/api/artists") return json(pagina(artists));
+    if (path === "/api/me/year-recap" && request.method === "POST") {
+      const year = 2026;
+      const firstDate = "2026-01-01";
+      return json({
+        story: {
+          year,
+          fromDate: firstDate,
+          toDate: "2026-12-01",
+          firstDate,
+          firstTrack: currentTrack(),
+          listenedSeconds: 240,
+          distinctTracks: yearTracks().length,
+          distinctArtists: 1,
+          distinctGenres: 0,
+          topTracks: yearTracks().map((track) => ({
+            track,
+            plays: 10,
+            firstDate,
+          })),
+          topArtists: [],
+          topAlbums: [],
+          topGenres: [],
+          discoveries: [],
+          galaxy: [],
+          decade: null,
+          listeningAge: null,
+          daySeconds: [240],
+          busiestDay: firstDate,
+          streak: 1,
+        },
+        playlists: [
+          {
+            year,
+            id: yearId,
+            trackCount: yearTracks().length,
+            hasCover: false,
+          },
+        ],
+      });
+    }
+    if (path === "/api/playlists/" + yearId) {
+      const tracks = yearTracks();
+      return json({
+        ...playlist,
+        id: yearId,
+        name: "My Top Songs 2026",
+        tracks,
+        trackCount: tracks.length,
+      });
+    }
     if (path === "/api/playlists") return json([playlist]);
     if (path === "/api/playlists/public")
       return json([{ ...playlist, name: "Public Playlist", isPublic: true }]);

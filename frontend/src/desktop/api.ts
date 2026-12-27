@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { Track, User } from "@/lib/types";
 import { isDesktop } from "./runtime";
 
@@ -175,6 +175,18 @@ export function useDesktopOfflinePlayback() {
 export function useDesktopUnavailable(id: string) {
   const check = () => !canPlayLocally(id);
   return useSyncExternalStore(subscribe, check, () => false);
+}
+
+export function usePlayableTracks(tracks: Track[]) {
+  const local = useSyncExternalStore(
+    subscribe,
+    () => (status?.online === false ? status.localTracks : null),
+    () => null,
+  );
+  return useMemo(
+    () => (local ? tracks.filter((track) => local[track.id]) : tracks),
+    [tracks, local],
+  );
 }
 
 export function canPlayLocally(id: string) {

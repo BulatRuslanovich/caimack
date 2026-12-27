@@ -27,7 +27,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -130,10 +129,7 @@ class PlaybackService : MediaLibraryService() {
         musicHaptics = app.caimack.haptics.AudioHaptics(app.caimack.haptics.AndroidAudioHapticFactory, container.haptics::reportMusicStatus)
         val data = OkHttpDataSource.Factory(container.http)
         nextTrackPreload = NextTrackPreload(this, container.streamCache, container.http) { container.connect.isRemote }
-        val local = ResolvingDataSource.Factory(container.downloads.playback) { spec ->
-            val id = spec.key?.takeIf { it.startsWith("sync:") }?.removePrefix("sync:")
-            id?.let { container.syncStore.audio(it) }?.let(spec::withUri) ?: spec
-        }
+        val local = container.localAudioSources()
         val errors = object : DefaultLoadErrorHandlingPolicy(NETWORK_RETRIES) {
             override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 val response = info.exception as? HttpDataSource.InvalidResponseCodeException
@@ -664,22 +660,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun source(container: AppContainer, item: MediaItem): MediaItem {
         val version = container.tracks[item.mediaId]?.mediaVersion
-        val localVersion = version.takeUnless { container.libraryCache.offline.value }
-        container.downloads.entry(item.mediaId)?.takeIf {
-            it.done && (localVersion == null || it.track?.mediaVersion == localVersion)
-        }?.download?.request?.let { request ->
-            return item.buildUpon()
-                .setUri(request.uri)
-                .setMimeType(request.mimeType)
-                .setCustomCacheKey(request.customCacheKey)
-                .setStreamKeys(request.streamKeys)
-                .setTag(request.id)
-                .build()
-        }
-        container.syncStore.audio(item.mediaId, localVersion)?.let { uri ->
-            return item.buildUpon().setUri(uri).setMimeType(null).setCustomCacheKey("sync:${item.mediaId}")
-                .setStreamKeys(emptyList()).setTag(null).build()
-        }
+        container.localRecording(item, version)?.let { return it }
 
         val quality = container.settings.value.quality
         if (quality == ORIGINAL || item.mediaId in fellBack) {

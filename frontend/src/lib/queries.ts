@@ -2,7 +2,10 @@
 
 import { api, type SearchTab } from "@/lib/api";
 import { settingsOptions } from "./settingsWrites";
-import { ApiError } from "@/lib/http";
+import { ApiError, GATEWAY_STATUSES } from "@/lib/http";
+import { isDesktop } from "@/desktop/runtime";
+import { cachePageShell } from "@/lib/serviceWorker";
+import { readSessionHint } from "@/lib/session/sessionHint";
 import { defaultMapProjection } from "@/lib/mapProjection";
 import { WAVEFORM_VERSION } from "@/lib/waveform";
 import { CARD_PAGE_SIZE, TRACK_PAGE_SIZE } from "@/lib/pageSizes";
@@ -16,6 +19,7 @@ import type {
   Paged,
   Track,
   TrackListParams,
+  YearRecap,
 } from "@/lib/types";
 import {
   infiniteQueryOptions,
@@ -35,6 +39,40 @@ const DETAIL_GC_MS = 10 * 60_000;
 const SEARCH_GC_MS = 2 * 60_000;
 const MAX_PREFETCH_TRACKS = 500;
 const popularSearchKey = ["search", "popular", "start"] as const;
+
+// The service worker only caches GETs. The annual story is returned by a POST.
+async function loadYearRecap(signal: AbortSignal): Promise<YearRecap> {
+  const owner =
+    !isDesktop && typeof window !== "undefined" && "caches" in window && readSessionHint()?.id;
+  const key = owner && `/__caimack/year-recap/${encodeURIComponent(owner)}`;
+  const cache = key && (await caches.open("caimack-data-v2").catch(() => null));
+  if (cache && key && !navigator.onLine) {
+    const saved = await cache.match(key);
+    return saved ? cachedYearRecap(await saved.json()) : { story: null, playlists: [] };
+  }
+  try {
+    const recap = await api.yearRecap(signal);
+    if (cache && key) await cache.put(key, Response.json(recap)).catch(() => {});
+    return isDesktop ? cachedYearRecap(recap) : recap;
+  } catch (error) {
+    signal.throwIfAborted();
+    const unavailable =
+      error instanceof TypeError ||
+      (error instanceof ApiError && GATEWAY_STATUSES.has(error.status));
+    const saved = unavailable && cache && key && (await cache.match(key));
+    if (!saved) throw error;
+    return cachedYearRecap(await saved.json());
+  }
+}
+
+// Keep archived mixes visible when a disconnected client leaves story season.
+function cachedYearRecap(recap: YearRecap): YearRecap {
+  if (!recap.story) return recap;
+  const year = recap.story.year;
+  const now = new Date();
+  const active = now >= new Date(year, 11, 1) && now < new Date(year + 1, 1, 1);
+  return active ? recap : { ...recap, story: null };
+}
 
 export const queries = {
   listeningStats: () =>
@@ -76,6 +114,26 @@ export const queries = {
       queryKey: ["recommendationStats", days],
       queryFn: () => api.recommendationStats(days),
       placeholderData: keepPreviousData,
+    }),
+
+  yearRecap: () =>
+    queryOptions({
+      queryKey: ["yearRecap"],
+      queryFn: async ({ client, signal }): Promise<YearRecap> => {
+        const recap = await loadYearRecap(signal);
+        signal.throwIfAborted();
+        if (!isDesktop && typeof navigator !== "undefined" && !navigator.onLine) return recap;
+        if (recap.story) void cachePageShell("/year");
+        for (const mix of recap.playlists) {
+          void cachePageShell(`/playlists/${mix.id}`);
+          void client.prefetchQuery({ ...queries.playlist(mix.id), meta: { handlesError: true } });
+        }
+        return recap;
+      },
+      meta: { hasOfflineFallback: true },
+      refetchOnReconnect: "always",
+      retry: false,
+      staleTime: 600_000,
     }),
 
   recap: () =>
@@ -422,6 +480,7 @@ const invalidates = {
     ["search"],
     ["history"],
     ["duplicates"],
+    ["yearRecap"],
     ["recap"],
     ["homeFeed"],
     ["homeMix"],

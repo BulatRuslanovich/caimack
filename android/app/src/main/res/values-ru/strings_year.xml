@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<resources>
+    <string name="year_title">Итоги года</string>
+    <string name="year_intro">Твой %1$s в музыке</string>
+    <string name="year_start">Смотреть итоги</string>
+    <string name="year_first">С чего всё началось</string>
+    <string name="year_time">Время в музыке</string>
+    <string name="year_days">Это %1$s сут. без пауз</string>
+    <string name="year_size">Твой масштаб</string>
+    <string name="year_quiz">Угадай свой хит</string>
+    <string name="year_choose">Какой трек звучал чаще всего?</string>
+    <string name="year_right">Верно!</string>
+    <string name="year_wrong">Почти!</string>
+    <string name="year_tied">Ещё на первом месте — %1$s</string>
+    <string name="year_winners">Треки года</string>
+    <string name="year_song">Трек года</string>
+    <string name="year_songs">Главные треки</string>
+    <string name="year_artist">Исполнитель года</string>
+    <string name="year_favorite">Любимый трек</string>
+    <string name="year_race">Гонка исполнителей</string>
+    <string name="year_race_note">Время прослушивания по месяцам</string>
+    <string name="year_records">Альбомы года</string>
+    <string name="year_flip">Показать следующий альбом</string>
+    <string name="year_style">Твой звук</string>
+    <string name="year_era">%1$s-е</string>
+    <string name="year_age">Музыкальный возраст</string>
+    <string name="year_days_title">Музыкальный календарь</string>
+    <string name="year_streak">Самая длинная серия</string>
+    <string name="year_galaxy">Музыкальная галактика</string>
+    <string name="year_sum">Твой год в цифрах</string>
+    <string name="year_playlist">Мой топ %1$s</string>
+    <string name="year_open">Открыть плейлист</string>
+    <string name="year_archive">Плейлисты по годам</string>
+    <string name="year_sound">Слушать фрагменты</string>
+    <string name="year_silent">Отключить фрагменты</string>
+    <plurals name="year_day_count">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дня</item>
+    </plurals>
+    <string name="year_tagline">Твой год в музыке</string>
+    <string name="year_invite">Время итогов</string>
+    <string name="year_widget">Твои итоги года готовы</string>
+</resources>

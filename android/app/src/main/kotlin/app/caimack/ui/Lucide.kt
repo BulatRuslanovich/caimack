@@ -11,6 +11,9 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 object Lucide {
+    private const val speaker = "M11 5 6 9H3v6h3l5 4Z"
+    val Volume by lazy { icon(false, speaker, "M15 9q3 3 0 6", "M18 5q7 7 0 14") }
+    val VolumeOff by lazy { icon(false, speaker, "m16 9 6 6", "m16 15 6-6") }
     val Folder by lazy { icon(false, "M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z") }
     val Info by lazy { icon(false, "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "M12 16v-4", "M12 8h.01") }
     val ArrowLeft by lazy { icon(false, "m12 19-7-7 7-7", "M5 12h14") }

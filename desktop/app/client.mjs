@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { Catalog, browse } from "./catalog.mjs";
+import { Catalog, browse, yearRecapPath } from "./catalog.mjs";
 import { Assets, Downloads, assetRoute } from "./downloads.mjs";
 import {
   origin,
@@ -544,6 +544,7 @@ export class Client {
       return problem("Sign in required.", 401);
     }
     const { catalog, sync, downloads, assets } = account;
+    const yearRecap = method === "POST" && path === yearRecapPath;
     let ready;
     const localRead = () => {
       if (path === "/api/tracks/lookup" && data?.ids?.length > 500)
@@ -560,6 +561,7 @@ export class Client {
       );
       return result === undefined ? null : responseJson(result);
     };
+    if (yearRecap && !this.online) return localRead();
     if (safe) {
       // Offline playback can use the last downloaded snapshot.
       const version = this.online ? url.searchParams.get("v") : null;
@@ -595,7 +597,18 @@ export class Client {
         await response.body?.cancel();
         return problem("The active account changed.", 409);
       }
-      if (
+      if (yearRecap && response.status === 200) {
+        const recap = await response.clone().json();
+        catalog.cache(path, recap);
+        for (const { id, hasCover } of recap.playlists) {
+          if (hasCover && uuid.test(id))
+            void assets
+              .save(`/api/playlists/${id}/cover`, {
+                signal: account.controller.signal,
+              })
+              .catch(() => {});
+        }
+      } else if (
         method === "GET" &&
         response.ok &&
         assetRoute.test(path) &&
