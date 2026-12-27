@@ -557,6 +557,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
   await new Promise((resolve) => service.listen(0, "127.0.0.1", resolve));
   return {
     state,
+    original: data,
     origin: "http://127.0.0.1:" + service.address().port,
     close: () =>
       new Promise((resolve) => {

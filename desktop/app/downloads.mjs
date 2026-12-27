@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   checkedBody,
   download,
+  fileHash,
   fileInfo,
   serveFile,
   transfer,
@@ -209,6 +210,24 @@ export class Downloads {
 
   path(id) {
     return join(this.directory, id);
+  }
+
+  async original(file, signal) {
+    const item = this.item(file.id);
+    if (
+      item?.status !== "complete" ||
+      item.source !== "original" ||
+      item.total !== file.size ||
+      (item.track.mediaVersion && item.track.mediaVersion !== file.fileHash)
+    )
+      return null;
+    const path = join(this.path(file.id), "original");
+    if (
+      (await fileInfo(path))?.size !== file.size ||
+      (await fileHash(path, signal)) !== file.fileHash
+    )
+      return null;
+    return { path, contentType: item.contentType };
   }
 
   add(tracks, quality, automatic = false) {

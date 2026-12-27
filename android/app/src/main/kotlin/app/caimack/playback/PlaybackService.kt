@@ -505,15 +505,8 @@ class PlaybackService : MediaLibraryService() {
         leveling = container.scope.launch(Dispatchers.Main) { container.playbackPrefs.normalizeVolume.collect { normalize(container, player) } }
         availability = container.scope.launch(Dispatchers.Main) {
             var previous = emptyMap<String, String>()
-            kotlinx.coroutines.flow.combine(
-                container.downloads.state, container.downloads.library.revision, container.syncStore.catalogRevision
-            ) { manual, _, _ ->
-                buildMap {
-                    manual.forEach { (id, entry) -> if (entry.done) put(id, entry.download.request.id) }
-                    container.downloads.libraryEntries().forEach { entry ->
-                        if (entry.done) put(entry.track!!.id, entry.download.request.id)
-                    }
-                }
+            container.localLibrary.map { library ->
+                if (library.account == container.accountKey) library.sources else emptyMap()
             }.distinctUntilChanged().map { ready ->
                 val changed = buildSet {
                     ready.forEach { (id, version) -> if (previous[id] != version) add(id) }

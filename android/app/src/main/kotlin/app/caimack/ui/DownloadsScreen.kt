@@ -67,9 +67,11 @@ fun DownloadsScreen(play: (List<Track>, Int) -> Unit) {
     }
     val entries = remember(library, privateDownloads, individual, managingLibrary) {
         val libraryIds = library.mapTo(hashSetOf()) { it.id }
-        val listed = if (managingLibrary) individual else privateDownloads.filter { it.done } + individual
-        listed.filter { it.track!!.id !in libraryIds }.groupBy { it.track!!.id }.values
-            .map { copies -> copies.firstOrNull { it.done } ?: copies.first() }
+        val listed = if (managingLibrary) individual else {
+            val ready = container.downloads.available(offline)
+            ready.values + individual.filter { it.track!!.id !in ready }
+        }
+        listed.filter { it.track!!.id !in libraryIds }
             .sortedBy { it.track!!.title.lowercase() }
     }
     val occupiedBytes = (individual + privateDownloads).sumOf { it.download.bytesDownloaded.coerceAtLeast(0L) }

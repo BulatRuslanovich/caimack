@@ -72,6 +72,9 @@ does not start a batch download.
 - **Library → Downloads** includes audio from full library synchronization in
   the storage total. Turning sync off leaves completed copies playable and
   removable from Downloads.
+- The player, offline catalog and media browser use one completed copy per track.
+  A completed synchronized original takes priority. A queued or failed manual
+  download leaves a completed automatic copy playable.
 
 With a saved account, the app opens while it validates the session. If the
 server is unreachable, downloaded music remains available. A rejected session

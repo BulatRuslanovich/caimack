@@ -15,6 +15,8 @@ export type Transfer = {
   error?: string | null;
 };
 
+type LocalAudio = { source: "original" | "hls"; version?: string };
+
 export type DesktopStatus = {
   server: string | null;
   allowHttp: boolean;
@@ -22,7 +24,8 @@ export type DesktopStatus = {
   online: boolean;
   keepInTray: boolean;
   downloads: Transfer[];
-  localTracks: Record<string, "original" | "hls">;
+  revision: string;
+  localTracks: Record<string, LocalAudio & { alternate?: LocalAudio }>;
   autoDownloads: boolean;
   sync: {
     folder: string | null;
@@ -77,21 +80,18 @@ export async function desktopRequest<T>(path: string, body?: unknown, method = "
 let status: DesktopStatus | null = null;
 type StatusUpdate = Omit<DesktopStatus, "downloads" | "localTracks"> &
   Partial<Pick<DesktopStatus, "downloads" | "localTracks">> & {
-    revision: string;
     progress: { id: string; bytes: number; total: number | null }[];
   };
-let revision = "";
 let serialized = "";
 let started = false;
 let transferring = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let pending: Promise<DesktopStatus> | null = null;
 const listeners = new Set<() => void>();
-let downloadedTracks = new Set<string>();
 
 export function refreshDesktop(): Promise<DesktopStatus> {
   pending ??= desktopRequest<StatusUpdate>(
-    revision ? "/status?revision=" + encodeURIComponent(revision) : "/status",
+    status?.revision ? "/status?revision=" + encodeURIComponent(status.revision) : "/status",
   )
     .then(({ downloads, localTracks, progress, revision: nextRevision, ...info }) => {
       const json = JSON.stringify([nextRevision, progress, info]);
@@ -99,6 +99,7 @@ export function refreshDesktop(): Promise<DesktopStatus> {
       const transfers = downloads ?? status?.downloads ?? [];
       const next: DesktopStatus = {
         ...info,
+        revision: nextRevision,
         localTracks: localTracks ?? status?.localTracks ?? {},
         downloads: progress.length
           ? transfers.map((item) => {
@@ -108,16 +109,11 @@ export function refreshDesktop(): Promise<DesktopStatus> {
             })
           : transfers,
       };
-      revision = nextRevision;
       transferring = progress.length > 0 || info.sync.running;
       const reconnected = status && !status.online && next.online;
       const synced = status && next.sync.lastAt && status.sync.lastAt !== next.sync.lastAt;
       const signedOut = status?.user && !next.user;
       status = next;
-      if (downloads)
-        downloadedTracks = new Set(
-          next.downloads.filter((item) => item.status === "complete").map((item) => item.track.id),
-        );
       serialized = json;
       listeners.forEach((listener) => listener());
       if (reconnected || synced) window.dispatchEvent(new Event("caimack:refetch"));
@@ -169,7 +165,7 @@ export function useDesktopStatus() {
 export function useDesktopDownloaded(id: string) {
   return useSyncExternalStore(
     subscribe,
-    () => !status?.sync.enabled && downloadedTracks.has(id),
+    () => !status?.sync.enabled && !!status?.localTracks[id],
     () => false,
   );
 }
@@ -196,11 +192,18 @@ export function canPlayLocally(id: string) {
   return !isDesktop || !status || status.online || !!status.localTracks[id];
 }
 
+export function availableSource(
+  status: Pick<DesktopStatus, "localTracks" | "online">,
+  id: string,
+  mediaVersion?: string,
+) {
+  const local = status.localTracks[id];
+  if (status.online && mediaVersion && local?.version !== mediaVersion)
+    return local?.alternate?.version === mediaVersion ? local.alternate.source : undefined;
+  return local?.source;
+}
+
 export function localSource(id: string, mediaVersion?: string) {
-  if (!isDesktop || !status?.localTracks[id]) return undefined;
-  if (status.online && mediaVersion && !status.sync.enabled) {
-    const saved = status.downloads.find((entry) => entry.track.id === id);
-    if (saved?.track.mediaVersion !== mediaVersion) return undefined;
-  }
-  return status.localTracks[id];
+  if (!isDesktop || !status) return undefined;
+  return availableSource(status, id, mediaVersion);
 }

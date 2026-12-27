@@ -445,7 +445,7 @@ class LibraryTree(
             }
             parentId == FAVORITES -> container.api.favorites(1, LIMIT).items
             parentId == RECENT -> container.api.recentlyPlayed(1, LIMIT).items
-            parentId == DOWNLOADS -> (container.synchronizedTracks() + container.downloads.tracks()).distinctBy { it.id }
+            parentId == DOWNLOADS -> container.localTracks()
             parentId.startsWith(PLAYLIST) -> container.api.playlist(parentId.removePrefix(PLAYLIST)).tracks
             parentId.startsWith(ALBUM) -> container.api.album(parentId.removePrefix(ALBUM)).tracks
             else -> emptyList()

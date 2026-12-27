@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Catalog, browse } from "./catalog.mjs";
-import { Assets, Downloads, assetRoute } from "./downloads.mjs";
+import { Assets, Downloads, assetRoute, isTrack } from "./downloads.mjs";
 import {
   origin,
   network,
@@ -44,16 +44,6 @@ class Account {
     const directory = join(db.directory, "libraries", digest(this.scope));
     this.catalog = new Catalog(db, this.scope, user);
     this.assets = new Assets(db, this.scope, directory, server);
-    this.sync = new LibrarySync(
-      db,
-      this.scope,
-      directory,
-      server,
-      user,
-      this.catalog,
-      this.assets,
-      coverToJpeg,
-    );
     this.downloads = new Downloads(
       db,
       this.scope,
@@ -64,6 +54,17 @@ class Account {
       () =>
         client.account === this && client.online && !this.sync.config.enabled,
     );
+    this.sync = new LibrarySync(
+      db,
+      this.scope,
+      directory,
+      server,
+      user,
+      this.catalog,
+      this.assets,
+      coverToJpeg,
+      this.downloads,
+    );
     this.autoDownloads = db.get(this.scope + ":automatic", false);
     this.enrichAt = 0;
     this.refreshing = null;
@@ -73,6 +74,21 @@ class Account {
   downloadQuality(settings) {
     const quality = settings?.quality ?? this.catalog.settings?.quality;
     return ["Low", "Normal", "Original"].includes(quality) ? quality : "Normal";
+  }
+
+  async addDownloads(tracks, quality, automatic = false) {
+    const pending = [];
+    for (const track of tracks) {
+      if (!isTrack(track)) continue;
+      if (
+        !this.sync.mirror ||
+        !(await this.sync.localAudio(track.id, track.mediaVersion))
+      )
+        pending.push(track);
+    }
+    this.controller.signal.throwIfAborted();
+    if (pending.length && !this.sync.config.enabled)
+      this.downloads.add(pending, quality, automatic);
   }
 
   configureAuto(enabled) {
@@ -93,10 +109,18 @@ class Account {
     const downloads = this.downloads
       .entries()
       .map(({ track, status, bytes, total, error, source }) => {
-        if (status === "complete") localTracks[track.id] = source;
+        if (status === "complete")
+          localTracks[track.id] = { source, version: track.mediaVersion };
         return { track, status, bytes, total, error };
       });
-    if (mirror) for (const id of mirror.ids) localTracks[id] = "original";
+    if (mirror)
+      for (const [id, file] of mirror.files) {
+        const saved = localTracks[id];
+        const local = { source: "original", version: file.hash };
+        if (saved?.version && saved.version !== file.hash)
+          local.alternate = saved;
+        localTracks[id] = local;
+      }
     this.cached = {
       mirror: mirror?.revision,
       downloadsRevision: this.downloads.revision,
@@ -160,7 +184,7 @@ class Account {
               await this.downloads.remove(item.track.id);
           }
         }
-        this.downloads.add(
+        await this.addDownloads(
           included,
           this.downloadQuality(settings.value),
           true,
@@ -400,7 +424,7 @@ export class Client {
           : null;
         if (account !== this.currentAccount())
           return problem("The active account changed.", 409);
-        downloads.add(tracks, account.downloadQuality(settings));
+        await account.addDownloads(tracks, account.downloadQuality(settings));
       } else if (path.startsWith("/desktop/downloads/")) {
         const id = path.split("/").at(-1);
         if (!uuid.test(id)) return problem("Invalid track.", 400);

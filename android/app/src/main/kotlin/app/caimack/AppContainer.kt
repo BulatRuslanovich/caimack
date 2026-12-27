@@ -21,6 +21,7 @@ import app.caimack.api.CaimackApi
 import app.caimack.api.Media
 import app.caimack.api.PlaybackSignal
 import app.caimack.api.RadioRequest
+import app.caimack.api.RecommendedTrack
 import app.caimack.api.RadioBatch
 import app.caimack.api.Track
 import app.caimack.session.AccountSettings
@@ -29,6 +30,8 @@ import app.caimack.audiobooks.AudiobookApi
 import app.caimack.audiobooks.AudiobookPlayback
 import app.caimack.audiobooks.AudiobookStore
 import app.caimack.playback.Downloads
+import app.caimack.playback.Offline
+import app.caimack.playback.LocalLibrary
 import app.caimack.playback.EqualizerSettings
 import app.caimack.playback.Favorites
 import app.caimack.playback.PlaybackPrefs
@@ -169,7 +172,7 @@ class AppContainer(context: Context) {
     }
 
     private data class LocalCatalogVersion(
-        val downloads: Map<String, app.caimack.playback.Offline>,
+        val downloads: Map<String, Offline>,
         val library: Long,
         val favorites: Long,
         val sync: Long,
@@ -327,9 +330,18 @@ class AppContainer(context: Context) {
         session.restore()
     }
 
-    fun synchronizedTracks(): List<Track> = syncStore.tracks(
-        downloads.originalIds()
-    )
+    private fun localTracks(ready: Map<String, Offline>, synced: List<Track>, sorted: Boolean = false): List<Track> {
+        if (synced.size == ready.size) return synced
+        val ids = synced.mapTo(hashSetOf()) { it.id }
+        val rest = ready.mapNotNull { (id, entry) -> if (id in ids) null else entry.track }
+        return synced + if (sorted) rest.sortedBy { it.title.lowercase() } else rest
+    }
+
+    // Media browsers can request the catalog before the throttled UI update.
+    internal fun localTracks(): List<Track> {
+        val ready = downloads.available()
+        return localTracks(ready, syncStore.tracks(downloads.originalIds(ready)), sorted = true)
+    }
 
     fun cachedArtwork(url: String): String? {
         val address = server.url.value?.toString() ?: return null
@@ -339,7 +351,7 @@ class AppContainer(context: Context) {
 
     val downloadedCatalog by lazy { app.caimack.playback.DownloadedCatalog(File(context.filesDir, "downloaded-catalog"), json,
         { server.url.value?.toString() },
-        { synchronizedTracks() + downloads.tracks() },
+        ::localTracks,
         syncStore::catalogView,
         { (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" } }) }
 
@@ -348,7 +360,7 @@ class AppContainer(context: Context) {
 
     val downloadedLyrics by lazy { app.caimack.playback.DownloadedLyrics(
         File(context.filesDir, "downloaded-lyrics"), json, { accountKey },
-        { downloads.tracks().mapTo(hashSetOf()) { it.id } },
+        { downloads.available().keys },
         api::lyrics,
         hasDownload = { downloads.completed(it) != null },
     ) }
@@ -366,17 +378,16 @@ class AppContainer(context: Context) {
         }.mapLatest { (entries, owner) ->
             indexesReady.await()
             // This flow runs on the container's IO scope, never during composition.
-            if (owner == null || owner != accountKey) return@mapLatest app.caimack.playback.LocalLibrary()
+            if (owner == null || owner != accountKey) return@mapLatest LocalLibrary()
             syncStore.session((session.state.value as? SessionState.SignedIn)?.user)
-            val privateTracks = downloads.libraryEntries().filter { it.done }.mapNotNull { it.track }
-            val synced = syncStore.tracks(downloads.originalIds())
-            val songs = entries.values.filter { it.done && downloads.visible(it) }.mapNotNull { it.track }
-            val all = (synced + privateTracks + songs).distinctBy { it.id }
-            val result = app.caimack.playback.LocalLibrary(owner, all.mapTo(hashSetOf()) { it.id }, synced,
+            val ready = downloads.available(entries)
+            val synced = syncStore.tracks(downloads.originalIds(ready))
+            val all = localTracks(ready, synced)
+            val result = LocalLibrary(owner, ready.mapValues { it.value.download.request.id }, synced,
                 downloadedCatalog.availableCollections(all), all)
             syncStore.reportAvailable(synced.size)
-            if (owner == accountKey) result else app.caimack.playback.LocalLibrary()
-        }.stateIn(scope, SharingStarted.Eagerly, app.caimack.playback.LocalLibrary())
+            if (owner == accountKey) result else LocalLibrary()
+        }.stateIn(scope, SharingStarted.Eagerly, LocalLibrary())
     }
 
     val player = PlayerConnection(context.applicationContext, media, tracks, radio, signals)
@@ -648,7 +659,7 @@ class AppContainer(context: Context) {
         val downloaded = !playlist && request.seedTrackId == null && syncStore.active &&
             syncStore.snapshot?.containsKey("radio") == true
         if (!playlist) {
-            if (libraryCache.offline.value && request.seedTrackId == null) return localRadio(request)
+            if (libraryCache.offline.value && request.seedTrackId == null) return offlineRadio(request)
             if (syncStore.active && !sync.network.available()) return offlineRadio(request)
         }
         return try {
@@ -677,23 +688,18 @@ class AppContainer(context: Context) {
         }
     }
 
-    private fun localRadio(request: RadioRequest): RadioBatch {
-        val library = localLibrary.value
-        if (library.account != accountKey) return RadioBatch()
-        val seen = request.exclude.toMutableSet()
-        val ranked = if (syncStore.active) syncStore.snapshot?.get("radio")?.let { json.decodeFromJsonElement<RadioBatch>(it) } else null
-        val tracks = buildList {
-            ranked?.tracks.orEmpty().forEach { if (it.track.id in library.trackIds && seen.add(it.track.id)) add(it) }
-            library.availableTracks.shuffled().forEach { if (seen.add(it.id)) add(app.caimack.api.RecommendedTrack(it)) }
-        }
-        return RadioBatch(tracks, offline = true)
-    }
-
     private fun offlineRadio(request: RadioRequest): RadioBatch {
-        check(request.seedTrackId==null) { "Only general radio is synchronized for offline playback" }
-        val value = syncStore.snapshot?.get("radio") ?: throw IOException("Radio has not been synchronized yet")
-        val batch = json.decodeFromJsonElement<RadioBatch>(value)
-        return batch.copy(offline = true, tracks=batch.tracks.filter { locallyAvailable(it.track.id) && it.track.id !in request.exclude }.take(100),seedTrackId=null)
+        check(request.seedTrackId == null) { "Only general radio is synchronized for offline playback" }
+        val library = localLibrary.value
+        if (library.account != accountKey) return RadioBatch(offline = true)
+        val station = if (syncStore.active) syncStore.snapshot?.get("radio")?.let {
+            json.decodeFromJsonElement<RadioBatch>(it)
+        } else null
+        val seen = request.exclude.toMutableSet()
+        val ranked = station?.tracks.orEmpty().asSequence().filter { it.track.id in library.trackIds }
+        val rest = library.availableTracks.asSequence().shuffled().map { RecommendedTrack(it) }
+        val tracks = (ranked + rest).filter { seen.add(it.track.id) }.take(100).toList()
+        return (station ?: RadioBatch()).copy(offline = true, tracks = tracks, seedTrackId = null)
     }
 
     fun shelfShown(source: String) =

@@ -97,7 +97,9 @@ While synchronization is active, **Library → Downloads** lists each downloaded
 track once and shows progress. Track and collection download
 controls are available in individual-download mode.
 
-Media3 resumes interrupted audio transfers and skips already cached versions.
+Full sync can reuse an individual original after checking its version, size,
+cache coverage and checksum. A compressed download stays playable while the
+original downloads. Media3 resumes interrupted transfers and skips cached versions.
 A replacement becomes the playback source after its SHA-256 checksum is verified.
 The versioned audio endpoint checks the requested file version before serving bytes.
 Server deletions remove copies managed by sync after the app accepts a complete
@@ -113,8 +115,10 @@ folder by older releases remain on disk and are no longer used for playback.
 
 With recommendations enabled, the server prepares daily, new, and top mixes
 and a general radio station of up to 100 distinct eligible tracks. The latest
-daily mix replaces the previous one. Offline general radio uses this saved
-station and stops when its queue ends.
+daily mix replaces the previous one. Offline general radio starts with playable
+tracks from the saved station and fills remaining slots from local downloads
+in random order, up to 100 tracks total. It skips duplicates and excluded
+tracks, works with an empty station and stops when the queue ends.
 Track-seeded radio and the library map are not part of this offline feature.
 
 ### Activity and playlist edits
@@ -184,7 +188,7 @@ cd android
 ### Check against a real server
 
 `OfflineAccountDeviceTest` requires a signed-in account in the isolated test
-app, active sync, and at least two synchronized tracks with offline radio.
+app, active sync, and at least two synchronized tracks.
 The full isolated suite skips this check when signed out. Running the class
 directly requires the fixture and fails if the account is missing.
 Install the isolated app from `android/` with

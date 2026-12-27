@@ -247,23 +247,28 @@ export class Mirror {
 
   audioIndex() {
     if (!this.audio) {
-      const ids = new Set();
+      const files = new Map();
       let size = 0;
-      for (const [key, item] of this.db.entries(this.prefix + "file:audio:")) {
-        ids.add(key.slice((this.prefix + "file:audio:").length));
-        size += item.size;
+      const prefix = this.prefix + "file:audio:";
+      for (const [key, { hash, size: bytes }] of this.db.entries(prefix)) {
+        files.set(key.slice(prefix.length), { hash, size: bytes });
+        size += bytes;
       }
-      this.audio = { ids, size, revision: randomUUID() };
+      this.audio = { files, size, revision: randomUUID() };
     }
     return this.audio;
   }
 
-  updateAudio(index, previous, record) {
+  updateAudio(index, record) {
     if (!this.audio || !index.startsWith("audio:")) return;
+    const id = index.slice(6);
+    const previous = this.audio.files.get(id);
+    if (previous?.hash === record?.hash && previous?.size === record?.size)
+      return;
     this.audio.size += (record?.size ?? 0) - (previous?.size ?? 0);
-    if (!!previous === !!record) return;
-    if (record) this.audio.ids.add(index.slice(6));
-    else this.audio.ids.delete(index.slice(6));
+    if (record)
+      this.audio.files.set(id, { hash: record.hash, size: record.size });
+    else this.audio.files.delete(id);
     this.audio.revision = randomUUID();
   }
 
@@ -292,7 +297,7 @@ export class Mirror {
         mtimeMs: oldFile.stat.mtimeMs,
       };
       this.db.set(this.prefix + "file:" + index, record);
-      this.updateAudio(index, previous, record);
+      this.updateAudio(index, record);
       await rm(partial, { force: true });
       return record;
     }
@@ -326,7 +331,7 @@ export class Mirror {
       this.db.delete(journal);
       if (previous && previous.path !== record.path) this.queueDelete(previous);
     });
-    this.updateAudio(index, previous, record);
+    this.updateAudio(index, record);
   }
 
   queueDelete(record) {
@@ -340,7 +345,7 @@ export class Mirror {
       this.db.delete(this.prefix + "file:" + index);
       this.queueDelete(record);
     });
-    this.updateAudio(index, record, null);
+    this.updateAudio(index, null);
   }
 
   async clean(signal) {
@@ -543,7 +548,9 @@ export class LibrarySync {
     catalog,
     assets,
     coverToJpeg,
+    downloads,
   ) {
+    this.downloads = downloads;
     this.db = db;
     this.scope = scope;
     this.directory = directory;
@@ -652,22 +659,34 @@ export class LibrarySync {
     };
   }
 
+  async localAudio(id, version) {
+    const mirror = this.mirror;
+    const entry = mirror?.audioIndex().files.get(id);
+    if (!entry || (version && entry.hash !== version)) return null;
+    const index = "audio:" + id;
+    const record = mirror.item(index);
+    const file = await mirror.existing(record).catch(() => null);
+    const intact =
+      file &&
+      file.stat.size === record.size &&
+      (file.stat.mtimeMs === record.mtimeMs ||
+        (await fileHash(file.path).catch(() => null)) === record.hash);
+    if (mirror !== this.mirror || mirror.audioIndex().files.get(id) !== entry)
+      return null;
+    if (intact) return { path: file.path, record };
+    // Preserve ownership metadata for repair and safe cleanup of edited files.
+    mirror.updateAudio(index, null);
+    this.sweptAt = 0;
+    return null;
+  }
+
   async serve(request, path, version) {
     const id = /^\/api\/tracks\/([a-f0-9-]+)\/stream$/i.exec(path)?.[1];
-    if (!id || !this.mirror) return null;
-    const record = this.mirror.item("audio:" + id);
-    if (version && record?.hash !== version) return null;
-    const file = await this.mirror.existing(record).catch(() => null);
-    return (
-      file &&
-      serveFile(
-        request,
-        file.path,
-        record.contentType,
-        `"${record.hash}"`,
-        record.size,
-      )
-    );
+    if (!id) return null;
+    const file = await this.localAudio(id, version);
+    if (!file) return null;
+    const { contentType, hash, size } = file.record;
+    return serveFile(request, file.path, contentType, '"' + hash + '"', size);
   }
 
   automatic() {
@@ -1056,6 +1075,7 @@ export class LibrarySync {
         (await fileHash(path, signal)) === file.fileHash
       )
         continue;
+      if (await this.downloads?.original(file, signal)) continue;
       count++;
       bytes +=
         file.size -
@@ -1234,6 +1254,7 @@ export class LibrarySync {
       existing.stat.mtimeMs === previous.mtimeMs &&
       (!repair || (await fileHash(existing.path, signal)) === expected)
     ) {
+      mirror.updateAudio(index, previous);
       return previous;
     }
     const partKey = index + ":" + expected;
@@ -1286,6 +1307,16 @@ export class LibrarySync {
         );
         patched = (await fileHash(target, signal)) === expected;
         if (!patched) await rm(target, { force: true });
+      }
+    }
+    if (!patched) {
+      const original = await this.downloads?.original(file, signal);
+      if (original) {
+        // Exports are editable. A hard link would let edits corrupt the private download.
+        await copyFile(original.path, target, constants.COPYFILE_FICLONE);
+        patched = (await fileHash(target, signal)) === expected;
+        if (patched) contentType = original.contentType ?? contentType;
+        else await rm(target, { force: true });
       }
     }
     for (let attempt = 0; !patched; attempt++) {

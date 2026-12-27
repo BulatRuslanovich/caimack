@@ -21,6 +21,7 @@ import type { Locale } from "@/lib/i18n";
 import type { Track } from "@/lib/types";
 import { formatDuration } from "@/lib/format";
 import {
+  availableSource,
   desktopRequest,
   isDesktop,
   refreshDesktop,
@@ -151,7 +152,7 @@ export function DesktopTrackDownload({ track }: { track: Track }) {
   if (!status || status.sync.enabled) return null;
   const transfer = status.downloads.find((item) => item.track.id === track.id);
   const add = !transfer || transfer.status === "failed";
-  if (!status.online && add) return null;
+  if (add && (!status.online || availableSource(status, track.id, track.mediaVersion))) return null;
   return (
     <MenuItem
       disabled={command.isPending}
@@ -196,6 +197,12 @@ export function DesktopCollectionDownload({
         (!!artist &&
           (track.artistId === artist || track.artists?.some((credit) => credit.id === artist)))),
   );
+  const managed = new Set(transfers.map(({ track }) => track.id));
+  const mirrored = tracks.filter(
+    (track) => !managed.has(track.id) && availableSource(status, track.id, track.mediaVersion),
+  ).length;
+  total -= mirrored;
+  if (total <= 0) return null;
   const starting =
     command.isPending &&
     command.variables &&

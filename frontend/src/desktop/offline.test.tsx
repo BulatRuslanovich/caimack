@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { I18nProvider } from "@/contexts/I18nContext";
 import { en } from "@/lib/i18n/en";
 import { ru } from "@/lib/i18n/ru";
-import { useDesktopStatus, type DesktopStatus } from "./api";
+import { availableSource, useDesktopStatus, type DesktopStatus } from "./api";
 import { DownloadsPage } from "./offline";
 
 vi.mock("./api", async (original) => ({
@@ -16,6 +16,22 @@ vi.mock("./api", async (original) => ({
 vi.mock("@/contexts/PlayerContext", () => ({
   usePlayerActions: () => ({ playTrack: vi.fn() }),
 }));
+
+it("chooses a matching copy online and keeps the original playable offline", () => {
+  const localTracks = {
+    song: {
+      source: "original",
+      version: "export",
+      alternate: { source: "hls", version: "saved" },
+    },
+  } as const;
+  const online = { online: true, localTracks };
+  expect(availableSource(online, "song", "export")).toBe("original");
+  expect(availableSource(online, "song", "saved")).toBe("hls");
+  expect(availableSource(online, "song", "replacement")).toBeUndefined();
+  expect(availableSource({ ...online, online: false }, "song", "replacement")).toBe("original");
+  expect(availableSource({ ...online, online: false }, "missing")).toBeUndefined();
+});
 
 function render(
   sync: Partial<DesktopStatus["sync"]>,
@@ -28,6 +44,7 @@ function render(
     user: null,
     online: true,
     downloads: [],
+    revision: "test",
     localTracks: {},
     autoDownloads: false,
     keepInTray: true,

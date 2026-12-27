@@ -127,7 +127,12 @@ class SharedOriginalsDeviceTest {
             assertEquals(listOf(compressed.id), requested.toList())
             assertEquals(key, downloads.completed(original.id)?.request?.customCacheKey)
             assertNull(downloads.completed(compressed.id)?.request?.mimeType)
-            assertEquals(songs.map { it.id }.toSet(), downloads.originalIds())
+            val ready = downloads.available()
+            assertEquals(songs.map { it.id }.toSet(), downloads.originalIds(ready))
+            assertEquals(songs.size, ready.size)
+            ready.forEach { (id, entry) ->
+                assertEquals(downloads.completed(id)?.request?.id, entry.download.request.id)
+            }
             sync.pause()
             assertEquals(SyncOutcome.PAUSED, sync.run())
             store.paused = false

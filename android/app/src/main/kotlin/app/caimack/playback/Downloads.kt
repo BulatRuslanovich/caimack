@@ -89,9 +89,12 @@ class Downloads(
         if (tracks.isNotEmpty() && owner == scopeKey())
             reasons.edit().putStringSet("retained:$owner", retained(owner) + tracks).apply()
     }
-    internal fun selected(trackId: String): Offline? {
-        val prefix = owner() ?: return null
-        return indexed[prefix + "manual:" + trackId] ?: indexed[prefix + "auto:" + trackId]
+    internal fun selected(trackId: String): Offline? = owner()?.let { selected(it, trackId) }
+
+    private fun selected(prefix: String, trackId: String): Offline? {
+        val manual = indexed[prefix + "manual:" + trackId]
+        val automatic = indexed[prefix + "auto:" + trackId]
+        return if (manual?.done != true && automatic?.done == true) automatic else manual ?: automatic
     }
 
     val favoriteRevision = MutableStateFlow(0L)
@@ -173,9 +176,8 @@ class Downloads(
         val prefix = owner()
         val entries = mutableMapOf<String, Offline>()
         if (prefix != null) for ((key, entry) in indexed) {
-            val track = entry.track ?: continue
-            if (key.startsWith(prefix) && (key.startsWith(prefix + "manual:") || track.id !in entries))
-                entries[track.id] = entry
+            val id = entry.track?.id ?: continue
+            if (key.startsWith(prefix) && id !in entries) selected(prefix, id)?.let { entries[id] = it }
         }
         return entries
     }
@@ -262,13 +264,26 @@ class Downloads(
 
     internal fun libraryEntries(): List<Offline> = libraryOwner()?.let(library::entries).orEmpty()
 
-    internal fun originalIds(): Set<String> {
-        val ready = libraryEntries().filter { it.done }.mapNotNullTo(hashSetOf()) { it.track?.id }
-        val key = libraryOwner() ?: return ready
-        val reused = retained(key)
-        for (track in reused) if (selected(track)?.let { it.done && it.download.request.mimeType == null } == true)
-            ready.add(track)
+    // Look up each completed version by the same rule used by the renderer. The
+    // old copy stays playable until its replacement has actually completed.
+    internal fun available(manual: Map<String, Offline> = indexedEntries()): Map<String, Offline> {
+        val ready = mutableMapOf<String, Offline>()
+        libraryOwner()?.let { owner -> library.collectCompleted(owner, ready) }
+        val prefix = owner() ?: return emptyMap()
+        manual.forEach { (id, entry) ->
+            if (entry.done && entry.download.request.id.startsWith(prefix)) ready.putIfAbsent(id, entry)
+        }
         return ready
+    }
+
+    internal fun originalIds(available: Map<String, Offline>): Set<String> {
+        val owner = libraryOwner() ?: return emptySet()
+        val reused = retained(owner)
+        val prefix = "$owner:"
+        return available.mapNotNullTo(hashSetOf()) { (id, entry) ->
+            val request = entry.download.request
+            id.takeIf { request.id.startsWith(prefix) || (id in reused && request.mimeType == null) }
+        }
     }
 
     fun entry(trackId: String, manual: Map<String, Offline> = current.value): Offline? =
@@ -276,10 +291,6 @@ class Downloads(
             if (manual === current.value) selected(trackId) else manual[trackId]?.takeIf(::visible)
 
     fun completed(trackId: String): Download? = entry(trackId)?.takeIf { it.done }?.download
-
-    // A media browser can open Downloads as soon as completed() succeeds, before the next UI snapshot.
-    fun tracks(): List<Track> = (libraryEntries() + indexedEntries().values)
-        .filter { it.done }.mapNotNull { it.track }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     internal class ManualBatch {
         var owner: String? = null

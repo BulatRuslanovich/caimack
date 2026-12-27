@@ -39,13 +39,7 @@ function withoutNewAlbums<T extends { blocks: HomeBlock[] }>(feed: T): T {
 function OfflineHome({ status }: { status: DesktopStatus }) {
   const t = useT();
   const home = useQuery({
-    queryKey: [
-      "offlineHome",
-      status.server,
-      status.user?.id,
-      status.localTracks,
-      status.sync.lastAt,
-    ],
+    queryKey: ["offlineHome", status.server, status.user?.id, status.revision, status.sync.lastAt],
     queryFn: () =>
       desktopRequest<{ blocks: HomeBlock[]; downloads: Track[]; radio: Track[] }>("/offline-home"),
     networkMode: "always",

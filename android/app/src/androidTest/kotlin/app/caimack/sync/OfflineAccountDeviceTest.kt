@@ -43,7 +43,12 @@ class OfflineAccountDeviceTest {
         val user = (session as SessionState.SignedIn).user
         val store = container.syncStore
         store.session(user)
-        assertTrue(store.active && container.synchronizedTracks().size >= 2 && container.sync.network.available())
+        assertTrue(store.active && container.sync.network.available())
+        val ready = withTimeout(20_000) {
+            container.localLibrary.first {
+                it.account == container.accountKey && it.syncedTracks.size >= 2
+            }.syncedTracks.take(2)
+        }
         val wasPaused = store.paused
         val initialIds = store.pending().map { it.id }.toSet()
         var controller: MediaController? = null
@@ -62,7 +67,6 @@ class OfflineAccountDeviceTest {
             assertEquals(store.snapshot!!.objects("tracks").size, tracks.total)
             assertTrue(container.api.homeFeed().blocks.isNotEmpty())
             container.api.publicPlaylists()
-            val ready = container.synchronizedTracks().take(2)
             val p =
                 container.api.createPlaylist(
                     PlaylistChanges("Offline device test ${UUID.randomUUID()}")
@@ -84,7 +88,10 @@ class OfflineAccountDeviceTest {
             assertTrue(container.locallyAvailable(ready.first().id))
             val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
             assertTrue(batch.offline)
-            assertTrue(batch.tracks.isNotEmpty() && batch.tracks.size <= 100)
+            assertTrue(batch.tracks.size in 2..100)
+            val idsInRadio = batch.tracks.map { it.track.id }
+            assertEquals(idsInRadio.distinct(), idsInRadio)
+            assertTrue(idsInRadio.all(container::locallyAvailable))
 
             val player =
                 MediaController.Builder(

@@ -196,8 +196,14 @@ internal class LibraryDownloads(
 
     fun entries(owner: String): List<Offline> = byTrack.values.flatten().filter { it.belongsTo(owner) }
 
-    fun completed(owner: String, trackId: String): Offline? = byTrack[trackId].orEmpty()
+    private fun List<Offline>.latest(owner: String) = asSequence()
         .filter { it.done && it.belongsTo(owner) }.maxByOrNull { it.download.updateTimeMs }
+
+    fun completed(owner: String, trackId: String): Offline? = byTrack[trackId]?.latest(owner)
+
+    fun collectCompleted(owner: String, ready: MutableMap<String, Offline>) {
+        for ((id, versions) in byTrack) versions.latest(owner)?.let { ready[id] = it }
+    }
 
     fun archivedBytes(owners: Set<String>): Long = byTrack.values.sumOf { entries ->
         entries.filter { it.download.request.id.substringBefore(':') in owners }

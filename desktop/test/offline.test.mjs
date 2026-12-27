@@ -202,7 +202,7 @@ for (const count of [1000, 100000]) {
       );
       const added = client().status(first.revision);
       assert.equal(added.sync.size, 2 * count + 5);
-      assert.equal(added.localTracks.new, "original");
+      assert.equal(added.localTracks.new.source, "original");
       mirror.retire("audio:new");
       assert.equal(client().status(added.revision).localTracks.new, undefined);
       account.sync.mirror = null;
@@ -441,7 +441,7 @@ test("downloads the original immediately when HLS would not save bandwidth", asy
   await request("/desktop/downloads", { tracks: [track] });
   await waitFor(() => client().status().downloads[0]?.status === "complete");
   assert.equal(state.masterRequests, 1);
-  assert.equal(client().status().localTracks[track.id], "original");
+  assert.equal(client().status().localTracks[track.id].source, "original");
 });
 
 test("retries a pending HLS download and cancels the wait on removal", async (t) => {
@@ -455,7 +455,7 @@ test("retries a pending HLS download and cancels the wait on removal", async (t)
   await request("/desktop/downloads", { tracks: [track] });
   await waitFor(() => client().status().downloads[0]?.status === "complete");
   assert.equal(state.masterRequests, 3);
-  assert.equal(client().status().localTracks[track.id], "hls");
+  assert.equal(client().status().localTracks[track.id].source, "hls");
 });
 
 test("individual downloads preserve a versioned HLS rendition", async (t) => {
@@ -464,7 +464,7 @@ test("individual downloads preserve a versioned HLS rendition", async (t) => {
   const prefix = state.hlsPrefix;
   await request("/desktop/downloads", { tracks: [track] });
   await waitFor(() => client().status().downloads[0]?.status === "complete");
-  assert.equal(client().status().localTracks[track.id], "hls");
+  assert.equal(client().status().localTracks[track.id].source, "hls");
   state.online = false;
   const base = "/api/tracks/" + track.id + "/hls/";
   const master = await request(base + "master.m3u8?maxQuality=Low");
@@ -537,7 +537,7 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
     return client().status().sync;
   };
   assert.equal((await run()).error, null);
-  assert.equal(client().status().localTracks[track.id], "original");
+  assert.equal(client().status().localTracks[track.id].source, "original");
   const mirrorRoot = join(folder, (await readdir(folder))[0]);
   const album = join(mirrorRoot, "Test Artist", "Singles");
   const name = "Offline Track [ccccccc3]";
@@ -554,10 +554,16 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
     0,
   );
   await writeFile(join(album, "independent.txt"), "keep me");
+  const first = client().status();
   state.tag = "new tags";
   state.catalogRevision = "c2";
   assert.equal((await run()).error, null);
   assert.match(await readFile(media, "utf8"), /^new tags/);
+  const updated = client().status(first.revision);
+  assert.notEqual(
+    updated.localTracks[track.id].version,
+    first.localTracks[track.id].version,
+  );
   assert.deepEqual(state.audioRequests, [null]);
 
   state.online = false;
@@ -591,7 +597,7 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
     state.truncated = failure;
     assert.ok((await run()).error);
     assert.match(await readFile(media, "utf8"), /new tags/);
-    assert.equal(client().status().localTracks[track.id], "original");
+    assert.equal(client().status().localTracks[track.id].source, "original");
   }
   state.truncated = false;
   assert.equal((await run()).error, null);
@@ -714,6 +720,75 @@ async function syncFixture(t) {
   return { ...ctx, run, interruptAudio };
 }
 
+test("sync imports verified private originals without sharing an editable file", async (t) => {
+  const { client, request, state, original } = await context(t);
+  state.wave = original();
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  await request("/desktop/sync/folder", {});
+  await request("/desktop/sync/config", { enabled: true });
+  await request("/desktop/sync/run", {});
+  await client().account.sync.work;
+  assert.equal(client().status().sync.error, null);
+  assert.deepEqual(state.audioRequests, []);
+  const mirror = client().account.sync.mirror;
+  const file = await mirror.existing(mirror.item("audio:" + track.id));
+  assert.deepEqual(await readFile(file.path), original());
+  await writeFile(file.path, "changed");
+  const response = await request("/api/tracks/" + track.id + "/stream");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), original());
+  assert.equal(state.streamRequests.length, 1);
+  assert.equal(client().status().sync.size, 0);
+});
+
+test("sync rejects a damaged private original even when its length matches", async (t) => {
+  const { client, request, state, original } = await context(t);
+  state.wave = original();
+  state.wave[0] ^= 1;
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  await request("/desktop/sync/folder", {});
+  await request("/desktop/sync/config", { enabled: true });
+  await request("/desktop/sync/run", {});
+  await client().account.sync.work;
+  assert.equal(client().status().sync.error, null);
+  assert.deepEqual(state.audioRequests, [null]);
+  const response = await request("/api/tracks/" + track.id + "/stream");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), original());
+});
+
+test("disabled sync reuses retained originals until a file is lost", async (t) => {
+  const { run, client, request, state, restart, original } =
+    await syncFixture(t);
+  assert.equal((await run()).error, null);
+  await request("/desktop/sync/config", { enabled: false });
+  await restart();
+  const account = client().currentAccount();
+  const version = client().status().localTracks[track.id].version;
+  const saved = { ...track, mediaVersion: version };
+  await account.addDownloads([saved], "Normal", true);
+  await request("/desktop/downloads", { tracks: [saved] });
+  assert.deepEqual(client().status().downloads, []);
+  const stream = "/api/tracks/" + track.id + "/stream?v=" + version;
+  assert.deepEqual(
+    Buffer.from(await (await request(stream)).arrayBuffer()),
+    original(),
+  );
+  assert.equal(state.streamRequests.length, 0);
+  const mirror = account.sync.mirror;
+  const file = await mirror.existing(mirror.item("audio:" + track.id));
+  await rm(file.path);
+  const before = client().status();
+  await request(stream);
+  assert.equal(
+    client().status(before.revision).localTracks[track.id],
+    undefined,
+  );
+  await request("/desktop/downloads", { tracks: [saved] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(state.streamRequests.length, 2);
+});
+
 test("account settings override an older library snapshot after an offline restart", async (t) => {
   const { run, state, request, restart } = await syncFixture(t);
   assert.equal((await run()).error, null);
@@ -788,6 +863,28 @@ test("idle status, state-only updates and recovery preserve local detail and aud
   assert.equal(state.audioRequests.length, 1);
   assert.equal((await run(true)).error, null);
   assert.deepEqual(state.routes, ["/api/sync/status", "/api/sync/snapshot"]);
+});
+
+test("a verified download also replaces an interrupted export without another transfer", async (t) => {
+  const { client, request, state, original, run, interruptAudio } =
+    await syncFixture(t);
+  await interruptAudio();
+  await request("/desktop/sync/config", { enabled: false });
+  state.wave = original();
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  await request("/desktop/sync/config", { enabled: true });
+  const { sync, catalog } = client().account;
+  const estimate = await sync.estimate(
+    sync.mirror,
+    catalog.snapshot,
+    new AbortController().signal,
+  );
+  assert.equal(estimate.count, 0);
+  assert.equal(estimate.bytes, 0);
+  assert.equal((await run()).error, null);
+  assert.deepEqual(state.audioRequests, [null]);
+  assert.equal(state.streamRequests.length, 1);
 });
 
 test("incomplete audio resumes by range from the accepted catalog without a second snapshot", async (t) => {

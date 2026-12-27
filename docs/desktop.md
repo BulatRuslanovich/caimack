@@ -53,8 +53,20 @@ verified versions. **Check and repair** refreshes metadata and verifies the
 audio hashes. Unrelated or manually edited files are preserved.
 
 Each server and account gets its own managed subfolder in the selected folder.
-Disabling synchronization keeps the exported files on disk. The client retains
-offline actions until the server confirms them and the next catalog is accepted.
+Disabling synchronization keeps the exported originals playable while that
+folder is selected. Individual and automatic downloads skip matching exports.
+If a file disappears or fails verification, the next access drops it from the
+available tracks and the player can use a separate download. Use **Check and
+repair** to restore the export.
+
+When you enable sync, an existing individual original can supply the export
+without another audio transfer. Caimack checks the file against the server's
+SHA-256 digest. The export and private download remain independent so editing
+or deleting one leaves the other intact. Allow disk space for both copies.
+Compressed HLS downloads cannot supply an original.
+
+The client retains offline actions until the server confirms them and the next
+catalog is accepted.
 Rejected changes appear in the synchronization settings. Pressing **Pause**
 leaves pending changes available for the next run.
 
