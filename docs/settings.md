@@ -61,6 +61,14 @@ of `caimack-player`. They survive player restarts on the same device.
 | `crossfade`, `smartTransitions` | 0 seconds, on | Manual overlap and track-aware transitions |
 | `normalizeVolume`, `autoplay` | Off, on | Level playback volume and continue with radio after the queue ends |
 
+## Adjusting the equalizer
+
+Select a band and press **−** or **+** to adjust it in 0.5 dB steps. Tap the value between the buttons to reset just that band. You can also drag a point. The bands and preamp range from −12 to +12 dB.
+
+The line shows gain before the preamp. Web and Desktop account for overlapping filters, so the line can pass above or below the controls. Android shows the native EQ intervals. Automatic headroom lowers the preamp based on the peak of the curve. Extra headroom ranges from 0 to 3 dB and defaults to zero. The clipping warning estimates risk from your settings. It cannot detect distortion in a recording.
+
+During local playback you can view the spectrum before or after processing. Android estimates the output from decoded audio and EQ settings without using the microphone. Reduced motion hides the spectrum.
+
 ## Desktop application
 
 The local database stores connection and tray behavior for the installation.
@@ -87,7 +95,7 @@ that created it.
 | `appearance` · new_year_mode, cover_tone, player_effects | Automatic, on, on | Seasonal style, cover-derived colors and playback effects |
 | `appearance` · library_grid, library_density | List, comfortable | Library layout and spacing |
 | `playback` · smart_transitions, normalize_volume | On, off | Track-aware transitions and volume leveling |
-| `equalizer` · enabled, gains, preamp, auto_headroom | Off, flat, 0 dB, on | Frequency response and protection against clipping |
+| `equalizer` · enabled, gains, preamp, auto_headroom, reserve_db | Off, flat, 0 dB, on, 0 dB | Frequency response and headroom |
 | `haptics` · touch, music | On, off | Touch feedback and music vibration on supported devices |
 | Saved queue · shuffle, repeat | Both off | Restore order and repetition with the queue |
 | `radio.autoplay` | On | Continue with radio after the queue ends |

@@ -54,6 +54,17 @@
     <string name="settings_equalizer_headroom">Automatic headroom</string>
     <string name="settings_equalizer_headroom_hint">Lowers the preamp when bands are boosted to reduce distortion. The sound may become quieter.</string>
     <string name="settings_equalizer_output">Effective preamp: %1$s dB</string>
+    <string name="settings_equalizer_spectrum">Spectrum</string>
+    <string name="settings_equalizer_before">Before</string>
+    <string name="settings_equalizer_after">After</string>
+    <string name="settings_equalizer_off">Off</string>
+    <string name="settings_equalizer_less">Lower by 0.5 dB</string>
+    <string name="settings_equalizer_more">Raise by 0.5 dB</string>
+    <string name="settings_equalizer_zero">Reset band</string>
+    <string name="settings_equalizer_reserve">Extra headroom</string>
+    <string name="settings_equalizer_peak">Peak EQ gain: %1$s dB</string>
+    <string name="settings_equalizer_risk">Clipping possible. Reduce the preamp or enable automatic headroom.</string>
+    <string name="settings_equalizer_estimate">The output spectrum is estimated from the input and EQ settings.</string>
     <string name="settings_equalizer_reset">Reset equalizer</string>
     <string name="settings_equalizer_hz">%1$d Hz</string>
     <string name="settings_equalizer_khz">%1$s kHz</string>

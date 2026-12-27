@@ -24,7 +24,7 @@ class AudioGraph {
   resume = vi.fn().mockResolvedValue(undefined);
   filters: ReturnType<typeof filterNode>[] = [];
   sources: HTMLMediaElement[] = [];
-  gain = { ...node(), gain: parameter() };
+  gain = { ...node(), gain: { ...parameter(), value: 1 } };
   input = { ...node(), gain: parameter() };
   gainsCreated = 0;
   audioWorklet = { addModule: vi.fn().mockResolvedValue(undefined) };
@@ -118,7 +118,7 @@ it("restores saved iOS settings on touch and resumes interrupted playback on ret
   expect(createGraph).not.toHaveBeenCalled();
   window.dispatchEvent(new Event("pointerup"));
   expect(graph.sources).toEqual([audio]);
-  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-6 / 20), 0, 0.02);
+  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-6 / 20), 0, 0.005);
   graph.state = "interrupted";
   window.dispatchEvent(new Event("visibilitychange"));
   expect(graph.resume).toHaveBeenCalledOnce();
@@ -190,14 +190,34 @@ it("connects every band, applies preamp settings and bypasses processing at unit
   expect(graph.filters.map((filter) => filter.frequency.value)).toEqual(EQ_BANDS);
   eq.applyPreset("bass");
   expect(graph.filters[0].gain.setTargetAtTime).toHaveBeenLastCalledWith(6, 0, 0.02);
-  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-6 / 20), 0, 0.02);
+  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-6.2 / 20), 0, 0.005);
+  eq.setReserve(1.5);
+  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-7.7 / 20), 0, 0.005);
+  expect(useEqualizer().overloadRisk).toBe(false);
   eq.setAutoHeadroom(false);
+  expect(useEqualizer().overloadRisk).toBe(true);
   eq.setPreamp(3);
   expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (3 / 20), 0, 0.02);
   eq.setEnabled(false);
   for (const filter of graph.filters)
     expect(filter.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, 0.02);
   expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(1, 0, 0.02);
+});
+
+it("taps the spectrum before or after processing without disconnecting the output", async () => {
+  const eq = await import("./equalizer");
+  eq.connectEqualizer([{} as HTMLMediaElement]);
+  expect(eq.watchSpectrum(false)).toBeNull();
+  eq.useEqualizer().setEnabled(true);
+  const before = eq.watchSpectrum(false)!;
+  const after = eq.watchSpectrum(true)!;
+  expect(graph.input.connect).toHaveBeenCalledWith(before.node);
+  expect(graph.gain.connect).toHaveBeenCalledWith(after.node);
+  before.release();
+  after.release();
+  expect(graph.input.disconnect).toHaveBeenCalledWith(before.node);
+  expect(graph.gain.disconnect).toHaveBeenCalledWith(after.node);
+  expect(graph.gain.disconnect).not.toHaveBeenCalledWith();
 });
 
 it("attaches replacement player elements exactly once after a session remount", async () => {

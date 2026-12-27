@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+import { EQ_BANDS, equalizerResponse } from "./equalizer-response";
+export { EQ_BANDS };
 export const EQ_LIMIT_DB = 12;
+export const EQ_STEP_DB = 0.5;
+export const EQ_RESERVE_MAX_DB = 3;
 export const EQ_PRESETS = {
   flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   bass: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
@@ -19,6 +22,7 @@ export interface EqualizerState {
   gains: readonly number[];
   preampDb: number;
   autoHeadroom: boolean;
+  reserveDb: number;
 }
 
 export const DEFAULT_EQUALIZER: EqualizerState = {
@@ -26,12 +30,18 @@ export const DEFAULT_EQUALIZER: EqualizerState = {
   gains: EQ_PRESETS.flat,
   preampDb: 0,
   autoHeadroom: true,
+  reserveDb: 0,
 };
 
 export function clampGain(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(-EQ_LIMIT_DB, Math.min(EQ_LIMIT_DB, Math.round(value))) || 0
+    ? Math.max(-EQ_LIMIT_DB, Math.min(EQ_LIMIT_DB, Math.round(value / EQ_STEP_DB) * EQ_STEP_DB)) ||
+        0
     : 0;
+}
+
+export function clampReserve(value: unknown): number {
+  return Math.max(0, Math.min(EQ_RESERVE_MAX_DB, clampGain(value)));
 }
 
 export function equalizerState(saved: unknown): EqualizerState {
@@ -50,7 +60,7 @@ export function equalizerState(saved: unknown): EqualizerState {
         const fraction =
           Math.log(hz / frequencies[upper - 1]) /
           Math.log(frequencies[upper] / frequencies[upper - 1]);
-        return clampGain(old[upper - 1] + fraction * (old[upper] - old[upper - 1]));
+        return Math.round(old[upper - 1] + fraction * (old[upper] - old[upper - 1])) || 0;
       });
     }
   }
@@ -59,12 +69,13 @@ export function equalizerState(saved: unknown): EqualizerState {
     gains,
     preampDb: clampGain(value.preampDb),
     autoHeadroom: value.autoHeadroom !== false,
+    reserveDb: clampReserve(value.reserveDb),
   };
 }
 
-export function effectivePreamp(state: EqualizerState): number {
+export function effectivePreamp(state: EqualizerState, sampleRate?: number): number {
   if (!state.enabled) return 0;
-  return state.autoHeadroom
-    ? Math.min(state.preampDb, -Math.max(0, ...state.gains))
-    : state.preampDb;
+  if (!state.autoHeadroom) return state.preampDb;
+  const { peakDb } = equalizerResponse(state.gains, sampleRate);
+  return Math.min(state.preampDb, -Math.max(0, peakDb) - state.reserveDb) || 0;
 }

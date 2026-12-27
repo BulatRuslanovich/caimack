@@ -2,17 +2,26 @@
 
 import { useSyncExternalStore } from "react";
 import { readStoredJson, writeStored } from "@/lib/storage";
+import { EQ_Q, equalizerResponse, filterType } from "./equalizer-response";
 import {
   EQ_BANDS,
   EQ_PRESETS,
   DEFAULT_EQUALIZER,
   clampGain,
+  clampReserve,
   equalizerState,
   effectivePreamp,
   type EqualizerState,
   type EqualizerPreset,
 } from "./equalizer-model";
-export { EQ_BANDS, EQ_LIMIT_DB, EQ_PRESETS, type EqualizerPreset } from "./equalizer-model";
+export {
+  EQ_BANDS,
+  EQ_LIMIT_DB,
+  EQ_STEP_DB,
+  EQ_RESERVE_MAX_DB,
+  EQ_PRESETS,
+  type EqualizerPreset,
+} from "./equalizer-model";
 
 const STORAGE_KEY = "music-streaming.equalizer";
 
@@ -35,6 +44,7 @@ function current(): EqualizerState {
 }
 
 function update(next: EqualizerState): void {
+  if (state === next) return;
   state = next;
   writeStored(STORAGE_KEY, JSON.stringify(next));
   apply();
@@ -109,10 +119,9 @@ function ensureGraph(attachMedia = true): void {
     context = new AudioContext();
     filters = EQ_BANDS.map((frequency, band) => {
       const filter = context!.createBiquadFilter();
-      filter.type =
-        band === 0 ? "lowshelf" : band === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
+      filter.type = filterType(band);
       filter.frequency.value = frequency;
-      filter.Q.value = Math.SQRT2;
+      filter.Q.value = EQ_Q;
       return filter;
     });
     preamp = context.createGain();
@@ -121,6 +130,7 @@ function ensureGraph(attachMedia = true): void {
 
     for (let band = 1; band < filters.length; band++) filters[band - 1].connect(filters[band]);
     filters[filters.length - 1].connect(preamp).connect(context.destination);
+    for (const listener of listeners) listener();
   }
 
   apply();
@@ -266,7 +276,22 @@ function apply(): void {
     filters[band].gain.setTargetAtTime(gain, context!.currentTime, 0.02),
   );
 
-  preamp.gain.setTargetAtTime(10 ** (effectivePreamp(state) / 20), context.currentTime, 0.02);
+  const target = 10 ** (effectivePreamp(state, context.sampleRate) / 20);
+  // Reduce gain before the boosted bands settle, release it more gently.
+  const time =
+    state.autoHeadroom && state.enabled ? (target < preamp.gain.value ? 0.005 : 0.04) : 0.02;
+  preamp.gain.setTargetAtTime(target, context.currentTime, time);
+}
+
+// A settings-only analyser must not change the smoothing or FFT used by artwork.
+export function watchSpectrum(after: boolean) {
+  const source = after ? preamp : inputMix;
+  if (!context || !source || !elements.some((media) => attached.has(media))) return null;
+  const node = context.createAnalyser();
+  node.fftSize = 4096;
+  node.smoothingTimeConstant = 0.72;
+  source.connect(node);
+  return { node, release: () => source.disconnect(node) };
 }
 
 export function audioAnalyser(profile: "ambient" | "transients" = "ambient"): AnalyserNode | null {
@@ -328,10 +353,15 @@ function subscribe(listener: () => void): () => void {
 }
 
 const noop = () => () => {};
+const defaultRate = () => 48_000;
+const outputRate = () => context?.sampleRate ?? defaultRate();
 
 export function useEqualizer() {
   const snapshot = useSyncExternalStore(subscribe, current, () => OFF);
   const supported = useSyncExternalStore(noop, equalizerSupported, () => false);
+  const sampleRate = useSyncExternalStore(subscribe, outputRate, defaultRate);
+  const response = equalizerResponse(snapshot.gains, sampleRate);
+  const effectivePreampDb = effectivePreamp(snapshot, sampleRate);
 
   const preset = (Object.keys(EQ_PRESETS) as EqualizerPreset[]).find((name) =>
     EQ_PRESETS[name].every((gain, band) => gain === snapshot.gains[band]),
@@ -339,7 +369,9 @@ export function useEqualizer() {
 
   return {
     ...snapshot,
-    effectivePreampDb: effectivePreamp(snapshot),
+    response,
+    effectivePreampDb,
+    overloadRisk: snapshot.enabled && response.peakDb + effectivePreampDb > 0,
     supported,
     preset,
     setEnabled(enabled: boolean) {
@@ -347,6 +379,7 @@ export function useEqualizer() {
       if (enabled) connectPlaybackAudio();
     },
     setGain(band: number, gain: number) {
+      if (current().gains[band] === clampGain(gain)) return;
       update({
         ...current(),
         gains: current().gains.map((value, index) => (index === band ? clampGain(gain) : value)),
@@ -360,6 +393,9 @@ export function useEqualizer() {
     },
     setAutoHeadroom(autoHeadroom: boolean) {
       update({ ...current(), autoHeadroom });
+    },
+    setReserve(reserveDb: number) {
+      update({ ...current(), reserveDb: clampReserve(reserveDb) });
     },
     reset() {
       update({ ...DEFAULT_EQUALIZER, enabled: current().enabled });

@@ -141,7 +141,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        val player = ExoPlayer.Builder(this)
+        val player = ExoPlayer.Builder(this, SpectrumRenderers(this, container.equalizer.spectrum))
             .setLoadControl(nextTrackPreload.loadControl())
             .setMediaSourceFactory(container.streamCache.playbackFactory(container.downloads.playback, errors, container.downloads))
             .setAudioAttributes(
@@ -817,12 +817,12 @@ class PlaybackService : MediaLibraryService() {
             .getOrNull()?.also { equalizer = it } ?: return
 
         runCatching {
-            effect.setInputGainAllChannelsTo(state.effectivePreampDb.toFloat())
+            effect.setInputGainAllChannelsTo(state.effectivePreampDb)
             EqualizerState.BANDS_HZ.forEachIndexed { index, hz ->
                 // DynamicsProcessing expects the upper edge of each band, not its centre.
                 val upper = EqualizerState.BANDS_HZ.getOrNull(index + 1)
                     ?.let { sqrt(hz.toDouble() * it).toFloat() } ?: 24_000f
-                effect.setPreEqBandAllChannelsTo(index, DynamicsProcessing.EqBand(true, upper, state.gains[index].toFloat()))
+                effect.setPreEqBandAllChannelsTo(index, DynamicsProcessing.EqBand(true, upper, state.gains[index]))
             }
             effect.enabled = true
         }.onFailure {

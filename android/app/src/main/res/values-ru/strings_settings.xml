@@ -52,6 +52,17 @@
     <string name="settings_equalizer_headroom">Автоматический запас громкости</string>
     <string name="settings_equalizer_headroom_hint">Снижает предусиление при подъёме частот, чтобы уменьшить искажения. Звук может стать тише.</string>
     <string name="settings_equalizer_output">Итоговое предусиление: %1$s дБ</string>
+    <string name="settings_equalizer_spectrum">Спектр</string>
+    <string name="settings_equalizer_before">До</string>
+    <string name="settings_equalizer_after">После</string>
+    <string name="settings_equalizer_off">Выкл.</string>
+    <string name="settings_equalizer_less">Убавить на 0,5 дБ</string>
+    <string name="settings_equalizer_more">Добавить 0,5 дБ</string>
+    <string name="settings_equalizer_zero">Сбросить полосу</string>
+    <string name="settings_equalizer_reserve">Дополнительный запас</string>
+    <string name="settings_equalizer_peak">Максимум полос: %1$s дБ</string>
+    <string name="settings_equalizer_risk">Возможна перегрузка. Уменьшите предусиление или включите автозапас.</string>
+    <string name="settings_equalizer_estimate">Спектр после обработки рассчитан по входному сигналу и настройкам эквалайзера.</string>
     <string name="settings_equalizer_reset">Сбросить эквалайзер</string>
     <string name="settings_equalizer_hz">%1$d Гц</string>
     <string name="settings_equalizer_khz">%1$s кГц</string>
