@@ -50,7 +50,7 @@ class FakeLoader implements Loader<LoaderContext> {
   destroy(): void {}
 }
 
-const context = { url: "/api/tracks/x/hls/low/segment-00001.m4s" } as LoaderContext;
+const context = { url: "/api/tracks/x/hls/" + "a".repeat(64) + "/low/media.m4s" } as LoaderContext;
 const configuration = {} as LoaderConfiguration;
 
 function run() {

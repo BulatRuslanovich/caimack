@@ -71,7 +71,6 @@ const makeSync = () =>
     readFile,
   );
 let sync = makeSync();
-const modern = "automatic" in sync;
 const passes = Number(process.env.IDLE_PASSES || 96);
 const digest = async (path) =>
   createHash("sha256")
@@ -81,9 +80,10 @@ try {
   sync.configure({ folder });
   sync.configure({
     enabled: true,
-    ...(modern ? { remote, manual: remote } : {}),
+    remote,
+    manual: remote,
   });
-  if (remote && modern) {
+  if (remote) {
     sync.schedule(0);
     assert.equal(sync.actionTimer, null);
     assert.equal(sync.automatic(), false);
@@ -129,7 +129,6 @@ try {
     console.log(
       JSON.stringify({
         os: process.platform,
-        modern,
         remote,
         mode,
         count,
@@ -148,24 +147,22 @@ try {
     if (stage === "first") {
       assert.equal(traffic.snapshot.calls, 1);
       assert.equal(traffic.audio.calls, count);
-      if (remote && modern) assert.equal(confirmation.count, count);
+      if (remote) assert.equal(confirmation.count, count);
     }
-    if (stage === "idle" && modern) {
+    if (stage === "idle") {
       assert.equal(requests, iterations);
       assert.equal(traffic.status.calls, iterations);
       assert.ok(bytes <= iterations * 1024);
     }
     if (stage === "like") {
       assert.equal(sync.catalog.snapshot.tracks[0].isFavorite, true);
-      if (modern) {
-        assert.equal(requests, 2);
-        assert.equal(traffic.state.calls, 1);
-      }
+      assert.equal(requests, 2);
+      assert.equal(traffic.state.calls, 1);
     }
     if (stage === "add") assert.equal(traffic.audio.calls, 1);
     if (stage === "break") assert.ok(sync.status().error);
     if (stage === "resume") {
-      if (modern) assert.equal(traffic.snapshot, undefined);
+      assert.equal(traffic.snapshot, undefined);
       assert.equal(traffic.audio.partial, 1);
     }
     if (stage !== "break") {

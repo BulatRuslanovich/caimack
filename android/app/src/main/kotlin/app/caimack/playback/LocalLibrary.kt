@@ -10,7 +10,6 @@ data class LocalLibrary(
     val trackIds: Set<String> = emptySet(),
     val syncedTracks: List<Track> = emptyList(),
     val collections: Map<Pair<String, String>, Int> = emptyMap(),
-    val syncedBytes: Long = 0,
     val availableTracks: List<Track> = emptyList(),
 )
 

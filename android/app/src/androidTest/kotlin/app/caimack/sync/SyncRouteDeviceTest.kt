@@ -42,17 +42,19 @@ class SyncRouteDeviceTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val response = MockResponse.Builder()
                     when (request.url.encodedPath) {
-                        "/api/sync/identity" -> response.body("""{"serverId":"sync-server","userId":"sync-user"}""")
-                        "/api/sync/snapshot" -> response.body(manifest {
+                        "/api/sync/status" -> return statusResponse()
+                        "/api/sync/snapshot" -> return snapshotResponse {
                             put("tracks", json.encodeToJsonElement(listOf(track)))
                             putJsonArray("files") {
                                 addJsonObject {
                                     put("id", track.id)
                                     put("fileHash", hash)
+                                    put("audioVersion", hash)
+                                    put("extension", "mp3")
                                     put("size", bytes.size)
                                 }
                             }
-                        }.toString())
+                        }
                         "/api/sync/tracks/long/audio" -> {
                             val offset = request.headers["Range"]?.substringAfter("=")?.substringBefore("-")?.toInt() ?: 0
                             offsets.add(offset)

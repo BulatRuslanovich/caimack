@@ -21,7 +21,7 @@ import { AppVersion } from "@/components/AppVersion";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import { useT } from "@/contexts/I18nContext";
-import { RecommendationStats } from "./RecommendationStats";
+import { TasteRules } from "./TasteRules";
 import { Appearance } from "./Appearance";
 import { Playback } from "./Playback";
 import { Experimental } from "./Experimental";
@@ -135,7 +135,7 @@ function SettingsSections() {
         {section === "playback" && <Playback />}
         {section === "appearance" && <Appearance />}
         {section === "listening" && <ListeningStats />}
-        {section === "recommendations" && <RecommendationStats />}
+        {section === "recommendations" && <TasteRules />}
         {section === "account" && <Account />}
         {section === "music" && <MusicSources />}
         {section === "experimental" && <Experimental showAudiobooks={isAdmin} />}

@@ -12,53 +12,21 @@ use uuid::Uuid;
 async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(db: PgPool) -> anyhow::Result<()> {
     let (user, _, track) = catalog(&db).await?;
     let (other, _, _) = catalog(&db).await?;
-    let historical = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO recommendation_impressions
-         (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,outcome)
-         VALUES ($1,$1,$2,$3,'radio',0,false,0.5,'{}',now(),1)",
-    )
-    .bind(historical)
-    .bind(user)
-    .bind(track)
-    .execute(&db)
-    .await?;
-    let context = impressions::RadioContext {
-        mode: "autoplay",
-        client: "android",
-        source: "radio:autoplay",
-        session_id: Some(Uuid::now_v7()),
-        policy_version: 2,
-        model_version: None,
-        details: serde_json::json!({}),
-    };
+    let context = impressions::RadioContext { mode: "autoplay", session_id: Some(Uuid::now_v7()) };
     let offers = impressions::record_exact(
         &db,
         user,
         &context,
-        &[
-            impressions::ExactShown {
-                track,
-                explore: true,
-                score: 0.8,
-                reference_score: 0.8,
-                features: Default::default(),
-                category: "familiar",
-                trainable: true,
-            },
-            impressions::ExactShown {
-                track,
-                explore: false,
-                score: 0.7,
-                reference_score: 0.7,
-                features: Default::default(),
-                category: "resurface",
-                trainable: true,
-            },
-        ],
+        &[impressions::ExactShown {
+            track,
+            explore: true,
+            reference_score: 0.8,
+            features: Default::default(),
+            trainable: true,
+        }],
     )
     .await?;
-    let (matched, queued) = (offers[0], offers[1]);
+    let matched = offers[0];
     let attempt = Uuid::now_v7();
     let source_segment = Uuid::now_v7();
     let destination_segment = Uuid::now_v7();
@@ -71,19 +39,19 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
     let send = |events: Vec<serde_json::Value>| -> anyhow::Result<signals::RecordEventsRequest> {
         Ok(serde_json::from_value(serde_json::json!({ "events": events }))?)
     };
-    let enqueue = serde_json::json!({
-        "type": "radioQueueAccepted", "trackId": track, "eventId": Uuid::now_v7(), "impressionId": queued,
-    });
     let end = serde_json::json!({
         "type": "trackSkipped", "trackId": track, "durationSeconds": 200, "listenedSeconds": 5,
         "eventId": Uuid::now_v7(), "attemptId": attempt, "impressionId": matched, "endReason": "skip",
         "segmentId": destination_segment, "segmentListenedMs": 3750,
     });
     signals::record(&db, other, send(vec![start.clone()])?).await?;
-    signals::record(&db, user, send(vec![end, enqueue])?).await?;
-    let before = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
-    assert_eq!((before[0].started, before[0].early_skips, before[1].queued), (0, 0, 1));
-    assert_eq!(before[0].discovery_starts, 0);
+    signals::record(&db, user, send(vec![end])?).await?;
+    let pending: bool =
+        sqlx::query_scalar("SELECT started_at IS NULL AND NOT measured FROM recommendation_impressions WHERE id=$1")
+            .bind(matched)
+            .fetch_one(&db)
+            .await?;
+    assert!(pending);
 
     let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(user.to_string());
     let storage = app::storage::Storage::open(&directory)?;
@@ -127,11 +95,13 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
             "listenedSeconds": 190, "impressionId": matched, "attemptId": competing_attempt, "endReason": "completed",
         }),
     ])?).await?;
-    let after = impressions::exact_stats(&db, user, now - Duration::days(1)).await?;
-    assert_eq!(after.iter().map(|row| row.offered).sum::<i64>(), 2);
-    assert_eq!((after[0].started, after[0].early_skips, after[0].listened_seconds), (1, 1, 7));
-    assert_eq!(after[0].discovery_starts, 1);
-    assert_eq!((after[1].queued, after[1].started, after[1].measured), (1, 0, 0));
+    let outcome: (Uuid, bool, i16, i32) = sqlx::query_as(
+        "SELECT attempt_id, measured, outcome, listened_seconds FROM recommendation_impressions WHERE id=$1",
+    )
+    .bind(matched)
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(outcome, (attempt, true, 3, 7));
     let starts: i64 =
         sqlx::query_scalar("SELECT count(*) FROM playback_events WHERE user_id=$1 AND client_event_id=$2")
             .bind(user)
@@ -144,12 +114,6 @@ async fn exact_radio_uses_one_attempt_across_http_sync_and_out_of_order_events(d
         .fetch_one(&db)
         .await?;
     assert!(foreign);
-    assert!(impressions::exact_stats(&db, other, now - Duration::days(1)).await?.is_empty());
-    let retained: i16 = sqlx::query_scalar("SELECT outcome FROM recommendation_impressions WHERE id=$1")
-        .bind(historical)
-        .fetch_one(&db)
-        .await?;
-    assert_eq!(retained, 1);
     Ok(())
 }
 

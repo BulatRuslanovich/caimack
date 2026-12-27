@@ -85,17 +85,19 @@ class SharedOriginalsDeviceTest {
                             selective += path
                             response.addHeader("Content-Type","audio/mpeg").body(Buffer().write(mp3))
                         }
-                        "/api/sync/identity" -> response.body("""{"serverId":"sync-server","userId":"sync-user"}""")
-                        "/api/sync/snapshot" -> response.body(manifest {
+                        "/api/sync/status" -> return statusResponse()
+                        "/api/sync/snapshot" -> return snapshotResponse {
                             put("tracks", json.encodeToJsonElement(wanted.get()))
                             putJsonArray("files") {
                                 for (song in wanted.get()) addJsonObject {
                                     put("id", song.id)
                                     put("fileHash", hash)
+                                    put("audioVersion", hash)
+                                    put("extension", "mp3")
                                     put("size", mp3.size)
                                 }
                             }
-                        }.toString())
+                        }
                         else -> if (path.endsWith("/audio")) {
                             requested += request.url.pathSegments[3]
                             response.addHeader("ETag", "\"$hash\"").body(Buffer().write(mp3))
@@ -129,6 +131,7 @@ class SharedOriginalsDeviceTest {
             sync.pause()
             assertEquals(SyncOutcome.PAUSED, sync.run())
             store.paused = false
+            revision = "c2"
             wanted.set(songs + fullOnly)
             assertEquals(SyncOutcome.SUCCESS, sync.run())
             assertEquals(listOf(compressed.id, fullOnly.id), requested.toList())
@@ -143,6 +146,7 @@ class SharedOriginalsDeviceTest {
             assertTrue(ids.all { downloads.completed(it) != null })
             downloads.stopSelective()
             store.enable(true)
+            revision = "c3"
             wanted.set(emptyList())
             assertEquals(SyncOutcome.SUCCESS, sync.run())
             store.enable(false)

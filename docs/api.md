@@ -67,11 +67,10 @@ Resolve HLS links relative to the containing playlist. A master can link to
 `{version}/low/index.m3u8`, whose `media.m4s` and initialization ranges share
 that versioned directory. The server can retain this rendition across tag edits.
 Keep the path intact and reload the master if the rendition disappears.
-Legacy unversioned assets require revalidation. Preserve range and cache
-headers when proxying.
+Preserve range and cache headers when proxying.
 
 A master request can return an empty, non-cacheable `202` response. Check
-the optional `X-Caimack-HLS-Status` header before retrying.
+the `X-Caimack-HLS-Status` header before retrying.
 
 | Value | Meaning | Client action |
 | --- | --- | --- |
@@ -81,7 +80,7 @@ the optional `X-Caimack-HLS-Status` header before retrying.
 
 Only the two temporary states include `Retry-After: 2`. Clients retry them up
 to twice, then fall back to the original for automatic playback. A fixed
-quality request skips the bitrate check. Older servers can omit the header.
+quality request skips the bitrate check.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
 body and a percent-encoded filename in `X-File-Name`. The upload handler
@@ -174,8 +173,8 @@ playlist assets. Both endpoints negotiate gzip. Preserve encoding and revision
 headers at the proxy. Use identity for original audio and validate byte ranges.
 
 A stale catalog precondition returns 412. A second concurrent change during
-export returns 409. Recheck status once, then defer. Only 404/405 on status
-allows a legacy identity check and LAN-only fallback.
+export returns 409. Recheck status once, then defer. All network modes require a
+valid status response before downloading or uploading library changes.
 
 Each server process builds one snapshot, state or vector export at a time. It
 accepts up to two requests including ongoing downloads. Further requests

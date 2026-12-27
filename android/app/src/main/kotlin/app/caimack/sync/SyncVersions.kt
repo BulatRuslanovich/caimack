@@ -29,16 +29,13 @@ internal fun JsonObject.requiredText(field: String): String =
 
 internal data class SyncVersions(
     val server: String,
-    val catalog: String?,
-    val state: String?,
-) {
-    val legacy get() = catalog == null
-}
+    val catalog: String,
+    val state: String,
+)
 
-internal fun JsonObject.versions(user: String, server: String?, legacy: Boolean = false): SyncVersions {
+internal fun JsonObject.versions(user: String, server: String?): SyncVersions {
     val identity = requiredText("serverId")
     if (server != null && identity != server || requiredText("userId") != user) throw BindingMismatch()
-    if (legacy) return SyncVersions(identity, null, null)
     require(get("statusVersion") == JsonPrimitive(1))
     return SyncVersions(identity, requiredText("catalogRevision"), requiredText("stateRevision"))
 }

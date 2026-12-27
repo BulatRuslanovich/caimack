@@ -19,7 +19,6 @@ export type PlaybackEventType =
   | "trackAddedToQueue"
   | "artistOpened"
   | "albumOpened"
-  | "radioQueueAccepted"
   | "shelfShown";
 
 export interface PlaybackEventInput {

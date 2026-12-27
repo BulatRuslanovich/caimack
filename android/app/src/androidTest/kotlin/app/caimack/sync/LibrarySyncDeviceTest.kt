@@ -46,21 +46,22 @@ class LibrarySyncDeviceTest {
             val requests = java.util.concurrent.atomic.AtomicInteger()
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
-                    "/api/sync/identity" -> MockResponse.Builder()
-                        .body("""{"serverId":"sync-server","userId":"sync-user"}""").build()
-                    "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
+                    "/api/sync/status" -> statusResponse()
+                    "/api/sync/snapshot" -> snapshotResponse {
                         put("tracks", json.encodeToJsonElement(listOf(track)))
                         putJsonArray("files") {
                             addJsonObject {
                                 put("id", track.id)
                                 put("fileHash", sha256(audio))
+                                put("audioVersion", sha256(audio))
+                                put("extension", "mp3")
                                 put("size", audio.size)
                             }
                         }
-                    }.toString()).build()
+                    }
                     "/api/sync/tracks/track/audio" -> {
                         requests.incrementAndGet()
-                        MockResponse.Builder().body(Buffer().write(audio)).build()
+                        MockResponse.Builder().addHeader("ETag", "\"" + sha256(audio) + "\"").body(Buffer().write(audio)).build()
                     }
                     else -> MockResponse.Builder().code(404).build()
                 }
@@ -98,9 +99,8 @@ class LibrarySyncDeviceTest {
 
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (val path = request.url.encodedPath) {
-                    "/api/sync/identity" -> MockResponse.Builder()
-                        .body("""{"serverId":"sync-server","userId":"sync-user"}""").build()
-                    "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
+                    "/api/sync/status" -> statusResponse()
+                    "/api/sync/snapshot" -> snapshotResponse {
                         snapshots.incrementAndGet()
                         val current = tracks.get()
                         put("tracks", json.encodeToJsonElement(current))
@@ -110,6 +110,8 @@ class LibrarySyncDeviceTest {
                                 addJsonObject {
                                     put("id", track.id)
                                     put("fileHash", sha256(bytes))
+                                    put("audioVersion", sha256(bytes))
+                                    put("extension", if (bytes === flac) "flac" else "mp3")
                                     put("size", bytes.size)
                                 }
                             }
@@ -117,8 +119,10 @@ class LibrarySyncDeviceTest {
                         putJsonArray("assets") { addJsonObject { put("path", coverPath); put("version", "initial") } }
                         putJsonObject("lyrics") { put(first.id, json.encodeToJsonElement(lyrics)) }
                         putJsonObject("waveforms") { putJsonObject(first.id) { putJsonArray("peaks") { add(7) } } }
-                        putJsonObject("playlistTracks") { putJsonArray("playlist") { add(first.id); add(second.id) } }
-                    }.toString()).build()
+                        putJsonArray("albums") { addJsonObject { put("id", "album") } }
+                        putJsonArray("playlists") { addJsonObject { put("id", "playlist"); put("name", "Test"); put("trackCount", current.size) } }
+                        putJsonObject("playlistTracks") { putJsonArray("playlist") { current.forEach { add(it.id) } } }
+                    }
                     "/api/sync/actions" -> {
                         val incoming = json.parseToJsonElement(request.body!!.utf8()).jsonObject.objects("actions")
                         MockResponse.Builder().body(buildJsonObject {
@@ -139,6 +143,7 @@ class LibrarySyncDeviceTest {
                             val start = request.headers["Range"]?.substringAfter('=')?.substringBefore('-')?.toInt() ?: 0
                             ranges += id to start
                             MockResponse.Builder().apply {
+                                addHeader("ETag", "\"" + sha256(bytes) + "\"")
                                 if (start > 0) code(206).addHeader("Content-Range", "bytes $start-${bytes.lastIndex}/${bytes.size}")
                                 if (id == first.id && dropFirstResponse.getAndSet(false)) onResponseBody(SocketEffect.CloseSocket())
                                 val payload = if (bytes === flac && corruptReplacement.getAndSet(false)) {
@@ -154,17 +159,7 @@ class LibrarySyncDeviceTest {
                 }
             }
 
-            // Existing installations have a SAF index and a persisted binding before the upgrade.
-            val legacy = File(context.filesDir, "old-export.mp3").apply { writeBytes(mp3) }
-            val oldAudio = Uri.fromFile(legacy)
-            store.updateIndex { it.copy(files = mapOf(first.id to SyncedFile(oldAudio.toString(), legacy.name, "old", sha256(mp3), 0, 0, mp3.size.toLong()))) }
-            assertEquals(oldAudio, store.audio(first.id))
-            context.getSharedPreferences("library-sync", 0).edit().putString("folder", "content://old/music").apply()
-            val upgraded = SyncStore(context, json, server).apply { session(user) }
-            assertTrue(upgraded.active)
-            assertEquals(oldAudio, upgraded.audio(first.id))
-
-            assertEquals(SyncOutcome.SUCCESS, sync.run())
+            assertEquals(SyncOutcome.INVALID, sync.run())
             assertNotNull(store.status.value.message)
             assertEquals(2, store.status.value.completed)
             assertArrayEquals(mp3, read(downloads, first.id))
@@ -183,8 +178,6 @@ class LibrarySyncDeviceTest {
             assertTrue(ranges.any { (id, start) -> id == first.id && start > 0 })
             assertArrayEquals(mp3, read(downloads, first.id))
             assertArrayEquals(mp3, read(downloads, second.id))
-            assertTrue(store.index.files.isEmpty())
-            assertArrayEquals(mp3, legacy.readBytes())
             val asset = File(checkNotNull(Uri.parse(store.asset(coverPath)).path))
             assertEquals(store.directory, asset.parentFile)
             assertArrayEquals(cover, asset.readBytes())
@@ -205,12 +198,13 @@ class LibrarySyncDeviceTest {
             restartDownloads()
             val damaged = listOf(first, second).single { downloads.completed(it.id) == null }
             ranges.clear()
-            assertEquals(SyncOutcome.SUCCESS, sync.run())
+            assertEquals(SyncOutcome.SUCCESS, sync.run(manual = true))
             assertEquals(setOf(damaged.id), ranges.map { it.first }.toSet())
             assertArrayEquals(mp3, read(downloads, first.id))
             assertArrayEquals(mp3, read(downloads, second.id))
 
             // A partial response cannot remove the last complete copy.
+            this.revision = "c2"
             partialManifest.set(true)
             tracks.set(listOf(first))
             sync.run()

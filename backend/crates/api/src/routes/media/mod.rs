@@ -23,7 +23,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/tracks/{id}/waveform", get(waveform))
         .route("/api/tracks/{id}/cover", get(track_cover))
         .route("/api/tracks/{id}/hls/master.m3u8", get(hls_master))
-        .route("/api/tracks/{id}/hls/{quality}/{file_name}", get(hls_asset))
         .route("/api/tracks/{id}/hls/{version}/{quality}/{file_name}", get(hls_asset))
         .route("/api/tracks/upload/check", post(upload_check))
         .route("/api/tracks/upload", post(upload).layer(DefaultBodyLimit::disable()))

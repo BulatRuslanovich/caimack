@@ -58,22 +58,15 @@ it("counts replacement and concurrent HLS writes exactly once", async () => {
   expect(api.total()).toBe(120);
 });
 
-it("revalidates playlists and legacy media before falling back to offline data", async () => {
+it("revalidates the HLS master and uses a saved copy only when offline", async () => {
   const { api, fetch } = environment();
   const event = { waitUntil: vi.fn() };
-  for (const [load, path] of [
-    [api.playlist, "master.m3u8"],
-    [api.playlist, "low/index.m3u8"],
-    [api.segment, "low/media.m4s"],
-  ]) {
-    const request = new Request("https://music.test/api/tracks/abc/hls/" + path);
-    fetch.mockResolvedValueOnce(new Response("changed", { status: 404 }));
-    expect((await load(event, request, "abc")).status).toBe(404);
-    expect(fetch).toHaveBeenLastCalledWith(request, { cache: "no-cache" });
-    fetch.mockRejectedValueOnce(new TypeError("offline"));
-    expect(await (await load(event, request, "abc")).text()).toBe("old");
-  }
   const master = new Request("https://music.test/api/tracks/abc/hls/master.m3u8");
+  fetch.mockResolvedValueOnce(new Response("changed", { status: 404 }));
+  expect((await api.playlist(event, master, "abc")).status).toBe(404);
+  expect(fetch).toHaveBeenLastCalledWith(master, { cache: "no-cache" });
+  fetch.mockRejectedValueOnce(new TypeError("offline"));
+  expect(await (await api.playlist(event, master, "abc")).text()).toBe("old");
   expect(await (await api.playlist(event, master, "abc")).text()).toBe("new");
 });
 

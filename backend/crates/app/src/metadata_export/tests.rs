@@ -166,7 +166,7 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
             id,
             AudioQuality::Low,
             media::ffmpeg::HLS_MEDIA,
-            None,
+            &old_hash,
         )
         .await?;
         let mut received = Vec::new();
@@ -195,7 +195,7 @@ async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Re
         let bytes = tokio::fs::read(&path).await?;
         tokio::fs::remove_file(&path).await?;
         assert!(matches!(
-            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, None).await,
+            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, &hash).await,
             Err(crate::AppError::NotFound(_))
         ));
         let (queue, _receiver) = TranscodeQueue::new();

@@ -219,7 +219,7 @@ data class SearchResults(
     val tracks: List<Track> = emptyList(),
     val genres: List<Genre> = emptyList(),
     val top: SearchTopResult? = null,
-    val playlists: List<Playlist>? = null,
+    val playlists: List<Playlist> = emptyList(),
 )
 
 @Serializable
@@ -286,7 +286,6 @@ data class RadioRequest(
     val focus: String? = null,
     val playlistId: String? = null,
     val radioMode: String,
-    val radioClient: String? = null,
     val transitionFromTrackId: String? = null,
 )
 

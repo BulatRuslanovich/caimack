@@ -284,24 +284,6 @@ export interface QueueSignals {
 
 export type RadioMode = "personal" | "autoplay" | "track" | "playlist";
 
-export interface ExactRadioStats {
-  mode: RadioMode;
-  client: string;
-  position: number;
-  policyVersion: number;
-  modelVersion: number | null;
-  offered: number;
-  queued: number;
-  started: number;
-  discoveryStarts?: number;
-  measured: number;
-  finished: number;
-  earlySkips: number;
-  pending: number;
-  unplayed: number;
-  listenedSeconds: number;
-}
-
 export interface RecommendedTrack {
   track: Track;
   reason: RecommendationReason;
@@ -360,11 +342,6 @@ export interface ListeningWeek {
   decade: number | null;
   decadeShare: number | null;
   artistShare: number | null;
-}
-
-export interface RecommendationStats {
-  days: number;
-  exactRadio: ExactRadioStats[];
 }
 
 export interface AccountSession {

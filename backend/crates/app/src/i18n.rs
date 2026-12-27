@@ -199,7 +199,6 @@ fn russian(template: &str) -> Option<&'static str> {
         "A play is only recorded after {0} seconds of listening." => "Прослушивание засчитывается после {0} с.",
 
         "Radio limit must be between 1 and {0}." => "Радио берёт от 1 до {0} треков.",
-        "Days must be between 1 and {0}." => "Период — от 1 до {0} дней.",
         "Unknown audio quality." => "Неизвестное качество звука.",
         "The offline export exceeds the server size limit." => {
             "Размер данных для офлайн-синхронизации превышает лимит сервера."

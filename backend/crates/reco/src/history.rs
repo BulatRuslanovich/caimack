@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Per-account history. Input is ordered, one terminal event per listening
-//! attempt. Neither queue receipts nor an automatic replay count as a vote.
+//! attempt. Automatic replays do not count as votes.
 
 use std::collections::HashMap;
 use uuid::Uuid;

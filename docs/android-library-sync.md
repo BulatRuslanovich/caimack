@@ -78,8 +78,7 @@ server’s retry interval. Sign in again if the session has expired.
 An unchanged library needs just one status request. Changes to likes, listening
 history, playlists or mixes can be applied separately from audio, lyrics,
 waveforms and vectors. A catalog change or an upgrade from an unversioned
-library requires a snapshot. Older servers support the legacy local workflow
-when they can confirm the same server and account.
+library requires a snapshot.
 
 ## Files and playback
 
@@ -105,9 +104,8 @@ Server deletions remove copies managed by sync after the app accepts a complete
 manifest. Account and server checks bind offline data and pending edits to their
 owner.
 
-After an update from a version that exported to a selected folder, Caimack
-plays those copies while the next sync downloads them into private storage.
-The old exports stay in the folder originally selected.
+Sync downloads music into private app storage. Files exported to a separate
+folder by older releases remain on disk and are no longer used for playback.
 
 ## Recommendations and changes made offline
 

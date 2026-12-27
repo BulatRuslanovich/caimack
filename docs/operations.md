@@ -64,8 +64,8 @@ Restart with `./caimack.sh start` or your normal Compose `up -d`.
 
 After a failed upgrade, use the matching older application files and restore
 a pre-upgrade backup into a fresh database. Starting an older API against a
-newer schema can fail schema verification. See
-[legacy migration handling](../db/README.md) for recognized fork histories.
+newer schema can fail schema verification. See the
+[database migration guide](../db/README.md) for version requirements.
 
 ## Check managed files after an interruption
 

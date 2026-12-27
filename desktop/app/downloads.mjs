@@ -399,7 +399,7 @@ export class Downloads {
     await checkedBody(response);
     const lines = (await response.text()).trim().split(/\r?\n/);
     const candidates = lines.flatMap((line, index) =>
-      /^(?:[a-f0-9]{64}\/)?(?:low|normal)\/[a-z0-9_-]+\.m3u8$/i.test(line) &&
+      /^[a-f0-9]{64}\/(?:low|normal)\/[a-z0-9_-]+\.m3u8$/i.test(line) &&
       lines[index - 1]?.startsWith("#EXT-X-STREAM-INF:")
         ? [{ path: line, info: lines[index - 1] }]
         : [],

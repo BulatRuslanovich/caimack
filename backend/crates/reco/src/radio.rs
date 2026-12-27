@@ -32,7 +32,6 @@ const SPECIAL_MARGIN: f32 = 0.10;
 const MONTH: i64 = 30 * 86_400;
 const LOOKAHEAD_BATCH: usize = 20;
 const ADJACENT_ARTIST_PENALTY: f64 = 0.5;
-pub const POLICY_VERSION: i32 = 4;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Focus {
@@ -95,17 +94,6 @@ pub enum Category {
     Resurface,
     Fresh,
     Adjacent,
-}
-
-impl Category {
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Familiar => "familiar",
-            Self::Resurface => "resurface",
-            Self::Fresh => "fresh",
-            Self::Adjacent => "adjacent",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

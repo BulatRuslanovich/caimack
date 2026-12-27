@@ -289,7 +289,6 @@ internal class LibraryDownloads(
         client: OkHttpClient,
         plan: AudioPlan,
         prune: Boolean,
-        legacy: Boolean,
         active: () -> Boolean,
         progress: (completed: Int, bytes: Long, totalBytes: Long) -> Unit,
     ) {
@@ -305,7 +304,7 @@ internal class LibraryDownloads(
             val file = manifest[request.url] ?: throw IOException("Unlisted audio")
             val response = chain.proceed(request)
             try {
-                validateAudio(response, file, legacy)
+                validateAudio(response, file)
                 response
             } catch (error: IOException) {
                 response.close()

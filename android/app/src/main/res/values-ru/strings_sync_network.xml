@@ -18,7 +18,6 @@
     <string name="sync_ready">Синхронизировано</string>
     <string name="sync_actions_sent">Изменения отправлены. Файлы проверим при следующей полной синхронизации.</string>
     <string name="sync_wrong_owner">Сменился сервер, аккаунт или адрес назначения. Проверьте адрес и войдите заново.</string>
-    <string name="sync_update_server">Для синхронизации через интернет обновите Caimack на сервере.</string>
     <string name="sync_bad_certificate">Не удалось проверить соединение HTTPS. Проверьте сертификат и адрес сервера.</string>
     <string name="sync_conflict">Медиатека изменилась во время синхронизации. Повторите попытку позже.</string>
     <string name="sync_invalid">Сервер вернул неполные данные или неизвестный формат. Проверьте версию сервера и повторите попытку.</string>

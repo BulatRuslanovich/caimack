@@ -34,11 +34,10 @@ pub enum EventType {
     AlbumOpened = 13,
 
     ShelfShown = 15,
-    RadioQueueAccepted = 16,
 }
 
 impl EventType {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 13] = [
         Self::TrackStarted,
         Self::TrackPlayed,
         Self::TrackCompleted,
@@ -52,7 +51,6 @@ impl EventType {
         Self::ArtistOpened,
         Self::AlbumOpened,
         Self::ShelfShown,
-        Self::RadioQueueAccepted,
     ];
 
     fn name(self) -> &'static str {
@@ -70,7 +68,6 @@ impl EventType {
             Self::ArtistOpened => "artistopened",
             Self::AlbumOpened => "albumopened",
             Self::ShelfShown => "shelfshown",
-            Self::RadioQueueAccepted => "radioqueueaccepted",
         }
     }
 
@@ -214,31 +211,26 @@ pub(crate) async fn record_synced(
 }
 
 async fn write_event(db: &mut PgConnection, user: Uuid, event: Event) -> sqlx::Result<()> {
-    let valid_kind = match event.kind {
-        EventType::RadioQueueAccepted => true,
-        EventType::TrackStarted | EventType::TrackPlayed | EventType::TrackCompleted | EventType::TrackSkipped => {
-            event.attempt_id.is_some()
-        }
-        _ => false,
-    };
-    let impression = match event.impression_id.filter(|_| valid_kind && event.event_id.is_some()) {
-        Some(impression) => {
-            sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM recommendation_impressions WHERE id=$1 AND user_id=$2 AND track_id=$3
+    let playback = matches!(
+        event.kind,
+        EventType::TrackStarted | EventType::TrackPlayed | EventType::TrackCompleted | EventType::TrackSkipped
+    );
+    let impression =
+        match event.impression_id.filter(|_| playback && event.event_id.is_some() && event.attempt_id.is_some()) {
+            Some(impression) => {
+                sqlx::query_scalar::<_, Uuid>(
+                    "SELECT id FROM recommendation_impressions WHERE id=$1 AND user_id=$2 AND track_id=$3
              AND radio_mode IS NOT NULL FOR UPDATE",
-            )
-            .bind(impression)
-            .bind(user)
-            .bind(event.track_id)
-            .fetch_optional(&mut *db)
-            .await?
-        }
-        None => None,
-    };
-    if event.kind == EventType::RadioQueueAccepted && impression.is_none() {
-        return Ok(());
-    }
-    let segment = event.segment.filter(|_| impression.is_some() && event.attempt_id.is_some());
+                )
+                .bind(impression)
+                .bind(user)
+                .bind(event.track_id)
+                .fetch_optional(&mut *db)
+                .await?
+            }
+            None => None,
+        };
+    let segment = event.segment.filter(|_| impression.is_some());
     let inserted = sqlx::query(
         "INSERT INTO playback_events (id,user_id,track_id,entity_id,type,occurred_at,position_seconds,
           listened_seconds,duration_seconds,session_id,source,client_event_id,impression_id,attempt_id,end_reason,
@@ -266,12 +258,12 @@ async fn write_event(db: &mut PgConnection, user: Uuid, event: Event) -> sqlx::R
     .execute(&mut *db)
     .await?
     .rows_affected();
-    if let Some(impression) = impression.filter(|_| inserted > 0) {
+    if let Some((impression, attempt)) = impression.zip(event.attempt_id).filter(|_| inserted > 0) {
         crate::recommendations::impressions::update_exact(
             db,
             impression,
-            event.kind as i32,
-            event.attempt_id,
+            event.kind == EventType::TrackStarted,
+            attempt,
             event.occurred_at,
         )
         .await?;
@@ -311,9 +303,7 @@ pub async fn record(db: &PgPool, user: Uuid, request: RecordEventsRequest) -> Ap
                 .execute(&mut *tx)
                 .await?;
         }
-        let (exact, general): (Vec<_>, Vec<_>) = accepted
-            .into_iter()
-            .partition(|event| event.impression_id.is_some() || event.kind == EventType::RadioQueueAccepted);
+        let (exact, general): (Vec<_>, Vec<_>) = accepted.into_iter().partition(|event| event.impression_id.is_some());
         if !general.is_empty() {
             let mut query = QueryBuilder::<Postgres>::new(
                 "INSERT INTO playback_events (id,user_id,track_id,entity_id,type,occurred_at,position_seconds,

@@ -776,19 +776,8 @@ export class LibrarySync {
   async statusCheck(signal) {
     const options = { signal, sync: this.policy };
     const response = await this.server.request("/api/sync/status", options);
-    const legacy = [404, 405].includes(response.status);
-    if (legacy) {
-      await response.body?.cancel();
-      if (this.policy.remote)
-        throw new Error("Update Caimack Server to use HTTPS synchronization.");
-    } else await checkedBody(response);
-    const value = legacy
-      ? await this.server.json("/api/sync/identity", options)
-      : await response.json();
-    return {
-      ...verifyOwner(value, this.user, this.catalog.binding, legacy),
-      legacy,
-    };
+    await checkedBody(response);
+    return verifyOwner(await response.json(), this.user, this.catalog.binding);
   }
 
   async uploadActions(pending, owner, signal) {
@@ -845,12 +834,10 @@ export class LibrarySync {
             );
           this.progress.phase = "sending";
           await this.uploadActions(sending, status, signal);
-          if (!status.legacy) {
-            const after = await this.statusCheck(signal);
-            if (after.serverId !== status.serverId || after.legacy)
-              throw new Error("The server changed.");
-            status = after;
-          }
+          const after = await this.statusCheck(signal);
+          if (after.serverId !== status.serverId)
+            throw new Error("The server changed.");
+          status = after;
         }
         await this.update(status, signal, repair, automatic);
         return;
@@ -865,7 +852,6 @@ export class LibrarySync {
     const acknowledged = this.catalog.acknowledged();
     let full =
       repair ||
-      status.legacy ||
       !old?.catalogRevision ||
       !old?.stateRevision ||
       old.catalogRevision !== status.catalogRevision;
@@ -914,20 +900,18 @@ export class LibrarySync {
           snapshot = staged;
           if (snapshot.serverId !== status.serverId)
             throw new Error("The library owner changed.");
-          if (!status.legacy) {
-            snapshot.catalogRevision = response.headers.get(
-              "x-caimack-catalog-revision",
-            );
-            snapshot.stateRevision = response.headers.get(
-              "x-caimack-state-revision",
-            );
-            verifyOwner(
-              { ...snapshot, statusVersion: 1, userId: snapshot.user.id },
-              this.user,
-              status.serverId,
-            );
-            validateState(snapshot, snapshot);
-          }
+          snapshot.catalogRevision = response.headers.get(
+            "x-caimack-catalog-revision",
+          );
+          snapshot.stateRevision = response.headers.get(
+            "x-caimack-state-revision",
+          );
+          verifyOwner(
+            { ...snapshot, statusVersion: 1, userId: snapshot.user.id },
+            this.user,
+            status.serverId,
+          );
+          validateState(snapshot, snapshot);
         } else snapshot = mergeState(old, staged, this.user);
       }
       signal.throwIfAborted();
@@ -991,14 +975,7 @@ export class LibrarySync {
         !this.sweptAt ||
         Date.now() - this.sweptAt >= 3600000;
       if (sweep) {
-        await this.reconcile(
-          mirror,
-          snapshot,
-          signal,
-          repair,
-          full,
-          status.legacy,
-        );
+        await this.reconcile(mirror, snapshot, signal, repair, full);
         this.sweptAt = Date.now();
       }
       if (!this.config.unfinished) {
@@ -1113,7 +1090,7 @@ export class LibrarySync {
     });
   }
 
-  async reconcile(mirror, snapshot, signal, repair, full, legacy) {
+  async reconcile(mirror, snapshot, signal, repair, full) {
     this.progress.phase = "files";
     this.progress.bytes = this.progress.completed = 0;
     this.config.unfinished = snapshot.files.length + snapshot.assets.length + 1;
@@ -1121,16 +1098,14 @@ export class LibrarySync {
     const previous = mirror.item("vectors");
     const present = await mirror.existing(previous);
     let changed = full;
-    let missing = 0;
     if (
       previous?.version !== snapshot.vectorVersion ||
       !present ||
       present.stat.size !== previous.size ||
       (repair && (await fileHash(present.path, signal)) !== previous.hash)
     ) {
-      if (await this.vectors(mirror, snapshot.vectorVersion, signal, legacy))
-        changed = true;
-      else missing++;
+      await this.vectors(mirror, snapshot.vectorVersion, signal);
+      changed = true;
     }
     this.config.unfinished--;
     const versions = new Map();
@@ -1198,12 +1173,11 @@ export class LibrarySync {
     }
     await mirror.clean(signal);
     signal.throwIfAborted();
-    this.config.unfinished = missing;
+    this.config.unfinished = 0;
     if (
-      !missing &&
-      (changed ||
-        !this.config.lastAt ||
-        this.config.applied !== this.config.accepted)
+      changed ||
+      !this.config.lastAt ||
+      this.config.applied !== this.config.accepted
     ) {
       this.config.lastAt = new Date().toISOString();
       this.config.applied = this.config.accepted;
@@ -1211,7 +1185,7 @@ export class LibrarySync {
     this.save();
   }
 
-  async vectors(mirror, version, signal, legacy) {
+  async vectors(mirror, version, signal) {
     const response = await this.server.request(
       "/api/sync/vectors?version=" + version,
       {
@@ -1227,7 +1201,6 @@ export class LibrarySync {
           response.headers.get("etag") !== `"${version}"`))
     ) {
       await response.body?.cancel();
-      if (legacy) return false;
       throw Object.assign(
         new Error("Vector revision changed. Retry synchronization."),
         { status: 412 },
@@ -1242,7 +1215,6 @@ export class LibrarySync {
       { size, version },
       signal,
     );
-    return true;
   }
 
   async audio(mirror, file, track, signal, repair, previous) {

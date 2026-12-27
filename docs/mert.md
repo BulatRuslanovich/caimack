@@ -198,9 +198,8 @@ The map requires current vectors. Playback events and ranking never require
 a fresh GPU inference on the request path.
 
 See the [analysis worker](../backend/crates/app/src/analysis.rs),
-[index loader](../backend/crates/app/src/recommendations/index.rs),
-[ranking code](../backend/crates/reco/src/radio.rs), and
-[feedback metrics](listening-stats.md#recommendation-metrics).
+[index loader](../backend/crates/app/src/recommendations/index.rs), and
+[ranking code](../backend/crates/reco/src/radio.rs).
 
 ## Worker lifecycle and diagnosis
 

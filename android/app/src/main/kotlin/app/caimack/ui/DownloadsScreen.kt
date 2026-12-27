@@ -72,7 +72,7 @@ fun DownloadsScreen(play: (List<Track>, Int) -> Unit) {
             .map { copies -> copies.firstOrNull { it.done } ?: copies.first() }
             .sortedBy { it.track!!.title.lowercase() }
     }
-    val occupiedBytes = (local?.syncedBytes ?: 0L) + (individual + privateDownloads).sumOf { it.download.bytesDownloaded.coerceAtLeast(0L) }
+    val occupiedBytes = (individual + privateDownloads).sumOf { it.download.bytesDownloaded.coerceAtLeast(0L) }
     DownloadsContent(library, entries, occupiedBytes, synchronized, play, container.downloads::remove)
 }
 

@@ -14,6 +14,12 @@ before starting the backend. It exits once the database is up to date. Use
 the [server manager](../docs/server-manager.md) to update an existing
 deployment.
 
+Migration `0032` removes the recommendation report. It drops the report
+index and nine columns from `recommendation_impressions` while keeping
+the data used for personalization. It also deletes radio queue
+receipts (event type 16). Back up the database before upgrading if you need
+those measurements. Update clients together with the server.
+
 For a native deployment, point `DATABASE_URL` at the target database and run
 the migration command with the new binary.
 
@@ -29,23 +35,8 @@ and then run `make sqlx`. This target sets `SQLX_OFFLINE=false` to override
 the Cargo default for compilation. Refreshing or checking the metadata
 requires `sqlx-cli` with PostgreSQL support.
 
-## Upgrade an older fork database
-
-Use `caimack migrate` for these upgrades. The migrator recognizes the exact
-historical checksums, adjusts the migration ledger atomically, then applies
-the migrations that are still missing. Existing data stays in place. An
-unknown or edited migration history is rejected.
-
-| Database history | What the migrator does |
-| --- | --- |
-| Local fork with saved collections and folders at `0008` and `0009` | Aligns those entries to `0009` and `0010`, preserving saved items, folders, and timestamps. |
-| Upstream library map cache at `0013` | Moves the matching map entry to `0017` and applies the audiobook migrations. Saved coordinates and vector fingerprints are retained. |
-| Pre-merge recommendations branch with radio migrations starting at `0020` | Shifts the matching radio entries to `0021`–`0024` and applies the compilation album migration at `0020`. Existing recommendation data is retained. |
-| Fresh database or matching migration history | Applies missing migrations in order. |
-
-For a legacy upgrade, use the application's migrator instead of running
-`cargo sqlx migrate run` directly. Use the matching API version after the
-upgrade.
+The migrator requires the numbered migrations and checksums from this
+repository. It rejects conflicting histories without renumbering entries.
 
 ## Develop and test schema changes
 
@@ -80,7 +71,7 @@ instance used below.
 ```bash
 cd backend
 export DATABASE_URL=postgres://music:dev@127.0.0.1:55433/postgres
-cargo test -p app --features integration-tests --test fork_upgrade
+cargo test -p app --features integration-tests --test schema_upgrade
 cargo test -p app --features integration-tests --test saved_library --test library_folders
 cargo test -p app --lib --features integration-tests recommendations::map
 ```

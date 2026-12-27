@@ -205,10 +205,10 @@ mod tests {
         sqlx::query(
             "WITH offer AS (
                 INSERT INTO recommendation_impressions
-                    (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,
-                     radio_mode,radio_client,attempt_id,started_at,measured,outcome,listened_seconds)
-                VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,'radio',2,true,0.75,'{\"version\":7}',now(),
-                        'mix','web',gen_random_uuid(),now(),true,1,40)
+                    (id,request_id,user_id,track_id,explore,features,created_at,
+                     radio_mode,attempt_id,started_at,measured,outcome,listened_seconds)
+                VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,true,'{\"version\":7}',now(),
+                        'mix',gen_random_uuid(),now(),true,1,40)
                 RETURNING id,attempt_id
              )
              INSERT INTO playback_events

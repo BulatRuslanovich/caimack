@@ -22,7 +22,7 @@ class SnapshotJsonDeviceTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test fun preservesJsonTypesEscapingAndThePublicCatalogFormat() {
-        val source = """{"protocol":1,"tracks":[],"files":[],"lyrics":{"one":{"plain":"Тёплый вечер 🎵 \"live\"\n","lines":[{"at":1234,"text":"\u0410\tБ"}],"source":null},"two":null},"waveforms":{"one":{"peaks":[0,127,255],"version":4}},"extra":{"enabled":true,"disabled":false,"number":-1.25e+10,"empty":[],"nil":null}}"""
+        val source = """{"protocol":1,"tracks":[],"files":[],"lyrics":{"one":{"plain":"Тёплый вечер 🎵 \"live\"\n","lines":[{"at":1234,"text":"\u0410\tБ"}],"source":null}},"waveforms":{"one":{"peaks":[0,127,255],"version":4}},"extra":{"enabled":true,"disabled":false,"number":-1.25e+10,"empty":[],"nil":null}}"""
         val expected = json.decodeFromStream<JsonObject>(source.byteInputStream())
         val actual = SnapshotJson(json).read(source.byteInputStream())
         assertEquals(expected, actual)
@@ -32,7 +32,7 @@ class SnapshotJsonDeviceTest {
             assertEquals(expected["lyrics"], actual["lyrics"])
             assertEquals(expected["waveforms"], actual["waveforms"])
         }
-        for (optional in listOf("{}", "{\"lyrics\":null,\"waveforms\":{}}", "{\"waveforms\":{},\"lyrics\":{}}")) {
+        for (optional in listOf("{}", "{\"waveforms\":{},\"lyrics\":{}}")) {
             assertEquals(json.decodeFromStream<JsonObject>(optional.byteInputStream()),
                 SnapshotJson(json).read(optional.byteInputStream()))
         }

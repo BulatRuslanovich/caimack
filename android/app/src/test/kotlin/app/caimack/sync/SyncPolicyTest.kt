@@ -49,9 +49,11 @@ class SyncPolicyTest {
     @Test fun rejectsAmbiguousDetailsAndDuplicateArtworkBeforeAcceptingAnExport() {
         val reader = SnapshotJson(Json)
         fun decode(source: String) = reader.read(source.byteInputStream())
-        val valid = """{"lyrics":{"one":{"trackId":"one","plain":"hello"},"two":null},"waveforms":null}"""
+        val valid = """{"lyrics":{"one":{"trackId":"one","plain":"hello"}},"waveforms":{}}"""
         assertEquals(Json.parseToJsonElement(valid), decode(valid))
         for (source in listOf(
+            """{"lyrics":{"one":null}}""",
+            """{"waveforms":null}""",
             """{"lyrics":{"one":{"trackId":"two"}}}""",
             """{"lyrics":{"one":{},"one":{}}}""",
             """{"waveforms":{"two":{"trackId":"one"}}}""",
@@ -84,7 +86,7 @@ class SyncPolicyTest {
             val request = Request.Builder().url(file.url).apply { if (resume) header("Range", "bytes=5-") }.build()
             val response = Response.Builder().code(code).request(request).protocol(Protocol.HTTP_1_1).message("")
                 .header("Content-Range", range).header("ETag", etag).body(ByteArray(bytes).toResponseBody()).build()
-            response.use { validateAudio(it, file, false) }
+            response.use { validateAudio(it, file) }
         }
         check()
         assertThrows(RestartAudio::class.java) { check(code = 200) }

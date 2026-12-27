@@ -3,7 +3,6 @@
 package app.caimack.sync
 
 import android.content.Context
-import android.net.Uri
 import android.util.AtomicFile
 import app.caimack.R
 import app.caimack.api.Lyrics
@@ -43,23 +42,7 @@ data class SyncAction(
 )
 
 @Serializable
-data class SyncedFile(
-    val uri: String,
-    val relativePath: String,
-    val audioVersion: String,
-    val fileHash: String,
-    val prefixBytes: Long,
-    val suffixBytes: Long,
-    val payloadSize: Long,
-    val metadataKey: String = "",
-    val companions: List<String> = emptyList(),
-) {
-    val sizeBytes: Long get() = prefixBytes + payloadSize + suffixBytes
-}
-
-@Serializable
 data class FileIndex(
-    val files: Map<String, SyncedFile> = emptyMap(),
     val assets: Map<String, String> = emptyMap(),
     val vectorVersion: String = "",
     val catalog: String? = null,
@@ -170,7 +153,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             enabled = enabled,
             message = unreadable.takeIf { it.isNotEmpty() }?.joinToString { it.baseFile.name },
             pending = actions.size, rejected = rejected.size,
-            completed = index.files.size, total = decodedTracks.size,
+            total = decodedTracks.size,
             lastSync = prefs.getLong("lastSync", 0),
             lastCheck = prefs.getLong("lastCheck", 0),
             unfinished = prefs.getInt("unfinished", 0),
@@ -319,7 +302,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
         }
         prefs
             .edit()
-            .remove("folder")
             .putString("address", address)
             .putString("user", user.id)
             .putBoolean("signedOut", false)
@@ -329,7 +311,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         catalogChanged(metadata = true)
         status.value =
             status.value.copy(
-                completed = index.files.size,
+                completed = 0,
                 total = snapshot?.objects("tracks")?.size ?: 0,
             )
     }
@@ -347,7 +329,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
         return archives().mapNotNullTo(hashSetOf(), ::archiveOwner) - current
     }
 
-    /** Only replaceable snapshots and artwork are candidates. Keep export indexes and every journal. */
+    /** Only replaceable snapshots and artwork are candidates. Keep every journal. */
     @Synchronized internal fun reclaimable(): List<File> {
         if (snapshot == null || downloadOwner == null || status.value.running || unreadable.isNotEmpty()) return emptyList()
         val referenced = index.assets.mapTo(hashSetOf()) { (path, version) -> assetFile(path, version).name }
@@ -361,7 +343,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
             val clean = try {
                 !pending.exists() || json.decodeFromString<List<SyncAction>>(pending.readText()).isEmpty()
             } catch (_: Exception) { false }
-            if (archiveOwner(folder) == null || !clean || archived.files.isNotEmpty()) {
+            if (archiveOwner(folder) == null || !clean) {
                 archived.assets.forEach { (path, version) -> referenced += assetFile(path, version).name }
                 continue
             }
@@ -508,7 +490,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
         if (next == before) return
         write(indexFile, next)
         index = next
-        if (next.files != before.files) catalogChanged()
     }
 
     fun finish() {
@@ -519,12 +500,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     fun reportAvailable(count: Int) {
         if (active) status.update { if (it.running) it else it.copy(completed = count) }
-    }
-
-    fun audio(id: String, version: String? = null): Uri? {
-        if (!active) return null
-        val file = index.files[id] ?: return null
-        return if (version == null || file.fileHash == version) Uri.parse(file.uri) else null
     }
 
     @Synchronized
@@ -539,13 +514,10 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     internal fun catalogView(): JsonObject? = catalogIndex()?.data
 
-    /** The legacy index keeps previously exported audio playable while local downloads are prepared. */
-    @Synchronized fun audioBytes(): Long = if (active) index.files.values.sumOf { it.sizeBytes } else 0L
-
     @Synchronized internal fun favorite(id: String): Boolean? =
         catalogIndex()?.byId?.get(id)?.get("isFavorite")?.jsonPrimitive?.booleanOrNull
 
-    @Synchronized fun tracks(available: Set<String> = emptySet()): List<Track> {
+    @Synchronized fun tracks(available: Set<String>): List<Track> {
         if (!active) return emptyList()
         val revision = catalogRevision.value
         if (tracksRevision != revision || cachedAvailability != available) {
@@ -553,7 +525,7 @@ class SyncStore(private val context: Context, val json: Json, private val server
                 decodedTracks = catalogView()?.get("tracks")?.let { json.decodeFromJsonElement<List<Track>>(it) }.orEmpty()
                 decodedRevision = sourceRevision
             }
-            cachedTracks = decodedTracks.filter { track -> track.id in index.files || track.id in available }
+            cachedTracks = decodedTracks.filter { track -> track.id in available }
             cachedAvailability = available
             tracksRevision = revision
         }

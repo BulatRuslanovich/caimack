@@ -137,16 +137,15 @@ pub async fn hls_asset(
     id: Uuid,
     quality: AudioQuality,
     file_name: &str,
-    version: Option<&str>,
+    version: &str,
 ) -> AppResult<HlsAsset> {
     let not_found = || AppError::not_found("HLS asset not found.");
     if quality == AudioQuality::Original || ![media::ffmpeg::HLS_INDEX, media::ffmpeg::HLS_MEDIA].contains(&file_name) {
         return Err(not_found());
     }
 
-    // Only an exact version can reuse the cached mapping. Legacy URLs must
-    // revalidate, and a new master can arrive before local invalidation.
-    let cached = version.and_then(|v| hashes.0.get(&id).filter(|hash| hash == v));
+    // A new master can arrive before local invalidation.
+    let cached = hashes.0.get(&id).filter(|hash| hash == version);
     let content_hash = match cached {
         Some(hash) => hash,
         None => {
@@ -156,7 +155,7 @@ pub async fn hls_asset(
                     .fetch_optional(db)
                     .await?
                     .ok_or_else(|| AppError::not_found("Track not found."))?;
-            if version.is_some_and(|v| v != hash) {
+            if version != hash {
                 return Err(not_found());
             }
             hashes.0.insert(id, hash.clone());

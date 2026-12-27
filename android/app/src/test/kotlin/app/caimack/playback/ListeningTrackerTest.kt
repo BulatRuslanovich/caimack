@@ -11,7 +11,7 @@ import org.junit.Test
 class ListeningTrackerTest {
     @Test
     fun `handoff preserves an offer and elapsed time while replay remains independent`() {
-        val offer = RadioEntry("song", "offer", "autoplay", "station", accepted = true)
+        val offer = RadioEntry("song", "offer", "autoplay", "station")
         tracker.begin("song", 210, offer)
         tracker.accumulate(1.0)
         tracker.accumulate(2.0)

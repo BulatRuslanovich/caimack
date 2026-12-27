@@ -37,7 +37,6 @@ import type {
   PlaylistMembership,
   PlaylistTrackChanges,
   RadioBatch,
-  RecommendationStats,
   Recap,
   SearchPopular,
   SearchResults,
@@ -337,16 +336,10 @@ export const api = {
     await flushEvents(EVENTS_FLUSH_WAIT_MS);
     return request<RadioBatch>("/recommendations/radio", {
       method: "POST",
-      body: {
-        ...body,
-        sessionId: body.sessionId ?? deviceId(),
-        radioClient: isDesktop ? "desktop" : "web",
-      },
+      body: { ...body, sessionId: body.sessionId ?? deviceId() },
       signal,
     });
   },
-  recommendationStats: (days: number) =>
-    request<RecommendationStats>(`/recommendations/stats${qs({ days })}`),
   tasteRules: () => request<TasteRule[]>("/recommendations/rules"),
   addTasteRule: (body: {
     action: TasteRuleAction;

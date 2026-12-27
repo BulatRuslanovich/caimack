@@ -15,12 +15,8 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.UUID
 import kotlinx.coroutines.*
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.Assume.assumeNotNull
@@ -46,6 +42,32 @@ internal class SyncDeviceFixture(
         put("user", json.encodeToJsonElement(user))
         content()
     }
+
+    var revision = "c1"
+
+    fun statusResponse() = MockResponse.Builder().body(buildJsonObject {
+        put("statusVersion", 1)
+        put("serverId", "sync-server")
+        put("userId", user.id)
+        put("catalogRevision", revision)
+        put("stateRevision", "s1")
+    }.toString()).build()
+
+    fun snapshotResponse(content: JsonObjectBuilder.() -> Unit) = MockResponse.Builder()
+        .addHeader("X-Caimack-Catalog-Revision", revision)
+        .addHeader("X-Caimack-State-Revision", "s1")
+        .body(manifest {
+            put("generatedAt", "2026-01-02T00:00:00Z")
+            put("vectorVersion", "v1")
+            put("recommendationsEnabled", false)
+            for (field in listOf("recent", "savedLibrary", "libraryFolders", "playlists", "artists", "albums", "assets", "genres"))
+                putJsonArray(field) {}
+            for (field in listOf("settings", "libraryOrder", "playlistTracks", "playlistTrackAddedAt", "mixes", "lyrics", "waveforms"))
+                putJsonObject(field) {}
+            putJsonObject("radio") { putJsonArray("tracks") {} }
+            putJsonObject("feed") { putJsonArray("blocks") {} }
+            content()
+        }.toString()).build()
 
     suspend fun restartDownloads() = withContext(Dispatchers.Main) {
         downloads.release()

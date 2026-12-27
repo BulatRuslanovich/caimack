@@ -57,13 +57,6 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                 else file.delete()
             }
             trim(key)
-            // Migrate the previous single-file cache once; subsequent writes touch one response.
-            val legacy = File(directory, sha256(key) + ".json")
-            if (legacy.isFile) {
-                val old = runCatching { json.parseToJsonElement(legacy.readText()).jsonObject }.getOrNull()
-                old?.forEach { (path, value) -> if (path !in responses) save(key, path, value) }
-                legacy.delete()
-            }
             touch(key)
             pruneAccounts(key)
         }

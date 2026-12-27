@@ -28,13 +28,13 @@ internal fun retryDelay(attempt: Int, minimum: Long): Long {
     return maxOf(minimum, base + Random.nextLong(base / 2))
 }
 
-internal fun validateAudio(response: Response, file: LibraryAudio, legacy: Boolean) {
+internal fun validateAudio(response: Response, file: LibraryAudio) {
     val range = response.request.header("Range")
     // The versioned endpoint rejected a cached offset. Retry once without the cached prefix.
     if (response.code == 416 && range != null) throw RestartAudio()
     if (!response.isSuccessful) throw SyncHttpError(response)
     val version = response.header("ETag")
-    if ((!legacy || version != null) && version != "\"${file.version}\"") throw IOException("Different audio version")
+    if (version != "\"${file.version}\"") throw IOException("Different audio version")
     if (!response.header("Content-Encoding", "identity").equals("identity", true)) throw IOException("Encoded audio")
     val start = range?.substringAfter("bytes=")?.substringBefore('-')?.toLongOrNull() ?: 0L
     val end = minOf(file.size - 1, range?.substringAfter('-')?.toLongOrNull() ?: Long.MAX_VALUE)

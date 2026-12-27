@@ -376,7 +376,9 @@ for (const hls of [false, true]) {
       await writeFile(file, state.wave.subarray(0, 10));
       await restart();
       const path =
-        "/api/tracks/" + track.id + (hls ? "/hls/normal/media.m4s" : "/stream");
+        "/api/tracks/" +
+        track.id +
+        (hls ? "/hls/" + state.hlsPrefix + "normal/media.m4s" : "/stream");
       const audio = await request(path);
       assert.ok(Buffer.from(await audio.arrayBuffer()).equals(state.wave));
       assert.equal(client().status().downloads[0].status, "failed");
@@ -456,49 +458,42 @@ test("retries a pending HLS download and cancels the wait on removal", async (t)
   assert.equal(client().status().localTracks[track.id], "hls");
 });
 
-for (const prefix of ["", "c".repeat(64) + "/"]) {
-  test(
-    "individual downloads preserve a " +
-      (prefix ? "versioned" : "legacy") +
-      " HLS rendition",
-    async (t) => {
-      const { state, request, client } = await context(t);
-      state.quality = "Normal";
-      state.hlsPrefix = prefix;
-      await request("/desktop/downloads", { tracks: [track] });
-      await waitFor(
-        () => client().status().downloads[0]?.status === "complete",
-      );
-      assert.equal(client().status().localTracks[track.id], "hls");
-      state.online = false;
-      const base = "/api/tracks/" + track.id + "/hls/";
-      const master = await request(base + "master.m3u8?maxQuality=Low");
-      assert.ok((await master.text()).includes(prefix + "normal/index.m3u8"));
-      const playlist = await request(base + prefix + "normal/index.m3u8");
-      assert.match(await playlist.text(), /URI="media.m4s"/);
-      const segment = await request(
-        base + prefix + "normal/media.m4s",
-        undefined,
-        undefined,
-        { range: "bytes=44-50" },
-      );
-      assert.equal(segment.status, 206);
-      assert.deepEqual(
-        Buffer.from(await segment.arrayBuffer()),
-        state.wave.subarray(44, 51),
-      );
-    },
+test("individual downloads preserve a versioned HLS rendition", async (t) => {
+  const { state, request, client } = await context(t);
+  state.quality = "Normal";
+  const prefix = state.hlsPrefix;
+  await request("/desktop/downloads", { tracks: [track] });
+  await waitFor(() => client().status().downloads[0]?.status === "complete");
+  assert.equal(client().status().localTracks[track.id], "hls");
+  state.online = false;
+  const base = "/api/tracks/" + track.id + "/hls/";
+  const master = await request(base + "master.m3u8?maxQuality=Low");
+  assert.ok((await master.text()).includes(prefix + "normal/index.m3u8"));
+  const playlist = await request(base + prefix + "normal/index.m3u8");
+  assert.match(await playlist.text(), /URI="media.m4s"/);
+  const segment = await request(
+    base + prefix + "normal/media.m4s",
+    undefined,
+    undefined,
+    { range: "bytes=44-50" },
   );
-}
+  assert.equal(segment.status, 206);
+  assert.deepEqual(
+    Buffer.from(await segment.arrayBuffer()),
+    state.wave.subarray(44, 51),
+  );
+});
 
 test("sync publishes vectors only when the server confirms the snapshot version", async (t) => {
   const { state, request, client, folder } = await context(t);
   await request("/desktop/sync/folder", {});
   await request("/desktop/sync/config", { enabled: true });
-  const run = async () => {
+  const run = async (conflict = false) => {
     await request("/desktop/sync/run", {});
     await waitFor(() => !client().status().sync.running);
-    assert.equal(client().status().sync.error, null);
+    const error = client().status().sync.error;
+    if (conflict) assert.match(error, /Vector revision/);
+    else assert.equal(error, null);
     return client().account.sync.mirror.item("vectors")?.version;
   };
   const initial = state.vectorVersion;
@@ -511,15 +506,16 @@ test("sync publishes vectors only when the server confirms the snapshot version"
   );
   const original = await readFile(vectors, "utf8");
   const next = "b".repeat(64);
+  state.catalogRevision = "c2";
   state.vectorVersion = next;
   state.vectorItems = [{ trackId: track.id }];
   state.vectorStatus = 412;
   state.vectorEtag = "c".repeat(64);
-  assert.equal(await run(), initial);
+  assert.equal(await run(true), initial);
   state.vectorStatus = 200;
-  assert.equal(await run(), initial);
+  assert.equal(await run(true), initial);
   state.vectorEtag = null;
-  assert.equal(await run(), initial);
+  assert.equal(await run(true), initial);
   assert.equal(await readFile(vectors, "utf8"), original);
   state.vectorEtag = next;
   assert.equal(await run(), next);
@@ -528,7 +524,7 @@ test("sync publishes vectors only when the server confirms the snapshot version"
     state.vectorItems,
   );
   assert.equal(await run(), next);
-  assert.deepEqual(state.vectorRequests, [initial, next, next, next, next]);
+  assert.deepEqual(state.vectorRequests, [initial, ...Array(7).fill(next)]);
 });
 
 test("sync exports a verified mirror, patches tags and replays durable changes once", async (t) => {
@@ -559,6 +555,7 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
   );
   await writeFile(join(album, "independent.txt"), "keep me");
   state.tag = "new tags";
+  state.catalogRevision = "c2";
   assert.equal((await run()).error, null);
   assert.match(await readFile(media, "utf8"), /^new tags/);
   assert.deepEqual(state.audioRequests, [null]);
@@ -584,6 +581,7 @@ test("sync exports a verified mirror, patches tags and replays durable changes o
   assert.equal(state.actions.size, 1);
   assert.equal(state.favorite, true);
 
+  state.catalogRevision = "c3";
   state.malformed = true;
   assert.match((await run()).error, /manifest/);
   assert.match(await readFile(media, "utf8"), /new tags/);
@@ -684,10 +682,10 @@ test("forwards the upload filename and returns structured failures", async (t) =
   });
 });
 
-async function modern(t) {
+async function syncFixture(t) {
   const ctx = await context(t);
   const { request, client, state } = ctx;
-  state.modern = state.gzip = true;
+  state.gzip = true;
   await request("/desktop/sync/folder", {});
   await request("/desktop/sync/config", { enabled: true });
   const run = async (repair = false) => {
@@ -717,7 +715,7 @@ async function modern(t) {
 }
 
 test("idle status, state-only updates and recovery preserve local detail and audio", async (t) => {
-  const { run, state, client, restart } = await modern(t);
+  const { run, state, client, restart } = await syncFixture(t);
   state.headerRevision = "actual";
   const first = await run();
   assert.equal(first.error, null);
@@ -776,7 +774,7 @@ test("idle status, state-only updates and recovery preserve local detail and aud
 });
 
 test("incomplete audio resumes by range from the accepted catalog without a second snapshot", async (t) => {
-  const { run, state, restart, client, interruptAudio } = await modern(t);
+  const { run, state, restart, client, interruptAudio } = await syncFixture(t);
   await interruptAudio();
   assert.ok(client().account.sync.retryAt > Date.now());
   await restart();
@@ -793,7 +791,8 @@ test("incomplete audio resumes by range from the accepted catalog without a seco
 
 for (const mode of ["rejectRange", "corruptPrefix", "corruptComplete"]) {
   test("sync recovers in one pass from " + mode, async (t) => {
-    const { run, state, client, restart, interruptAudio } = await modern(t);
+    const { run, state, client, restart, interruptAudio } =
+      await syncFixture(t);
     await interruptAudio();
     const mirror = client().account.sync.mirror;
     const index = "audio:" + track.id;
@@ -823,10 +822,10 @@ for (const mode of ["rejectRange", "corruptPrefix", "corruptComplete"]) {
 }
 
 test("invalid status, revisions and gzip do not replace the catalog or trigger a fallback", async (t) => {
-  const { run, state, client, request } = await modern(t);
+  const { run, state, client, request } = await syncFixture(t);
   assert.equal((await run()).error, null);
   const snapshot = client().account.catalog.snapshot;
-  for (const status of [401, 403, 429, 500, 503]) {
+  for (const status of [401, 403, 404, 405, 429, 500, 503]) {
     state.statusCode = status;
     assert.ok((await run()).error);
     assert.ok(!state.routes.includes("/api/sync/identity"));
@@ -856,7 +855,7 @@ test("invalid status, revisions and gzip do not replace the catalog or trigger a
 });
 
 test("confirmed changes survive a failed state read without resending actions", async (t) => {
-  const { run, state, client, restart } = await modern(t);
+  const { run, state, client, restart } = await syncFixture(t);
   assert.equal((await run()).error, null);
   client().account.catalog.mutation(
     "POST",
@@ -883,7 +882,7 @@ test("confirmed changes survive a failed state read without resending actions", 
 });
 
 test("sync refresh checks redirects and ownership before rotating the shared session", async (t) => {
-  const { run, state, client, restart } = await modern(t);
+  const { run, state, client, restart } = await syncFixture(t);
   assert.equal((await run()).error, null);
   state.statusCode = 401;
   for (const [mode, pattern] of [
@@ -911,7 +910,7 @@ for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
   test(
     "resume handles " + mode + " without publishing corrupt audio",
     async (t) => {
-      const { run, state, client, interruptAudio } = await modern(t);
+      const { run, state, client, interruptAudio } = await syncFixture(t);
       await interruptAudio();
       state[mode] = true;
       const resumed = await run();
@@ -933,7 +932,7 @@ for (const mode of ["badRange", "badVersion", "ignoreRange"]) {
 }
 
 test("incomplete or inconsistent snapshots leave the previous export playable", async (t) => {
-  const { run, state, client } = await modern(t);
+  const { run, state, client } = await syncFixture(t);
   assert.equal((await run()).error, null);
   const { catalog, sync } = client().account;
   const accepted = catalog.snapshot;
@@ -959,7 +958,7 @@ test("incomplete or inconsistent snapshots leave the previous export playable", 
 });
 
 test("invalid detail references keep the accepted library and its lyrics", async (t) => {
-  const { run, state, client } = await modern(t);
+  const { run, state, client } = await syncFixture(t);
   assert.equal((await run()).error, null);
   const catalog = client().account.catalog;
   const accepted = catalog.snapshot;

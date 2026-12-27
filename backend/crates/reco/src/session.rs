@@ -13,7 +13,7 @@ const HALF_LIFE_SECONDS: f32 = 10.0 * 60.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Started,
-    /// Only linked starts advance the discovery cadence, never queue receipts.
+    /// Only linked starts advance the discovery cadence.
     RadioStart(bool),
     Progress,
     Completed,

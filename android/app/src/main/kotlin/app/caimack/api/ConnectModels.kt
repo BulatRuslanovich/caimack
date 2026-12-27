@@ -28,7 +28,6 @@ data class RadioEntry(
     val impressionId: String,
     val mode: String,
     val sessionId: String? = null,
-    val accepted: Boolean = false,
     val attemptId: String? = null,
     val listenedSeconds: Double = 0.0,
     val finished: Boolean = false,

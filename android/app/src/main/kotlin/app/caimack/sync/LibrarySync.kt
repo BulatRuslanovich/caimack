@@ -34,7 +34,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 enum class SyncOutcome { SUCCESS, RETRY, UNAUTHORIZED, CONFLICT, PAUSED, BUSY, INACTIVE, INVALID }
-private class UpdateRequired : IOException()
 internal class SpaceRequired : IOException()
 internal const val SYNC_RESERVE_BYTES = 32L * 1024 * 1024
 
@@ -139,7 +138,6 @@ class LibrarySync(
                     (if (error.disabled) R.string.auth_local_http_disabled else R.string.auth_non_local_http) to SyncOutcome.INVALID
                 error is LocalAccessRequired -> R.string.auth_local_network_denied to SyncOutcome.UNAUTHORIZED
                 error is WrongDestination || error is BindingMismatch -> R.string.sync_wrong_owner to SyncOutcome.INVALID
-                error is UpdateRequired -> R.string.sync_update_server to SyncOutcome.INVALID
                 error is SSLException -> R.string.sync_bad_certificate to SyncOutcome.INVALID
                 error is SpaceRequired -> R.string.sync_space_low to SyncOutcome.INVALID
                 code == 401 || code == 403 -> R.string.sync_sign_in_again to SyncOutcome.UNAUTHORIZED
@@ -227,14 +225,7 @@ class LibrarySync(
 
         private fun status(): SyncVersions {
             message(R.string.sync_checking)
-            return try {
-                read(url("api/sync/status")).versions(user, store.serverId)
-            } catch (error: SyncHttpError) {
-                if (error.code != 404 && error.code != 405) throw error
-                val identity = read(url("api/sync/identity")).versions(user, store.serverId, legacy = true)
-                if (route.policy.remote) throw UpdateRequired()
-                identity
-            }
+            return read(url("api/sync/status")).versions(user, store.serverId)
         }
 
         suspend fun exchange(
@@ -260,7 +251,7 @@ class LibrarySync(
                         message(if (route.level == TransferLevel.ACTIONS) R.string.sync_wait_network else R.string.sync_actions_sent)
                         return SyncOutcome.SUCCESS
                     }
-                    if (batch.isNotEmpty() && !current.legacy) current = status()
+                    if (batch.isNotEmpty()) current = status()
                     return reconcile(current, repair, manual, includeVectors)
                 } catch (error: SyncHttpError) {
                     if (retried || (error.code != 409 && error.code != 412)) throw error
@@ -290,9 +281,7 @@ class LibrarySync(
             val request = Request.Builder().url(url("api/sync/snapshot")).build()
             return execute(request).use { response ->
                 val data = SnapshotJson(store.json).read(ExportInput(response.body.byteStream()))
-                if (data.requiredText("serverId") != current.server ||
-                    data.getValue("user").jsonObject.requiredText("id") != user) throw BindingMismatch()
-                if (current.legacy) data else data.with(
+                data.with(
                     "catalogRevision" to JsonPrimitive(response.header("X-Caimack-Catalog-Revision")),
                     "stateRevision" to JsonPrimitive(response.header("X-Caimack-State-Revision")),
                 ).also { it.validateVersioned(user, current.server) }
@@ -308,7 +297,7 @@ class LibrarySync(
             val previous = store.snapshot
             val candidate = staged?.takeIf { it.owner == owner }?.data
             staged = null
-            val full = repair || current.legacy || previous == null ||
+            val full = repair || previous == null ||
                 previous.string("catalogRevision") != current.catalog || previous.string("stateRevision").isEmpty()
             val data = when {
                 full && candidate != null && !store.awaitingState() &&
@@ -377,7 +366,7 @@ class LibrarySync(
             val outstanding = plan.count + extras
             val updating = changed || outstanding != 0 || store.status.value.unfinished > 0
             store.checked(outstanding)
-            store.updateIndex { it.copy(files = it.files.filterKeys { id -> id in tracks }, vectorsRequested = needVectors) }
+            store.updateIndex { it.copy(vectorsRequested = needVectors) }
             store.status.update { it.copy(total = files.size, completed = files.size - plan.count) }
             if (outstanding > 0) message(R.string.sync_downloading)
             // Only a full manifest can change the catalog revision. If its reconciliation was
@@ -386,7 +375,7 @@ class LibrarySync(
             if (plan.count > 0 || prune) {
                 library.sync(
                     { required -> store.status.update { it.copy(reserveBytes = required) } },
-                    owner, files, checkNotNull(connection), plan, prune, current.legacy, ::active,
+                    owner, files, checkNotNull(connection), plan, prune, ::active,
                 ) { count, bytes, total ->
                     store.status.update { it.copy(completed = count, bytes = bytes, totalBytes = total) }
                     val remaining = files.size - count + extras
@@ -394,24 +383,12 @@ class LibrarySync(
                 }
             }
             checkActive()
-            // Existing SAF exports stay in the user's folder.
-            store.updateIndex { it.copy(files = emptyMap()) }
-            var incomplete = syncAssets(desired, missing, current.legacy)
+            syncAssets(desired, missing)
             if (needVectors) {
-                try {
-                    syncVectors(vectorVersion)
-                    store.unfinished(store.status.value.unfinished - 1)
-                } catch (error: IOException) {
-                    if (!current.legacy || error is SyncHttpError && error.code != 412) throw error
-                    incomplete = true
-                }
+                syncVectors(vectorVersion)
+                store.unfinished(store.status.value.unfinished - 1)
             }
             checkActive()
-            if (incomplete) {
-                // Older servers can omit the vector ETag. Keep the pending work for the next local pass.
-                message(R.string.sync_metadata_incomplete)
-                return SyncOutcome.SUCCESS
-            }
             store.updateIndex { it.copy(catalog = catalog, state = state, vectorsRequested = false) }
             if (updating) store.finish() else store.status.update { it.copy(message = null) }
             lastSweep = android.os.SystemClock.elapsedRealtime()
@@ -419,21 +396,14 @@ class LibrarySync(
             return SyncOutcome.SUCCESS
         }
 
-        private fun syncAssets(desired: Map<String, String>, missing: Map<String, String>, legacy: Boolean): Boolean {
-            var incomplete = false
+        private fun syncAssets(desired: Map<String, String>, missing: Map<String, String>) {
             val previous = store.index.assets
             val saved = previous.toMutableMap()
             try {
                 for ((path, version) in missing) {
                     checkActive()
                     val target = store.assetFile(path, version)
-                    try {
-                        execute(Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
-                    } catch (error: SyncHttpError) {
-                        if (!legacy || error.code != 404) throw error
-                        incomplete = true
-                        continue
-                    }
+                    execute(Request.Builder().url(url(path)).build()).use { save(it, AtomicFile(target)) }
                     saved[path] = version
                     store.unfinished(store.status.value.unfinished - 1)
                 }
@@ -442,7 +412,6 @@ class LibrarySync(
                 if (active() && saved != previous) store.updateIndex { it.copy(assets = saved) }
                 if (missing.isNotEmpty() || saved != previous) store.artworkRevision.update { it + 1 }
             }
-            return incomplete
         }
 
         private fun syncVectors(version: String) {

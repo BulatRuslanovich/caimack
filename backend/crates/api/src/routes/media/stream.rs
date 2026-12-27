@@ -103,15 +103,9 @@ fn master_response(master: streaming::HlsMaster, request: &HeaderMap) -> Respons
 #[derive(Deserialize)]
 pub(super) struct AssetPath {
     id: Uuid,
-    version: Option<String>,
+    version: String,
     quality: String,
     file_name: String,
-}
-
-impl AssetPath {
-    fn cache_control(&self) -> &'static str {
-        if self.version.is_some() { "private, max-age=31536000, immutable" } else { REVALIDATE }
-    }
 }
 
 pub(super) async fn hls_asset(
@@ -127,14 +121,14 @@ pub(super) async fn hls_asset(
         path.id,
         quality,
         &path.file_name,
-        path.version.as_deref(),
+        &path.version,
     )
     .await?;
     let reply = FileReply {
         source: asset.source,
         content_type: asset.content_type.to_owned(),
         etag: asset.etag,
-        cache_control: path.cache_control(),
+        cache_control: "private, max-age=31536000, immutable",
         ranges: true,
     };
     Ok(reply.send(&headers).await)
@@ -143,33 +137,6 @@ pub(super) async fn hls_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn only_versioned_paths_are_immutable() -> anyhow::Result<()> {
-        use axum::Router;
-        use axum::body::Body;
-        use axum::http::Request;
-        use axum::routing::get;
-        use tower::ServiceExt;
-
-        let handler =
-            |RoutePath(path): RoutePath<AssetPath>| async move { [(header::CACHE_CONTROL, path.cache_control())] };
-        let router = Router::new()
-            .route("/{id}/hls/{quality}/{file_name}", get(handler))
-            .route("/{id}/hls/{version}/{quality}/{file_name}", get(handler));
-        for (prefix, expected) in [
-            (String::new(), "private, no-cache"),
-            (format!("{}/", "a".repeat(64)), "private, max-age=31536000, immutable"),
-        ] {
-            for name in [media::ffmpeg::HLS_INDEX, media::ffmpeg::HLS_MEDIA] {
-                let uri = format!("/{}/hls/{prefix}low/{name}", Uuid::nil());
-                let response = router.clone().oneshot(Request::builder().uri(uri).body(Body::empty())?).await?;
-                assert_eq!(response.status(), StatusCode::OK);
-                assert_eq!(response.headers()[header::CACHE_CONTROL], expected);
-            }
-        }
-        Ok(())
-    }
 
     #[test]
     fn revalidate_the_master_even_when_a_previous_rendition_was_cached() {

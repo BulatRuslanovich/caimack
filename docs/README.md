@@ -13,7 +13,7 @@ of the app.
 | [Android library synchronization](android-library-sync.md) | Get your entire music library onto your phone over your home network. |
 | [Local HTTP on Android](android-local-http.md) | Connect to a configured HTTP endpoint on your local network. |
 | [Windows and Linux desktop apps](desktop.md) | Connect, download music, synchronize a folder, and keep playback running in the tray. |
-| [Listening stats](listening-stats.md) | Read weekly rankings, listening time, and recommendation metrics. |
+| [Listening stats](listening-stats.md) | Read weekly rankings, listening time, and monthly recaps. |
 
 ## Run a server
 

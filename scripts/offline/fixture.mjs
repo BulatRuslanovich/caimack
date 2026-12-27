@@ -248,7 +248,6 @@ const service = createServer((request, response) => {
   }
   if (path === "/api/sync/status" && transport) {
     if (transport === "redirect") return redirect();
-    if (transport === "legacy") return send({}, "application/json", 404);
     return send({}, "application/json", 401);
   }
   if (path === "/api/sync/actions" && request.method === "POST") {

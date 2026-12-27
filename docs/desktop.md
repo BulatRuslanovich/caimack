@@ -40,8 +40,7 @@ home. **Pause** survives a restart. **Sync now** resumes a paused transfer.
 For internet sync, update the server and migrate its database first. Use the
 final HTTPS origin with a trusted certificate matching its hostname. Redirects
 are rejected. Preserve Range, ETag, revision headers and gzip at the proxy.
-The bundled Caddy configuration supports this. Older servers with the
-identity endpoint are supported on the LAN only.
+The bundled Caddy configuration supports this.
 
 Confirm the estimated missing audio and check free space before the first
 internet download. Cancel to pause and retain the previous library. Artwork,

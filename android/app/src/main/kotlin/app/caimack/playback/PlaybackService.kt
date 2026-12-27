@@ -27,7 +27,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -131,10 +130,6 @@ class PlaybackService : MediaLibraryService() {
         musicHaptics = app.caimack.haptics.AudioHaptics(app.caimack.haptics.AndroidAudioHapticFactory, container.haptics::reportMusicStatus)
         val data = OkHttpDataSource.Factory(container.http)
         nextTrackPreload = NextTrackPreload(this, container.streamCache, container.http) { container.connect.isRemote }
-        val local = ResolvingDataSource.Factory(container.downloads.playback) { spec ->
-            val id = spec.key?.takeIf { it.startsWith("sync:") }?.removePrefix("sync:")
-            id?.let { container.syncStore.audio(it) }?.let(spec::withUri) ?: spec
-        }
         val errors = object : DefaultLoadErrorHandlingPolicy(NETWORK_RETRIES) {
             override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 val response = info.exception as? HttpDataSource.InvalidResponseCodeException
@@ -149,7 +144,7 @@ class PlaybackService : MediaLibraryService() {
 
         val player = ExoPlayer.Builder(this)
             .setLoadControl(nextTrackPreload.loadControl())
-            .setMediaSourceFactory(container.streamCache.playbackFactory(local, errors, container.downloads))
+            .setMediaSourceFactory(container.streamCache.playbackFactory(container.downloads.playback, errors, container.downloads))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setHapticChannelsMuted(!container.haptics.musicEnabled.value).build(),
@@ -314,8 +309,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(ignored: Player, events: Player.Events) {
                 nextTrackPreload.update(player)
                 if (queueEdited && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
-                    signals.retainImpressions(player.radioEntries(signals).values.mapTo(hashSetOf()) { it.impressionId })
-                    for (index in 0 until player.mediaItemCount) player.getMediaItemAt(index).radioEntry()?.let(signals::accept)
+                    signals.tracker.retainImpressions(player.radioEntries(signals).values.mapTo(hashSetOf()) { it.impressionId })
                 }
                 if (queueEdited || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     queueEdited = false
@@ -515,7 +509,6 @@ class PlaybackService : MediaLibraryService() {
                 container.downloads.state, container.downloads.library.revision, container.syncStore.catalogRevision
             ) { manual, _, _ ->
                 buildMap {
-                    if (container.syncStore.active) container.syncStore.index.files.forEach { (id, file) -> put(id, file.fileHash) }
                     manual.forEach { (id, entry) -> if (entry.done) put(id, entry.download.request.id) }
                     container.downloads.libraryEntries().forEach { entry ->
                         if (entry.done) put(entry.track!!.id, entry.download.request.id)
@@ -672,10 +665,6 @@ class PlaybackService : MediaLibraryService() {
                 .setStreamKeys(request.streamKeys)
                 .setTag(request.id)
                 .build()
-        }
-        container.syncStore.audio(item.mediaId, localVersion)?.let { uri ->
-            return item.buildUpon().setUri(uri).setMimeType(null).setCustomCacheKey("sync:${item.mediaId}")
-                .setStreamKeys(emptyList()).setTag(null).build()
         }
 
         val quality = container.settings.value.quality

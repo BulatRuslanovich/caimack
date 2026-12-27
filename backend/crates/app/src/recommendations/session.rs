@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::listener::BROWSED_SOURCES;
 
 // Bounded by user and time using ix_playback_events_user_id_occurred_at.
-// Older clients without a session ID follow the latest device's session.
+// Offline radio preparation uses the most recent device session.
 pub(super) async fn load(db: &PgPool, user: Uuid, session: Option<Uuid>) -> sqlx::Result<Vec<Event>> {
     let rows = sqlx::query!(
         r#"SELECT e.track_id AS "track_id!", e.type AS kind, e.occurred_at,
@@ -124,9 +124,9 @@ mod tests {
         let attempt = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO recommendation_impressions
-            (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,
+            (id,request_id,user_id,track_id,explore,features,created_at,
              radio_mode,radio_session_id,attempt_id,started_at,measured,listened_seconds)
-            VALUES($1,$1,$2,$3,'radio',0,true,0.5,'{}',now(),'personal',$4,$5,now(),true,180)",
+            VALUES($1,$1,$2,$3,true,'{}',now(),'personal',$4,$5,now(),true,180)",
         )
         .bind(impression)
         .bind(user)

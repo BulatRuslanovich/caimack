@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   audiobookClockOffset,
   audiobookTarget,
-  journalKey,
   mergeJournalEntry,
   pausedAudiobookTarget,
   persistProgressEntry,
@@ -130,7 +129,7 @@ describe("audiobook progress journal", () => {
     expect(mergeJournalEntry(acknowledged, pending)).toBe(acknowledged);
   });
 
-  it("keeps separate pending books and reads progress created before the storage change", () => {
+  it("keeps pending progress separate by account and book", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       get length() {
@@ -141,15 +140,14 @@ describe("audiobook progress journal", () => {
       setItem: (key: string, value: string) => storage.set(key, value),
     });
 
-    const legacy = { progress: at("1_1", 5000, 1000), pending: true };
-    storage.set(journalKey("account"), JSON.stringify({ first: legacy }));
+    const otherAccount = { progress: at("1_1", 5000, 1000), pending: true };
     const next = { progress: at("1_2", 1000, 1100), pending: true };
     const other = { progress: at("1_3", 2000, 1200), pending: true };
     persistProgressEntry("account", "first", next);
     persistProgressEntry("account", "second", other);
-    persistProgressEntry("other-account", "first", legacy);
+    persistProgressEntry("other-account", "first", otherAccount);
     expect(readProgressJournal("account")).toEqual({ first: next, second: other });
-    expect(readProgressJournal("other-account")).toEqual({ first: legacy });
+    expect(readProgressJournal("other-account")).toEqual({ first: otherAccount });
   });
 
   it("calibrates new events against the server without using slow or unsupported samples", () => {

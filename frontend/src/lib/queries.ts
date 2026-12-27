@@ -80,13 +80,6 @@ export const queries = {
 
   tasteRules: () => queryOptions({ queryKey: ["tasteRules"], queryFn: () => api.tasteRules() }),
 
-  recommendationStats: (days: number) =>
-    queryOptions({
-      queryKey: ["recommendationStats", days],
-      queryFn: () => api.recommendationStats(days),
-      placeholderData: keepPreviousData,
-    }),
-
   recap: () =>
     queryOptions({
       queryKey: ["recap"],

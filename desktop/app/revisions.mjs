@@ -32,7 +32,7 @@ export const stateFields = [
   "stateRevision",
 ];
 
-export function verifyOwner(status, user, binding, legacy = false) {
+export function verifyOwner(status, user, binding) {
   if (
     !uuid.test(status?.serverId ?? "") ||
     (binding && binding !== status.serverId) ||
@@ -40,10 +40,9 @@ export function verifyOwner(status, user, binding, legacy = false) {
   )
     throw new Error("The server or account changed. Check the connection.");
   if (
-    !legacy &&
-    (status.statusVersion !== 1 ||
-      !version(status.catalogRevision) ||
-      !version(status.stateRevision))
+    status.statusVersion !== 1 ||
+    !version(status.catalogRevision) ||
+    !version(status.stateRevision)
   )
     throw new Error("Unsupported or incomplete synchronization status.");
   return status;

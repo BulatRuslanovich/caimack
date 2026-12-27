@@ -151,7 +151,7 @@ export interface ProgressEntry {
 
 export type ProgressJournal = Record<string, ProgressEntry>;
 
-export function journalKey(userId: string) {
+function journalKey(userId: string) {
   return `caimack-audiobook-progress:${userId}`;
 }
 
@@ -160,20 +160,20 @@ function entryKey(userId: string, bookId: string) {
 }
 
 export function isJournalKey(userId: string, key: string | null) {
-  return key === journalKey(userId) || Boolean(key?.startsWith(`${journalKey(userId)}:`));
+  return Boolean(key?.startsWith(`${journalKey(userId)}:`));
 }
 
 export function readProgressJournal(userId: string): ProgressJournal {
   try {
     const prefix = `${journalKey(userId)}:`;
-    const legacy = JSON.parse(localStorage.getItem(journalKey(userId)) ?? "{}") as ProgressJournal;
+    const journal: ProgressJournal = {};
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key?.startsWith(prefix)) continue;
       const current = localStorage.getItem(key);
-      if (current) legacy[key.slice(prefix.length)] = JSON.parse(current) as ProgressEntry;
+      if (current) journal[key.slice(prefix.length)] = JSON.parse(current) as ProgressEntry;
     }
-    return legacy;
+    return journal;
   } catch {
     return {};
   }

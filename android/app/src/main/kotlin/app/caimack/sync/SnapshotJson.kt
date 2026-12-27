@@ -7,7 +7,6 @@ import java.util.AbstractMap.SimpleImmutableEntry
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.CompositeDecoder
@@ -55,25 +54,16 @@ internal class SnapshotJson(private val json: Json) {
     }
 
     private object DetailsSerializer : KSerializer<JsonElement> {
-        override val descriptor = MapSerializer(String.serializer(), JsonElement.serializer()).nullable.descriptor
+        override val descriptor = MapSerializer(String.serializer(), JsonObject.serializer()).descriptor
 
         override fun deserialize(decoder: Decoder): JsonElement {
-            if (!decoder.decodeNotNullMark()) {
-                decoder.decodeNull()
-                return JsonNull
-            }
             val values = linkedMapOf<String, String>()
             decoder.readObject(descriptor) { id, map, index ->
                 require(id !in values) { "Duplicate track detail" }
                 // Validate the reference while this one value is in memory.
-                // Legacy exports may explicitly mark an absent detail as null.
-                val value = map.decodeSerializableElement(descriptor, index, JsonElement.serializer())
-                if (value != JsonNull) {
-                    val reference = value.jsonObject["trackId"]
-                    require(reference == null || reference == JsonNull || reference == JsonPrimitive(id)) {
-                        "Mismatched track detail"
-                    }
-                }
+                val value = map.decodeSerializableElement(descriptor, index, JsonObject.serializer())
+                val reference = value["trackId"]
+                require(reference == null || reference == JsonPrimitive(id)) { "Mismatched track detail" }
                 values[id] = value.toString()
             }
             return JsonObject(EncodedMap((decoder as JsonDecoder).json, values))

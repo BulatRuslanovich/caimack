@@ -334,8 +334,7 @@ class AppContainer(context: Context) {
         { server.url.value?.toString() },
         { synchronizedTracks() + downloads.tracks() },
         syncStore::catalogView,
-        { (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" } },
-        legacyArtworkDirectory = File(context.filesDir, "downloaded-artwork")) }
+        { (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" } }) }
 
     val accountKey: String?
         get() = (session.state.value as? SessionState.SignedIn)?.let { "${server.url.value}|${it.user.id}" }
@@ -367,7 +366,7 @@ class AppContainer(context: Context) {
             val songs = entries.values.filter { it.done && downloads.visible(it) }.mapNotNull { it.track }
             val all = (synced + privateTracks + songs).distinctBy { it.id }
             val result = app.caimack.playback.LocalLibrary(owner, all.mapTo(hashSetOf()) { it.id }, synced,
-                downloadedCatalog.availableCollections(all), syncStore.audioBytes(), all)
+                downloadedCatalog.availableCollections(all), all)
             syncStore.reportAvailable(synced.size)
             if (owner == accountKey) result else app.caimack.playback.LocalLibrary()
         }.stateIn(scope, SharingStarted.Eagerly, app.caimack.playback.LocalLibrary())
@@ -449,7 +448,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    fun locallyAvailable(id: String): Boolean = downloads.completed(id) != null || syncStore.audio(id) != null
+    fun locallyAvailable(id: String): Boolean = downloads.completed(id) != null
     fun playable(tracks: List<Track>): List<Track> = if (libraryCache.offline.value) tracks.filter { locallyAvailable(it.id) } else tracks
 
 
@@ -657,7 +656,6 @@ class AppContainer(context: Context) {
                 val session = request.sessionId ?: if (mode == "autoplay") listeningSession else java.util.UUID.randomUUID().toString()
                 val batch = api.radio(request.copy(
                     sessionId = session,
-                    radioClient = "android",
                     transitionFromTrackId = request.transitionFromTrackId ?: request.seedTrackId,
                 )).copy(mode = mode, sessionId = session)
                 if (batch.tracks.isEmpty() && downloaded) return@withTimeout offlineRadio(request)

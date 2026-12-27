@@ -18,7 +18,6 @@
     <string name="sync_ready">Synchronized</string>
     <string name="sync_actions_sent">Changes sent. Files will be checked during the next full sync.</string>
     <string name="sync_wrong_owner">The server, account or destination changed. Check the address and sign in again.</string>
-    <string name="sync_update_server">Update Caimack on the server to sync over the internet.</string>
     <string name="sync_bad_certificate">Cannot verify the HTTPS connection. Check the certificate and server address.</string>
     <string name="sync_conflict">The library changed during synchronization. Try again later.</string>
     <string name="sync_invalid">The server returned incomplete or unsupported data. Check the server version and retry.</string>

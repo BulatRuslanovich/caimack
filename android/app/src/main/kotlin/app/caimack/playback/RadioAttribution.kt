@@ -38,6 +38,6 @@ internal fun RadioBatch.radioEntries(): Map<String, RadioEntry> {
 internal fun Player.radioEntries(signals: Signals): Map<String, RadioEntry> = buildMap {
     for (index in 0 until mediaItemCount) {
         val entry = getMediaItemAt(index).radioEntry() ?: continue
-        put(index.toString(), signals.tracker.snapshot(entry).copy(accepted = signals.accepted(entry)))
+        put(index.toString(), signals.tracker.snapshot(entry))
     }
 }

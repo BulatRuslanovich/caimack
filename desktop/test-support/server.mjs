@@ -49,7 +49,6 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     routes: [],
     stateRevision: "s1",
     catalogRevision: "c1",
-    modern: false,
     gzip: false,
     traffic: [],
     tag: "first",
@@ -61,7 +60,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     vectorRequests: [],
     vectorVersion: sha("empty vectors"),
     streamRequests: [],
-    hlsPrefix: "",
+    hlsPrefix: "c".repeat(64) + "/",
     hlsStatuses: [],
     masterRequests: 0,
     actions: new Map(),
@@ -424,7 +423,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       );
     if (path === "/api/favorites")
       return json(pagina(state.favorite ? [currentTrack()] : []));
-    if (path === "/api/sync/status" && state.modern)
+    if (path === "/api/sync/status")
       return json(revisions, state.statusCode ?? 200);
     if (path === "/api/sync/state") {
       if (url.searchParams.get("catalogRevision") !== state.catalogRevision)
@@ -442,39 +441,26 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         ...state.override,
       });
     }
-    if (path === "/api/sync/identity")
-      return json({ serverId, userId: user.id });
     if (path === "/api/sync/snapshot")
       return json(
         {
           protocol: 1,
           serverId,
-          user: account,
+          ...personal,
           tracks: state.present ? [currentTrack()] : [],
           files: state.present && !state.malformed ? [file()] : [],
           albums: [],
           artists: [],
-          playlists: [],
           genres: [],
-          savedLibrary: [],
-          libraryFolders: [],
-          libraryOrder: {},
-          playlistTracks: {},
           generatedAt: "2026-01-01T00:00:00Z",
-          assets: [],
+          assets: state.assets ?? [],
           vectorVersion: state.vectorVersion,
           lyrics: state.details ?? (state.present ? { [track.id]: text } : {}),
           waveforms: state.present ? { [track.id]: { peaks: [1, 2] } } : {},
-          radio: { tracks: [] },
-          mixes: {},
-          ...(state.modern && {
-            ...personal,
-            assets: state.assets ?? [],
-            ...state.snapshotOverride,
-          }),
+          ...state.snapshotOverride,
         },
         200,
-        state.modern && !state.noHeaders
+        !state.noHeaders
           ? {
               "X-Caimack-Catalog-Revision":
                 state.headerRevision ?? state.catalogRevision,

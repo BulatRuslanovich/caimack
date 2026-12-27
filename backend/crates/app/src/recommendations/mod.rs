@@ -14,7 +14,6 @@ pub mod recap;
 pub mod rules;
 mod session;
 pub mod sound;
-pub mod stats;
 
 use serde::Serialize;
 use serde_with::skip_serializing_none;

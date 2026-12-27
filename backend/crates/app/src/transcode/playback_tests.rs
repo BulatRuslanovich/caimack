@@ -129,7 +129,7 @@ async fn replacement_changes_the_catalog_and_every_hls_resource_under_the_same_i
     let before = streaming::hls_master(&db, &storage, &queue, id, low, true).await?;
     assert!(before.playlist.unwrap().contains(&format!("{old}/low/{HLS_INDEX}")));
     let original = streaming::open_track(&db, &storage, id).await?;
-    let first = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, Some(&old)).await?;
+    let first = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, &old).await?;
     std::fs::write(storage.resolve("music/new.flac")?, b"replacement")?;
     sqlx::query("UPDATE tracks SET content_hash=$2, file_path='music/new.flac', media_cache_hash=NULL WHERE id=$1")
         .bind(id)
@@ -148,16 +148,14 @@ async fn replacement_changes_the_catalog_and_every_hls_resource_under_the_same_i
     assert!(after.playlist.unwrap().contains(&format!("{new}/low/{HLS_INDEX}")));
 
     // Deliberately keep the old hash cached to simulate delayed invalidation.
-    for version in [Some(new.as_str()), None] {
-        let mut asset = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, version).await?;
-        assert_ne!(first.etag, asset.etag);
-        body.clear();
-        asset.source.file.read_to_string(&mut body).await?;
-        assert_eq!(body, "second");
-    }
+    let mut asset = streaming::hls_asset(&db, &storage, &hashes, id, low, HLS_MEDIA, &new).await?;
+    assert_ne!(first.etag, asset.etag);
+    body.clear();
+    asset.source.file.read_to_string(&mut body).await?;
+    assert_eq!(body, "second");
     for file in [HLS_INDEX, HLS_MEDIA] {
         assert!(matches!(
-            streaming::hls_asset(&db, &storage, &hashes, id, low, file, Some(&old)).await,
+            streaming::hls_asset(&db, &storage, &hashes, id, low, file, &old).await,
             Err(crate::AppError::NotFound(_))
         ));
     }
