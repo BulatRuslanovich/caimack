@@ -93,8 +93,12 @@ and playback history are saved to that account.
 
 ## Run checks
 
-Install the web dependencies before running Make checks. Run web tests from a
-full checkout because palette tests also read Android source files.
+Focus automated tests on application behavior. Check what actions do, what
+data survives a restart, and which actions and states are accessible. Review
+appearance manually. Keep CSS classes, exact geometry, colors, screenshots
+and animation frames out of test assertions.
+
+Install the web dependencies before running Make checks.
 Run Cargo from `backend/` so it uses [the workspace defaults](../backend/.cargo/config.toml).
 Builds use the checked-in query metadata even when the database is offline.
 `make sqlx` overrides this setting to refresh the metadata. It requires a
@@ -126,7 +130,7 @@ sides. An unavailable Git base triggers a full run.
 [Web](../.github/workflows/frontend-ci.yml) and [Desktop](../.github/workflows/desktop-ci.yml)
 run independently. Changes under `frontend/` trigger both because the desktop
 renderer uses the web sources. Changes confined to `desktop/` trigger only
-Desktop. Changes to Android's `Theme.kt` also run the web palette tests.
+Desktop. Changes confined to Android's `Theme.kt` trigger only Android.
 
 A new push can replace an older check for the same component. Unrelated
 checks continue. A new pull request revision replaces the entire previous

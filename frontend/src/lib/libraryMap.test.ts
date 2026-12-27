@@ -20,13 +20,6 @@ import {
 } from "@/lib/libraryMap";
 
 describe("map view", () => {
-  it("fits the unit square into the middle of a wide canvas", () => {
-    const view = fitView(800, 400);
-
-    expect(toScreen({ x: 0, y: 0 }, view, 400)).toEqual({ x: 200, y: 0 });
-    expect(toScreen({ x: 1, y: 1 }, view, 400)).toEqual({ x: 600, y: 400 });
-  });
-
   it("keeps the spot under the cursor in place while zooming", () => {
     const view = fitView(500, 500);
     const cursor = { x: 120, y: 340 };
@@ -38,18 +31,6 @@ describe("map view", () => {
     const after = toScreen(under, zoomed, 500);
     expect(after.x).toBeCloseTo(cursor.x);
     expect(after.y).toBeCloseTo(cursor.y);
-  });
-
-  it("fills the canvas with the tracks themselves when their bounds are known", () => {
-    const view = fitView(1000, 500, { minX: 0.4, minY: 0.4, maxX: 0.6, maxY: 0.5 });
-
-    const middle = toScreen({ x: 0.5, y: 0.45 }, view, 500);
-    expect(middle.x).toBeCloseTo(500);
-    expect(middle.y).toBeCloseTo(250);
-
-    const top = toScreen({ x: 0.5, y: 0.4 }, view, 500);
-    expect(top.y).toBeGreaterThanOrEqual(40);
-    expect(top.y).toBeLessThan(80);
   });
 
   it("stops zooming at the limit", () => {
@@ -175,19 +156,6 @@ describe("flight", () => {
     expect(start.panX).toBeCloseTo(from.panX);
     expect(end.k).toBeCloseTo(to.k);
     expect(end.panY).toBeCloseTo(to.panY);
-  });
-
-  it("pulls back mid-way across a long jump", () => {
-    expect(flight(from, to, 0.5, 800, 400).k).toBeLessThan(from.k);
-  });
-
-  it("zooms in place when the centre stays put", () => {
-    const near = centreOn({ x: 0.5, y: 0.5 }, 8, 800, 400);
-    const middle = flight(fitView(800, 400), near, 0.5, 800, 400);
-
-    expect(toScreen({ x: 0.5, y: 0.5 }, middle, 400).x).toBeCloseTo(400);
-    expect(middle.k).toBeGreaterThan(1);
-    expect(middle.k).toBeLessThan(8);
   });
 });
 

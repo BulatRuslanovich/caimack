@@ -113,7 +113,7 @@ class QueueDragUiTest {
         compose.mainClock.autoAdvance = true
     }
 
-    @Test fun releasedRowDoesNotFlyBackWhileWaitingForThePlayerOrAfterAcknowledgement() {
+    @Test fun queueReorderIsAppliedBeforePlayerAcknowledgement() {
         var source by mutableStateOf((0 until 60).map {
             Track("track-$it", "Track $it", "artist", "Artist", durationSeconds = 180)
         })
@@ -153,16 +153,13 @@ class QueueDragUiTest {
         }
         compose.waitForIdle()
         holdAtEdge(33, top = true)
-        val viewport = compose.onNodeWithTag("queue-scroll").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("queue-scroll").performTouchInput { up() }
-        // Check every few frames throughout the delayed reply, not just the
-        // final order after the row has had time to jump back and return.
-        repeat(45) {
-            compose.mainClock.advanceTimeBy(16)
-            val bounds = compose.onNodeWithTag("queue-row:33").fetchSemanticsNode().boundsInRoot
-            assertEquals("The dropped row must stay at the top on frame $it", viewport.top, bounds.top, 2f)
-            compose.runOnIdle { assertEquals(33, ordering.entries.first().key) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertNotNull(ordering.pending)
+            assertEquals(33, ordering.entries.first().key)
         }
+        compose.mainClock.advanceTimeBy(600)
         compose.runOnIdle {
             assertNull(ordering.pending)
             assertEquals("track-33", source.first().id)

@@ -3,11 +3,10 @@
 import { Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { coverTile } from "./covers";
-import { GalaxyCamera } from "./galaxyCamera";
 import { GalaxyCatalog, type GalaxyStar } from "./galaxyCatalog";
 import { GalaxyNavigation } from "./galaxyNavigation";
 import type { GalaxyContent } from "./galaxyObjects";
-import { OrbitGroup, visibleCovers, visibleOrbits } from "./galaxyOrbits";
+import { OrbitGroup } from "./galaxyOrbits";
 import { createGalaxyOverlay } from "./galaxyOverlay";
 
 vi.mock("./covers", () => ({ coverTile: vi.fn(() => null) }));
@@ -31,7 +30,6 @@ function star(index: number, x: number, y: number): GalaxyStar {
     },
   };
 }
-const origin = new Vector3();
 const first = star(0, 55, 0);
 const second = star(1, 0, 100);
 const third = star(2, -145, -22);
@@ -53,70 +51,9 @@ describe("track orbits", () => {
     expect(hidden.map((o) => o.star)).toEqual([second, third]);
     const reordered = candidates.map((s) => ({ ...s, index: s.index + 1 }));
     const restored = group.project(focus, reordered, project, visible);
-    expect(restored.map((o) => o.path)).toEqual(start.map((o) => o.path));
+    expect(restored.map((o) => o.star.point.id)).toEqual(start.map((o) => o.star.point.id));
     group.clear();
     expect(group.project(focus, candidates, project, visible)[0].star).toBe(extra);
-  });
-
-  it("can show nearby artwork on its own without obscuring a focused track", () => {
-    const art = neighbours.map((s) => ({ ...s, point: { ...s.point, hasCover: true } }));
-    const candidates = [first, ...art, ...art];
-    expect(visibleCovers(candidates, project, visible).map((s) => s.star)).toEqual(art);
-    const focus = project(first.position);
-    const covers = visibleCovers(candidates, project, (p) => p.y < 250, focus);
-    expect(covers.map((s) => s.star)).toEqual([art[2]]);
-  });
-
-  it("only draws circles through real, separated, visible neighbours", () => {
-    const orbits = visibleOrbits(
-      origin,
-      [star(3, 0, 0), star(4, 4, 0), first, first, second, third],
-      project,
-      visible,
-    );
-    expect(orbits.map((o) => o.star)).toEqual(neighbours);
-    for (const { star, at, path } of orbits) {
-      expect(path[0]).toEqual(project(star.position));
-      expect(at).toEqual(path[0]);
-    }
-    expect(visibleOrbits(origin, [], project, visible)).toEqual([]);
-  });
-
-  it("removes the entire orbit if its track is clipped, behind a control or overlaps the centre", () => {
-    const blocked = visibleOrbits(origin, neighbours, project, (p) => p.x < 250);
-    expect(blocked.some((o) => o.star === first)).toBe(false);
-    const all = visibleOrbits(origin, neighbours, project, visible);
-    expect(blocked[0].path).toEqual(all[1].path);
-    expect(visibleOrbits(origin, [first], (p) => (p.x > 50 ? null : project(p)), visible)).toEqual(
-      [],
-    );
-    expect(visibleOrbits(origin, [first], (p) => (p.x < -40 ? null : project(p)), visible)).toEqual(
-      [],
-    );
-    expect(visibleOrbits(origin, [first], project, (p) => p.x !== 200)).toEqual([]);
-    expect(visibleOrbits(origin, [star(5, 2, 2)], project, visible)).toEqual([]);
-  });
-
-  it("keeps every marker on its orbit in perspective as the camera moves", () => {
-    const camera = new GalaxyCamera();
-    camera.resize(800, 600, origin, [origin]);
-    camera.apply(camera.focus(origin, 0.035));
-    const stars = neighbours.map((s) => ({
-      ...s,
-      position: s.position.clone().multiplyScalar(0.0004),
-    }));
-    let seen = 0;
-    for (let i = 0; i < 60; i++) {
-      camera.rotate(0.11, 0, origin);
-      const projection = camera.project();
-      const orbits = visibleOrbits(origin, stars, projection, visible);
-      for (const orbit of orbits) {
-        expect(orbit.path[0]).toEqual(projection(orbit.star.position));
-        expect(orbit.at).toEqual(orbit.path[0]);
-        seen++;
-      }
-    }
-    expect(seen).toBeGreaterThan(60);
   });
 
   it("keeps a track clickable while artwork is unavailable and removes it behind controls", () => {
@@ -170,20 +107,14 @@ describe("track orbits", () => {
     const draw = () => overlay.draw(nav, content, false, 0, false);
     draw();
     expect(coverTile).toHaveBeenCalledWith(song, expect.any(Function));
-    expect(context.moveTo).toHaveBeenCalledWith(at.x, at.y);
-    expect(context.arc).toHaveBeenCalledWith(at.x, at.y, expect.any(Number), 0, Math.PI * 2);
-    expect(context.fill).toHaveBeenCalledOnce();
     expect(overlay.hit(at, false)?.star.point).toBe(song);
 
     vi.mocked(coverTile).mockReturnValueOnce({} as HTMLCanvasElement);
     draw();
-    expect(context.drawImage).toHaveBeenCalledOnce();
     expect(overlay.hit({ ...at, x: at.x + 20 }, true)?.star.point).toBe(song);
 
-    context.moveTo.mockClear();
     blocked = true;
     draw();
-    expect(context.moveTo).not.toHaveBeenCalled();
     expect(overlay.hit(at, true)).toBeUndefined();
   });
 });

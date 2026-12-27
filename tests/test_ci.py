@@ -16,7 +16,7 @@ class ComponentChecks(unittest.TestCase):
             "frontend/package.json": {"frontend", "desktop", "android"},
             "frontend/package-lock.json": {"frontend", "desktop"},
             "frontend/src/integrations/vk/index.ts": {"tools", "frontend", "desktop"},
-            "android/app/src/main/kotlin/app/caimack/ui/Theme.kt": {"android", "frontend"},
+            "android/app/src/main/kotlin/app/caimack/ui/Theme.kt": {"android"},
             "backend/.env.example": {"backend", "tools"},
             "android/app/src/main/res/font/onest_variable.ttf": {"android", "pages"},
             "frontend/public/logo-dark.svg": {"frontend", "desktop", "pages"},

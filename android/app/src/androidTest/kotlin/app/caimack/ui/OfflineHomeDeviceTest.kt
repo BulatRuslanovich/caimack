@@ -3,7 +3,6 @@ package app.caimack.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.media3.exoplayer.scheduler.Requirements
@@ -30,7 +29,7 @@ class OfflineHomeDeviceTest {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
 
-    @Test fun downloadedBookCoverRefreshesOnTheOpenScreenAfterReconnect() {
+    @Test fun reconnectRefreshesDownloadedBookCoverWithoutDownloadingAudioAgain() {
         check(compose.activity.packageName.endsWith(".uitest"))
         val container = (compose.activity.application as CaimackApp).container
         val originalHttp = container.connectionPreferences.allowLocalHttp.value
@@ -50,12 +49,12 @@ class OfflineHomeDeviceTest {
         }
         val colors = listOf(Color.rgb(218, 17, 66), Color.rgb(15, 119, 217))
         val images = colors.map(::png)
-        fun awaitCover(color: Int) {
+        fun awaitCover(version: Int) {
             compose.waitUntil(8_000) {
-                val screen = compose.onRoot().captureToImage().asAndroidBitmap()
-                (0 until screen.height step 8).sumOf { y ->
-                    (0 until screen.width step 8).count { x -> screen.getPixel(x, y) == color }
-                } > 40
+                val url = container.audiobookStore.cover(book()) ?: return@waitUntil false
+                if (!url.startsWith("file:")) return@waitUntil false
+                val file = java.io.File(java.net.URI(url))
+                file.isFile && file.readBytes().contentEquals(images[version - 1])
             }
         }
         MockWebServer().use { web ->
@@ -91,7 +90,7 @@ class OfflineHomeDeviceTest {
                 compose.waitUntil(15_000) { book().id in container.audiobookStore.state.value.downloaded }
                 compose.onNode(hasText(compose.activity.getString(R.string.nav_audiobooks)) and hasClickAction()).performClick()
                 awaitText(book().title)
-                awaitCover(colors.first())
+                awaitCover(1)
                 fun disconnect() {
                     online.set(false)
                     runBlocking { container.api.homeFeed() }
@@ -99,14 +98,14 @@ class OfflineHomeDeviceTest {
                     compose.waitUntil(8_000) { !container.audiobookStore.state.value.online }
                 }
                 disconnect()
-                awaitCover(colors.first())
+                awaitCover(1)
                 version.set(2)
                 online.set(true)
                 container.refreshLibraryConnection()
-                awaitCover(colors.last())
+                awaitCover(2)
                 disconnect()
                 check(container.audiobookStore.cover(book())?.startsWith("file:") == true)
-                awaitCover(colors.last())
+                awaitCover(2)
                 check(audioRequests.get() == 1)
             } finally {
                 online.set(true)

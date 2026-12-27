@@ -72,44 +72,7 @@ class MiniPlayerGestureTest {
         }
     }
 
-    private fun x(key: String) = compose.onNodeWithTag("mini-track-$key", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
-
-    @Test fun dragHandsItsPositionToIncomingTextAndKeepsCoverAndButtonsStill() = withPlayer {
-        val resting = x("0:first")
-        val controls = compose.onNodeWithTag("mini-player-controls", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val cover = compose.onNodeWithTag("mini-player-cover").fetchSemanticsNode().boundsInRoot
-        val width = compose.onNodeWithTag("mini-player-tracks", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
-        compose.onNodeWithTag("mini-player").performTouchInput {
-            down(center)
-            advanceEventTime(300)
-            moveBy(Offset(-width * 0.7f, 0f))
-        }
-        compose.mainClock.advanceTimeByFrame()
-        val dragged = x("0:first")
-        assertTrue("The text should follow the drag: $resting -> $dragged", dragged < resting - 20)
-        assertTrue(x("1:second") > resting)
-        assertEquals(controls, compose.onNodeWithTag("mini-player-controls", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
-        assertEquals(cover, compose.onNodeWithTag("mini-player-cover").fetchSemanticsNode().boundsInRoot)
-        compose.onNodeWithTag("mini-player").performTouchInput { up() }
-        compose.mainClock.advanceTimeByFrame()
-        assertEquals(listOf(1), jumps)
-        assertEquals(dragged, x("0:first"), 2f)
-        var previous = x("1:second")
-        repeat(6) {
-            compose.mainClock.advanceTimeBy(60)
-            val current = x("1:second")
-            assertTrue("The incoming track must not restart its slide", current <= previous + 0.5f)
-            previous = current
-            assertEquals(controls, compose.onNodeWithTag("mini-player-controls", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot)
-            assertEquals(cover, compose.onNodeWithTag("mini-player-cover").fetchSemanticsNode().boundsInRoot)
-        }
-        assertEquals(resting, x("1:second"), 0.5f)
-        compose.onNodeWithTag("mini-track-0:first", useUnmergedTree = true).assertDoesNotExist()
-        assertEquals(0, opened)
-    }
-
     @Test fun aShortSwipeHeldBeforeReleaseReturnsWithoutChangingTheTrack() = withPlayer {
-        val resting = x("0:first")
         val width = compose.onNodeWithTag("mini-player-tracks", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         compose.onNodeWithTag("mini-player").performTouchInput {
             down(center)
@@ -117,12 +80,9 @@ class MiniPlayerGestureTest {
             advanceEventTime(500)
         }
         compose.mainClock.advanceTimeByFrame()
-        assertTrue("The text should move before the cancelled release", x("0:first") < resting)
         compose.onNodeWithTag("mini-player").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(300)
         assertTrue(jumps.isEmpty())
-        assertEquals(resting, x("0:first"), 0.5f)
-        compose.onNodeWithTag("mini-track-1:second", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun repeatedSwipesFollowTheWholeQueueInBothDirectionsAndPlayPauseStillWorks() = withPlayer {
@@ -141,7 +101,6 @@ class MiniPlayerGestureTest {
         compose.onNodeWithContentDescription(context.getString(R.string.action_pause)).performClick()
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle { assertFalse(state.playing) }
-        compose.onNodeWithContentDescription(context.getString(R.string.player_next)).assertDoesNotExist()
         assertEquals(0, opened)
     }
 }

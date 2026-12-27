@@ -8,7 +8,6 @@ import {
   levels,
   parseWinter,
   preset,
-  pressingFilter,
   recordedMinutes,
   WINTER_KEY,
   winterTokens,
@@ -36,13 +35,6 @@ describe("winter settings", () => {
     expect(parseWinter(null)).toEqual(preset("cozy"));
     expect(parseWinter("festive no-unknown")).toEqual(preset("cozy"));
     expect(winterTokens(preset("minimal"))).toBe("minimal no-garland no-snow no-drifts");
-  });
-
-  it("uses one pressing across tracks and the album page", () => {
-    expect(pressingFilter({ id: "one", albumId: "album" })).toBe(pressingFilter({ id: "album" }));
-    expect(
-      new Set(Array.from({ length: 10 }, (_, i) => pressingFilter({ id: String(i) }))).size,
-    ).toBe(5);
   });
 
   it("counts only recorded days from the previous year across week boundaries", () => {

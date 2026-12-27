@@ -14,11 +14,7 @@ SHARED = (WORKFLOWS + "ci.yml", WORKFLOWS + "checks.yml", "scripts/ci/*")
 # fnmatchcase matches nested paths too. Renames contribute both the old and new names.
 PATHS = {
     "backend": ("backend/*", "db/*", WORKFLOWS + "backend-ci.yml"),
-    "frontend": (
-        "frontend/*", WORKFLOWS + "frontend-ci.yml",
-        # themePalettes.test.ts compares the web palette with the Android source.
-        "android/app/src/main/kotlin/app/caimack/ui/Theme.kt",
-    ),
+    "frontend": ("frontend/*", WORKFLOWS + "frontend-ci.yml"),
     # Vite builds the desktop renderer from the web sources and dependencies.
     "desktop": ("desktop/*", "frontend/*", WORKFLOWS + "desktop-ci.yml", WORKFLOWS + "desktop-release.yml"),
     "android": ("android/*", "frontend/package.json", WORKFLOWS + "android-*.yml", "scripts/release/check_media3.py"),

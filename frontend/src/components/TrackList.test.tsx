@@ -52,7 +52,7 @@ const tracks = ["First", "Second"].map(
 beforeEach(() => sortable.mockClear());
 
 describe("catalog track rows", () => {
-  it("keeps full names available and only offsets the heading for rows with artwork", () => {
+  it("exposes track metadata and actions", () => {
     const track = {
       ...tracks[0],
       title: "Над крышами старого города (длинная концертная версия)",
@@ -62,15 +62,8 @@ describe("catalog track rows", () => {
     const markup = renderToStaticMarkup(<TrackList tracks={[track]} />);
     expect(markup).toContain(`title="${track.title}"`);
     expect(markup).toContain(`title="${track.albumTitle}"`);
-    expect(markup).toContain("track-heading-with-cover");
-    const plain = renderToStaticMarkup(<TrackList tracks={[track]} showCover={false} />);
-    expect(plain).not.toContain("track-heading-with-cover");
-  });
-
-  it("places the time column before the trailing track menu", () => {
-    const markup = renderToStaticMarkup(<TrackList tracks={tracks.slice(0, 1)} />);
-    expect(markup).toMatch(/>column\.duration<.*aria-label="column\.actions"/);
-    expect(markup).toMatch(/data-track-duration="true">3:00<.*aria-label="tracks\.moreActions"/);
+    expect(markup).toContain("3:00");
+    expect(markup).toContain('aria-label="tracks.moreActions"');
   });
 
   it("renders read-only catalog rows without registering drag sensors", () => {

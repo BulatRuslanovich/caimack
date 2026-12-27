@@ -402,10 +402,14 @@ class Cdp {
   send(method, params = {}) {
     const id = ++this.id;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP timed out: ${method}`));
-      }, 20000);
+      // The first navigation waits for Next.js to compile the search route.
+      const timeout = setTimeout(
+        () => {
+          this.pending.delete(id);
+          reject(new Error(`CDP timed out: ${method}`));
+        },
+        method === "Page.navigate" ? 90000 : 20000,
+      );
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timeout);
@@ -496,11 +500,6 @@ try {
     sessions.push(page);
     await page.send("Runtime.enable");
     await page.send("Page.enable");
-    await page.send("Page.addScriptToEvaluateOnNewDocument", {
-      // Effects are off by default. Enable one explicitly for the fullscreen
-      // renderer checks instead of depending on a previous browser preference.
-      source: `if (location.origin === "${frontendUrl}") localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
-    });
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -580,7 +579,7 @@ try {
     await click(tab, "Playback queue");
     const titles = () =>
       tab.eval(
-        `[...document.querySelectorAll('[data-queue-panel] .queue-row .font-semibold')].map(row => row.textContent)`,
+        `[...document.querySelectorAll('[data-queue-panel] .queue-row .queue-title')].map(row => row.textContent)`,
       );
     await until(async () => (await titles()).length === 4, "restored queue visible");
     assert.deepEqual(
@@ -860,9 +859,7 @@ try {
   await renderer.page.send("Page.bringToFront");
   await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "first track playing");
-  // The fixture uses tracks without cover images. The sleeve and the spinning
-  // disc must travel together, without restarting the current media element.
-  const opening = await renderer.page.eval(`(() => {
+  await renderer.page.eval(`(() => {
     const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
     const events = [];
     const capture = event => events.push(event.type);
@@ -874,32 +871,16 @@ try {
       delete window.finishPlayerCheck;
       return {events, advanced: !audio.paused && audio.currentTime > start};
     };
-    const artwork = document.querySelector('.player-artwork');
-    const name = getComputedStyle(artwork.querySelector('.record')).viewTransitionName;
-    artwork.click();
-    return name;
   })()`);
+  await click(renderer.page, "Open the full player");
   await until(
-    () =>
-      renderer.page.eval(
-        "!!document.querySelector('.fullscreen-player-art .record') && !document.documentElement.dataset.playerTransition",
-      ),
-    "fullscreen record finished opening",
-  );
-  assert.equal(opening, "player-record");
-  assert.equal(
-    await renderer.page.eval(
-      "getComputedStyle(document.querySelector('.fullscreen-player-art .record')).viewTransitionName",
-    ),
-    opening,
+    () => renderer.page.eval("!!document.querySelector('[data-player-fullscreen]')"),
+    "full player opened",
   );
   await click(renderer.page, "Close the full player");
   await until(
-    () =>
-      renderer.page.eval(
-        "!document.querySelector('[data-player-fullscreen]') && !document.documentElement.dataset.playerTransition",
-      ),
-    "fullscreen record returned to the player bar",
+    () => renderer.page.eval("!document.querySelector('[data-player-fullscreen]')"),
+    "full player closed",
   );
   assert.deepEqual(await renderer.page.eval("window.finishPlayerCheck()"), {
     events: [],
@@ -1069,12 +1050,6 @@ try {
     mobile: false,
   });
   await click(controller.page, "Playback queue");
-  const sidebarWidth = () =>
-    controller.page.eval("document.querySelector('.app-sidebar').getBoundingClientRect().width");
-  await until(
-    async () => (await sidebarWidth()) < 90,
-    "the navigation compacts when the queue opens",
-  );
   await click(controller.page, "Pin queue to the right");
   await until(
     () => controller.page.eval("Boolean(document.querySelector('[data-queue-panel=docked]'))"),
@@ -1082,10 +1057,6 @@ try {
   );
   await click(controller.page, "Unpin queue");
   await click(controller.page, "Close the queue");
-  await until(
-    async () => (await sidebarWidth()) > 150,
-    "the navigation expands when the queue closes",
-  );
   await controller.page.send("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 1000,
@@ -1124,7 +1095,7 @@ try {
     async () =>
       JSON.stringify(
         await controller.page.eval(
-          `[...document.querySelectorAll('[data-queue-panel] .queue-row .font-semibold')].map(row => row.textContent)`,
+          `[...document.querySelectorAll('[data-queue-panel] .queue-row .queue-title')].map(row => row.textContent)`,
         ),
       ) === JSON.stringify(shuffledTitles),
     "visible queue matches the physical shuffled sequence",
@@ -1396,16 +1367,6 @@ try {
     deviceScaleFactor: 1,
     mobile: true,
   });
-  await controller.page.eval("document.querySelector('#content').scrollTop = 10000");
-  await until(
-    () =>
-      controller.page.eval(`(() => {
-      const header = document.querySelector('[data-playlist-mobile-header]');
-      return header?.innerText.trim() === "Test playlist" &&
-        Math.abs(header.getBoundingClientRect().top - document.querySelector('#content').getBoundingClientRect().top) < 2;
-    })()`),
-    "the playlist name stays in the mobile header after scrolling",
-  );
   await click(controller.page, "Back");
   await until(
     () =>
@@ -1435,40 +1396,6 @@ try {
       ),
     "the fullscreen controller links to the actual playback source",
   );
-  await until(
-    () =>
-      controller.page.eval(
-        "Boolean(document.querySelector('canvas[data-player-effect][data-renderer]:not([data-renderer=\"unavailable\"])'))",
-      ),
-    "lazy effect renderer initialized",
-  );
-  assert.equal(
-    await controller.page.eval("document.querySelectorAll('[role=dialog] .record').length"),
-    1,
-    "fullscreen mounts one responsive record",
-  );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 1,
-    mobile: true,
-  });
-  await delay(800);
-  assert.equal(
-    await controller.page.eval("document.querySelectorAll('[role=dialog] .record').length"),
-    1,
-    "resizing preserves the same single record",
-  );
-  assert.equal(
-    await controller.page.eval("document.querySelector('[role=dialog] .record').dataset.axis"),
-    "responsive",
-  );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
   await click(controller.page, "Show lyrics");
   await until(
     () => controller.page.eval(`Boolean(document.querySelector('[data-lyric-index="19"]'))`),
@@ -1507,17 +1434,9 @@ try {
   );
   await click(controller.page, "Close the full player");
   await until(
-    () => controller.page.eval("!document.querySelector('canvas[data-player-effect]')"),
-    "fullscreen cleans up its effect canvas",
+    () => controller.page.eval("!document.querySelector('[data-player-fullscreen]')"),
+    "full player closes after browsing lyrics",
   );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  const shot = await controller.page.send("Page.captureScreenshot", { format: "png" });
-  await writeFile(join(artifacts, "controller.png"), Buffer.from(shot.data, "base64"));
   const rendererId = playback.deviceId;
   const rendererConnection = devices.get(rendererId).connectionId;
   const rendererUnavailable = () =>
@@ -1597,7 +1516,7 @@ try {
     JSON.stringify({
       passed: true,
       checks: [
-        "fullscreen record transitions keep playback running",
+        "opening and closing the full player preserves playback",
         "queued pause/play events settle without feedback",
         "automatic track advance keeps playing",
         "pausing with Next on the last track preserves listening telemetry",
@@ -1615,10 +1534,9 @@ try {
         "transfer back",
         "queue editing",
         "keyboard queue reorder and stable row identity",
-        "lazy fullscreen and effects",
-        "compact desktop navigation and a docked queue at 1120px",
-        "single responsive record",
-        "compact mobile playlist header",
+        "lazy fullscreen player",
+        "pinning and unpinning the playback queue",
+        "mobile playlist back navigation",
         "playback source across remote queue changes and failover",
         "manual lyrics browsing and return to current line",
         "fullscreen cleanup",
@@ -1627,7 +1545,6 @@ try {
         "account setting prevents automatic transfer after renderer disconnect",
         "disabling the experiment restores automatic transfer",
       ],
-      screenshot: join(artifacts, "controller.png"),
     }),
   );
 } catch (error) {

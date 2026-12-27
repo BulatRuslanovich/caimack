@@ -23,16 +23,8 @@ vi.mock("@/contexts/AudiobookContext", () => ({
 vi.mock("@/lib/useFormat", () => ({ useFormat: () => ({ totalDuration: () => "" }) }));
 vi.mock("@/lib/useShelfImpression", () => ({ useShelfImpression: () => null }));
 vi.mock("@/components/collection/RankedList", () => ({
-  RankedList: ({
-    tracks,
-    ranked,
-    density,
-  }: {
-    tracks: Track[];
-    ranked: boolean;
-    density: string;
-  }) => (
-    <ol data-density={density} data-ranked={ranked}>
+  RankedList: ({ tracks }: { tracks: Track[] }) => (
+    <ol>
       {tracks.map((track) => (
         <li key={track.id}>{track.title}</li>
       ))}
@@ -41,9 +33,7 @@ vi.mock("@/components/collection/RankedList", () => ({
 }));
 vi.mock("@/components/MediaCard", () => ({
   AlbumCard: ({ album }: { album: Album }) => <p>{album.title}</p>,
-  ArtistCard: ({ artist, bare }: { artist: Artist; bare: boolean }) => (
-    <p data-bare={bare}>{artist.name}</p>
-  ),
+  ArtistCard: ({ artist }: { artist: Artist }) => <p>{artist.name}</p>,
 }));
 vi.mock("@/components/PageHeader", () => ({
   SectionHeader: ({ title }: { title: string }) => <h2>{title}</h2>,
@@ -185,10 +175,8 @@ it("replaces the weekly chart with popular tracks, albums and artists", () => {
     /search.mostPlayedTracks.*search.mostPlayedAlbums.*search.mostPlayedArtists.*home.newArrivals/,
   );
   expect(markup).not.toContain("home.topThisWeek");
-  expect(markup).toContain('data-density="compact" data-ranked="false"');
-  expect(markup.match(/whole-card-shelf/g)).toHaveLength(2);
   expect(markup.match(/<li>Track \d+<\/li>/g)).toHaveLength(12);
   expect(markup.match(/<p>Album \d+<\/p>/g)).toHaveLength(12);
-  expect(markup.match(/<p data-bare="true">Artist \d+<\/p>/g)).toHaveLength(12);
+  expect(markup.match(/<p>Artist \d+<\/p>/g)).toHaveLength(12);
   expect(render([block("newArrivals")], [])).toContain("search.mostPlayedTracks");
 });
