@@ -42,10 +42,7 @@ export function LyricsPane({
   const getPosition = usePlayerClock();
   const { isPlaying, buffering } = usePlayerState();
 
-  const query = useQuery({
-    ...queries.lyrics(track.id),
-    refetchInterval: (query) => (query.state.data === null ? 15_000 : false),
-  });
+  const query = useQuery(queries.lyrics(track.id));
   const lyrics = query.data ?? null;
   const lines = lyrics?.lines ?? [];
   const current = activeLineAt(lines, position * 1000);

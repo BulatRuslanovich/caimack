@@ -230,6 +230,30 @@ describe("waveform analysis upgrades", () => {
   );
 });
 
+describe("track metadata refresh", () => {
+  it("stops automatic retries for missing lyrics and detects new lyrics on refresh", async () => {
+    const client = new QueryClient();
+    const options = queries.lyrics("track");
+    const observer = new QueryObserver(client, options);
+    const interval = options.refetchInterval;
+    if (typeof interval !== "function") throw new Error("Missing lyrics refresh policy");
+    const request = vi.spyOn(api, "lyrics").mockResolvedValue(null);
+    try {
+      for (const expected of [15000, 15000, 15000, false]) {
+        await observer.refetch();
+        expect(interval(observer.getCurrentQuery())).toBe(expected);
+      }
+      const manual = { trackId: "track", source: "Manual" as const, lines: [], plain: "New text" };
+      request.mockResolvedValueOnce(manual);
+      expect((await observer.refetch()).data).toEqual(manual);
+      expect(interval(observer.getCurrentQuery())).toBe(false);
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+});
+
 describe("library map refresh", () => {
   it("does not start a map build on navigation intent", async () => {
     const client = new QueryClient();

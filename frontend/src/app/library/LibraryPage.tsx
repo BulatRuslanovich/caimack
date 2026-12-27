@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
+import { usePageVisible } from "@/lib/useMotionVisibility";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Route } from "next";
@@ -31,7 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { queries } from "@/lib/queries";
+import { BACKGROUND_REFRESH_MS, queries } from "@/lib/queries";
 import type { LibraryItem, LibraryKind } from "@/lib/types";
 import { useT } from "@/contexts/I18nContext";
 import { useInvalidate } from "@/lib/useInvalidate";
@@ -72,11 +73,12 @@ export default function LibraryPage() {
   const invalidate = useInvalidate();
   const { enabled: audiobooksEnabled, books, result: bookResult } = useBookLibrary();
   const savedBooks = books.filter((book) => book.saved);
-  const result = useQuery({ ...queries.savedLibrary(), refetchInterval: 30_000 });
+  const refetchInterval = usePageVisible() ? BACKGROUND_REFRESH_MS : false;
+  const result = useQuery({ ...queries.savedLibrary(), refetchInterval });
   const favoriteResult = useQuery(queries.favorites({ page: 1, pageSize: 1 }));
-  const folderResult = useQuery({ ...queries.libraryFolders(), refetchInterval: 30_000 });
+  const folderResult = useQuery({ ...queries.libraryFolders(), refetchInterval });
   const folders = folderResult.data ?? [];
-  const orderResult = useQuery({ ...queries.libraryOrder(), refetchInterval: 30_000 });
+  const orderResult = useQuery({ ...queries.libraryOrder(), refetchInterval });
   const requestedFolder = useSearchParams().get("folder");
   const currentFolder = folders.find((folder) => folder.id === requestedFolder) ?? null;
   const folderId = currentFolder?.id ?? null;

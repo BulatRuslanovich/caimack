@@ -20,6 +20,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
@@ -65,7 +66,6 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     private val bookReports = Mutex()
     private var connectionId: String? = null
     private var account: String? = null
-    private var generation = 0L
     private var selection = 0L
     private var snapshot = ConnectSnapshot()
     private var wantsLocal = false
@@ -139,7 +139,6 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                 if (key == account) return@collect
                 val previousAccount = account
                 account = key
-                generation++
                 stopStream()
                 reporting?.cancel()
                 cancelFallback()
@@ -163,21 +162,32 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                     return@collect
                 }
                 container.player.connect()
-                val epoch = generation
                 stream = container.scope.launch(Dispatchers.Main) { watch() }
-                reporting = container.scope.launch(Dispatchers.Main) {
-                    var beats = 0
-                    while (isActive && epoch == generation) {
-                        try {
-                            if (beats++ % 5 == 0) connectionId?.let { container.api.connectHeartbeat(ConnectHeartbeat(container.deviceId, it)) }
-                            if (container.audiobooksEnabled.value) reportBook()
-                            if (hasPeer && beats % 5 == 0) report()
-                        }
+            }
+        }
+    }
+
+    private fun startReporting(id: String) {
+        reporting = container.scope.launch(Dispatchers.Main) {
+            launch {
+                container.audiobooksEnabled.collectLatest { enabled ->
+                    if (!enabled) return@collectLatest
+                    container.audiobookPlayback.state.collect {
+                        try { reportBook() }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { }
-                        delay(2_000)
+                        catch (_: Exception) { /* Retry on the next heartbeat. */ }
+                        if (container.audiobookPlayback.localState?.playing == true) delay(2_000)
                     }
                 }
+            }
+            while (isActive) {
+                delay(10_000)
+                try {
+                    container.api.connectHeartbeat(ConnectHeartbeat(container.deviceId, id))
+                    changed()
+                    if (container.audiobooksEnabled.value) reportBook()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { }
             }
         }
     }
@@ -214,6 +224,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     private fun transportLost() {
+        reporting?.cancel()
         connectionId = null
         container.activeBookPlayer?.showRemote(snapshot.audiobook?.copy(playing = false))
         current.value = current.value.copy(devices = emptyList(), bookDeviceId = null, connected = false, pending = false)
@@ -315,8 +326,14 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         if (connectionId != null && (id != connectionId || next.epoch != snapshot.epoch || next.version < snapshot.version)) return
         val hadPeer = hasPeer
         val previousBook = snapshot.audiobook
+        val newConnection = connectionId == null
+        val serverChanged = snapshot.epoch.isNotEmpty() && snapshot.epoch != next.epoch
         snapshot = next
         connectionId = id
+        if (newConnection) startReporting(id)
+        if (serverChanged) container.scope.launch {
+            runCatching { container.serverConfig.refresh() }
+        }
         if (!hadPeer && hasPeer) changed()
         val player = container.activeBookPlayer
         val book = next.audiobook?.takeIf { player != null }

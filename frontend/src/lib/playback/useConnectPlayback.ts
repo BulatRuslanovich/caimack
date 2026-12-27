@@ -88,7 +88,10 @@ export function useConnectPlayback(
   });
   const [connected, setConnected] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const trackTransfers = selectedId !== null || (connected && snapshot.devices.length > 1);
+  const available =
+    connected &&
+    (selectedId === null || snapshot.devices.some((device) => device.id === selectedId));
+  const trackTransfers = selectedId !== null && !available;
   const transferSettings = useQuery({
     ...queries.settings(),
     enabled: userId !== null && trackTransfers,
@@ -166,6 +169,8 @@ export function useConnectPlayback(
         transport,
       );
       if (!id) return;
+      if (currentSnapshot.current.epoch && currentSnapshot.current.epoch !== next.epoch)
+        void client.invalidateQueries({ queryKey: queries.config().queryKey });
       connection.current = id;
       const oldBook = currentSnapshot.current.audiobook;
       currentSnapshot.current = next;
@@ -209,7 +214,7 @@ export function useConnectPlayback(
         },
       );
     },
-    [remoteQueue],
+    [client, remoteQueue],
   );
 
   const report = useCallback(
@@ -271,16 +276,15 @@ export function useConnectPlayback(
   });
 
   const hasPeer = snapshot.devices.length > 1;
+  const pausedPosition = local.isPlaying ? null : localProgress.position;
   useEffect(() => {
     if (!connected || !hasPeer || selectedId) return;
     void report().catch(() => {});
+    if (!local.isPlaying) return;
     const interval = window.setInterval(() => void report().catch(() => {}), 2000);
     return () => clearInterval(interval);
-  }, [connected, hasPeer, selectedId, local, report]);
+  }, [connected, hasPeer, selectedId, local, pausedPosition, report]);
 
-  const available =
-    connected &&
-    (selectedId === null || snapshot.devices.some((device) => device.id === selectedId));
   const takeLocal = useCallback(
     (automatic: boolean) => {
       if (automatic && disableAutoTransferRef.current) return;

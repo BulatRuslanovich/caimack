@@ -2,6 +2,7 @@
 
 "use client";
 
+import { usePageVisible } from "@/lib/useMotionVisibility";
 import { remotePosition, type RemoteView } from "./connectQueue";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { remoteActions, type SendCommand } from "./connect";
@@ -30,8 +31,9 @@ export function useRemotePlaybackView({
 }) {
   const state = selectedId && remote ? remote.state : local;
   const [now, tick] = useState(0);
+  const visible = usePageVisible();
   const moving = Boolean(
-    selectedId && available && remote?.active.isPlaying && !remote.active.buffering,
+    visible && selectedId && available && remote?.active.isPlaying && !remote.active.buffering,
   );
   useEffect(() => {
     if (!moving) return;

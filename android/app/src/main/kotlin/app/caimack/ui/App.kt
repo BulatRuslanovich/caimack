@@ -289,7 +289,7 @@ private fun AppContent(
         val refresh = scope.launch {
             while (isActive) {
                 runCatching { container.serverConfig.refresh() }
-                delay(30_000)
+                delay(120_000)
             }
         }
         onStopOrDispose { refresh.cancel() }

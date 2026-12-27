@@ -94,6 +94,8 @@ class AudiobookService : MediaSessionService() {
                 val previousBook = last?.bookId
                 publish()
                 val current = last
+                if (previousBook != current?.bookId || events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
+                    events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) scheduleProgress()
                 if (current?.bookId != previousBook || player.playbackState == Player.STATE_ENDED) {
                     sleepTimer.cancel()
                 }
@@ -152,23 +154,6 @@ class AudiobookService : MediaSessionService() {
         syncing = container.scope.launch(Dispatchers.Main) {
             container.audiobookStore.state.collect { alignPausedPosition() }
         }
-        ticking = container.scope.launch(Dispatchers.Main) {
-            var lastPausedRefresh = 0L
-            while (true) {
-                delay(1_000)
-                val now = SystemClock.elapsedRealtime()
-                if (player.isPlaying) {
-                    publish()
-                    if (now - lastCheckpointTime >= 8_000) last?.let { checkpoint(it) }
-                } else if (!player.playWhenReady && now - lastPausedRefresh >= pausedRefreshInterval()) {
-                    val account = owner ?: continue
-                    val paused = last ?: continue
-                    lastPausedRefresh = now
-                    container.audiobookStore.refreshForPlayback(account, paused.bookId)
-                }
-            }
-        }
-
         val callback = object : MediaSession.Callback {
             @Suppress("OVERRIDE_DEPRECATION")
             override fun onPlayerCommandRequest(
@@ -218,6 +203,24 @@ class AudiobookService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         session.takeIf { container.audiobooksEnabled.value }
+
+    private fun scheduleProgress() {
+        ticking?.cancel()
+        if (last == null || (player.playWhenReady && !player.isPlaying)) return
+        ticking = container.scope.launch(Dispatchers.Main) {
+            while (player.isPlaying) {
+                delay(1_000)
+                publish()
+                if (SystemClock.elapsedRealtime() - lastCheckpointTime >= 8_000) last?.let { checkpoint(it) }
+            }
+            while (!player.playWhenReady) {
+                delay(pausedRefreshInterval())
+                val account = owner ?: return@launch
+                val paused = last ?: return@launch
+                container.audiobookStore.refreshForPlayback(account, paused.bookId)
+            }
+        }
+    }
 
     private fun publish() {
         val item = player.currentMediaItem

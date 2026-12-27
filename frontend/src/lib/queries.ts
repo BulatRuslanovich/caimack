@@ -44,29 +44,36 @@ const SEARCH_GC_MS = 2 * 60_000;
 const MAX_PREFETCH_TRACKS = 500;
 const popularSearchKey = ["search", "popular", "start"] as const;
 
+// Mutations invalidate their own data. A visible screen also catches changes
+// made on another device without requiring a navigation.
+export const BACKGROUND_REFRESH_MS = 120_000;
+const onReturn = { staleTime: 15_000, refetchOnWindowFocus: true };
+
+function metadataRetry(state: { status: string; dataUpdateCount: number }) {
+  return state.status === "success" && state.dataUpdateCount < 4 ? 15_000 : false;
+}
+
 export const queries = {
   listeningStats: () =>
     queryOptions({
       queryKey: ["listeningStats"],
       queryFn: api.listeningStats,
-      staleTime: 15_000,
-      refetchInterval: 30_000,
-      refetchOnWindowFocus: true,
+      ...onReturn,
+      refetchInterval: BACKGROUND_REFRESH_MS,
     }),
-  libraryOrder: () => queryOptions({ queryKey: ["libraryOrder"], queryFn: api.libraryOrder }),
+  libraryOrder: () =>
+    queryOptions({ queryKey: ["libraryOrder"], queryFn: api.libraryOrder, ...onReturn }),
   libraryFolders: () =>
     queryOptions({
       queryKey: ["libraryFolders"],
       queryFn: () => api.libraryFolders(),
-      staleTime: 15_000,
-      refetchOnWindowFocus: true,
+      ...onReturn,
     }),
   savedLibrary: () =>
     queryOptions({
       queryKey: ["savedLibrary"],
       queryFn: () => api.savedLibrary(),
-      staleTime: 15_000,
-      refetchOnWindowFocus: true,
+      ...onReturn,
     }),
   config: () =>
     queryOptions({ queryKey: ["config"], queryFn: () => api.config(), staleTime: Infinity }),
@@ -105,7 +112,8 @@ export const queries = {
         }
       },
       staleTime: (query) => (query.state.data ? Infinity : 0),
-      refetchInterval: (query) => (query.state.data === null ? 15_000 : false),
+      refetchOnWindowFocus: true,
+      refetchInterval: ({ state }) => (state.data === null ? metadataRetry(state) : false),
       retry: false,
     }),
 
@@ -114,6 +122,7 @@ export const queries = {
       queryKey: ["lyrics", trackId],
       queryFn: async () => (await api.lyrics(trackId)) ?? null,
       staleTime: 60_000,
+      refetchOnWindowFocus: true,
       refetchInterval: (query) => {
         const lyrics = query.state.data;
         if (
@@ -122,7 +131,7 @@ export const queries = {
             lyrics.lines.every((line) => !line.text.trim() || line.words?.length))
         )
           return false;
-        return 15_000;
+        return metadataRetry(query.state);
       },
     }),
 
@@ -393,6 +402,7 @@ export async function prefetchRouteData(
 
 const invalidates = {
   library: [
+    ["libraryOrder"],
     ["libraryFolders"],
     ["savedLibrary"],
     ["tracks"],
@@ -432,7 +442,7 @@ const invalidates = {
     ["homeMix"],
     ["libraryOverview"],
   ],
-  history: [["history"], ["homeFeed"], ["homeMix"], popularSearchKey],
+  history: [["history"], ["listeningStats"], ["homeFeed"], ["homeMix"], popularSearchKey],
   recommendations: [["tasteRules"], ["homeFeed"], ["homeMix"]],
 } as const;
 

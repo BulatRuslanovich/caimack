@@ -213,6 +213,7 @@ export class Client {
     this.server = new ServerSession(this.settings, cookies, db);
     this.account = null;
     this.online = false;
+    this.lastResponseAt = 0;
     this.probeWork = null;
     this.changing = false;
     this.closed = false;
@@ -289,6 +290,7 @@ export class Client {
   markOnline(value) {
     const reconnect = value && !this.online;
     this.online = value;
+    if (value) this.lastResponseAt = Date.now();
     const account = this.currentAccount();
     if (reconnect && account) {
       account.downloads.pump();
@@ -300,11 +302,14 @@ export class Client {
 
   tick() {
     if (!this.settings.server || this.closed || this.changing) return;
-    this.probeWork ??= this.probe()
-      .catch(() => {})
-      .finally(() => {
-        this.probeWork = null;
-      });
+    // A real response (including a Connect heartbeat) already proves reachability.
+    if (!this.online || Date.now() - this.lastResponseAt >= 30_000) {
+      this.probeWork ??= this.probe()
+        .catch(() => {})
+        .finally(() => {
+          this.probeWork = null;
+        });
+    }
     const account = this.currentAccount();
     if (!this.online || !account) return;
     account.downloads.pump();

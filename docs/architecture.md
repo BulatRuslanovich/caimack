@@ -66,6 +66,26 @@ The holder takes priority when devices report concurrently. Disconnecting
 the output invalidates its live queue and outstanding commands. Listening
 history is recorded separately.
 
+## Background activity
+
+Web and Desktop refresh stale library data on return and invalidate affected
+queries after edits. Recording a play also invalidates listening statistics.
+Visible library and statistics screens check for changes from other devices
+every two minutes. Missing waveforms and incomplete lyrics get up to three
+automatic retries at 15-second intervals. Revisiting stale data can fetch it again.
+
+Clients check the server version on return, when the Connect server epoch
+changes and every two minutes in the foreground. Connect uses server-sent
+events and a separate 10-second heartbeat. Desktop skips its connectivity
+probe for 30 seconds after a server response. A connection failure makes
+the next check eligible immediately.
+
+Android schedules offline sync through `JobScheduler`. Music progress and
+local checkpoints follow playback independently of Connect. A paused
+audiobook checks for progress from other devices every eight seconds online
+or 30 seconds offline. Disabling audiobooks cancels the Connect subscription
+to book progress.
+
 ## Content lifecycle
 
 1. A startup, periodic or manual scan discovers supported files under

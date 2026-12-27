@@ -100,6 +100,30 @@ async function context(t) {
   };
 }
 
+test("recent API responses replace connectivity probes without blocking recovery", async (t) => {
+  const { client, request } = await context(t);
+  const app = client();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const probe = t.mock.method(app, "probe");
+  const tick = async () => {
+    t.mock.timers.tick(12_000);
+    app.tick();
+    await app.probeWork;
+  };
+  for (let i = 0; i < 5; i++) {
+    await (await request("/api/config", undefined, "GET")).json();
+    await tick();
+  }
+  assert.equal(probe.mock.callCount(), 0);
+  await tick();
+  await tick();
+  assert.equal(probe.mock.callCount(), 1);
+  app.markOnline(false);
+  await tick();
+  assert.equal(app.online, true);
+  assert.equal(probe.mock.callCount(), 2);
+});
+
 test("offline lookup matches server limits and resolves distinct tracks in request order", async (t) => {
   const { client, request, state } = await context(t);
   const catalog = client().account.catalog;

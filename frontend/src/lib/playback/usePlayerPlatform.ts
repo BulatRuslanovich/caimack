@@ -35,6 +35,7 @@ export function usePlayerPlatform(
     connected.state.currentTrack,
     connected.state.isPlaying,
     connected.progress.duration,
+    connected.progress.position,
     {
       play: connected.controls.selectedId
         ? () => {

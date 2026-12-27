@@ -2,12 +2,13 @@
 
 "use client";
 
+import { usePageVisible } from "@/lib/useMotionVisibility";
 import { onlineManager, useQuery } from "@tanstack/react-query";
 import { TriangleAlert, X } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { useT } from "@/contexts/I18nContext";
 import { useDesktopOffline } from "@/desktop/api";
-import { queries } from "@/lib/queries";
+import { BACKGROUND_REFRESH_MS, queries } from "@/lib/queries";
 import { Button } from "./ui/button";
 
 const subscribeToOnline = (listener: () => void) => onlineManager.subscribe(listener);
@@ -46,7 +47,7 @@ function ConnectedVersionBanner({
   const { data, isFetchedAfterMount, isSuccess, failureCount } = useQuery({
     ...queries.config(),
     staleTime: 0,
-    refetchInterval: 30_000,
+    refetchInterval: usePageVisible() ? BACKGROUND_REFRESH_MS : false,
     refetchOnWindowFocus: "always",
   });
   const server = data?.version?.trim() || null;
