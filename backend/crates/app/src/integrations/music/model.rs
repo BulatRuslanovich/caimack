@@ -273,6 +273,7 @@ pub struct ImportSummary {
     pub total: i64,
     pub done: i64,
     pub failed: i64,
+    pub uses_browser: bool,
 }
 
 #[derive(Debug, Serialize)]

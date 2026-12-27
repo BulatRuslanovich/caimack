@@ -56,6 +56,18 @@ number of tracks it returns. Review the partial playlist warning and
 unavailable count before importing. If no tracks can be read, try a
 smaller public playlist.
 
+Each administrator can keep one preview for up to 15 minutes. Reading
+another playlist replaces it. Once an import starts, the server saves its
+progress. Retry processes missing tracks, failed items and tracks awaiting
+a manual match. It keeps completed tracks and the existing private playlist.
+After restarting the browser, open **Settings → Music sources** or run an
+external search to reconnect VK for unfinished imports.
+
+The server checks import history hourly and removes up to 40 successful
+or cancelled jobs older than 30 days per pass. It retains partial imports,
+errors, pending matches and upgrade offers unless you cancel the job.
+Cleaning up history leaves library files and playlists intact.
+
 The backend image includes FFmpeg and yt-dlp for YouTube and SoundCloud.
 A local backend looks for yt-dlp on PATH and next to the server executable.
 Set `MUSIC_EXTRACTOR` for a custom path. SoundCloud search also works

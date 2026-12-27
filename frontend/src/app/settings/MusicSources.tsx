@@ -4,7 +4,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { CurrentImport } from "@/integrations/CurrentImport";
-import { musicApi } from "@/integrations/music";
+import { importsQuery } from "@/integrations/music";
 import { GlobeIcon, ListMusicIcon } from "lucide-react";
 import { useT } from "@/contexts/I18nContext";
 import { Switch } from "@/components/ui/switch";
@@ -34,14 +34,7 @@ export function MusicSources() {
   const showSources = externalSearch || linkImport;
   const { sources, catalog } = useMusicSources(showSources);
   const integrations = useAvailableIntegrations();
-  const imports = useQuery({
-    queryKey: ["music-imports"],
-    queryFn: ({ signal }) => musicApi.list(signal),
-    refetchInterval: (query) =>
-      query.state.data?.some(({ state }) => ["queued", "running", "waiting"].includes(state))
-        ? 2000
-        : false,
-  });
+  const imports = useQuery(importsQuery);
   const disabled = useMusicDefaults();
   const visibleSources = sources
     .filter(

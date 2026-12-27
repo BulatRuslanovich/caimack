@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { API_BASE, fetchWithSession, request } from "@/lib/http";
 import { requestLocale } from "@/lib/i18n";
 import { yandexMusicToken } from "./yandex/yandexMusic";
@@ -58,6 +59,7 @@ export interface MusicImport {
   state: "queued" | "running" | "waiting" | "finished" | "cancelled";
   error: string | null;
   playlistId: string | null;
+  usesBrowser: boolean;
   omitted: number;
   partial: boolean;
   total: number;
@@ -128,6 +130,24 @@ export const musicApi = {
       headers: providerHeaders(),
     }),
 };
+
+export function activeImport(job: Pick<MusicImport, "state">) {
+  return job.state === "queued" || job.state === "running" || job.state === "waiting";
+}
+
+export const importsQuery = queryOptions({
+  queryKey: ["music-imports"],
+  queryFn: ({ signal }) => musicApi.list(signal),
+  staleTime: 0,
+  refetchInterval: (query) => (query.state.data?.some(activeImport) ? 2_000 : false),
+  meta: { handlesError: true },
+});
+
+// The mutation can finish after navigation. Refresh even if its screen has unmounted.
+export async function refreshImports(client: QueryClient) {
+  await client.cancelQueries({ queryKey: importsQuery.queryKey });
+  await client.fetchQuery(importsQuery).catch(() => undefined);
+}
 
 export async function searchMusic(
   query: string,

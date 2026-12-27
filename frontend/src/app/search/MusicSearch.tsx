@@ -19,6 +19,9 @@ import { ProviderArtwork } from "@/integrations/ui";
 import { MusicSourceIcon } from "@/integrations/MusicSourceIcon";
 import { formatDuration } from "@/lib/format";
 import {
+  activeImport,
+  importsQuery,
+  refreshImports,
   musicApi,
   searchMusic,
   type MusicCandidate,
@@ -28,11 +31,14 @@ import {
   type PlaylistSnapshot,
 } from "@/integrations/music";
 import { CurrentImport } from "@/integrations/CurrentImport";
+import type { ImportReview } from "./useMusicSearch";
 import { PlaylistImportPanel } from "./PlaylistImportPanel";
 
 export function MusicSearch({
   query,
-  searchEnabled,
+  validTerm,
+  review,
+  setReview,
   linkImportEnabled,
   selection,
   sources,
@@ -42,7 +48,9 @@ export function MusicSearch({
   onQuery,
 }: {
   query: string;
-  searchEnabled: boolean;
+  validTerm: boolean;
+  review: ImportReview | undefined;
+  setReview: (review: ImportReview | undefined) => void;
   linkImportEnabled: boolean;
   selection: string[];
   sources: MusicSource[];
@@ -60,9 +68,9 @@ export function MusicSearch({
     queryFn: ({ signal }) => musicApi.playlistSource(query, signal),
     enabled: link,
     retry: false,
-    refetchInterval: (state) => (state.state.data?.id === "vk" ? 5_000 : false),
+    meta: { handlesError: true },
   });
-  const source = linkSource.data;
+  const source = sources.find((entry) => entry.id === linkSource.data?.id) ?? linkSource.data;
   const catalog = new Map(sources.map((entry) => [entry.id, entry]));
   const labelFor = (id: string) => catalog.get(id)?.name ?? id;
   const hasAudio = (id: string) => {
@@ -81,12 +89,6 @@ export function MusicSearch({
     error?: boolean;
   }>();
   const [imports, setImports] = useState<Record<string, string>>({});
-  const [review, setReview] = useState<{
-    job: string;
-    position: number;
-    title: string;
-    origin: string;
-  }>();
   const [preview, setPreview] = useState<{
     query: string;
     previewId: string;
@@ -94,15 +96,10 @@ export function MusicSearch({
   }>();
   const importIds = new Set(Object.values(imports));
   const jobs = useQuery({
-    queryKey: ["music-imports"],
-    queryFn: ({ signal }) => musicApi.list(signal),
+    ...importsQuery,
     enabled: importIds.size > 0,
-    refetchInterval: (state) =>
-      state.state.data?.some(
-        (job) => importIds.has(job.id) && ["queued", "running", "waiting"].includes(job.state),
-      )
-        ? 1500
-        : false,
+    refetchInterval: ({ state }) =>
+      state.data?.some((job) => importIds.has(job.id) && activeImport(job)) ? 2_000 : false,
   });
 
   const start = useMutation({
@@ -110,7 +107,7 @@ export function MusicSearch({
     onSuccess: ({ id }, request) => {
       const key = request.kind === "track" ? trackImportKey(request.candidate) : request.url;
       setImports((current) => ({ ...current, [key]: id }));
-      void client.invalidateQueries({ queryKey: ["music-imports"] });
+      void refreshImports(client);
     },
   });
   const pick = useMutation({
@@ -118,7 +115,7 @@ export function MusicSearch({
       review ? musicApi.pick(review.job, review.position, query, candidate) : Promise.resolve(),
     onSuccess: () => {
       returnToImport();
-      void client.invalidateQueries({ queryKey: ["music-imports"] });
+      void refreshImports(client);
     },
   });
   const read = useMutation({
@@ -126,9 +123,8 @@ export function MusicSearch({
     onSuccess: (result, url) => setPreview({ query: url, ...result }),
   });
 
-  const shouldSearch = searchEnabled || review !== undefined;
   useEffect(() => {
-    if (!shouldSearch || link || query.length < 2 || query.length > 200 || !selectedKey) return;
+    if (link || !validTerm || !selectedKey) return;
     const controller = new AbortController();
     const events: MusicEvent[] = [];
     void searchMusic(
@@ -153,7 +149,7 @@ export function MusicSearch({
         }
       });
     return () => controller.abort();
-  }, [shouldSearch, query, link, selectedKey, kind, queryKey]);
+  }, [validTerm, query, link, selectedKey, kind, queryKey]);
 
   const activeStream = stream?.key === queryKey ? stream : undefined;
   const events = activeStream?.events ?? [];
@@ -199,7 +195,7 @@ export function MusicSearch({
     setReview(undefined);
   }
 
-  if (!link && (!shouldSearch || !selection.length) && !review) return null;
+  if (!link && !selection.length && !review) return null;
 
   return (
     <section className="grid min-w-0 gap-4" aria-label={t("music.externalResults")}>
@@ -286,7 +282,7 @@ export function MusicSearch({
           </Button>
         </div>
       )}
-      {shouldSearch && !link && query.length >= 2 && selection.length > 0 && (
+      {!link && validTerm && selection.length > 0 && (
         <div className="grid gap-3">
           <h2 className="text-base font-semibold">{t("music.externalResults")}</h2>
           {!activeStream?.finished && !activeStream?.error && !groups.length && !albums.length && (
@@ -310,9 +306,9 @@ export function MusicSearch({
                 {t("music.sourcesFailed", { count: failures.length })}
               </summary>
               <ul className="mt-2 grid gap-1">
-                {failures.map(({ source }) => (
+                {failures.map(({ source, error }) => (
                   <li key={source}>
-                    {labelFor(source)} · {t("music.searchFailed")}
+                    {labelFor(source)} · {error}
                   </li>
                 ))}
               </ul>
@@ -441,6 +437,14 @@ export function MusicSearch({
         </div>
       )}
 
+      {importIds.size > 0 && jobs.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {jobs.error.message}{" "}
+          <Button size="sm" disabled={jobs.isFetching} onClick={() => void jobs.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        </p>
+      )}
       {(start.error || pick.error) && (
         <p role="alert" className="text-sm text-destructive">
           {start.error?.message ?? pick.error?.message}
