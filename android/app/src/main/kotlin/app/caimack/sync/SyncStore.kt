@@ -135,6 +135,9 @@ class SyncStore(private val context: Context, val json: Json, private val server
 
     @Volatile var snapshot: JsonObject? = null
         private set
+    val recommendationsEnabled: Boolean
+        get() = snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+
     @Volatile var index = FileIndex()
         private set
     private var actions = emptyList<SyncAction>()

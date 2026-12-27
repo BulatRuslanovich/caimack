@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { PersistedPlayer } from "./usePlayerStorage";
 
 export function usePlaybackPreferences() {
@@ -18,19 +18,27 @@ export function usePlaybackPreferences() {
     setNormalizeVolume(saved.normalizeVolume);
     setAutoplay(saved.autoplay);
   }, []);
-  return {
-    volume,
-    setVolumeState,
-    muted,
-    setMuted,
-    crossfade,
-    setCrossfade,
-    smartTransitions,
-    setSmartTransitions,
-    normalizeVolume,
-    setNormalizeVolume,
-    autoplay,
-    setAutoplay,
-    restorePreferences,
-  };
+
+  const preferences = useMemo(
+    () => ({ volume, muted, crossfade, smartTransitions, normalizeVolume, autoplay }),
+    [volume, muted, crossfade, smartTransitions, normalizeVolume, autoplay],
+  );
+
+  const preferenceActions = useMemo(
+    () => ({
+      setVolume(next: number) {
+        const clamped = Math.max(0, Math.min(1, next));
+        setVolumeState(clamped);
+        if (clamped > 0) setMuted(false);
+      },
+      toggleMute: () => setMuted((value) => !value),
+      setCrossfade,
+      setSmartTransitions,
+      setNormalizeVolume,
+      setAutoplay,
+    }),
+    [],
+  );
+
+  return { preferences, preferenceActions, restorePreferences };
 }

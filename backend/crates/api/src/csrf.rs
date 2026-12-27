@@ -10,7 +10,7 @@ use crate::problem::ApiError;
 
 pub async fn reject_cross_origin(request: Request, next: Next) -> Response {
     if cross_origin(request.method(), request.headers()) {
-        return ApiError::http(AppError::forbidden("Cross-site requests are not allowed.")).into_response();
+        return ApiError::Http(AppError::forbidden("Cross-site requests are not allowed.")).into_response();
     }
     next.run(request).await
 }

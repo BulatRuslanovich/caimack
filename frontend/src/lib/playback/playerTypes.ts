@@ -82,7 +82,6 @@ export interface PlayerNowPlaying {
   currentTrackId: string | null;
   currentAlbumId: string | null;
   isPlaying: boolean;
-  automaticTrackIds: string[];
   collection?: PlaybackCollection | null;
 }
 
@@ -122,7 +121,6 @@ export interface PlayerActions {
   startRadio: (seedTrack?: Track | null, signal?: AbortSignal) => Promise<boolean>;
   startPlaylistRadio: (playlistId: string, members: Track[]) => Promise<PlaylistRadioStatus>;
   setRadioFocus: (focus: RadioFocus) => void;
-  continueHere: () => Promise<boolean>;
 }
 
 export interface PlayerProgress {

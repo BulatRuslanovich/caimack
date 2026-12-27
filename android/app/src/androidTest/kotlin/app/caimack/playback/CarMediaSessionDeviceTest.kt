@@ -397,7 +397,7 @@ class CarMediaSessionDeviceTest {
             val player = container.player
             val previous = container.radio.autoplay.value
             try {
-                runBlocking { container.refreshCapabilities() }
+                runBlocking { container.serverConfig.refresh() }
                 container.radio.setAutoplay(true)
                 repeat(2) {
                     val before = requests.get()

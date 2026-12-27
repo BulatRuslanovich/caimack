@@ -52,10 +52,9 @@ describe("the existing player controlling a remote renderer", () => {
     const state = remoteState(active, tracks);
     const actions = remoteActions(
       state,
-      { position: 15, duration: 120, buffered: 0, getPosition: () => 18 },
+      { duration: 120, getPosition: () => 18 },
       12,
       send,
-      vi.fn(),
       vi.fn(),
     );
     actions.toggle();
@@ -76,10 +75,9 @@ describe("the existing player controlling a remote renderer", () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const actions = remoteActions(
       remoteState(active, tracks),
-      { position: 15, duration: 120, buffered: 0, getPosition: () => 15 },
+      { duration: 120, getPosition: () => 15 },
       12,
       send,
-      vi.fn(),
       vi.fn(),
     );
     actions.removeFromQueue(1);
@@ -96,10 +94,9 @@ describe("the existing player controlling a remote renderer", () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const actions = remoteActions(
       remoteState(active, tracks),
-      { position: 15, duration: 120, buffered: 0, getPosition: () => 15 },
+      { duration: 120, getPosition: () => 15 },
       12,
       send,
-      vi.fn(),
       vi.fn(),
     );
     actions.playTrack(tracks[2], tracks);
@@ -122,10 +119,9 @@ describe("the existing player controlling a remote renderer", () => {
     };
     const actions = remoteActions(
       remoteState({ ...active, radio }, tracks),
-      { position: 15, duration: 120, buffered: 0, getPosition: () => 15 },
+      { duration: 120, getPosition: () => 15 },
       12,
       send,
-      vi.fn(),
       vi.fn(),
     );
     actions.restoreQueue(actions.snapshotQueue());
@@ -139,10 +135,9 @@ describe("the existing player controlling a remote renderer", () => {
     let isCurrent = true;
     const actions = remoteActions(
       remoteState(active, tracks),
-      { position: 15, duration: 120, buffered: 0, getPosition: () => 15 },
+      { duration: 120, getPosition: () => 15 },
       12,
       send,
-      vi.fn(),
       vi.fn(),
       () => () => isCurrent,
     );

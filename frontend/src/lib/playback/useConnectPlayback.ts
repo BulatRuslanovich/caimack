@@ -27,6 +27,7 @@ import type {
   ActiveBook,
   AudiobookHandoff,
   ConnectCommand,
+  LoadConnectQueue,
   ConnectDevice,
   ConnectSnapshot,
 } from "./connect";
@@ -69,7 +70,7 @@ export function useConnectPlayback(
   localActions: PlayerActions,
   localProgress: PlayerProgress,
   output: (enabled: boolean) => void,
-  load: (tracks: Track[], command: Extract<ConnectCommand, { type: "play" }>) => void,
+  load: LoadConnectQueue,
   receiveAudiobookExperiment: (enabled: boolean) => void,
 ) {
   const t = useT();
@@ -473,16 +474,6 @@ export function useConnectPlayback(
     [client, notifyError, receive, remoteQueue, send, t, takeLocal],
   );
 
-  const continueHere = useCallback(async () => {
-    try {
-      await select(null);
-      return true;
-    } catch (reason) {
-      notifyError(reason);
-      return false;
-    }
-  }, [select, notifyError]);
-
   const patchRemote = useCallback(
     (id: string, changes: Partial<Track>) => {
       localActions.patchTrack(id, changes);
@@ -511,7 +502,6 @@ export function useConnectPlayback(
     beginPlaylistRadio,
     localProgress,
     send,
-    continueHere,
     patchTrack: patchRemote,
   });
   const controls = useMemo<ConnectControls>(

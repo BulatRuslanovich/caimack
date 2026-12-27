@@ -18,7 +18,7 @@ import {
   listeningRange,
   type ListeningView,
 } from "@/lib/listeningStats";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import { PlaySource } from "@/lib/playback/playSource";
 import { queries } from "@/lib/queries";
 import type { ListeningWeek } from "@/lib/types";
@@ -36,7 +36,7 @@ function ListeningStatsContent() {
   const { t, locale } = useI18n();
   const params = useSearchParams();
   const [archiveSize, setArchiveSize] = useState(4);
-  const playback = usePlayback();
+  const playback = useTrackPlayback();
   const rawView = params.get("view");
   const view = LISTENING_VIEWS.find((view) => view === rawView) ?? "overview";
   const data = stats.data;

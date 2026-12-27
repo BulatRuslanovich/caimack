@@ -31,10 +31,10 @@ const integrations: readonly Integration[] = [
 ];
 
 export function useAvailableIntegrations() {
-  const { isAdmin, supportedIntegrations } = useAuth();
+  const { isAdmin, config } = useAuth();
   if (!isAdmin) return [];
   return integrations.filter(
-    ({ id, webOnly }) => !(isDesktop && webOnly) && supportedIntegrations?.includes(id),
+    ({ id, webOnly }) => !(isDesktop && webOnly) && config?.integrations?.includes(id),
   );
 }
 

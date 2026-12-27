@@ -4,31 +4,13 @@
 
 import { useCallback } from "react";
 import type { Track } from "@/lib/types";
-import { useNowPlaying, usePlayerActions, usePlayerQueue } from "@/contexts/PlayerContext";
+import { useNowPlaying, usePlayerActions, useQueueView } from "@/contexts/PlayerContext";
 import { matchesCollection } from "./collectionQueue";
 import { samePlaybackCollection, type PlaybackCollection } from "./playerTypes";
 
-export function usePlayback(collection?: PlaybackCollection) {
-  const {
-    currentTrackId,
-    isPlaying,
-    automaticTrackIds = [],
-    collection: activeCollection,
-  } = useNowPlaying();
-  const queue = usePlayerQueue();
+export function useTrackPlayback() {
+  const { currentTrackId, isPlaying } = useNowPlaying();
   const player = usePlayerActions();
-
-  const setIsOnAir = useCallback(
-    (tracks: Track[]) =>
-      (!collection || !activeCollection || samePlaybackCollection(collection, activeCollection)) &&
-      matchesCollection(
-        tracks.map((track) => track.id),
-        queue.map((track) => track.id),
-        currentTrackId,
-        automaticTrackIds,
-      ),
-    [activeCollection, automaticTrackIds, collection, currentTrackId, queue],
-  );
 
   const playTrack = useCallback(
     (track: Track, context?: Track[]) => {
@@ -42,11 +24,31 @@ export function usePlayback(collection?: PlaybackCollection) {
     [currentTrackId, player],
   );
 
+  const soundingNow = useCallback(
+    (trackId: string) => currentTrackId === trackId && isPlaying,
+    [currentTrackId, isPlaying],
+  );
+
+  return { currentTrackId, playTrack, soundingNow };
+}
+
+export function useCollectionPlayback(collection?: PlaybackCollection) {
+  const { currentTrackId, isPlaying, collection: activeCollection } = useNowPlaying();
+  const { queue, radioSession } = useQueueView();
+  const player = usePlayerActions();
+
+  const isCurrentCollection = useCallback(
+    (tracks: Track[]) =>
+      (!collection || !activeCollection || samePlaybackCollection(collection, activeCollection)) &&
+      matchesCollection(tracks, queue, currentTrackId, radioSession),
+    [activeCollection, collection, currentTrackId, queue, radioSession],
+  );
+
   const playSet = useCallback(
     (tracks: Track[], startIndex = 0) => {
       if (tracks.length === 0) return;
 
-      if (setIsOnAir(tracks)) {
+      if (isCurrentCollection(tracks)) {
         player.toggle();
         return;
       }
@@ -54,13 +56,8 @@ export function usePlayback(collection?: PlaybackCollection) {
       if (collection) player.playQueue(tracks, startIndex, { collection });
       else player.playQueue(tracks, startIndex);
     },
-    [collection, setIsOnAir, player],
+    [collection, isCurrentCollection, player],
   );
 
-  const soundingNow = useCallback(
-    (trackId: string) => currentTrackId === trackId && isPlaying,
-    [currentTrackId, isPlaying],
-  );
-
-  return { currentTrackId, isPlaying, playTrack, playSet, soundingNow, setIsOnAir };
+  return { isPlaying, playSet, isCurrentCollection };
 }

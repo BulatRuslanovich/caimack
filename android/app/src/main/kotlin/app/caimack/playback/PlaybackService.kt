@@ -767,7 +767,7 @@ class PlaybackService : MediaLibraryService() {
         if (!refresh && order.size - 1 - order.indexOf(player.currentMediaItemIndex) > RADIO_PREFETCH_AT) return
         val seed = player.currentMediaItem?.mediaId ?: return
         if (!refresh && (seed == radioSeed || radioRequest?.isActive == true)) return
-        if (!container.recommendationsEnabled.value) return
+        if (!container.serverConfig.recommendationsEnabled.value) return
         radioRequest?.cancel()
         radioSeed = seed
         val notes = state.notes

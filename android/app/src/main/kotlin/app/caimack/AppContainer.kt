@@ -42,9 +42,9 @@ import app.caimack.session.PersistentCookieJar
 import app.caimack.ui.Appearance
 import app.caimack.ui.RecentSearches
 import app.caimack.session.Server
+import app.caimack.session.ServerConfig
 import app.caimack.session.Session
 import app.caimack.session.SessionAuthenticator
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,51 +80,17 @@ import app.caimack.sync.SyncScheduler
 import app.caimack.session.SessionState
 import java.io.IOException
 import okhttp3.Dispatcher
-import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 class AppContainer(context: Context) {
-    val recommendationsEnabled = MutableStateFlow(false)
     private val audiobookExperimentPreferences = context.getSharedPreferences("server_experiments", Context.MODE_PRIVATE)
     private val audiobookExperiment = MutableStateFlow(false)
     private val audiobookExperimentRefresh = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var audiobookExperimentStreamOwner: AudiobookAccount? = null
     val audiobooksEnabled = audiobookExperiment.asStateFlow()
-    internal data class ServerVersion(val address: HttpUrl, val version: String?)
-
-    private val serverVersionState = MutableStateFlow<ServerVersion?>(null)
-    internal val serverVersion = serverVersionState.asStateFlow()
-    private val capabilitiesRefresh = Mutex()
-    private var capabilitiesFor: HttpUrl? = null
-
-    suspend fun refreshCapabilities() = capabilitiesRefresh.withLock {
-        val address = server.url.value ?: return@withLock
-        if (address != capabilitiesFor) {
-            recommendationsEnabled.value = false
-            serverVersionState.value = null
-        }
-        try {
-            val response = api.capabilities()
-            val capabilities = response.body() ?: throw HttpException(response)
-            if (server.url.value == address) {
-                recommendationsEnabled.value = capabilities.recommendationsEnabled
-                capabilitiesFor = address
-                // Offline sync can synthesize a config response to preserve recommendations.
-                serverVersionState.value = if (response.raw().networkResponse != null) {
-                    ServerVersion(address, capabilities.version?.trim())
-                } else null
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            if (server.url.value == address) serverVersionState.value = null
-            throw error
-        }
-    }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -152,7 +118,7 @@ class AppContainer(context: Context) {
         val liked = catalog.byId.filterValues { it["isFavorite"]?.jsonPrimitive?.booleanOrNull == true }.keys
         downloads.rememberFavorites(owner, liked.toSet())
         favorites.acceptServerLikes()
-        recommendationsEnabled.value = syncStore.snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+        serverConfig.applyOffline(syncStore.recommendationsEnabled)
     }
 
     private val downloadMode = Mutex()
@@ -245,6 +211,8 @@ class AppContainer(context: Context) {
         .build()
 
     val api: CaimackApi = retrofit.create(CaimackApi::class.java)
+
+    internal val serverConfig = ServerConfig(server, api)
 
     val session = Session(api, server, cookies, json, { deviceName }, syncStore::offlineUser,
         onLogin = { user -> syncStore.login(user); loggingOut = false },
@@ -599,8 +567,8 @@ class AppContainer(context: Context) {
                     refreshDownloadMetadata()
                     refreshLibraryConnection()
                 }
-                if(syncStore.active) {
-                    recommendationsEnabled.value=syncStore.snapshot?.get("recommendationsEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+                if (syncStore.active) {
+                    serverConfig.applyOffline(syncStore.recommendationsEnabled)
                     SyncScheduler.schedule(context, soon = true)
                 } else if (state !is SessionState.Restoring) SyncScheduler.schedule(context)
             }
@@ -680,9 +648,9 @@ class AppContainer(context: Context) {
         return try {
             kotlinx.coroutines.withTimeout(8_000) {
                 if (!playlist) {
-                    refreshCapabilities()
-                    if (!recommendationsEnabled.value && downloaded) return@withTimeout offlineRadio(request)
-                    check(recommendationsEnabled.value) { "Recommendations module is disabled" }
+                    serverConfig.refresh()
+                    if (!serverConfig.recommendationsEnabled.value && downloaded) return@withTimeout offlineRadio(request)
+                    check(serverConfig.recommendationsEnabled.value) { "Recommendations module is disabled" }
                 }
                 flushSignals()
                 val mode = request.radioMode

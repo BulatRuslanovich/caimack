@@ -8,9 +8,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::extract::{Json, Query, RoutePath};
+use crate::extract::{Json, Query, RoutePath, parse_optional};
 use crate::files::{FileReply, etag_matches};
-use crate::problem::{ApiError, ApiResult, validation_problem};
+use crate::problem::ApiResult;
 use crate::state::AppState;
 
 const HLS_STATUS: &str = "x-caimack-hls-status";
@@ -54,12 +54,8 @@ pub(super) struct MasterQuery {
     fixed_quality: bool,
 }
 
-fn quality(field: &str, value: Option<&str>, default: AudioQuality) -> Result<AudioQuality, Box<Response>> {
-    match value.map(str::trim).filter(|v| !v.is_empty()) {
-        None => Ok(default),
-        Some(text) => AudioQuality::parse(text)
-            .ok_or_else(|| Box::new(validation_problem(field, format!("The value '{text}' is not valid.")))),
-    }
+fn quality(field: &'static str, value: Option<&str>) -> ApiResult<AudioQuality> {
+    Ok(parse_optional(field, value.map(str::trim), AudioQuality::parse)?.unwrap_or(AudioQuality::Normal))
 }
 
 pub(super) async fn hls_master(
@@ -67,18 +63,11 @@ pub(super) async fn hls_master(
     RoutePath(id): RoutePath<Uuid>,
     Query(query): Query<MasterQuery>,
     request: HeaderMap,
-) -> Response {
-    let max = match quality("maxQuality", query.max_quality.as_deref(), AudioQuality::Normal) {
-        Ok(max) => max,
-        Err(rejection) => return *rejection,
-    };
+) -> ApiResult<Response> {
+    let max = quality("maxQuality", query.max_quality.as_deref())?;
     let master =
-        match streaming::hls_master(&state.db, &state.storage, &state.transcodes, id, max, query.fixed_quality).await {
-            Ok(master) => master,
-            Err(error) => return ApiError::from(error).into_response(),
-        };
-
-    master_response(master, &request)
+        streaming::hls_master(&state.db, &state.storage, &state.transcodes, id, max, query.fixed_quality).await?;
+    Ok(master_response(master, &request))
 }
 
 fn master_response(master: streaming::HlsMaster, request: &HeaderMap) -> Response {
@@ -129,12 +118,9 @@ pub(super) async fn hls_asset(
     State(state): State<AppState>,
     RoutePath(path): RoutePath<AssetPath>,
     headers: HeaderMap,
-) -> Response {
-    let quality = match quality("quality", Some(&path.quality), AudioQuality::Normal) {
-        Ok(quality) => quality,
-        Err(rejection) => return *rejection,
-    };
-    match streaming::hls_asset(
+) -> ApiResult<Response> {
+    let quality = quality("quality", Some(&path.quality))?;
+    let asset = streaming::hls_asset(
         &state.db,
         &state.storage,
         &state.hashes,
@@ -143,20 +129,15 @@ pub(super) async fn hls_asset(
         &path.file_name,
         path.version.as_deref(),
     )
-    .await
-    {
-        Ok(asset) => {
-            let reply = FileReply {
-                source: asset.source,
-                content_type: asset.content_type.to_owned(),
-                etag: asset.etag,
-                cache_control: path.cache_control(),
-                ranges: true,
-            };
-            reply.send(&headers).await
-        }
-        Err(error) => ApiError::from(error).into_response(),
-    }
+    .await?;
+    let reply = FileReply {
+        source: asset.source,
+        content_type: asset.content_type.to_owned(),
+        etag: asset.etag,
+        cache_control: path.cache_control(),
+        ranges: true,
+    };
+    Ok(reply.send(&headers).await)
 }
 
 #[cfg(test)]

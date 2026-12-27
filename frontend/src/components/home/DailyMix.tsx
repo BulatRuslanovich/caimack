@@ -10,7 +10,7 @@ import { cn } from "@/lib/cn";
 import { formatArtists, formatDuration } from "@/lib/format";
 import { useFormat } from "@/lib/useFormat";
 import { PlayingGlyph } from "@/components/PlaybackIndicators";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import type { HomeBlock } from "@/lib/types";
 import { useT } from "@/contexts/I18nContext";
 import { TrackCover } from "@/components/Cover";
@@ -40,7 +40,7 @@ export function DailyMix<T extends string>({
   const headingId = `${id}-title`;
   const artistDescriptionId = `${id}-artists`;
   const format = useFormat();
-  const { currentTrackId, playTrack, soundingNow } = usePlayback();
+  const { currentTrackId, playTrack, soundingNow } = useTrackPlayback();
 
   const tracks = block.tracks ?? [];
   const lead = tracks[0];

@@ -4,7 +4,7 @@ import { repeatModes } from "./playerTypes";
 import { api } from "@/lib/api";
 import { withinConnectLimit } from "./connectReports";
 import { tagSource } from "./playSource";
-import type { ConnectCommand } from "./connect";
+import type { ConnectCommand, LoadConnectQueue } from "./connect";
 import type { PlayerActions, PlayerState } from "./playerTypes";
 import type { Track } from "@/lib/types";
 
@@ -28,7 +28,7 @@ export async function applyConnectCommand(
   command: ConnectCommand,
   state: PlayerState,
   actions: PlayerActions,
-  load: (tracks: Track[], command: Extract<ConnectCommand, { type: "play" }>) => void,
+  load: LoadConnectQueue,
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted();

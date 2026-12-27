@@ -279,7 +279,7 @@ private fun AppContent(
     val scope = rememberCoroutineScope()
     val serverAddress by container.server.url.collectAsStateWithLifecycle()
     val offlineLibrary by container.libraryCache.offline.collectAsStateWithLifecycle()
-    val serverVersion by container.serverVersion.collectAsStateWithLifecycle()
+    val serverVersion by container.serverConfig.version.collectAsStateWithLifecycle()
     val version = serverVersion?.takeIf { it.address == serverAddress }
     val versionLabel = version?.version.orEmpty()
     var dismissedVersion by rememberSaveable { mutableStateOf<String?>(null) }
@@ -288,7 +288,7 @@ private fun AppContent(
     LifecycleStartEffect(serverAddress, offlineLibrary) {
         val refresh = scope.launch {
             while (isActive) {
-                runCatching { container.refreshCapabilities() }
+                runCatching { container.serverConfig.refresh() }
                 delay(30_000)
             }
         }

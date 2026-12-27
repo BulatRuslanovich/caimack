@@ -59,7 +59,7 @@ async fn refresh(State(state): State<AppState>, info: Option<Extension<ClientInf
         Ok(result) => (auth::write_session(&result, secure), Json(result.user)).into_response(),
 
         Err(error @ AppError::Authentication(_)) => {
-            (auth::clear_session(secure), ApiError::http(error)).into_response()
+            (auth::clear_session(secure), ApiError::Http(error)).into_response()
         }
         Err(error) => ApiError::from(error).into_response(),
     }

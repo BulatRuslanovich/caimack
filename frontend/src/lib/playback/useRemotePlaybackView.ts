@@ -16,7 +16,6 @@ export function useRemotePlaybackView({
   localProgress,
   send,
   beginPlaylistRadio,
-  continueHere,
   patchTrack,
 }: {
   selectedId: string | null;
@@ -27,7 +26,6 @@ export function useRemotePlaybackView({
   localProgress: PlayerProgress;
   send: SendCommand;
   beginPlaylistRadio: () => () => boolean;
-  continueHere: () => Promise<boolean>;
   patchTrack: PlayerActions["patchTrack"];
 }) {
   const state = selectedId && remote ? remote.state : local;
@@ -67,10 +65,9 @@ export function useRemotePlaybackView({
         ? remoteActions(
             state,
             // eslint-disable-next-line react-hooks/refs
-            { position: 0, duration, buffered: 0, getPosition },
+            { duration, getPosition },
             revision,
             send,
-            continueHere,
             patchTrack,
             beginPlaylistRadio,
           )
@@ -83,7 +80,6 @@ export function useRemotePlaybackView({
       revision,
       send,
       beginPlaylistRadio,
-      continueHere,
       patchTrack,
       localActions,
     ],

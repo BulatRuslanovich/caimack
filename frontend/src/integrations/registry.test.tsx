@@ -6,7 +6,7 @@ import { useAvailableIntegrations } from "./registry";
 
 const state = vi.hoisted(() => ({
   isAdmin: true,
-  supportedIntegrations: undefined as string[] | undefined,
+  config: { integrations: undefined as string[] | undefined },
   desktop: false,
 }));
 
@@ -25,15 +25,15 @@ function List() {
 
 beforeEach(() => {
   state.isAdmin = true;
-  state.supportedIntegrations = undefined;
+  state.config.integrations = undefined;
   state.desktop = false;
 });
 
 it("exposes only compiled integrations advertised by the server to administrators", () => {
   expect(renderToStaticMarkup(<List />)).toBe("<div></div>");
-  state.supportedIntegrations = ["yandex", "vk", "server-only"];
+  state.config.integrations = ["yandex", "vk", "server-only"];
   expect(renderToStaticMarkup(<List />)).toBe("<div>yandex,vk</div>");
-  state.supportedIntegrations = ["vk"];
+  state.config.integrations = ["vk"];
   expect(renderToStaticMarkup(<List />)).toBe("<div>vk</div>");
   state.isAdmin = false;
   expect(renderToStaticMarkup(<List />)).toBe("<div></div>");
@@ -41,6 +41,6 @@ it("exposes only compiled integrations advertised by the server to administrator
 
 it("hides web-only integration settings in the desktop app", () => {
   state.desktop = true;
-  state.supportedIntegrations = ["yandex", "vk"];
+  state.config.integrations = ["yandex", "vk"];
   expect(renderToStaticMarkup(<List />)).toBe("<div>yandex</div>");
 });

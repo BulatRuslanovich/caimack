@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::{Admin, CurrentUser};
 use crate::extract::{Json, Query, RoutePath, optional};
-use crate::problem::{ApiResult, validation_problem};
+use crate::problem::{ApiError, ApiResult};
 use crate::state::AppState;
 
 const DEFAULT_SECTION_SIZE: i64 = 12;
@@ -60,11 +60,9 @@ async fn mix(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     RoutePath(kind): RoutePath<String>,
-) -> ApiResult<Response> {
-    let Some(kind) = MixKind::parse(&kind) else {
-        return Ok(validation_problem("kind", format!("The value '{kind}' is not valid.")));
-    };
-    Ok(Json(state.recommendations.mix(user.user_id, kind).await?).into_response())
+) -> ApiResult<impl IntoResponse> {
+    let kind = MixKind::parse(&kind).ok_or_else(|| ApiError::invalid_value("kind", &kind))?;
+    Ok(Json(state.recommendations.mix(user.user_id, kind).await?))
 }
 
 async fn radio(

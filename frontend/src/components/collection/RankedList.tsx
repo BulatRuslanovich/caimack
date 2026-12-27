@@ -7,7 +7,7 @@ import { PauseIcon, PlayIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatArtists, formatDuration } from "@/lib/format";
 import type { Track } from "@/lib/types";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import { TrackCover } from "@/components/Cover";
 import { isDesktop } from "@/desktop/runtime";
 import { DownloadBadge } from "@/desktop/offline";
@@ -27,7 +27,7 @@ export function RankedList({
 }) {
   const compact = density === "compact";
 
-  const { currentTrackId, playTrack, soundingNow } = usePlayback();
+  const { currentTrackId, playTrack, soundingNow } = useTrackPlayback();
 
   return (
     <ol

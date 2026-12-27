@@ -427,16 +427,6 @@ export interface RadioBatch {
   playlistSeedCount?: number | null;
 }
 
-export interface PlaybackHandoff {
-  deviceId: string;
-  deviceName: string;
-  tracks: Track[];
-  index: number;
-  positionSeconds: number;
-  shuffle: boolean;
-  repeat: "off" | "all" | "one";
-}
-
 export interface User {
   id: string;
   username: string;

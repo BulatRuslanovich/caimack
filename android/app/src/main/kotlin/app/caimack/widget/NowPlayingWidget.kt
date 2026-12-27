@@ -291,7 +291,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 setViewVisibility(R.id.widget_progress, playingParts)
 
                 if (idle) {
-                    val enabled = (app.applicationContext as CaimackApp).container.recommendationsEnabled.value
+                    val enabled = (app.applicationContext as CaimackApp).container.serverConfig.recommendationsEnabled.value
                     setViewVisibility(R.id.widget_primary, if (enabled) View.VISIBLE else View.GONE)
                     setViewVisibility(R.id.widget_secondary, if (enabled) View.VISIBLE else View.GONE)
                     button(context, R.id.widget_primary, R.drawable.widget_radio, R.string.widget_my_radio, WidgetActions.MY_RADIO)
@@ -529,8 +529,8 @@ class WidgetActions : BroadcastReceiver() {
                             return@launch
                         }
                         val current = container.beginPlaybackRequest()
-                        runCatching { container.refreshCapabilities() }
-                        if (!current() || !container.recommendationsEnabled.value) return@launch
+                        runCatching { container.serverConfig.refresh() }
+                        if (!current() || !container.serverConfig.recommendationsEnabled.value) return@launch
                         if (intent.action == MY_RADIO) {
                             container.startRadioIfCurrent(current)
                         } else {

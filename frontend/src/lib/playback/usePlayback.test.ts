@@ -4,13 +4,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "@/lib/types";
-import { usePlayback } from "./usePlayback";
+import { useCollectionPlayback } from "./usePlayback";
 
 const player = vi.hoisted(() => ({
   queue: [] as Track[],
   currentTrack: null as Track | null,
   isPlaying: true,
-  automaticTrackIds: [] as string[],
+  radioSession: null as { reasons: Record<string, unknown>; manualTrackIds?: string[] } | null,
   toggle: vi.fn(),
   playQueue: vi.fn(),
   playTrack: vi.fn(),
@@ -20,18 +20,17 @@ vi.mock("@/contexts/PlayerContext", () => ({
   useNowPlaying: () => ({
     currentTrackId: player.currentTrack?.id ?? null,
     isPlaying: player.isPlaying,
-    automaticTrackIds: player.automaticTrackIds,
   }),
-  usePlayerQueue: () => player.queue,
+  useQueueView: () => player,
   usePlayerActions: () => player,
 }));
 
 const tracks = (...ids: string[]) => ids.map((id) => ({ id }) as Track);
 
 function playback() {
-  let value!: ReturnType<typeof usePlayback>;
+  let value!: ReturnType<typeof useCollectionPlayback>;
   function Probe() {
-    value = usePlayback();
+    value = useCollectionPlayback();
     return null;
   }
   renderToStaticMarkup(createElement(Probe));
@@ -44,13 +43,13 @@ describe("playing a collection", () => {
     player.queue = tracks("a", "shared");
     player.currentTrack = player.queue[1];
     player.isPlaying = true;
-    player.automaticTrackIds = [];
+    player.radioSession = null;
   });
 
   it("replaces another collection even when it contains the current track", () => {
     const next = tracks("b", "shared");
     const view = playback();
-    expect(view.setIsOnAir(next)).toBe(false);
+    expect(view.isCurrentCollection(next)).toBe(false);
     view.playSet(next, 1);
     expect(player.playQueue).toHaveBeenCalledWith(next, 1);
     expect(player.toggle).not.toHaveBeenCalled();
@@ -59,7 +58,7 @@ describe("playing a collection", () => {
   it("toggles the same ordered queue even after advancing beyond its first track", () => {
     const same = tracks("a", "shared");
     const view = playback();
-    expect(view.setIsOnAir(same)).toBe(true);
+    expect(view.isCurrentCollection(same)).toBe(true);
     view.playSet(same);
     expect(player.toggle).toHaveBeenCalledOnce();
     expect(player.playQueue).not.toHaveBeenCalled();
@@ -68,7 +67,7 @@ describe("playing a collection", () => {
   it("toggles the same collection after shuffle, reordering or starting in the middle", () => {
     const same = tracks("shared", "a");
     const view = playback();
-    expect(view.setIsOnAir(same)).toBe(true);
+    expect(view.isCurrentCollection(same)).toBe(true);
     view.playSet(same);
     expect(player.toggle).toHaveBeenCalledOnce();
     expect(player.playQueue).not.toHaveBeenCalled();
@@ -79,7 +78,7 @@ describe("playing a collection", () => {
     const same = tracks("shared", "a");
     const view = playback();
     expect(view.isPlaying).toBe(false);
-    expect(view.setIsOnAir(same)).toBe(true);
+    expect(view.isCurrentCollection(same)).toBe(true);
     view.playSet(same);
     expect(player.toggle).toHaveBeenCalledOnce();
     expect(player.playQueue).not.toHaveBeenCalled();
@@ -104,12 +103,18 @@ describe("playing a collection", () => {
   it("still toggles the collection while automatic recommendations wait at the end", () => {
     const collection = tracks("a", "shared");
     player.queue = tracks("shared", "a", "radio");
-    player.automaticTrackIds = ["radio"];
+    player.radioSession = { reasons: { radio: {} } };
     const view = playback();
-    expect(view.setIsOnAir(collection)).toBe(true);
+    expect(view.isCurrentCollection(collection)).toBe(true);
     view.playSet(collection);
     expect(player.toggle).toHaveBeenCalledOnce();
     expect(player.playQueue).not.toHaveBeenCalled();
+  });
+
+  it("counts a manually pinned recommendation as part of the queue", () => {
+    player.queue = tracks("a", "shared", "radio");
+    player.radioSession = { reasons: { radio: {} }, manualTrackIds: ["radio"] };
+    expect(playback().isCurrentCollection(tracks("a", "shared"))).toBe(false);
   });
 
   it("starts playback when there is no current track", () => {

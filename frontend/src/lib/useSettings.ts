@@ -12,11 +12,10 @@ const DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const DEFAULT_MAX_IMAGE_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 export function useSettings() {
-  const signedIn = useAuth().user !== null;
+  const { user, config } = useAuth();
   const client = useQueryClient();
 
-  const config = useQuery({ ...queries.config(), enabled: signedIn });
-  const saved = useQuery({ ...queries.settings(), enabled: signedIn });
+  const saved = useQuery({ ...queries.settings(), enabled: user !== null });
 
   const { mutate: update } = useMutation({
     mutationFn: (changes: Partial<UserSettings>) => writeSettings(client, changes),
@@ -25,8 +24,8 @@ export function useSettings() {
   const settings = saved.data ?? DEFAULTS;
   return {
     ...settings,
-    maxUploadBytes: config.data?.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
-    maxImageUploadBytes: config.data?.maxImageUploadBytes ?? DEFAULT_MAX_IMAGE_UPLOAD_BYTES,
+    maxUploadBytes: config?.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+    maxImageUploadBytes: config?.maxImageUploadBytes ?? DEFAULT_MAX_IMAGE_UPLOAD_BYTES,
     update,
   };
 }

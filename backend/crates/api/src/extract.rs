@@ -63,6 +63,17 @@ fn json_rejection(rejection: &JsonRejection) -> Response {
     validation_problem(field, rejection.body_text())
 }
 
+pub fn parse_optional<T>(
+    field: &'static str,
+    value: Option<&str>,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> problem::ApiResult<Option<T>> {
+    value
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| parse(text).ok_or_else(|| problem::ApiError::invalid_value(field, text)))
+        .transpose()
+}
+
 pub struct Query<T>(pub T);
 
 impl<T, S> FromRequestParts<S> for Query<T>

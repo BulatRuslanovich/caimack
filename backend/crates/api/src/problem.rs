@@ -17,9 +17,10 @@ const JSON: &str = "application/json; charset=utf-8";
 const PROBLEM_JSON: &str = "application/problem+json; charset=utf-8";
 
 #[derive(Debug)]
-pub struct ApiError {
-    error: AppError,
-    style: Style,
+pub enum ApiError {
+    Service(AppError),
+    Http(AppError),
+    InvalidValue { field: &'static str, value: String },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,14 +30,14 @@ enum Style {
 }
 
 impl ApiError {
-    pub fn http(error: AppError) -> Self {
-        Self { error, style: Style::Http }
+    pub fn invalid_value(field: &'static str, value: &str) -> Self {
+        Self::InvalidValue { field, value: value.to_owned() }
     }
 }
 
 impl<E: Into<AppError>> From<E> for ApiError {
     fn from(error: E) -> Self {
-        Self { error: error.into(), style: Style::Service }
+        Self::Service(error.into())
     }
 }
 
@@ -51,18 +52,25 @@ pub struct Reason(pub String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = StatusCode::from_u16(self.error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let reason = match &self.error {
+        let (error, style) = match self {
+            Self::Service(error) => (error, Style::Service),
+            Self::Http(error) => (error, Style::Http),
+            Self::InvalidValue { field, value } => {
+                return validation_problem(field, format!("The value '{value}' is not valid."));
+            }
+        };
+        let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let reason = match &error {
             AppError::Internal(error) => format!("{error:#}"),
             other => other.to_string(),
         };
 
         let mut response = status.into_response();
-        if let Some(retry_after) = self.error.retry_after() {
+        if let Some(retry_after) = error.retry_after() {
             response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_after.as_secs().max(1)));
         }
         response.extensions_mut().insert(Reason(reason));
-        response.extensions_mut().insert(Pending::App(Arc::new(self.error), self.style));
+        response.extensions_mut().insert(Pending::App(Arc::new(error), style));
         response
     }
 }

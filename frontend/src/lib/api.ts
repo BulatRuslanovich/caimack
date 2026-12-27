@@ -32,7 +32,6 @@ import type {
   PageParams,
   SortDirection,
   Paged,
-  PlaybackHandoff,
   Playlist,
   PlaylistDetail,
   PlaylistMembership,
@@ -322,8 +321,6 @@ export const api = {
       body: { trackId, playbackPosition, listenedSeconds },
     }),
   clearHistory: () => request<void>("/history", { method: "DELETE" }),
-  handoff: (deviceId: string) =>
-    request<PlaybackHandoff>("/playback/handoff", { method: "POST", body: { deviceId } }),
   radio: async (
     body: {
       seedTrackId: string | null;

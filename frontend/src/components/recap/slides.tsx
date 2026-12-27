@@ -16,7 +16,7 @@ import {
 } from "@/lib/recap";
 import type { Artist, Recap, Track } from "@/lib/types";
 import { useFormat } from "@/lib/useFormat";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback, useCollectionPlayback } from "@/lib/playback/usePlayback";
 import { useToggleFavorite } from "@/lib/useToggleFavorite";
 import { useI18n, useT } from "@/contexts/I18nContext";
 import { ArtistCover, TrackCover } from "@/components/Cover";
@@ -147,7 +147,7 @@ function Runners({ entries }: { entries: { id: string; name: string; detail: str
 
 function PlayableCover({ track, context }: { track: Track; context: Track[] }) {
   const t = useT();
-  const { playTrack, soundingNow } = usePlayback();
+  const { playTrack, soundingNow } = useTrackPlayback();
   const playing = soundingNow(track.id);
 
   return (
@@ -344,9 +344,9 @@ export function Discoveries({ count, picks }: { count: number; picks: Artist[] }
 export function Summary({ recap, month }: { recap: Recap; month: string }) {
   const t = useT();
   const format = useFormat();
-  const { playSet, setIsOnAir, isPlaying } = usePlayback();
+  const { playSet, isCurrentCollection, isPlaying } = useCollectionPlayback();
   const tracks = recap.topTracks.map(({ track }) => track);
-  const playing = isPlaying && setIsOnAir(tracks);
+  const playing = isPlaying && isCurrentCollection(tracks);
   const heading = t("recap.summary.eyebrow", { month: capitalize(month) });
   const duration = format.totalDuration(recap.listenedSeconds);
   const facts = useMemo(

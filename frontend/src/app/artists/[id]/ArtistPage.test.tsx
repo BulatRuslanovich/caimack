@@ -18,7 +18,7 @@ vi.mock("@/components/DetailHeader", () => ({
 }));
 vi.mock("@/contexts/PlayerContext", () => ({
   useNowPlaying: () => ({ currentTrackId: null, isPlaying: false }),
-  usePlayerQueue: () => [],
+  useQueueView: () => ({ queue: [], radioSession: null }),
   usePlayerActions: () => ({ playQueue: view.playQueue }),
 }));
 vi.mock("@/components/ui/button", () => ({
