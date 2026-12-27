@@ -30,6 +30,21 @@ function artworkFor(track: Track): MediaImage[] | undefined {
   ];
 }
 
+export function bindMediaSessionActions(
+  handlers: [MediaSessionAction, MediaSessionActionHandler][],
+) {
+  // Browsers support different actions. One unsupported action must not disable the rest.
+  function apply(clear: boolean) {
+    for (const [action, handler] of handlers) {
+      try {
+        navigator.mediaSession.setActionHandler(action, clear ? null : handler);
+      } catch {}
+    }
+  }
+  apply(false);
+  return () => apply(true);
+}
+
 export function useMediaSession(
   track: Track | null,
   isPlaying: boolean,
@@ -63,7 +78,7 @@ export function useMediaSession(
   useEffect(() => {
     if (!enabled || !("mediaSession" in navigator) || !track) return;
 
-    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+    return bindMediaSessionActions([
       ["play", play],
       ["pause", pause],
       ["stop", pause],
@@ -72,21 +87,7 @@ export function useMediaSession(
       ["seekto", (details) => details.seekTime !== undefined && seek(details.seekTime)],
       ["seekbackward", (details) => seekBy(-(details.seekOffset ?? DEFAULT_SEEK_OFFSET))],
       ["seekforward", (details) => seekBy(details.seekOffset ?? DEFAULT_SEEK_OFFSET)],
-    ];
-
-    for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {}
-    }
-
-    return () => {
-      for (const [action] of handlers) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {}
-      }
-    };
+    ]);
   }, [track, play, pause, next, previous, seek, seekBy, enabled]);
 
   useEffect(() => {

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/storage";
+import {
+  readStored,
+  readStoredJson,
+  storedSetting,
+  writeStored,
+  writeStoredJson,
+} from "@/lib/storage";
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -38,6 +44,26 @@ afterEach(() => {
 });
 
 describe("storage", () => {
+  it("keeps subscribers in sync with local writes, other tabs and storage clears", () => {
+    const localStorage = memoryStorage();
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
+    const changed = (key: string | null) =>
+      window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+    const setting = storedSetting("quality");
+    const values: (string | null)[] = [];
+    const unsubscribe = setting.subscribe(() => values.push(setting.read()));
+
+    setting.write("off");
+    changed("volume");
+    localStorage.setItem("quality", "on");
+    changed("quality");
+    localStorage.clear();
+    changed(null);
+    unsubscribe();
+    changed("quality");
+    expect(values).toEqual(["off", "on", null]);
+  });
+
   it("round-trips strings and JSON in the chosen area", () => {
     const local = memoryStorage();
     const session = memoryStorage();

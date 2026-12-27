@@ -196,6 +196,9 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
     };
     let service = make_service()?;
     assert_eq!(service.playlist_link(SPOTIFY)?.provider.id(), "spotify");
+    let at_limit = format!("{SPOTIFY:1000}");
+    assert!(service.playlist_link(&at_limit).is_ok());
+    assert!(service.playlist_link(&(at_limit + " ")).is_err());
     assert_eq!(service.playlist_link("https://vk.ru/music/playlist/-1_2")?.provider.id(), "vk");
     assert_eq!(service.playlist_link("https://music.yandex.ru/users/owner/playlists/1")?.provider.id(), "yandex");
     assert!(service.playlist_link("https://open.spotify.com.example.org/playlist/0123456789012345678901").is_err());

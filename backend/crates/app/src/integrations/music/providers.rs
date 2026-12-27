@@ -190,6 +190,9 @@ impl Music {
     }
 
     pub(super) fn playlist_link(&self, input: &str) -> AppResult<PlaylistLink<'_>> {
+        if input.len() > super::jobs::MAX_PLAYLIST_URL_BYTES {
+            return Err(AppError::validation("The playlist link is too long."));
+        }
         let invalid = || AppError::validation("Enter a playlist link from a supported music source.");
         let url = Url::parse(input.trim()).map_err(|_| invalid())?;
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() {

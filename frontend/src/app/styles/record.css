@@ -3,7 +3,6 @@
 
 .record {
   --record-out: 44%;
-  --record-axis: X;
   position: relative;
   aspect-ratio: 1;
 }

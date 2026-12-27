@@ -111,9 +111,6 @@ async fn playlist_source(
     Json(request): Json<Link>,
 ) -> ApiResult<impl IntoResponse> {
     register(&state, user.user_id, &headers);
-    if request.url.len() > 1000 {
-        return Err(AppError::validation("The playlist link is too long.").into());
-    }
     Ok(Json(state.music.playlist_source(user.user_id, &request.url)?))
 }
 
@@ -124,9 +121,6 @@ async fn playlist(
     Json(request): Json<Link>,
 ) -> ApiResult<impl IntoResponse> {
     register(&state, user.user_id, &headers);
-    if request.url.len() > 1000 {
-        return Err(AppError::validation("The playlist link is too long.").into());
-    }
     let (preview_id, snapshot) = state.music.preview_playlist(user.user_id, &request.url).await?;
     Ok(Json(json!({ "previewId": preview_id, "playlist": snapshot })))
 }

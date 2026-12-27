@@ -111,8 +111,6 @@ fn russian(template: &str) -> Option<&'static str> {
             "Слишком много команд воспроизведения. Дождитесь выполнения предыдущих действий."
         }
         "The requested resource was not found." => "Не найдено.",
-        "Invalid credentials." => "Нужно войти заново.",
-        "Access denied." => "Нет доступа.",
         "An unexpected error occurred." => "Что-то пошло не так.",
         "One or more validation errors occurred." => "Запрос заполнен неверно.",
 
@@ -168,7 +166,6 @@ fn russian(template: &str) -> Option<&'static str> {
 
         "The file is empty." => "Файл пустой.",
         "The file contains no audio stream." => "В файле нет звука.",
-        "The file exceeds the {0} MB limit." => "Файл больше {0} МБ.",
         "The file exceeds the {0} MB upload limit." => "Файл больше {0} МБ.",
         "Only {0} files are supported." => "Подходят только файлы {0}.",
         "The file is not a readable {0} file." => "Файл {0} не читается.",
@@ -260,7 +257,7 @@ mod tests {
 
     #[test]
     fn localize_substitutes_arguments_in_translation() {
-        let text = localize("The file exceeds the {0} MB limit.", &["200".to_owned()], Lang::Ru);
+        let text = localize("The file exceeds the {0} MB upload limit.", &["200".to_owned()], Lang::Ru);
         assert_eq!(text, "Файл больше 200 МБ.");
     }
 

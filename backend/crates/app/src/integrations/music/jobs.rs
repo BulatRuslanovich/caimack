@@ -19,6 +19,7 @@ use crate::{AppError, AppResult};
 const ACTIVE_PER_USER: i64 = 20;
 const ACTIVE_TOTAL: i64 = 40;
 pub(super) const MAX_PLAYLIST_ITEMS: usize = 10_000;
+pub(super) const MAX_PLAYLIST_URL_BYTES: usize = 1000;
 
 #[derive(sqlx::FromRow)]
 struct Claim {
@@ -139,7 +140,7 @@ impl Music {
                 }
             }
             ImportRequest::Playlist { url, sources, .. } => {
-                if url.len() > 1000 || sources.len() > self.sources().len() || sources.is_empty() {
+                if url.len() > MAX_PLAYLIST_URL_BYTES || sources.len() > self.sources().len() || sources.is_empty() {
                     return Err(AppError::validation("Select music sources for this import."));
                 }
                 self.playlist_link(url)?;

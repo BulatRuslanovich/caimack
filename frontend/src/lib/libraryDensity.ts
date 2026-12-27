@@ -1,39 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useSyncExternalStore } from "react";
-import { readStored, writeStored } from "./storage";
+import { storedSetting } from "./storage";
 
-const DENSITY_KEY = "music-streaming.library-density";
 export const LIBRARY_DENSITIES = ["compact", "comfortable", "spacious"] as const;
 type LibraryDensity = (typeof LIBRARY_DENSITIES)[number];
-const listeners = new Set<() => void>();
+const density = storedSetting("music-streaming.library-density", (value) => {
+  document.documentElement.dataset.libraryDensity = parseDensity(value);
+});
 
-function current(): LibraryDensity {
-  const saved = readStored(DENSITY_KEY);
+function parseDensity(saved: string | null): LibraryDensity {
   return saved === "compact" || saved === "spacious" ? saved : "comfortable";
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  const changed = (event: StorageEvent) => {
-    if (event.key === DENSITY_KEY || event.key === null) {
-      document.documentElement.dataset.libraryDensity = current();
-      listener();
-    }
-  };
-  window.addEventListener("storage", changed);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", changed);
-  };
-}
-
 export function setLibraryDensity(value: LibraryDensity) {
-  writeStored(DENSITY_KEY, value);
-  document.documentElement.dataset.libraryDensity = value;
-  for (const listener of listeners) listener();
+  density.write(value);
 }
 
 export function useLibraryDensity() {
-  return useSyncExternalStore(subscribe, current, () => "comfortable" as const);
+  return parseDensity(useSyncExternalStore(density.subscribe, density.read, () => null));
 }

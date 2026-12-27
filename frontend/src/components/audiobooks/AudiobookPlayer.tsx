@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useAudiobookClock, useAudiobooks, useBookVolume } from "@/contexts/AudiobookContext";
 import { PlaybackDevices } from "../PlaybackDevices";
 import { useT } from "@/contexts/I18nContext";
+import { bindMediaSessionActions } from "@/lib/playback/useMediaSession";
 import { isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { AudiobookCover, useAudiobookArtwork } from "./AudiobookViews";
 import { audiobookHref, type Audiobook } from "@/lib/audiobooks";
@@ -194,7 +195,7 @@ function AudiobookPlatform({
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+    return bindMediaSessionActions([
       ["play", () => !last.current.playing && last.current.toggle()],
       ["pause", () => last.current.playing && last.current.toggle()],
       ["stop", () => last.current.close()],
@@ -203,21 +204,7 @@ function AudiobookPlatform({
       ["seekto", ({ seekTime }) => seekTime !== undefined && last.current.seek(seekTime * 1000)],
       ["seekbackward", ({ seekOffset = 15 }) => last.current.skip(-seekOffset * 1000)],
       ["seekforward", ({ seekOffset = 15 }) => last.current.skip(seekOffset * 1000)],
-    ];
-
-    for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {}
-    }
-
-    return () => {
-      for (const [action] of handlers) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {}
-      }
-    };
+    ]);
   }, []);
 
   useEffect(() => {

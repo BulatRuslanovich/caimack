@@ -71,7 +71,7 @@ impl EmbeddingIndex {
         self.analysis_finished.notify_one();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "integration-tests"))]
     pub(super) fn publish(&self, snapshot: Snapshot) {
         self.publish_revision(snapshot, String::new());
     }

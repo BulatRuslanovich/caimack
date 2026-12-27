@@ -33,8 +33,6 @@ import type {
   SortDirection,
   Paged,
   PlaybackHandoff,
-  PlaybackStateReport,
-  PlayingElsewhere,
   Playlist,
   PlaylistDetail,
   PlaylistMembership,
@@ -324,10 +322,6 @@ export const api = {
       body: { trackId, playbackPosition, listenedSeconds },
     }),
   clearHistory: () => request<void>("/history", { method: "DELETE" }),
-  reportPlayback: (report: PlaybackStateReport) =>
-    request<void>("/playback/state", { method: "PUT", body: report }),
-  playingElsewhere: (deviceId: string, signal?: AbortSignal) =>
-    request<PlayingElsewhere | undefined>(`/playback/now${qs({ deviceId })}`, { signal }),
   handoff: (deviceId: string) =>
     request<PlaybackHandoff>("/playback/handoff", { method: "POST", body: { deviceId } }),
   radio: async (
