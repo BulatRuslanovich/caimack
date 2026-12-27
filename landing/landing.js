@@ -23,94 +23,157 @@ header.addEventListener("keydown", (event) => {
   }
 });
 
-const sample = document.querySelector(".sample");
-const audio = sample.querySelector("audio");
-const listen = sample.querySelector(".listen");
-// The phone screenshot has a play button at the same spot in both locales.
-const phoneListen = listen.cloneNode(true);
-document.querySelector(".device").append(phoneListen);
-const playLabel = listen.getAttribute("aria-label");
-const seek = sample.querySelector("input");
-const clock = sample.querySelector(".time");
-const playbackError = sample.querySelector('[role="status"]');
-const record = document.querySelector(".label");
+// The first star, the hero and the phone share one recording. The whole
+// page uses one audio element, even while the selected star changes.
+const audio = document.querySelector("#excerpt");
+const hero = document.querySelector(".sample");
+const mapSample = hero.cloneNode(true);
+document.querySelector(".map-sample").append(mapSample);
+const phone = hero.querySelector(".listen").cloneNode(true);
+document.querySelector(".device").append(phone);
+const stars = [...document.querySelectorAll(".star")];
+const moonlight = stars[0];
+const art = document.querySelector(".selection");
+const players = [hero, mapSample].map((element) => ({
+  element,
+  button: element.querySelector(".listen"),
+  title: element.querySelector(".track span"),
+  clock: element.querySelector(".time"),
+  seek: element.querySelector("input"),
+  error: element.querySelector('[role="status"]'),
+}));
+let selected = moonlight;
 let pendingSeek;
-let buffering = false;
+let bufferRequest;
+
+function updatePosition() {
+  for (const { element, clock, seek } of players) {
+    const current = element === mapSample || selected === moonlight;
+    const seconds = current ? Math.min(Number(seek.max), pendingSeek ?? audio.currentTime) : 0;
+    seek.value = seconds;
+    seek.setAttribute("aria-valuetext", `${seek.value} ${seek.dataset.unit} ${seek.max}`);
+    clock.textContent = `0:${String(Math.floor(seconds)).padStart(2, "0")} / 0:${seek.max}`;
+    element.style.setProperty("--progress", `${(seconds / seek.max) * 100}%`);
+  }
+}
 
 function updatePlayback() {
   const playing = !audio.paused && !audio.ended;
-  for (const button of [listen, phoneListen]) {
-    button.setAttribute("aria-label", playing ? listen.dataset.pause : playLabel);
-    button.classList.toggle("playing", playing);
+  for (const { element, button, title } of players) {
+    const active = playing && (element === mapSample || selected === moonlight);
+    const action = active ? button.dataset.pause : button.dataset.play;
+    button.classList.toggle("playing", active);
+    button.setAttribute("aria-label", `${action} ${title.textContent}`);
   }
-  record.classList.toggle("spinning", playing);
+  phone.setAttribute("aria-label", players[0].button.getAttribute("aria-label"));
+  phone.classList.toggle("playing", playing && selected === moonlight);
+  document.querySelector(".label").classList.toggle("spinning", playing && selected === moonlight);
+  art.classList.toggle("playing", playing);
 }
 
-function updatePosition() {
-  const seconds = Math.min(Number(seek.max), pendingSeek ?? audio.currentTime);
-  seek.value = seconds;
-  seek.setAttribute("aria-valuetext", `${seek.value} ${seek.dataset.unit}`);
-  clock.textContent = `0:${String(Math.floor(seconds)).padStart(2, "0")} / 0:44`;
-  sample.style.setProperty("--progress", `${(seconds / seek.max) * 100}%`);
+function showError(error) {
+  if (error.name === "AbortError") return;
+  for (const { element, error: status } of players) {
+    status.hidden = element === hero && selected !== moonlight;
+  }
 }
 
-async function togglePlayback() {
+function selectSample(star) {
+  if (star === selected) return;
+  selected = star;
+  bufferRequest?.abort();
+  pendingSeek = undefined;
+  audio.pause();
+  if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+  const { audio: src, cover, title, artist, duration, wave } = star.dataset;
+  audio.src = src;
+  for (const button of stars) button.setAttribute("aria-pressed", String(button === star));
+  art.querySelector("img").src = cover;
+  art.querySelector("strong").textContent = title;
+  art.querySelector("figcaption span").textContent = artist;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    art.querySelector(".sleeve").animate(
+      [
+        { translate: "14% 0", rotate: "2deg", opacity: 0.6 },
+        { translate: "0", rotate: "-7deg", opacity: 1 },
+      ],
+      { duration: 300, easing: "ease-out" },
+    );
+  }
+  const map = players[1];
+  map.title.textContent = `${star.textContent.trim()} · ${title}`;
+  map.seek.max = duration;
+  map.error.querySelector("a").href = src;
+  map.element.style.setProperty("--waveform", `url("${new URL(wave, document.baseURI).href}")`);
+  for (const { error } of players) error.hidden = true;
+  updatePlayback();
+  updatePosition();
+}
+
+function togglePlayback(star) {
+  selectSample(star);
   if (!audio.paused) {
     audio.pause();
     return;
   }
-  playbackError.hidden = true;
-  try {
-    if (audio.error) audio.load();
-    await audio.play();
-  } catch (error) {
-    if (error.name !== "AbortError") playbackError.hidden = false;
-  }
+  for (const { error } of players) error.hidden = true;
+  if (audio.error) audio.load();
+  audio.play().catch(showError);
 }
 
-listen.addEventListener("click", togglePlayback);
-phoneListen.addEventListener("click", togglePlayback);
-
 async function applySeek() {
-  if (pendingSeek === undefined || buffering || !audio.readyState) return;
+  if (pendingSeek === undefined || !audio.readyState || bufferRequest) return;
   const ranges = audio.seekable;
   if (ranges.length && ranges.end(ranges.length - 1) >= pendingSeek) {
     audio.currentTime = pendingSeek;
     pendingSeek = undefined;
     return;
   }
-  // Static preview servers may serve the entire MP3 without HTTP range support.
+  // Some static preview servers serve the MP3 without HTTP range support.
   if (audio.src.startsWith("blob:")) return;
-  buffering = true;
+  bufferRequest = new AbortController();
   try {
-    const response = await fetch(audio.src);
+    const response = await fetch(audio.src, { signal: bufferRequest.signal });
     if (!response.ok) throw new Error(response.statusText);
     const blob = await response.blob();
+    if (bufferRequest.signal.aborted) return;
     const resume = !audio.paused;
     audio.src = URL.createObjectURL(blob);
     audio.load();
     if (resume) await audio.play();
   } catch (error) {
-    if (error.name !== "AbortError") playbackError.hidden = false;
-    pendingSeek = undefined;
+    if (error.name !== "AbortError") {
+      showError(error);
+      pendingSeek = undefined;
+    }
   } finally {
-    buffering = false;
+    bufferRequest = undefined;
     applySeek();
   }
 }
-seek.addEventListener("input", () => {
-  pendingSeek = Number(seek.value);
-  updatePosition();
-  applySeek();
-});
+
+for (const { element, button, seek } of players) {
+  element.hidden = false;
+  button.addEventListener("click", () => togglePlayback(element === hero ? moonlight : selected));
+  seek.addEventListener("input", () => {
+    const seconds = seek.valueAsNumber;
+    if (element === hero) selectSample(moonlight);
+    pendingSeek = seconds;
+    updatePosition();
+    if (!audio.readyState) audio.preload = "auto";
+    applySeek();
+  });
+}
+phone.addEventListener("click", () => togglePlayback(moonlight));
+for (const star of stars) star.addEventListener("click", () => togglePlayback(star));
 audio.addEventListener("canplay", applySeek);
 audio.addEventListener("timeupdate", updatePosition);
-audio.addEventListener("playing", updatePlayback);
-audio.addEventListener("pause", updatePlayback);
-audio.addEventListener("ended", updatePlayback);
+for (const name of ["play", "pause", "ended"]) audio.addEventListener(name, updatePlayback);
 window.addEventListener("pagehide", () => audio.pause());
-sample.hidden = false;
+document.querySelector(".sky").hidden = false;
+document.querySelector(".discovery .lead span").hidden = false;
 updatePosition();
+updatePlayback();
 
 const tourTabList = document.querySelector(".tour-tabs");
 const tourTabs = [...tourTabList.querySelectorAll('[role="tab"]')];
@@ -166,6 +229,10 @@ function syncLanguageLink() {
   const current = sections.find((section) => section.getBoundingClientRect().top <= marker);
   const atEnd = scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
   let hash = atEnd ? "setup" : current?.id;
+  for (const link of header.querySelectorAll('#sections a[href^="#"]')) {
+    if (link.hash.slice(1) === hash) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
   if (hash === "interface") {
     const panel = document.querySelector(".panel:not([hidden])");
     if (panel.id !== "library") hash = panel.id;
@@ -178,136 +245,12 @@ window.addEventListener("resize", syncLanguageLink);
 tourTabList.addEventListener("click", syncLanguageLink);
 tourTabList.addEventListener("keydown", syncLanguageLink);
 
-const lightbox = document.querySelector(".lightbox");
-const lightboxTitle = document.querySelector("#lightbox-title");
-const lightboxView = document.querySelector("#lightbox-view");
-const lightboxImage = lightboxView.querySelector("img");
-const lightboxStatus = lightboxView.querySelector(".lightbox-status");
-const zoomButton = document.querySelector(".zoom-button");
-let screenshotLink;
-
-function setZoom(zoomed) {
-  if (zoomed) {
-    lightboxView.style.setProperty(
-      "--zoom-width",
-      `${Math.max(lightboxImage.offsetWidth * 2, lightboxImage.naturalWidth)}px`,
-    );
-  }
-  lightboxView.classList.toggle("is-zoomed", zoomed);
-  zoomButton.toggleAttribute("data-zoomed", zoomed);
-  const label = zoomed ? zoomButton.dataset.fit : zoomButton.dataset.zoom;
-  zoomButton.setAttribute("aria-label", label);
-  zoomButton.title = label;
-
-  lightboxView.scrollTo({
-    left: zoomed ? (lightboxView.scrollWidth - lightboxView.clientWidth) / 2 : 0,
-    top: zoomed ? (lightboxView.scrollHeight - lightboxView.clientHeight) / 2 : 0,
-    behavior: "instant",
-  });
-}
-
-function showLightboxImage() {
-  lightboxImage.hidden = false;
-  lightboxStatus.textContent = "";
-  zoomButton.disabled = false;
-}
-
-if (typeof lightbox.showModal === "function") {
-  lightboxImage.addEventListener("load", showLightboxImage);
-  lightboxImage.addEventListener("error", () => {
-    lightboxStatus.textContent = lightboxStatus.dataset.error;
-  });
-
-  for (const link of document.querySelectorAll("[data-screenshot]")) {
-    link.addEventListener("click", (event) => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-
-      event.preventDefault();
-      const preview = link.querySelector("img");
-      screenshotLink = link;
-      lightboxTitle.textContent = link.dataset.lightboxTitle;
-      lightboxImage.alt = preview.alt;
-      lightboxImage.hidden = true;
-      lightboxStatus.textContent = lightboxStatus.dataset.loading;
-      zoomButton.disabled = true;
-      lightboxImage.src = link.href;
-      setZoom(false);
-      lightbox.showModal();
-      if (lightboxImage.complete && lightboxImage.naturalWidth) showLightboxImage();
-    });
-  }
-
-  zoomButton.addEventListener("click", () => {
-    setZoom(!lightboxView.classList.contains("is-zoomed"));
-  });
-
-  let drag;
-  lightboxImage.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
-    if (!lightboxView.classList.contains("is-zoomed")) return;
-
-    drag = {
-      x: event.clientX,
-      y: event.clientY,
-      left: lightboxView.scrollLeft,
-      top: lightboxView.scrollTop,
-    };
-    lightboxImage.setPointerCapture(event.pointerId);
-    lightboxView.classList.add("is-panning");
-  });
-
-  lightboxImage.addEventListener("pointermove", (event) => {
-    if (!drag) return;
-    lightboxView.scrollLeft = drag.left + drag.x - event.clientX;
-    lightboxView.scrollTop = drag.top + drag.y - event.clientY;
-  });
-
-  lightboxImage.addEventListener("lostpointercapture", () => {
-    drag = undefined;
-    lightboxView.classList.remove("is-panning");
-  });
-
-  lightbox.addEventListener("click", (event) => {
-    if (event.target.closest("button, img, .lightbox-caption, .lightbox-status")) return;
-    if (event.target.closest(".lightbox-view.is-zoomed")) return;
-    lightbox.close();
-  });
-
-  lightbox.addEventListener("close", () => {
-    screenshotLink.focus({ preventScroll: true });
-  });
-}
-
 const copyButton = document.querySelector(".copy-button");
 const commandBlock = document.querySelector("#setup-commands");
 const copyStatus = document.querySelector(".copy-status");
 
-function copySelectedCommands() {
-  const selection = window.getSelection();
-  if (!selection) return false;
-
-  const range = document.createRange();
-  range.selectNodeContents(commandBlock);
-  selection.removeAllRanges();
-  selection.addRange(range);
-
-  try {
-    const copied = document.execCommand("copy");
-    if (copied) selection.removeAllRanges();
-    return copied;
-  } catch {
-    return false;
-  }
-}
-
 copyButton.hidden = false;
 copyButton.addEventListener("click", async () => {
-  let copied;
-  try {
-    await navigator.clipboard.writeText(commandBlock.textContent);
-    copied = true;
-  } catch {
-    copied = copySelectedCommands();
-  }
+  const copied = await copyCode(commandBlock);
   copyStatus.textContent = copied ? copyStatus.dataset.success : copyStatus.dataset.error;
 });

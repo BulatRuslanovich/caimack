@@ -1,5 +1,3 @@
-[Documentation](README.md#run-a-server)
-
 # Optional recommendations module
 
 MERT runs audio analysis on your own GPU for radio, mixes, and the library map.
@@ -8,7 +6,8 @@ uploads, and CPU audio analysis with recommendations disabled.
 
 ## Enable or disable with the server manager
 
-Use the manager to enable the module:
+Check the [GPU and model requirements](#weights-and-gpu-setup) first.
+From your deployment directory, enable analysis.
 
 ```bash
 ./caimack.sh recommendations on
@@ -19,6 +18,9 @@ module. See [Automatic GPU selection and AMD](#automatic-gpu-selection-and-amd)
 for overrides and host requirements. Use `./caimack.sh recommendations off`
 to disable the module. Reload the web app or reopen Android after toggling
 recommendations. Cached weights and embeddings stay on disk.
+
+Open the [library map](library-map.md) to watch the track count grow.
+If the first tracks never appear, [check the worker logs](#worker-lifecycle-and-diagnosis).
 
 ## Manual Compose setup
 
@@ -37,7 +39,7 @@ Without the module, the API reports the capability as disabled and clients hide
 radio, personalised mixes, the map, recap, and taste controls.
 
 To disable an existing deployment, stop the GPU services explicitly and apply the
-ordinary configuration again:
+ordinary configuration again.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.images.yml --profile recommendations stop mert mert-init
@@ -50,9 +52,9 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
 preferring NVIDIA if both are present. Set it to `nvidia` or `amd` in `.env` to
 override, then enable again. The selected files persist in `COMPOSE_FILE` for
 subsequent lifecycle commands. The manager checks an actual GPU computation
-inside the container before loading weights; a failed check restores the previous
+inside the container before loading weights. A failed check restores the previous
 configuration. Existing weights, model identity and preprocessing are shared by
-both backends; no retraining or database migration is needed.
+both backends. You can switch without retraining or migrating the database.
 
 AMD uses a separate `caimack-mert-rocm` image with PyTorch 2.8.0 and ROCm 6.4,
 while NVIDIA continues to use `caimack-mert` with CUDA 12.6. These pinned builds
@@ -63,7 +65,7 @@ GPU supported by that ROCm version. Check the
 For a remote Docker host, explicitly select the GPU vendor and supply any AMD device group IDs from that host.
 
 For manual AMD deployment, set the host device group IDs in `.env` (the manager
-normally fills these automatically). Obtain them with:
+normally fills these automatically). Read them from the Docker host.
 
 ```sh
 stat -c '%g' /dev/kfd
@@ -73,7 +75,7 @@ stat -c '%g' /dev/dri/renderD*
 Set `MERT_KFD_GID` to the first result and `MERT_RENDER_GID` to the render node
 group ID. The container maps `/dev/kfd` and `/dev/dri` and adds these groups to its
 non-root user, following the [AMD container setup](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-6.4.1/how-to/docker.html).
-Then append the AMD override **after** the recommendation module:
+Place the AMD override **after** the recommendation module in both commands.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.images.yml -f docker-compose.recommendations.yml -f docker-compose.mert-amd.yml pull
@@ -81,8 +83,8 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml -f docker-comp
 ```
 
 For source builds, omit `docker-compose.images.yml` and use `up -d --build`.
-ROCm images become available for a release after its image workflow completes;
-older releases published before AMD support do not contain that image.
+ROCm images become available for a release after its image workflow completes.
+Older releases published before AMD support do not contain that image.
 For manual shutdown, stop `mert mert-init` with the same AMD Compose file list
 before returning to the ordinary configuration.
 
@@ -100,7 +102,7 @@ Linux Docker requires a working NVIDIA driver and NVIDIA Container Toolkit.
 Check `nvidia-smi` on the host, then configure the Docker runtime using the
 [official installation guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 An error `could not select device driver "nvidia"` means Docker GPU support has
-not been configured; it does not prevent running the ordinary CPU deployment.
+not been configured. You can still run the standard CPU deployment.
 
 ## Recommendation pipeline
 

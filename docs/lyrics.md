@@ -1,31 +1,35 @@
-[Documentation](README.md#music-library)
-
 # Lyrics lookup and synchronization
 
-Caimack follows the player clock and shows the timing available from a verified
-source. Word or syllable timing enables karaoke highlighting. Line timing
-highlights the current line, and lyrics without timing appear as plain text.
-In the web, desktop, and Android players, scrolling through timed lyrics pauses
-automatic scrolling. Choose **Back to current line** to follow playback again.
+Open lyrics in the web, desktop or Android player. Scroll back to reread a
+verse, then choose **Back to current line** to follow the song again.
 
 ![Full-screen Caimack player highlighting the current lyric](screenshots/landing/lyrics.webp)
+
+## Why some tracks highlight whole lines
+
+The player follows the timing that came with the lyrics. Word or syllable
+timing enables karaoke highlighting. A line timestamp highlights just that
+line. With plain text, scroll at your own pace.
+
+If a track shows plain text when you expect karaoke, check its artist, title,
+version and duration. The server drops timing if it cannot verify that the
+words belong to this particular recording. To keep lyrics alongside the
+original song, enable [lyrics export](library-files.md#export-artwork-and-lyrics).
 
 ## Where lyrics come from
 
 The Rust enrichment worker searches LRCLIB, Unison, NetEase, QQ Music,
 Genius, Megalobiz, Kugou and lyrics.ovh concurrently.
 SimpMusic is queried using a video ID obtained from an identity-checked Unison
-record; local filenames are never treated as YouTube IDs. No Python process,
+record. Local filenames are never treated as YouTube IDs. No Python process,
 audio transcription, or invented word timing is involved.
 
 Each source has a 12-second lookup budget, HTTP requests time out after five
 seconds, response bodies are capped at 2 MiB, and shared host schedules respect
 rate limits and `Retry-After`. Endpoints returning HTTP 410 are treated as retired
-until process restart, rather
-than failing every subsequent lookup. LRCLIB retains its shared request spacing
-and exponential backoff. A failed source does not discard another source's hit.
-If no hit exists and a source failed, the durable job retries rather than treating
-the failure as a definitive absence of lyrics.
+until process restart. LRCLIB retains its shared request spacing and
+exponential backoff. A failed source does not discard another source's hit.
+If a source failed and there are no other matches, the server retries the job.
 
 ## Matching and choosing a result
 
@@ -37,7 +41,7 @@ plain text, with all timing removed. Unknown or incompatible durations also
 remove synchronization.
 
 Exact recording matches take precedence, then synchronization coverage, then
-duration proximity. Real word/syllable intervals outrank line timing; line timing
+duration proximity. Real word/syllable intervals outrank line timing. Line timing
 outranks plain text. To avoid replacing a whole song with one timed verse, a
 candidate must contain at least 70% of the longest verified text in the lookup.
 The same completeness guard applies when upgrading a saved result.
@@ -56,7 +60,7 @@ matching title/artist headers are removed from displayed lyrics. Credit envelope
 are filtered before format detection because an LRC response can begin with YRC
 credits. LRC metadata stays available during parsing so offsets remain correct.
 Existing cached responses receive the same display cleanup without changing vocal
-intervals; original provider payloads remain available for provenance.
+intervals. Original provider payloads remain available for provenance.
 
 Migration `0003_rich_lyrics.sql` adds provenance, original source text, match
 metadata, and a generated quality column. Network work finishes before the short
@@ -88,5 +92,5 @@ provider adapters, shared cooldowns and truncation guards. A PostgreSQL integrat
 test exercises upgrades, API decoding, manual preservation and stale recording
 rejection (`integration-tests` feature). Frontend and Android tests cover old
 responses, word progress, overlapping vocals and backwards seeks. The ignored
-`live_lookup_smoke` test queries external providers explicitly; ordinary tests
+`live_lookup_smoke` test queries external providers explicitly. Ordinary tests
 remain independent of their availability.

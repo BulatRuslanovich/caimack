@@ -1,10 +1,13 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Android library synchronization
 
-Full library sync copies the music catalog and original recordings into
-private Android app storage. For selected tracks, albums or favorites, use
+Keep a copy of every original recording on your phone. The Android app
+stores the catalog and music in its private storage and picks up new tracks
+on the next approved connection. For just a few albums, try
 [individual downloads](android-downloads.md).
+
+Check free space before you start. With the default network setting,
+you can leave full sync on when you leave home. Transfers resume when
+you return to a qualifying local network.
 
 ## Start or pause synchronization
 

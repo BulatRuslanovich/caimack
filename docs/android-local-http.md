@@ -1,9 +1,8 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Optional local HTTP
 
-Use local HTTP when your Caimack server exposes a separate HTTP endpoint on
-your home network. Addresses entered without a scheme use HTTPS.
+For a server with HTTPS, enter its usual address. To connect to a separate
+HTTP endpoint on a trusted home network, first [configure the server](#enable-the-lan-endpoint-on-the-server),
+then allow that connection on the phone.
 
 ## Connect to a local HTTP endpoint
 
@@ -11,7 +10,10 @@ your home network. Addresses entered without a scheme use HTTPS.
 2. Turn on **Allow HTTP on the local network**. The setting is off by default
    and is saved on this device.
 3. Enter the full server address, including `http://`, the local IP, and the
-   listening port.
+   listening port. For the setup below, use `http://192.168.10.5:8082`.
+
+If you leave out the scheme, the app uses HTTPS. On Android 17 and later,
+also grant local network permission in Android's app settings.
 
 ## Enable the LAN endpoint on the server
 
@@ -72,7 +74,7 @@ Android allows the underlying cleartext capability so the setting can take effec
 without reinstalling the app. Application and network interceptors enforce the
 opt-in and local destination restriction for music API calls, audio, downloads
 and images. Turning the setting off cancels active music-server requests when that
-server uses HTTP; retained downloads remain available.
+server uses HTTP. Previously downloaded music remains available.
 
 No build parameter or HTTP allowlist is required. Use HTTPS for public servers.
 

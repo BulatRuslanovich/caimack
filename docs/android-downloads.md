@@ -1,10 +1,13 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Android downloads
 
-Download individual tracks, albums, or playlists in the native Android app.
-Use [full library synchronization](android-library-sync.md) to copy your entire
-music collection over your home network or HTTPS.
+Pick a track, album or playlist and keep it available when your phone loses
+signal. Install the [Android app](https://github.com/BulatRuslanovich/caimack/releases)
+on Android 13 or later (ARM64). To copy every original recording, use
+[full library synchronization](android-library-sync.md).
+
+If the download controls are missing, check **Settings → Downloads**.
+Full sync manages downloads even while paused. Turn it off to select individual
+tracks again. Completed downloads stay on your phone.
 
 ## Save music for offline listening
 

@@ -1,9 +1,24 @@
-[Documentation](README.md#music-library)
-
 # Library map
 
+Start with a track you know and listen to its neighbours. Each star on
+your server’s map represents one track from your own collection.
+
+1. **Enable audio analysis.** The server administrator needs the [MERT module](mert.md)
+   and a supported NVIDIA or AMD GPU. Run this in the deployment directory.
+
+        ./caimack.sh recommendations on
+
+2. **Reload the web app and open Map.** Stars appear as the server finishes
+   analysing tracks. You can start exploring while other songs are still in the queue.
+3. **Select a star.** Play the track or choose **Radio from here** to hear songs
+   with a similar sound.
+
+![The web app’s 3D map with a selected track](screenshots/landing/moonlight/map-en.webp)
+
+## Read the map
+
 Tracks that sound alike appear close together in the web library's 3D galaxy.
-Each star represents a track. The colours group nearby songs on the 3D
+The colours group nearby songs on the 3D
 audio map. A star near the centre of each group shines as a landmark.
 More plays also make a star brighter.
 Hover to see a title or click or tap a star to open its track panel. The
@@ -54,6 +69,13 @@ The browser also switches to 2D if WebGL 2 is unavailable or the context is
 lost. The desktop app opens the Canvas 2D map.
 
 ![Canvas 2D library map showing clusters of tracks and the area selection control](screenshots/landing/map.webp)
+
+## If the map is missing or empty
+
+- **No Map in the sidebar** — check that recommendations are enabled and reload the web app.
+- **Empty library** — check your music folder and start a scan under **Upload**.
+- **Still analysing tracks** — check the progress count. If it stops moving, [check the worker](mert.md).
+- **Map updating** — keep listening on the previous map. Fit the whole map again to see new stars.
 
 ## Which tracks appear
 

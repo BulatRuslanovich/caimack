@@ -1,75 +1,45 @@
-# Caimack documentation
+# From a folder to your first track
 
-Choose a guide based on what you want to do. New to Caimack? Start with the
-[README](../README.md#quick-start) to deploy the server and sign in.
-See the [Caimack website](https://bulatruslanovich.github.io/caimack/) for a tour
-of the app.
+Have a folder of MP3s or FLACs? Connect it to Caimack and press play in your browser. You’ll need a Linux x86-64 server with Bash, Git, Docker and Docker Compose. The player runs without a GPU.
+
+1. **Point a domain at your server.** Allow incoming TCP connections on ports 80 and 443 so Caddy can set up HTTPS.
+2. **Run the installer** in a terminal on the server.
+
+        git clone https://github.com/BulatRuslanovich/caimack.git
+        cd caimack
+        ./caimack.sh
+
+3. **Connect your music.** Enter the domain without `https://`, the full path to your folder (for example `/srv/music`) and an admin username. Caimack mounts the folder read-only by default.
+4. **Play a track.** Open the HTTPS address printed by the installer. Sign in with the credentials it shows, open an album and press play.
+
+![The web player with the library open and a track playing](screenshots/landing/moonlight/home-en.webp)
+
+## If the library is empty
+
+The first scan starts automatically. Check that the folder contains music and that the server can read it. As an administrator, open **Upload** to start a new scan or upload a file. If you see an error, [check the server logs](operations.md).
+
+To listen together, open **Users → Invite a user**. Copy the invitation before closing it. The link appears once and lasts seven days. Each listener gets their own playlists, favourites and history.
 
 ## Listen on your devices
 
-| Guide | What you'll find |
-| --- | --- |
-| [App settings](settings.md) | Which preferences follow your account, what stays on each device and how offline changes work. |
-| [Android downloads](android-downloads.md) | Download specific tracks, albums, or playlists and browse them offline. |
-| [Android library synchronization](android-library-sync.md) | Get your entire music library onto your phone over your home network. |
-| [Local HTTP on Android](android-local-http.md) | Connect to a configured HTTP endpoint on your local network. |
-| [Windows and Linux desktop apps](desktop.md) | Connect, download music, synchronize a folder, and keep playback running in the tray. |
-| [Listening stats](listening-stats.md) | Read weekly rankings, listening time, and monthly recaps. |
-
-## Run a server
-
-| Guide | What you'll find |
-| --- | --- |
-| [Server manager](server-manager.md) | Installation, upgrades, backup locations, and owner password recovery. |
-| [Optional recommendations module](mert.md) | Enable MERT on NVIDIA or AMD and diagnose the worker. |
-| [Configuration](configuration.md) | Environment variables, defaults and Compose overrides. |
-| [Operations](operations.md) | Back up, restore and diagnose a server. |
-| [Database migrations](../db/README.md) | Apply the schema, upgrade older deployments, and run database tests. |
+- [Take an album offline](offline.md) or [sync the whole library on Android](android-library-sync.md).
+- [Install the Windows or Linux app](desktop.md) to play music from the tray.
+- [Choose which settings follow you](settings.md) and [see your most played tracks](listening-stats.md).
 
 ## Music library
 
-| Guide | What you'll find |
-| --- | --- |
-| [Audiobooks](audiobooks.md) | Add books, choose artwork, and sync listening progress. |
-| [Lyrics lookup and synchronization](lyrics.md) | Understand lyric matching, karaoke timing, and provider settings. |
-| [Music files and metadata](library-files.md) | Rename music and write artwork or lyrics to disk. |
-| [Library map](library-map.md) | Explore sound similarity and understand why points appear or move. |
+- [Explore the map](library-map.md) and start a radio station from one track.
+- [Add an audiobook](audiobooks.md) and pick it up on another device.
+- [Find synced lyrics](lyrics.md) or [write artwork and tags to your files](library-files.md).
 
 ### Import from music services
 
-Use **Settings → Music sources** to set up providers and independently enable
-external search and import from links on this device. Use **Sources** in Search
-to change the selection for the current search. Save a token to connect Yandex Music.
-For VK, follow the [browser extension setup](../extensions/vk-music/README.md)
-and keep a signed-in VK Music tab open.
+[Connect a music source and import a playlist](music-sources.md). Review matches before adding tracks, or [set up the VK Music extension](../extensions/vk-music/README.md).
 
-Administrators can search for a song or paste a VK Music, Yandex Music or
-public Spotify playlist link into the same search field. A song result groups
-available versions by recording. For a link, select **Read playlist** to see
-the preview, then **Add to library**. Caimack reuses matching library tracks
-and creates a private playlist in source order. For Spotify it obtains audio
-from the selected sources. Expand the status beside the track or playlist
-link to retry missing tracks or choose a match manually.
+## Run a server
 
-Spotify imports use the public embedded playlist. Spotify can limit the
-number of tracks it returns. Review the partial playlist warning and
-unavailable count before importing. If no tracks can be read, try a
-smaller public playlist.
-
-The backend image includes FFmpeg and yt-dlp for YouTube and SoundCloud.
-A local backend looks for yt-dlp on PATH and next to the server executable.
-Set `MUSIC_EXTRACTOR` for a custom path. SoundCloud search also works
-without yt-dlp. Audio downloads need it.
-
-See [adding a music provider](development.md#music-integration-modules) for
-the source layout and registration contract.
+[Install a specific release](server-manager.md), [configure Compose](configuration.md), [turn on recommendations](mert.md) or [make a backup](operations.md). For schema changes, see [database migrations](../db/README.md).
 
 ## Develop and release
 
-| Guide | What you'll find |
-| --- | --- |
-| [Contributing](../CONTRIBUTING.md) | What to include in a pull request and how contributions are licensed. |
-| [Development](development.md) | Run the app locally, find the relevant source directory, and run checks. |
-| [Architecture](architecture.md) and [API conventions](api.md) | Follow media, account and client data through the system. |
-| [Releases](releases.md) | Bump versions, create a tag, and publish Docker images and app packages. |
-| [Android release automation](android-release.md) | Configure signing and update checks, publish the APK, and retry a release. |
+Start with [local setup and tests](development.md), [architecture](architecture.md), [client API conventions](api.md) and [contributing](../CONTRIBUTING.md). Maintainers can follow the [release guide](releases.md) and [Android signing instructions](android-release.md).

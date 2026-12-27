@@ -1,5 +1,3 @@
-[Documentation](README.md#develop-and-release)
-
 # Releases
 
 A version tag starts the [Release workflow](../.github/workflows/android-release.yml).
@@ -15,6 +13,11 @@ version commit and tag.
 
 ```bash
 node scripts/release/release.mjs X.Y.Z --check
+```
+
+Once you have reviewed the changes, create the version commit and tag.
+
+```bash
 node scripts/release/release.mjs X.Y.Z
 ```
 
