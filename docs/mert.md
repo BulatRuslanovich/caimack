@@ -196,10 +196,12 @@ uses the playback time threshold from [listening stats](listening-stats.md).
 
 New tracks need successful analysis before they can join vector searches.
 A sparse library or a new account limits candidate diversity and personal
-signals. Update the API and MERT together. While reanalysis runs, radio can
-use vectors made with the previous window strategy when the model, dimension
-and audio hash still match.
-The map requires current vectors. Playback events and ranking never require
+signals. Update the API and MERT together. Both the health check and
+`POST /embed/windows` report the same full-track strategy. Migration 0034
+removes vectors computed from a partial sample of a track. The worker
+rebuilds them when recommendations are enabled. Until then, those tracks
+remain playable but are excluded from vector search in radio, the library
+map and offline exports. Playback events and ranking never require
 a fresh GPU inference on the request path.
 
 See the [analysis worker](../backend/crates/app/src/analysis.rs),

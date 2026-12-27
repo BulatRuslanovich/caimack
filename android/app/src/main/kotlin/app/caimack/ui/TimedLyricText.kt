@@ -19,11 +19,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import app.caimack.api.LyricLine
-import app.caimack.api.LyricWord
 
-internal fun lyricWordProgress(word: LyricWord, positionMs: Long): Float = lyricProgress(word.at, word.end, positionMs)
-
-private fun lyricProgress(start: Long, end: Long, positionMs: Long): Float = when {
+internal fun lyricProgress(start: Long, end: Long, positionMs: Long): Float = when {
     positionMs < start -> 0f
     positionMs >= end -> 1f
     else -> ((positionMs - start).toDouble() / (end - start)).toFloat()

@@ -65,7 +65,7 @@ class SyncStoreProjectionTest {
             store.acknowledge(listOf(buildJsonObject {
                 put("id", rejected.id); put("status", "rejected"); put("message", "Нет доступа — попробуйте позже")
             }))
-            assertEquals("Нет доступа — попробуйте позже", SyncStore(isolated, json, server).rejectionMessages())
+            assertEquals(1, SyncStore(isolated, json, server).status.value.rejected)
             store.accept(manifest(listOf(first.copy(title = "Updated"), second)))
             assertEquals("Updated", store.tracks(available).first().title)
             store.session(User("other", "Other account"))

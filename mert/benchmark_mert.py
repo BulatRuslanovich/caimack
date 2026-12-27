@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from mert_model import MODEL, REVISION, SAMPLE_RATE, load_weights, pool
+from mert_model import MODEL, REVISION, SAMPLE_RATE, load_weights
 
 MODELS = {
     MODEL: REVISION,
@@ -31,6 +31,20 @@ def positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return number
+
+
+def pool(vectors: list[list[float]]) -> list[float]:
+    if (
+        not vectors
+        or not vectors[0]
+        or any(len(row) != len(vectors[0]) for row in vectors)
+    ):
+        raise ValueError("fragment embeddings must have equal nonzero dimensions")
+    averaged = [sum(column) / len(vectors) for column in zip(*vectors)]
+    norm = math.sqrt(sum(value * value for value in averaged))
+    if not math.isfinite(norm) or norm < 1e-12:
+        raise ValueError("MERT returned a non-finite or zero embedding")
+    return [value / norm for value in averaged]
 
 
 def fragment_offsets(duration: float, seconds: float, count: int) -> list[float]:

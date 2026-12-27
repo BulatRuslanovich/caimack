@@ -119,9 +119,6 @@ interface CaimackApi {
     @GET("api/tracks")
     suspend fun tracks(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Query("sort") sort: String = "Title", @Query("q") query: String? = null): Paged<Track>
 
-    @GET("api/tracks/shuffle")
-    suspend fun shuffleTracks(@Query("q") query: String? = null): List<Track>
-
     @GET("api/albums")
     suspend fun albums(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Query("q") query: String? = null): Paged<Album>
 
@@ -218,10 +215,4 @@ interface CaimackApi {
 
     @GET("api/search/tracks")
     suspend fun searchTracks(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Track>
-
-    @GET("api/search/albums")
-    suspend fun searchAlbums(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Album>
-
-    @GET("api/search/artists")
-    suspend fun searchArtists(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Artist>
 }

@@ -66,9 +66,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun rememberPosition(state: PlayerState): Long = positionState(state).value
-
-@Composable
 internal fun positionState(state: PlayerState): androidx.compose.runtime.State<Long> {
     val player = LocalContainer.current.player
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

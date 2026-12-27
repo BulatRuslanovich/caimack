@@ -184,15 +184,6 @@ private suspend fun loadTone(context: PlatformContext, url: String): CoverTone? 
     return tone
 }
 
-@Composable
-fun rememberCoverTone(url: String?): CoverTone? {
-    val context = LocalPlatformContext.current
-    val tone by produceState(url?.let { tones.get(it) }?.tone, url) {
-        value = url?.let { loadTone(context, it) }
-    }
-    return tone
-}
-
 val LocalColorway = staticCompositionLocalOf { Colorway.Coffee }
 val LocalToneEnabled = staticCompositionLocalOf { true }
 

@@ -177,7 +177,7 @@ class RemoteWidgetPlaybackDeviceTest {
 
     @After fun stop() {
         instrumentation.runOnMainSync {
-            container.downloads.removeInBackground(songs.map { it.id }.filter { it in container.downloads.state.value })
+            container.downloads.remove(songs.map { it.id }.filter { it in container.downloads.state.value })
         }
         instrumentation.runOnMainSync { host.stopListening(); ids.forEach(host::deleteAppWidgetId) }
         instrumentation.uiAutomation.dropShellPermissionIdentity()

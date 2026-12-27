@@ -1,22 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2026 Bulat Ruslanovich
 import importlib.util
-import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from mert_model import load_weights, pool
-
-
-class EmbeddingTests(unittest.TestCase):
-    def test_pool_rejects_invalid_vectors(self):
-        for vectors in [[], [[]], [[1], [1, 2]], [[math.nan]], [[math.inf]], [[0, 0]]]:
-            with self.assertRaises(ValueError):
-                pool(vectors)
-
-    def test_pool_normalizes_the_mean(self):
-        self.assertEqual(pool([[1, 0], [0, 1]]), [1 / math.sqrt(2), 1 / math.sqrt(2)])
+from mert_model import load_weights
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "requires PyTorch")

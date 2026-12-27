@@ -42,12 +42,6 @@ class DownloadedCatalog(private val directory: File, private val json: Json, pri
         return null
     }
 
-    fun cachedUrl(url: String): String? {
-        val server = address() ?: return null
-        if (!url.startsWith(server)) return null
-        return asset(url.removePrefix(server).substringBefore('?'))
-    }
-
     fun cacheArtwork(paths: List<String>, http: OkHttpClient) {
         val server = address() ?: return
         val account = identity() ?: return

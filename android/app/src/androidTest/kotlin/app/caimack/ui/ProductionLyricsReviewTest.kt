@@ -46,7 +46,7 @@ class ProductionLyricsReviewTest {
             CaimackTheme(dark = true) {
                 CompositionLocalProvider(LocalContainer provides container) {
                     val state by player.state.collectAsState()
-                    val position = rememberPosition(state)
+                    val position by positionState(state)
                     Surface(Modifier.fillMaxSize(), color = Color(0xff243c5b)) { LyricsPanel(track, position, state.playing) }
                 }
             }

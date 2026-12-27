@@ -12,6 +12,14 @@ import benchmark_mert as benchmark
 
 
 class MertExperimentTests(unittest.TestCase):
+    def test_pool_rejects_invalid_vectors(self):
+        for vectors in [[], [[]], [[1], [1, 2]], [[math.nan]], [[math.inf]], [[0, 0]]]:
+            with self.assertRaises(ValueError):
+                benchmark.pool(vectors)
+
+    def test_pool_normalizes_the_mean(self):
+        self.assertEqual(benchmark.pool([[1, 0], [0, 1]]), [1 / math.sqrt(2), 1 / math.sqrt(2)])
+
     def test_windows_cover_the_body_without_passing_the_end(self):
         self.assertEqual(benchmark.fragment_offsets(200, 5, 3), [10, 97.5, 185])
         for duration in [0.5, 5, 5.1, 7, 20, 200, 3600]:

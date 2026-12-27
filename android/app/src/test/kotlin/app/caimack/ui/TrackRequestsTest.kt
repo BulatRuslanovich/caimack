@@ -13,7 +13,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 class TrackRequestsTest {
-    @Test fun searchAndSortAreSentToTheServerAndShuffleUsesTheSameFilter() = runBlocking {
+    @Test fun searchAndSortAreSentToTheServer() = runBlocking {
         val web = MockWebServer()
         web.start()
         try {
@@ -25,11 +25,6 @@ class TrackRequestsTest {
             val list = web.takeRequest()
             assertEquals("Recent", list.url.queryParameter("sort"))
             assertEquals("Рок & jazz", list.url.queryParameter("q"))
-            web.enqueue(MockResponse.Builder().body("[]").build())
-            api.shuffleTracks("Рок & jazz")
-            val shuffle = web.takeRequest()
-            assertEquals("/api/tracks/shuffle", shuffle.url.encodedPath)
-            assertEquals("Рок & jazz", shuffle.url.queryParameter("q"))
         } finally { web.close() }
     }
 }

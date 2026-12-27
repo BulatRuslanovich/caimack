@@ -482,14 +482,6 @@ class Downloads(
         }
     }
 
-    fun removeInBackground(trackIds: Collection<String>): List<String> {
-        val key = scopeKey() ?: return emptyList()
-        val owned = (trackIds.intersect(automaticIds()) - pinned(key) - retained(key)).toList()
-        if (!allowed()) return emptyList()
-        owned.forEach { manager.removeDownload("${owner()}auto:$it") }
-        return owned
-    }
-
     private var resumedFor: String? = null
 
     suspend fun stopSelective() = withContext(Dispatchers.Main.immediate) {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash, e.vector\n         FROM track_embeddings e JOIN tracks t ON t.id = e.track_id WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3\n                          AND e.source_hash = t.content_hash AND array_dims(e.vector) = ('[1:' || e.dimension || ']') ORDER BY e.track_id",
+  "query": "SELECT e.track_id, e.model_id, e.strategy, e.dimension, e.source_hash, e.vector\n         FROM track_embeddings e JOIN tracks t ON t.id = e.track_id WHERE e.succeeded AND e.model_id = $1 AND e.strategy = $2 AND e.dimension = $3\n                          AND e.source_hash = t.content_hash AND array_dims(e.vector) = ('[1:' || e.dimension || ']') ORDER BY e.track_id",
   "describe": {
     "columns": [
       {
@@ -73,9 +73,8 @@
     "parameters": {
       "Left": [
         "Text",
-        "Varchar",
-        "Int4",
-        "Varchar"
+        "Text",
+        "Int4"
       ]
     },
     "nullable": [
@@ -87,5 +86,5 @@
       false
     ]
   },
-  "hash": "f8389cb8f28acf24f9c608a7da80dfbbc2a9bef07424a129f95af55fd39fc0d1"
+  "hash": "ce9b50518576a5273364185e3f11b2f626f84069fe6a5903f24daf32e3af2573"
 }

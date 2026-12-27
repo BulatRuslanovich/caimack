@@ -401,10 +401,6 @@ class SyncStore(private val context: Context, val json: Json, private val server
     @Synchronized fun edits(): List<SyncAction> = (confirmed + actions).distinctBy { it.id }
 
     @Synchronized
-    fun rejectionMessages(): String =
-        rejected.takeLast(5).joinToString("\n") { it.string("message") }
-
-    @Synchronized
     fun acknowledge(results: List<JsonObject>, batch: List<SyncAction> = actions.take(100)) {
         checkJournals()
         val accepted = checkedReplies(batch, results).keys

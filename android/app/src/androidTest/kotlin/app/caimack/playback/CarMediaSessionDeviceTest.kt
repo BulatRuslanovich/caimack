@@ -269,7 +269,7 @@ class CarMediaSessionDeviceTest {
                 online.set(true)
                 onMain {
                     browser.disconnect()
-                    container.downloads.removeInBackground(listOf(songs[1].id))
+                    container.downloads.remove(listOf(songs[1].id))
                 }
             }
         }
@@ -297,7 +297,7 @@ class CarMediaSessionDeviceTest {
                 }
             } finally {
                 online.set(true)
-                onMain { container.downloads.removeInBackground(listOf(songs[1].id)) }
+                onMain { container.downloads.remove(listOf(songs[1].id)) }
             }
         }
     }

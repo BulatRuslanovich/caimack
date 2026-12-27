@@ -92,16 +92,15 @@ struct Signature {
 }
 
 // Keep the checked SQL for online and offline reads on the same model,
-// strategies and source revision. The caller joins embeddings e to tracks t.
+// strategy and source revision. The caller joins embeddings e to tracks t.
 macro_rules! current_embeddings {
     ($select:tt, $suffix:tt $(, $extra:expr)* $(,)?) => {
         sqlx::query!(
-            $select + " WHERE e.succeeded AND e.model_id = $1 AND e.strategy IN ($2, $4) AND e.dimension = $3
+            $select + " WHERE e.succeeded AND e.model_id = $1 AND e.strategy = $2 AND e.dimension = $3
                           AND e.source_hash = t.content_hash " + $suffix,
             media::mert::MODEL_ID,
             media::mert::windows::STRATEGY,
             media::mert::DIMENSION as i32,
-            media::mert::windows::LEGACY_STRATEGY,
             $($extra,)*
         )
     };
@@ -118,7 +117,7 @@ async fn signature(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<Signature> {
                SELECT count(*) AS vectors,
                       bit_xor(hash_record_extended(ROW(e.track_id, e.xmin, c.tempo_bpm, c.musical_key, c.loudness_lufs), 0)) AS fingerprint
                FROM track_embeddings e JOIN tracks t ON t.id = e.track_id
-               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded"#,
+               LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $4 AND c.succeeded"#,
         ") v",
         media::cues::VERSION
     ).fetch_one(db).await?;
@@ -165,7 +164,7 @@ async fn load_rows(db: &mut PgConnection, count: usize) -> crate::AppResult<Snap
            JOIN tracks t ON t.id = e.track_id
            JOIN artists ar ON ar.id = t.artist_id
            LEFT JOIN track_stats s ON s.track_id = t.id
-           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $5 AND c.succeeded"#,
+           LEFT JOIN track_cues c ON c.track_id = t.id AND c.source_hash = t.content_hash AND c.version = $4 AND c.succeeded"#,
         "ORDER BY e.track_id",
         media::cues::VERSION
     )

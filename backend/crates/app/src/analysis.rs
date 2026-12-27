@@ -683,7 +683,7 @@ mod tests {
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
-    async fn full_track_backfill_keeps_legacy_until_every_batch_succeeds(db: PgPool) -> anyhow::Result<()> {
+    async fn full_track_vector_is_indexed_only_after_every_batch_succeeds(db: PgPool) -> anyhow::Result<()> {
         use crate::mert::tests::{health, server, window_vectors};
         use serde_json::json;
 
@@ -699,9 +699,6 @@ mod tests {
         let track = insert_track(&db, path, Utc::now()).await?;
         let mut original = vec![0.0_f32; mert::DIMENSION];
         original[0] = 1.0;
-        sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,$3,$4,$5,$6,true,now())")
-            .bind(track).bind(&original).bind(mert::DIMENSION as i32).bind(mert::MODEL_ID)
-            .bind(mert::windows::LEGACY_STRATEGY).bind(path).execute(&db).await?;
         let mut next = vec![0.0_f32; mert::DIMENSION];
         next[1] = 1.0;
         let first = window_vectors(vec![original.clone(); mert::windows::MAX_WINDOWS]);
@@ -717,10 +714,7 @@ mod tests {
         .await;
         let cancel = CancellationToken::new();
         assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 1);
-        let legacy = crate::recommendations::index::load(&db).await?;
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy.vector(0), original);
-        assert!(crate::recommendations::index::radio_sections(&db, &legacy, &[track]).await?.is_empty());
+        assert!(crate::recommendations::index::load(&db).await?.is_empty());
         assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 1);
         assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 0);
         let (global, sections): (Vec<f32>, Vec<f32>) =

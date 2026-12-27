@@ -221,7 +221,7 @@ class OfflineHomeDeviceTest {
                 compose.onNodeWithText(missing.title).assertIsNotEnabled()
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 awaitText(compose.activity.getString(R.string.home_daily_mix))
-                compose.runOnUiThread { container.downloads.removeInBackground(listOf(saved.id)) }
+                compose.runOnUiThread { container.downloads.remove(listOf(saved.id)) }
                 awaitText(compose.activity.getString(R.string.home_empty_downloads))
                 online.set(true)
                 runBlocking { container.api.me() }
