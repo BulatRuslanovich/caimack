@@ -23,10 +23,8 @@ import uuid
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from benchmark_mert import MODELS, SAMPLE_RATE, load_weights, pool
+from mert_model import MODEL, REVISION, SAMPLE_RATE, load_weights, pool
 
-MODEL = "m-a-p/MERT-v1-330M"
-REVISION = MODELS[MODEL]
 STRATEGY = "mert_5240c270_5s_final_mean_v1"
 DIMENSION = 1024
 CHECKPOINT_SHA256 = "0c03774d821a6ad972cb48220b128a10ebea2c790116bd0fd35e5a013f8017f6"

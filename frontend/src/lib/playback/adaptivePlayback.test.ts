@@ -15,7 +15,7 @@ const hls = vi.hoisted(() => ({
   loadSource: vi.fn(),
   error: vi.fn(),
 }));
-vi.mock("hls.js", () => ({
+vi.mock("hls.js/light", () => ({
   Events: { ERROR: "error", MANIFEST_PARSED: "parsed", LEVEL_SWITCHED: "level" },
   default: class {
     static isSupported() {

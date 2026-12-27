@@ -67,9 +67,13 @@ model caches and experiment results under `storage/` stay in place.
 Stop the old development container `caimack-rust-dev-mert` if it still uses
 port 8090. Leave `COMPOSE_PROJECT_NAME` unset for the default project names.
 
+The MERT `runtime` target receives decoded PCM from the API. Only the
+`benchmark` target includes FFmpeg and ffprobe for reading media files.
+Rebuild both targets after switching from the combined image.
+
 ```bash
 docker compose --project-directory . -f deploy/compose.dev.yml build mert
-docker compose --project-directory . -f deploy/compose.benchmark.yml run --rm mert-check
+docker compose --project-directory . -f deploy/compose.benchmark.yml run --build --rm mert-check
 python -m unittest discover -s mert
 ```
 

@@ -21,10 +21,8 @@ pub use audio::{AudioTransfers, Totals as AudioTotals};
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_FILTER: &str = concat!(
-    "info,sqlx=warn,tower_http=warn,hyper=warn,h2=warn,reqwest=warn,rustls=warn,",
-    "symphonia=warn,lofty=warn,ort=warn"
-);
+const DEFAULT_FILTER: &str =
+    "info,sqlx=warn,tower_http=warn,hyper=warn,reqwest=warn,rustls=warn,symphonia=warn,lofty=warn";
 const SLOW_RESPONSE: Duration = Duration::from_secs(2);
 
 fn build_filter(overrides: &str) -> Result<EnvFilter, ParseError> {

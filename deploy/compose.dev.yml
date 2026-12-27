@@ -17,7 +17,7 @@ services:
     volumes:
       - ./backend/storage/models/mert:/models
       - ./mert/serve_mert.py:/app/serve_mert.py:ro
-      - ./mert/benchmark_mert.py:/app/benchmark_mert.py:ro
+      - ./mert/mert_model.py:/app/mert_model.py:ro
     healthcheck:
       test:
         [

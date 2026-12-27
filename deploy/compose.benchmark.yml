@@ -14,7 +14,7 @@ services:
   mert-check:
     build:
       context: ./mert
-      target: runtime
+      target: benchmark
     user: "${PUID:-1000}:${PGID:-1000}"
     depends_on:
       mert-init:

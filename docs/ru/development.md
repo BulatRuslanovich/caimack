@@ -75,9 +75,11 @@ npm run dev
 
 Сервис и тесты лежат в [mert/](../../mert/), отдельные файлы Compose — в `deploy/`. Для сборки, измерений и тестов используй корень проекта как базовый каталог.
 
+Образ MERT `runtime` получает от API уже декодированный звук в формате PCM. Только образ `benchmark` содержит FFmpeg и ffprobe для чтения медиафайлов. При переходе с общего образа пересобери оба варианта.
+
 ```bash
 docker compose --project-directory . -f deploy/compose.dev.yml build mert
-docker compose --project-directory . -f deploy/compose.benchmark.yml run --rm mert-check
+docker compose --project-directory . -f deploy/compose.benchmark.yml run --build --rm mert-check
 python -m unittest discover -s mert
 ```
 

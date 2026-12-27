@@ -56,6 +56,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     favorite: false,
     malformed: false,
     quality: "Original",
+    timeZone: "UTC",
     audioRequests: [],
     vectorRequests: [],
     vectorVersion: sha("empty vectors"),
@@ -163,7 +164,7 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
       user: account,
       settings: {
         quality: state.quality,
-        timeZone: "UTC",
+        timeZone: state.timeZone,
         disableAutoTransfer: false,
       },
       recent: [],
@@ -279,15 +280,19 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         accessTokenMinutes: 15,
         integrations: ["yandex", "vk"],
       });
+    if (path === "/api/me/library" && request.method === "GET")
+      return json(personal.savedLibrary);
     if (path === "/api/me/settings") {
       if (request.method === "PUT") {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
-        state.quality = JSON.parse(Buffer.concat(chunks)).quality;
+        const changes = JSON.parse(Buffer.concat(chunks));
+        state.quality = changes.quality ?? state.quality;
+        state.timeZone = changes.timeZone ?? state.timeZone;
       }
       return json({
         quality: state.quality,
-        timeZone: "UTC",
+        timeZone: state.timeZone,
         disableAutoTransfer: false,
       });
     }
