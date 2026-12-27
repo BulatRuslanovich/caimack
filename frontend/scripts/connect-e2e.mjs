@@ -115,6 +115,8 @@ const playbackSignals = [];
 const devices = new Map();
 const pending = new Map();
 const commands = [];
+let holdVolumeReceipt = false;
+let releaseVolumeReceipt;
 const errors = [];
 const requests = new Map();
 const snapshot = () => ({
@@ -173,7 +175,7 @@ const backend = createServer(async (request, response) => {
       response.on("close", () => {
         if (devices.get(id) === device) {
           devices.delete(id);
-          if (devices.size < 2) playback = null;
+          if (devices.size < 2 || playback?.deviceId === id) playback = null;
           broadcast();
         }
       });
@@ -239,7 +241,11 @@ const backend = createServer(async (request, response) => {
     }
     if (path === "/api/playback/connect/commands") {
       const target = devices.get(body.deviceId);
-      if (!target || (body.queueRevision != null && body.queueRevision !== playback?.queueRevision))
+      if (
+        !target ||
+        body.connectionId !== target.connectionId ||
+        (body.queueRevision != null && body.queueRevision !== playback?.queueRevision)
+      )
         return problem(response);
       commands.push(body.command);
       pending.set(body.id, response);
@@ -258,7 +264,11 @@ const backend = createServer(async (request, response) => {
       pending.delete(id);
       if (waiting) {
         if (body.error) problem(waiting);
-        else json(waiting, snapshot());
+        else if (holdVolumeReceipt && commands.at(-1)?.type === "setVolume") {
+          holdVolumeReceipt = false;
+          const previous = snapshot();
+          releaseVolumeReceipt = () => json(waiting, previous);
+        } else json(waiting, snapshot());
       }
       response.writeHead(204);
       response.end();
@@ -1496,6 +1506,17 @@ try {
     controller.page.eval(
       `Boolean(document.querySelector('footer [role="status"][title$=" is unavailable"]'))`,
     );
+  // The renderer applied volume, but the HTTP response is still in flight.
+  // A second queued control belongs to that connection even if the device returns.
+  holdVolumeReceipt = true;
+  await controller.page.eval(
+    `document.querySelector('input[aria-label="Volume"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`,
+  );
+  await until(() => releaseVolumeReceipt, "delayed volume acknowledgement");
+  const beforeReconnect = commands.length;
+  const beforeQueue = playback.trackIds;
+  const beforeIndex = playback.index;
+  await click(controller.page, "Next track");
   devices.get(rendererId).response.end();
   await until(rendererUnavailable, "the controller shows the temporary loss of the renderer");
   await until(
@@ -1506,6 +1527,15 @@ try {
       !(await rendererUnavailable()),
     "the same renderer reconnects and playback controls recover",
   );
+  releaseVolumeReceipt();
+  await delay(500);
+  assert.equal(
+    commands.length,
+    beforeReconnect,
+    "queued control was not sent to a replacement connection",
+  );
+  assert.deepEqual(playback.trackIds, beforeQueue);
+  assert.equal(playback.index, beforeIndex);
   assert.equal(await playing(controller.page), false, "reconnecting does not start local audio");
 
   const lastTrack = playback.trackIds[playback.index];

@@ -60,6 +60,7 @@ import type {
 import type {
   BookPlayback,
   ConnectCommand,
+  ConnectDevice,
   ConnectPlayback,
   ConnectSnapshot,
 } from "@/lib/playback/connect";
@@ -131,10 +132,15 @@ export const api = {
       body: { deviceId, connectionId, state, claim },
       signal: AbortSignal.timeout(5000),
     }),
-  connectCommand: (id: string, deviceId: string, command: ConnectCommand, queueRevision?: number) =>
+  connectCommand: (
+    id: string,
+    target: ConnectDevice,
+    command: ConnectCommand,
+    queueRevision?: number,
+  ) =>
     request<ConnectSnapshot>("/playback/connect/commands", {
       method: "POST",
-      body: { id, deviceId, command, queueRevision },
+      body: { id, deviceId: target.id, connectionId: target.connectionId, command, queueRevision },
       signal: AbortSignal.timeout(12000),
     }),
   connectAck: (id: string, deviceId: string, connectionId: string, error: string | null) =>

@@ -37,8 +37,9 @@ data class ConnectUiState(
     val playback: ConnectState? = null,
     val pending: Boolean = false,
 ) {
-    val available: Boolean get() = connected && (selectedId == null || devices.any { it.id == selectedId })
-    val selectedName: String? get() = devices.find { it.id == selectedId }?.name ?: selectedNameHint
+    val available: Boolean get() = connected && (selectedId == null || selectedDevice != null)
+    val selectedDevice: ConnectDevice? get() = devices.find { it.id == selectedId }
+    val selectedName: String? get() = selectedDevice?.name ?: selectedNameHint
 }
 
 /** The UI observes the renderer, while only the renderer owns audio and listening signals. */
@@ -46,14 +47,14 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     private val current = MutableStateFlow(ConnectUiState())
     val state: StateFlow<ConnectUiState> = current
     val isRemote: Boolean get() = current.value.selectedId != null
-    internal val hasPeer: Boolean get() = connectionId != null && snapshot.devices.size > 1
+    private val hasPeer: Boolean get() = connectionId != null && snapshot.devices.size > 1
     // The server sends a snapshot at least every 15 seconds. Bound the read when a socket goes silent.
     private val client = container.http.newBuilder().readTimeout(25, TimeUnit.SECONDS)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).build()
     private var observing: Job? = null
     private var stream: Job? = null
     private var reporting: Job? = null
-    private var changed: Job? = null
+    private val changes = Channel<Unit>(Channel.CONFLATED)
     private var fallback: Job? = null
     private var defaultNetwork: Network? = null
     private var call: Call? = null
@@ -74,7 +75,8 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     private val sending = Mutex()
     private val reports = Mutex()
     private data class Outbound(
-        val target: String,
+        val target: ConnectDevice,
+        val sender: String,
         val selection: Long,
         val command: ConnectCommand,
         val revision: Long?,
@@ -91,13 +93,23 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     private var rendererState: (() -> ConnectState)? = null
 
     init {
+        // Keep only one follow-up while a state report is in flight.
+        container.scope.launch(Dispatchers.Main) {
+            for (change in changes) {
+                delay(50)
+                changes.tryReceive()
+                try { report() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { }
+            }
+        }
         container.scope.launch(Dispatchers.Main) {
             for (item in outbound) {
-                if (item.selection != selection) continue
+                if (item.selection != selection || item.sender != connectionId) continue
                 try { send(item.target, item.command, item.revision, item.musicHandoff, item.selection) }
                 catch (error: Exception) {
                     if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                    if (item.selection == selection) {
+                    if (item.selection == selection && item.sender == connectionId) {
                         failure()
                         while (outbound.tryReceive().isSuccess) { /* Discard stale queued controls. */ }
                     }
@@ -183,14 +195,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     fun displaced() { wantsLocal = false }
 
     fun changed() {
-        if (isRemote || !hasPeer) return
-        changed?.cancel()
-        changed = container.scope.launch(Dispatchers.Main) {
-            delay(50)
-            try { report() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { }
-        }
+        if (!isRemote && hasPeer) changes.trySend(Unit)
     }
 
     private fun networkChanged(network: Network?) {
@@ -305,11 +310,13 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     private suspend fun accept(next: ConnectSnapshot, transport: Boolean = false) {
-        if (next.epoch == snapshot.epoch && next.version < snapshot.version) return
+        val id = next.devices.find { it.id == container.deviceId }?.connectionId ?: return
+        if (!transport && connectionId == null) return
+        if (connectionId != null && (id != connectionId || next.epoch != snapshot.epoch || next.version < snapshot.version)) return
         val hadPeer = hasPeer
         val previousBook = snapshot.audiobook
         snapshot = next
-        connectionId = next.devices.find { it.id == container.deviceId }?.connectionId
+        connectionId = id
         if (!hadPeer && hasPeer) changed()
         val player = container.activeBookPlayer
         val book = next.audiobook?.takeIf { player != null }
@@ -390,30 +397,39 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     fun route(command: ConnectCommand): Boolean {
-        val target = current.value.selectedId ?: return false
-        reconnectNow()
+        if (!isRemote) return false
+        val target = current.value.selectedDevice
+        val sender = connectionId
+        if (target == null || sender == null) {
+            reconnectNow()
+            failure()
+            return true
+        }
         val revision = when (command) {
             is ConnectCommand.Remove, is ConnectCommand.Move, is ConnectCommand.Jump -> current.value.playback?.queueRevision
             else -> null
         }
-        if (outbound.trySend(Outbound(target, selection, command, revision, command.musicHandoff())).isFailure) failure()
+        if (outbound.trySend(Outbound(target, sender, selection, command, revision, command.musicHandoff())).isFailure) failure()
         return true
     }
 
     suspend fun command(command: ConnectCommand, revision: Long? = null) {
-        val target = current.value.selectedId ?: return
+        if (!isRemote) return
+        val target = checkNotNull(current.value.selectedDevice)
         container.player.requests.onCommand(command)
         send(target, command, revision, command.musicHandoff())
     }
 
     suspend fun enqueueTracks(tracks: List<Track>) {
-        val target = current.value.selectedId
-        if (target == null) {
+        if (!isRemote) {
             container.player.enqueueAll(tracks)
         } else {
+            val target = checkNotNull(current.value.selectedDevice)
+            val sender = connectionId
             if (tracks.isNotEmpty()) container.player.requests.invalidate()
             val selected = selection
             for (track in tracks) {
+                if (sender != connectionId || selection != selected) return
                 send(target, ConnectCommand.Enqueue(track.id, next = false), expectedSelection = selected)
             }
         }
@@ -432,7 +448,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         } else if (device.available) {
             // Let the remote music session settle before the book takes audio focus.
             withTimeoutOrNull(2_000) {
-                try { send(target, ConnectCommand.SetPlaying(false)) }
+                try { send(checkNotNull(device.selectedDevice), ConnectCommand.SetPlaying(false)) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* Local playback can still start. */ }
             }
@@ -450,20 +466,20 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     private suspend fun send(
-        target: String,
+        target: ConnectDevice,
         command: ConnectCommand,
         revision: Long? = null,
         musicHandoff: (() -> Unit)? = null,
         expectedSelection: Long = selection,
+        connection: String = checkNotNull(connectionId),
     ) = sending.withLock {
-        if (expectedSelection != selection || current.value.selectedId != target) return@withLock
-        val connection = checkNotNull(connectionId)
-        check(current.value.available)
+        if (expectedSelection != selection || connection != connectionId) return@withLock
+        check(current.value.selectedDevice?.connectionId == target.connectionId)
         current.value = current.value.copy(pending = true)
         try {
-            val next = withTimeout(12_000) { container.api.connectCommand(ConnectRequest(UUID.randomUUID().toString(), target, command, revision)) }
+            val next = dispatch(target, command, revision)
             if (expectedSelection == selection && connection == connectionId) {
-                if (next.playback?.let { it.deviceId == target && (it.isPlaying || it.buffering) } == true) musicHandoff?.invoke()
+                if (next.playback?.let { it.deviceId == target.id && (it.isPlaying || it.buffering) } == true) musicHandoff?.invoke()
                 accept(next)
             }
         } finally {
@@ -520,7 +536,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             receivedAt = SystemClock.elapsedRealtime()
             current.value = current.value.copy(playback = source.copy(deviceId = target))
             display()
-            send(target, command)
+            send(targetDevice, command)
         }
     }
 
@@ -539,8 +555,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     fun routeBook(command: ConnectCommand.PlayAudiobook): Boolean {
-        val device = current.value.bookDeviceId ?: return false
-        if (!current.value.connected || current.value.devices.none { it.id == device }) return false
+        val device = current.value.devices.find { it.id == current.value.bookDeviceId } ?: return false
         container.scope.launch(Dispatchers.Main) {
             try { sendBook(device, command) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -549,24 +564,33 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         return true
     }
 
-    private suspend fun sendBook(device: String, command: ConnectCommand.PlayAudiobook) {
-        accept(container.api.connectCommand(ConnectRequest(UUID.randomUUID().toString(), device, command)))
+    private suspend fun dispatch(target: ConnectDevice, command: ConnectCommand, revision: Long? = null): ConnectSnapshot =
+        withTimeout(12_000) {
+            val request = ConnectRequest(UUID.randomUUID().toString(), target.id, target.connectionId, command, revision)
+            container.api.connectCommand(request)
+        }
+
+    private suspend fun sendBook(device: ConnectDevice, command: ConnectCommand.PlayAudiobook) {
+        val sender = checkNotNull(connectionId)
+        check(current.value.devices.any { it.connectionId == device.connectionId })
+        val next = dispatch(device, command)
+        if (sender == connectionId) accept(next)
     }
 
     suspend fun transferAudiobook(target: String?) {
         val player = container.activeBookPlayer ?: return
         if (target == current.value.bookDeviceId) return
+        val device = target?.let { id -> current.value.devices.first { it.id == id && it.audiobooks } }
         val book = snapshot.audiobook
         if (book != null && player.localState == null) {
             val elapsed = if (book.playing) SystemClock.elapsedRealtime() - bookReceivedAt else 0L
             val command = ConnectCommand.PlayAudiobook(book.bookId, book.chapterId, book.positionMs + elapsed, book.playing)
-            if (target == null) {
+            if (device == null) {
                 player.receiveHandoff(command)
                 reportBook()
-            } else sendBook(target, command)
-        } else if (target != null) {
-            check(current.value.connected && current.value.devices.any { it.id == target && it.audiobooks })
-            player.transfer { command -> sendBook(target, command) }
+            } else sendBook(device, command)
+        } else if (device != null) {
+            player.transfer { command -> sendBook(device, command) }
         }
     }
 
@@ -613,12 +637,14 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         runCatching { container.api.connectAck(envelope.id, ConnectAck(container.deviceId, envelope.connectionId, failure)) }
     }
 
-    suspend fun report() = reports.withLock {
+    private suspend fun report() = reports.withLock {
         val id = connectionId ?: return@withLock
         if (isRemote || !hasPeer) return@withLock
         val value = rendererState?.invoke() ?: return@withLock
         if (value.trackIds.size > CONNECT_QUEUE_LIMIT) return@withLock
-        if (value.trackIds.isEmpty() && snapshot.playback?.deviceId != container.deviceId) return@withLock
+        val active = snapshot.playback?.takeIf { it.deviceId == container.deviceId }
+        if (value.trackIds.isEmpty() && active == null) return@withLock
+        if (!value.isPlaying && active?.copy(deviceId = "", reportedAt = "", queueRevision = 0) == value) return@withLock
         val next = container.api.connectReport(ConnectReport(container.deviceId, id, value))
         if (id == connectionId && !isRemote) accept(next)
     }

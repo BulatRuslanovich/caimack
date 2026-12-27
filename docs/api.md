@@ -139,6 +139,21 @@ Playback sessions and device Connect use server-sent events. Keep
 proxy. The Connect router also handles state reporting, heartbeat, commands
 and acknowledgements. Devices must be signed in to the same account.
 
+Opening `/api/playback/session` claims playback. The Connect event stream
+assigns each device a fresh `connectionId`. Send a heartbeat about every
+10 seconds to renew the 40-second lease. The output publishes its queue
+and position through `PUT /api/playback/connect/state`. Accept snapshots
+from the current connection in increasing or equal version order within
+the same server epoch. Only a new event stream can establish a new binding.
+
+Send `POST /api/playback/connect/commands` with a unique `id`, the target's
+`deviceId` and `connectionId`, and the `command`. Removing, moving or jumping to an entry
+also requires the current `queueRevision`. The output acknowledges through
+`POST /api/playback/connect/commands/{id}/ack` within 10 seconds. While the
+server retains a receipt, retrying the identical request returns that result
+without another dispatch. A timeout can leave the outcome unknown. Refresh
+the snapshot before issuing another command after a reconnect.
+
 When the selected output disappears, Android waits 30 seconds for it to
 return. After that, the phone restores the queue **paused**. If the server
 is unreachable, only downloaded tracks are available. When the current

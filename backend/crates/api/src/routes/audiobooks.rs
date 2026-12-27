@@ -74,7 +74,7 @@ async fn set_experiment(
 ) -> ApiResult<Response> {
     state.audiobooks.set_experiment(&state.db, value.enabled).await?;
     if !value.enabled {
-        state.playback.connect.clear_books()?;
+        state.playback.clear_books()?;
     }
     Ok(timed_json(value))
 }

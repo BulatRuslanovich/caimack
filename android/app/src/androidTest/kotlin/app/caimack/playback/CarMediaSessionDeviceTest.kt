@@ -69,54 +69,59 @@ class CarMediaSessionDeviceTest {
         AudiobookChapter("chapter", "Test chapter", 30_000, 0, "/api/audiobooks/car-book/chapter/stream"),
     ))
 
-    @Test fun coldStartRestoresPausedQueueAndLegacyHostCanReconnectAndPlay() = fixture(saved = true) {
-        val first = legacyBrowser()
-        try {
-            val controller = legacyController(first)
-            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED && controller.queue?.size == songs.size }
-            val metadata = requireNotNull(controller.metadata)
-            val queue = requireNotNull(controller.queue)
-            val state = requireNotNull(controller.playbackState)
-            assertEquals(songs[1].id, metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
-            assertEquals(songs[1].title, metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
-            assertEquals(songs[1].artistName, metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
-            assertEquals(songs.map { it.id }, queue.map { it.description.mediaId })
-            assertEquals(queue[1].queueId, state.activeQueueItemId)
-            assertEquals(1_375L, state.position)
-            val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or
-                PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-            assertEquals(actions, state.actions and actions)
-            val root = children(first, first.root)
-            assertEquals(4, root.size)
-            assertTrue(root.all { it.isBrowsable && !it.isPlayable })
-
-            val smaller = legacyBrowser(rootLimit = 2)
+    @Test fun coldStartRestoresPausedQueueAndLegacyHostCanReconnectAndPlay() {
+        val originalRequested = AtomicBoolean()
+        fixture(saved = true, musicRequest = { originalRequested.set(true) }) {
+            val first = legacyBrowser()
             try {
-                val tabs = children(smaller, smaller.root)
-                assertEquals(2, tabs.size)
-                assertTrue(tabs.all { it.isBrowsable && !it.isPlayable })
-                val forYou = children(smaller, requireNotNull(tabs.first().mediaId))
-                assertEquals(listOf("radio", "library", "downloads"), forYou.take(3).map { it.mediaId })
-                assertTrue(forYou.first().isPlayable)
-                assertEquals(PlaybackState.STATE_PAUSED, legacyController(smaller).playbackState?.state)
-            } finally {
-                onMain { smaller.disconnect() }
-            }
+                val controller = legacyController(first)
+                // Wait for the original after the missing HLS manifest, past the initial buffering state.
+                await { originalRequested.get() && controller.playbackState?.state == PlaybackState.STATE_PAUSED &&
+                    controller.queue?.size == songs.size }
+                val metadata = requireNotNull(controller.metadata)
+                val queue = requireNotNull(controller.queue)
+                val state = requireNotNull(controller.playbackState)
+                assertEquals(songs[1].id, metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                assertEquals(songs[1].title, metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
+                assertEquals(songs[1].artistName, metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
+                assertEquals(songs.map { it.id }, queue.map { it.description.mediaId })
+                assertEquals(queue[1].queueId, state.activeQueueItemId)
+                assertEquals(1_375L, state.position)
+                val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or
+                    PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                assertEquals(actions, state.actions and actions)
+                val root = children(first, first.root)
+                assertEquals(4, root.size)
+                assertTrue(root.all { it.isBrowsable && !it.isPlayable })
 
-            controller.transportControls.play()
-            await { controller.playbackState?.state == PlaybackState.STATE_PLAYING }
-            assertTrue(requireNotNull(controller.playbackState).actions and PlaybackState.ACTION_PAUSE != 0L)
-            await { container.player.state.value.current?.id == songs[1].id && container.player.state.value.playing }
-            val notifications = context.getSystemService(NotificationManager::class.java)
-            await { notifications.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TITLE) == songs[1].title } }
-            controller.transportControls.skipToNext()
-            await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[2].id }
-            controller.transportControls.skipToPrevious()
-            await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id }
-            controller.transportControls.pause()
-            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
-        } finally {
-            onMain { first.disconnect() }
+                val smaller = legacyBrowser(rootLimit = 2)
+                try {
+                    val tabs = children(smaller, smaller.root)
+                    assertEquals(2, tabs.size)
+                    assertTrue(tabs.all { it.isBrowsable && !it.isPlayable })
+                    val forYou = children(smaller, requireNotNull(tabs.first().mediaId))
+                    assertEquals(listOf("radio", "library", "downloads"), forYou.take(3).map { it.mediaId })
+                    assertTrue(forYou.first().isPlayable)
+                    assertEquals(PlaybackState.STATE_PAUSED, legacyController(smaller).playbackState?.state)
+                } finally {
+                    onMain { smaller.disconnect() }
+                }
+
+                controller.transportControls.play()
+                await { controller.playbackState?.state == PlaybackState.STATE_PLAYING }
+                assertTrue(requireNotNull(controller.playbackState).actions and PlaybackState.ACTION_PAUSE != 0L)
+                await { container.player.state.value.current?.id == songs[1].id && container.player.state.value.playing }
+                val notifications = context.getSystemService(NotificationManager::class.java)
+                await { notifications.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TITLE) == songs[1].title } }
+                controller.transportControls.skipToNext()
+                await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[2].id }
+                controller.transportControls.skipToPrevious()
+                await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id }
+                controller.transportControls.pause()
+                await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
+            } finally {
+                onMain { first.disconnect() }
+            }
         }
     }
 
@@ -452,6 +457,7 @@ class CarMediaSessionDeviceTest {
         check(context.packageName.endsWith(".uitest"))
         val oldHttp = container.connectionPreferences.allowLocalHttp.value
         val audio = silentWav()
+        val settings = UserSettings(if (saved) "Normal" else "Original")
         MockWebServer().use { web ->
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -462,7 +468,7 @@ class CarMediaSessionDeviceTest {
                     return when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> json(User("car-fixture", "Car fixture"))
                         "/api/config" -> MockResponse.Builder().body("""{"recommendationsEnabled":true}""").build()
-                        "/api/me/settings" -> json(UserSettings("Original"))
+                        "/api/me/settings" -> json(settings)
                         "/api/favorites" -> json(Paged(songs, songs.size, 1, 200))
                         "/api/search" -> json(SearchResults(tracks = search(request)))
                         "/api/recommendations/radio" -> {
@@ -501,9 +507,12 @@ class CarMediaSessionDeviceTest {
                         if (saved) container.queue.writeText(container.json.encodeToString(SavedQueue(songs, 1, 1_375L)))
                     }
                     assertNull(container.session.login(web.url("/").toString(), "car-fixture", "fixture"))
+                    container.settings.value = settings
                 }
                 test()
             } finally {
+                onMain { container.player.stop() }
+                await { container.player.localState.queue.isEmpty() }
                 onMain { context.stopService(android.content.Intent().setComponent(service)) }
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(oldHttp)

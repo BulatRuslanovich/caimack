@@ -312,18 +312,6 @@ data class RadioBatch(
 )
 
 @Serializable
-data class PlaybackStateReport(
-    val deviceId: String,
-    val deviceName: String,
-    val trackIds: List<String>,
-    val index: Int,
-    val positionSeconds: Double,
-    val isPlaying: Boolean,
-    val shuffle: Boolean,
-    val repeat: String,
-)
-
-@Serializable
 data class RecapTrack(val track: Track, val plays: Int)
 
 @Serializable

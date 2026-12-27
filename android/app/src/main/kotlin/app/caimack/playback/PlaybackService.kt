@@ -41,7 +41,6 @@ import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
 import app.caimack.widget.NowPlayingWidget
-import app.caimack.api.PlaybackStateReport
 import app.caimack.api.RadioRequest
 import app.caimack.api.Track
 import app.caimack.api.audioUrl
@@ -97,7 +96,7 @@ class PlaybackService : MediaLibraryService() {
     private var listening: String? = null
     private var listeningOffer: String? = null
     private var failures = 0
-    private var reportTicks = 0
+    private var progressTicks = 0
     private lateinit var signals: Signals
     private lateinit var exclusive: ExclusiveSession
     private var playbackLease = false
@@ -179,7 +178,7 @@ class PlaybackService : MediaLibraryService() {
             container.deviceId,
             container.deviceName,
             container.scope,
-            onClaimed = { report(container, player) },
+            onClaimed = container.connect::changed,
         ) { byDevice ->
             playbackLease = false
             container.connect.displaced()
@@ -192,11 +191,8 @@ class PlaybackService : MediaLibraryService() {
             override fun run() {
                 nextTrackPreload.update(player)
                 player.currentMediaItem?.let { signals.progress(it.mediaId, secondsOf(it), player.currentPosition / 1000.0) }
-                if (++reportTicks % REPORT_EVERY_TICKS == 0) {
-                    report(container, player)
-                    save(container, player)
-                }
-                if (reportTicks % WIDGET_EVERY_TICKS == 0 && !container.connect.isRemote && player.isPlaying && getSystemService(PowerManager::class.java).isInteractive) {
+                if (++progressTicks % SAVE_EVERY_TICKS == 0) save(container, player)
+                if (progressTicks % WIDGET_EVERY_TICKS == 0 && !container.connect.isRemote && player.isPlaying && getSystemService(PowerManager::class.java).isInteractive) {
                     NowPlayingWidget.progress(this@PlaybackService, player.currentPosition, player.duration)
                 }
                 ticks.postDelayed(this, TICK_MS)
@@ -245,6 +241,11 @@ class PlaybackService : MediaLibraryService() {
                 bufferingRecovery?.cancel()
                 networkAttempts = 0
                 normalize(container, player)
+                // A download can finish between the queue snapshot and a skip.
+                if (mediaItem != null && container.streamCache.canPreload(mediaItem) &&
+                    container.locallyAvailable(mediaItem.mediaId)) {
+                    refreshCurrent(container, player)
+                }
                 if (player.playbackState == Player.STATE_IDLE && player.playerError != null) player.prepare()
                 val fallback = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
                     mediaItem != null && mediaItem.mediaId == listening &&
@@ -257,7 +258,6 @@ class PlaybackService : MediaLibraryService() {
                 listening = null
                 listeningOffer = null
                 if (player.isPlaying) listen(player)
-                if (player.playWhenReady) report(container, player)
                 if (player.playWhenReady) continueWithRadio(container, player)
                 showButtons(container)
             }
@@ -357,14 +357,19 @@ class PlaybackService : MediaLibraryService() {
                     signals.tracker.checkpoint()
                     signals.flush()
                     save(container, player)
-                    if (!player.playWhenReady) report(container, player)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val item = player.currentMediaItem ?: return
-                // A failed background preparation must leave the saved track and position intact.
-                if (!player.playWhenReady) return
+                // A restored queue can prepare before the account's quality is known.
+                // Keep it paused and retry only if a different source is available.
+                val adaptive = item.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8
+                if (!player.playWhenReady) {
+                    if (adaptive && statusOf(error.cause) == 404) fellBack.add(item.mediaId)
+                    refreshCurrent(container, player)
+                    return
+                }
                 val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
@@ -384,7 +389,7 @@ class PlaybackService : MediaLibraryService() {
                     return
                 }
 
-                if (item.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 && fellBack.add(item.mediaId)) {
+                if (adaptive && fellBack.add(item.mediaId)) {
                     val index = player.currentMediaItemIndex
                     val position = player.currentPosition
                     player.replaceMediaItem(index, container.streamCache.online(item, original(container, item.mediaId), null))
@@ -886,30 +891,6 @@ class PlaybackService : MediaLibraryService() {
             player.currentPosition, entry)))
     }
 
-    private fun report(container: AppContainer, player: Player) {
-        if (container.connect.isRemote || !container.connect.hasPeer) return
-        val ids = idsOf(player)
-        if (ids.isEmpty()) return
-        val current = player.currentMediaItemIndex.coerceIn(0, ids.size - 1)
-        val from = (current - 100).coerceAtLeast(0)
-
-        val report = PlaybackStateReport(
-            deviceId = container.deviceId,
-            deviceName = container.deviceName,
-            trackIds = ids.subList(from, (current + 401).coerceAtMost(ids.size)),
-            index = current - from,
-            positionSeconds = player.currentPosition / 1000.0,
-            isPlaying = player.playWhenReady,
-            shuffle = player.shuffleModeEnabled,
-            repeat = when (player.repeatMode) {
-                Player.REPEAT_MODE_ALL -> "all"
-                Player.REPEAT_MODE_ONE -> "one"
-                else -> "off"
-            },
-        )
-        container.scope.launch { runCatching { container.api.reportPlayback(report) } }
-    }
-
     private fun idsOf(player: Player): List<String> =
         queueIds?.takeIf { it.size == player.mediaItemCount }
             ?: (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.also { queueIds = it }
@@ -1056,7 +1037,7 @@ class PlaybackService : MediaLibraryService() {
         private const val ORIGINAL = "Original"
         private const val NORMAL = "Normal"
         private const val TICK_MS = 1_000L
-        private const val REPORT_EVERY_TICKS = 10
+        private const val SAVE_EVERY_TICKS = 10
         private const val WIDGET_EVERY_TICKS = 15
         private const val RADIO_PREFETCH_AT = 2
         private const val NETWORK_RETRIES = 10

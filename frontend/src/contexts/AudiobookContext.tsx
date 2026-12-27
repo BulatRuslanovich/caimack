@@ -634,8 +634,13 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     positionMs: Math.round(positionMs),
     playing,
   });
+  const sendBook = (id: string, command: AudiobookHandoff) => {
+    const target = connected && devices?.find((device) => device.id === id);
+    if (!target) throw new Error(t("connect.offline"));
+    return api.connectCommand(randomUuid(), target, command);
+  };
   const remoteAction = async (command: AudiobookHandoff, device = remoteTarget) => {
-    if (device) await api.connectCommand(randomUuid(), device, command);
+    if (device) await sendBook(device, command);
     else if (online) await receiveBook(command, AbortSignal.timeout(12_000));
     else if (remoteBook) await start(remoteBook, command.chapterId, false, command);
   };
@@ -669,7 +674,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
       : clock.getSnapshot().positionMs;
     audio.pause();
     try {
-      await api.connectCommand(randomUuid(), device, {
+      await sendBook(device, {
         type: "playAudiobook",
         bookId: session.book.id,
         chapterId: session.book.chapters[session.chapterIndex].id,

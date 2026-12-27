@@ -240,8 +240,9 @@ class RemoteWidgetPlaybackDeviceTest {
         awaitTrack(songs[0], playing = false)
         await { systemPlaybackType() == PlaybackInfo.PLAYBACK_TYPE_REMOTE }
 
-        val withoutDesktop = snapshot.updateAndGet { it.copy(version = it.version + 1, devices = it.devices.filter { device -> device.id != "desktop" }) }
-        // The server retains the previous renderer's playback snapshot after it unregisters.
+        val withoutDesktop = snapshot.updateAndGet {
+            it.copy(version = it.version + 1, devices = it.devices.filter { device -> device.id != "desktop" }, playback = null)
+        }
         events.offer(event(withoutDesktop))
         awaitPhoneAfterDisconnect()
         assertTrue(container.connect.state.value.connected)
@@ -300,6 +301,7 @@ class RemoteWidgetPlaybackDeviceTest {
         click(0, R.id.widget_secondary)
         awaitTrack(songs[1], playing = true)
         assertEquals("desktop", commands.last().deviceId)
+        assertEquals("desktop-connection", commands.last().connectionId)
         assertEquals(ConnectCommand.Next, commands.last().command)
         click(1, R.id.widget_previous)
         awaitTrack(songs[0], playing = true)

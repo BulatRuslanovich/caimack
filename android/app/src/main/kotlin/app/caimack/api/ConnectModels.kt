@@ -118,7 +118,13 @@ data class ConnectEnvelope(
 data class ConnectReport(val deviceId: String, val connectionId: String, val state: ConnectState)
 
 @Serializable
-data class ConnectRequest(val id: String, val deviceId: String, val command: ConnectCommand, val queueRevision: Long? = null)
+data class ConnectRequest(
+    val id: String,
+    val deviceId: String,
+    val connectionId: String,
+    val command: ConnectCommand,
+    val queueRevision: Long? = null,
+)
 
 @Serializable
 data class ConnectAck(val deviceId: String, val connectionId: String, val error: String? = null)

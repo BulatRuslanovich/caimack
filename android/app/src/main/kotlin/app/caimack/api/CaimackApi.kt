@@ -94,9 +94,6 @@ interface CaimackApi {
     @POST("api/history")
     suspend fun recordPlay(@Body entry: HistoryEntryRequest)
 
-    @PUT("api/playback/state")
-    suspend fun reportPlayback(@Body report: PlaybackStateReport): Response<Unit>
-
     @POST("api/recommendations/radio")
     suspend fun radio(@Body request: RadioRequest): RadioBatch
 

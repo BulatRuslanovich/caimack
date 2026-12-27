@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use app::AppError;
 use app::audiobooks::Audiobooks;
-use app::playback::connect::{self, ConnectRegistry, Connection, Playback, Snapshot};
+use app::playback::connect::{self, Connection, Playback, Snapshot};
+use app::playback::registry::PlaybackRegistry;
 use axum::Router;
 use axum::extract::{FromRef, Path, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -28,7 +29,7 @@ pub fn router() -> Router<AppState> {
 struct ConnectApiState {
     db: sqlx::PgPool,
     audiobooks: Audiobooks,
-    playback: app::playback::registry::PlaybackRegistry,
+    playback: PlaybackRegistry,
     shutdown: tokio_util::sync::CancellationToken,
 }
 
@@ -72,7 +73,7 @@ struct DeviceQuery {
 }
 
 struct Presence {
-    registry: ConnectRegistry,
+    registry: PlaybackRegistry,
     user: Uuid,
     device: String,
     connection: Connection,
@@ -89,7 +90,7 @@ async fn events(
     CurrentUser(user): CurrentUser,
     Query(query): Query<DeviceQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    let registry = state.playback.connect;
+    let registry = state.playback;
     let connection = registry.register_device(
         user.user_id,
         &query.device_id,
@@ -158,7 +159,7 @@ async fn report(
     Json(report): Json<Report>,
 ) -> ApiResult<Json<Snapshot>> {
     state.playback.report_connected(user.user_id, &report.device_id, report.connection_id, report.state)?;
-    Ok(Json(state.playback.connect.snapshot(user.user_id)?))
+    Ok(Json(state.playback.snapshot(user.user_id)?))
 }
 
 #[derive(Deserialize)]
@@ -179,13 +180,7 @@ async fn report_book(
     if report.state.is_some() && !state.audiobooks.enabled() {
         return Err(AppError::forbidden("Audiobooks are disabled.").into());
     }
-    state.playback.connect.report_book(
-        user.user_id,
-        &report.device_id,
-        report.connection_id,
-        report.state,
-        report.claim,
-    )?;
+    state.playback.report_book(user.user_id, &report.device_id, report.connection_id, report.state, report.claim)?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -198,7 +193,7 @@ async fn command(
         return Err(AppError::forbidden("Audiobooks are disabled.").into());
     }
     let device_id = request.device_id.clone();
-    let mut receipt = state.playback.connect.send(user.user_id, request)?;
+    let mut receipt = state.playback.send(user.user_id, request)?;
     let outcome = tokio::time::timeout(connect::COMMAND_TIMEOUT, async {
         loop {
             if let Some(outcome) = receipt.borrow().clone() {
@@ -211,9 +206,9 @@ async fn command(
     })
     .await;
     match outcome {
-        Ok(Some(Ok(()))) => Ok(Json(state.playback.connect.snapshot(user.user_id)?).into_response()),
+        Ok(Some(Ok(()))) => Ok(Json(state.playback.snapshot(user.user_id)?).into_response()),
         Ok(Some(Err(_))) => {
-            let snapshot = state.playback.connect.snapshot(user.user_id)?;
+            let snapshot = state.playback.snapshot(user.user_id)?;
             if !snapshot.devices.iter().any(|device| device.id == device_id) {
                 return Err(AppError::not_found("Playback device is offline.").into());
             }
@@ -247,7 +242,7 @@ async fn heartbeat(
     CurrentUser(user): CurrentUser,
     Json(beat): Json<Heartbeat>,
 ) -> ApiResult<axum::http::StatusCode> {
-    state.playback.connect.heartbeat(user.user_id, &beat.device_id, beat.connection_id)?;
+    state.playback.heartbeat(user.user_id, &beat.device_id, beat.connection_id)?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -257,7 +252,7 @@ async fn acknowledge(
     Path(id): Path<Uuid>,
     Json(ack): Json<Acknowledgement>,
 ) -> ApiResult<axum::http::StatusCode> {
-    state.playback.connect.acknowledge(user.user_id, &ack.device_id, ack.connection_id, id, ack.error)?;
+    state.playback.acknowledge(user.user_id, &ack.device_id, ack.connection_id, id, ack.error)?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -338,7 +333,8 @@ mod tests {
         assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
         let mut command = book;
         command["type"] = json!("playAudiobook");
-        let request = json!({"id":Uuid::now_v7(),"deviceId":"computer","command":command});
+        let request =
+            json!({"id":Uuid::now_v7(),"deviceId":"computer","connectionId":Uuid::now_v7(),"command":command});
         let response = client.post(format!("{url}/api/playback/connect/commands")).json(&request).send().await.unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
         shutdown.cancel();
@@ -371,7 +367,7 @@ mod tests {
         let mut controller = device(&client, &url, "phone").await;
         assert_eq!(controller.next("snapshot").await["devices"].as_array().unwrap().len(), 2);
         let id = Uuid::now_v7();
-        let request = json!({"id":id,"deviceId":"computer","command":{"type":"setPlaying","playing":true}});
+        let request = json!({"id":id,"deviceId":"computer","connectionId":connection,"command":{"type":"setPlaying","playing":true}});
         let sending = client.post(format!("{url}/api/playback/connect/commands")).json(&request);
         let task = tokio::spawn(async move { sending.send().await.unwrap() });
         let command = renderer.next("command").await;
@@ -399,10 +395,11 @@ mod tests {
     async fn command_reports_an_offline_renderer_if_it_disconnects_before_acknowledging() {
         let (url, client, shutdown) = server().await;
         let mut renderer = device(&client, &url, "computer").await;
-        renderer.next("snapshot").await;
+        let connection = renderer.next("snapshot").await["devices"][0]["connectionId"].clone();
         let sending = client.post(format!("{url}/api/playback/connect/commands")).json(&json!({
             "id": Uuid::now_v7(),
             "deviceId": "computer",
+            "connectionId": connection,
             "command": { "type": "setPlaying", "playing": true },
         }));
         let task = tokio::spawn(async move { sending.send().await.unwrap() });
@@ -452,7 +449,7 @@ mod tests {
         let stale = client
             .post(format!("{url}/api/playback/connect/commands"))
             .json(&json!({
-                "id":Uuid::now_v7(),"deviceId":"computer","queueRevision":first_revision,
+                "id":Uuid::now_v7(),"deviceId":"computer","connectionId":connection,"queueRevision":first_revision,
                 "command":{"type":"remove","index":0,"trackId":ids[0]}
             }))
             .send()

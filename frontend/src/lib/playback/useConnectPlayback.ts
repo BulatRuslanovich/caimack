@@ -21,7 +21,12 @@ import {
 import { flushSync } from "react-dom";
 import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
-import { ConnectReports, withinConnectLimit, sameQueue } from "./connectReports";
+import {
+  ConnectReports,
+  withinConnectLimit,
+  sameQueue,
+  snapshotConnection,
+} from "./connectReports";
 import { CommandQueue } from "./commandQueue";
 import type {
   ActiveBook,
@@ -39,7 +44,6 @@ import {
   remotePosition,
   type RemoteView,
 } from "./connectQueue";
-import { applyConnectCommand } from "./connectCommands";
 import type { PlayerActions, PlayerProgress, PlayerState } from "./playerTypes";
 import { remoteState } from "./connect";
 import { useConnectTransport, type ConnectRenderer } from "./useConnectTransport";
@@ -137,7 +141,6 @@ export function useConnectPlayback(
     const request = ++playlistRadioRequest.current;
     return () => epoch === selectionEpoch.current && request === playlistRadioRequest.current;
   }, []);
-  const fallenBackFrom = useRef<number | null>(null);
   const [remoteQueue] = useState(() => new RemoteQueue());
   useEffect(() => () => remoteQueue.cancel(), [remoteQueue, userId]);
   useLayoutEffect(() => {
@@ -154,12 +157,16 @@ export function useConnectPlayback(
   }, [local, localActions, localProgress, output, load, selectedId, remote, connected]);
 
   const receive = useCallback(
-    (next: ConnectSnapshot) => {
-      if (
-        next.epoch === currentSnapshot.current.epoch &&
-        next.version < currentSnapshot.current.version
-      )
-        return;
+    (next: ConnectSnapshot, transport = false) => {
+      const id = snapshotConnection(
+        currentSnapshot.current,
+        next,
+        own.current,
+        connection.current,
+        transport,
+      );
+      if (!id) return;
+      connection.current = id;
       const oldBook = currentSnapshot.current.audiobook;
       currentSnapshot.current = next;
       if (
@@ -171,8 +178,6 @@ export function useConnectPlayback(
         latest.current.localActions.pause();
       }
       setSnapshot(next);
-      connection.current =
-        next.devices.find((device) => device.id === own.current)?.connectionId ?? null;
       const active = next.playback;
       const named = next.devices.find(
         (device) => device.id === (latest.current.selectedId ?? active?.deviceId),
@@ -182,6 +187,7 @@ export function useConnectPlayback(
         next.audiobook ||
         !active ||
         active.deviceId === own.current ||
+        (latest.current.selectedId && latest.current.selectedId !== active.deviceId) ||
         !next.devices.some((device) => device.id === active.deviceId)
       ) {
         remoteQueue.cancel();
@@ -281,7 +287,6 @@ export function useConnectPlayback(
       const value = latest.current;
       const target = value.selectedId;
       if (!target) return;
-      fallenBackFrom.current = automatic ? selectionEpoch.current : null;
       selectionEpoch.current += 1;
       remoteQueue.cancel();
       wantsLocal.current = true;
@@ -336,42 +341,30 @@ export function useConnectPlayback(
   }, [client, userId, selectedId, available, disableAutoTransfer, takeLocal]);
 
   const send = useCallback(
-    (
-      command: ConnectCommand,
-      queueRevision?: number,
-      reportError = true,
-      replayLocal = true,
-    ): Promise<void> => {
+    (command: ConnectCommand, queueRevision?: number, reportError = true): Promise<void> => {
       const target = latest.current.selectedId;
       const epoch = selectionEpoch.current;
       if (!target) return Promise.reject(new Error("No playback device selected."));
+      const sender = connection.current;
+      const device = currentSnapshot.current.devices.find((item) => item.id === target);
       setPending((value) => value + 1);
       const coalesce =
         command.type === "seek" || command.type === "setVolume"
-          ? `${epoch}:${target}:${command.type}`
+          ? `${epoch}:${sender}:${device?.connectionId}:${command.type}`
           : undefined;
       const task = commandQueue
         .enqueue(
           command,
           async (command) => {
-            const isFallback = () =>
-              fallenBackFrom.current === epoch &&
-              selectionEpoch.current === epoch + 1 &&
-              latest.current.selectedId === null;
-            const replay = async () => {
-              if (!replayLocal || queueRevision !== undefined) return;
-              const value = latest.current;
-              await applyConnectCommand(command, value.local, value.localActions, value.load);
-            };
-            if (isFallback()) {
-              if (reportError) await replay();
-              return;
-            }
             if (epoch !== selectionEpoch.current || latest.current.selectedId !== target)
               throw new Error(t("connect.changed"));
             if (
-              !latest.current.connected ||
-              !currentSnapshot.current.devices.some((device) => device.id === target)
+              !sender ||
+              sender !== connection.current ||
+              !device ||
+              !currentSnapshot.current.devices.some(
+                (item) => item.connectionId === device.connectionId,
+              )
             ) {
               if (reportError) throw new Error(t("connect.offline"));
               return;
@@ -382,13 +375,8 @@ export function useConnectPlayback(
                 !withinConnectLimit((currentSnapshot.current.playback?.trackIds.length ?? 0) + 1))
             )
               throw new Error(t("connect.queueLimit"));
-            try {
-              const next = await api.connectCommand(randomUuid(), target, command, queueRevision);
-              if (epoch === selectionEpoch.current) receive(next);
-            } catch (reason) {
-              if (!isFallback()) throw reason;
-              if (reportError) await replay();
-            }
+            const next = await api.connectCommand(randomUuid(), device, command, queueRevision);
+            if (sender === connection.current && epoch === selectionEpoch.current) receive(next);
           },
           coalesce,
         )
@@ -468,7 +456,7 @@ export function useConnectPlayback(
           state: visible.state,
           receivedAt: performance.now(),
         });
-        await send(handoff(report), undefined, true, false);
+        await send(handoff(report));
       }
     },
     [client, notifyError, receive, remoteQueue, send, t, takeLocal],

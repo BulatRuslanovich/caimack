@@ -44,6 +44,31 @@ Android builds one [catalog index](../android/app/src/main/kotlin/app/caimack/sy
 per account snapshot and set of pending edits. Browsing and queue lookups
 reuse it. Completing a download updates local availability independently.
 
+## Playback ownership
+
+The device producing audio owns live playback. A controller sends commands
+to that device and displays its latest Connect report.
+
+| State | Web and Desktop | Android |
+| --- | --- | --- |
+| Queue, current entry, shuffle and repeat | `useQueueState` in `PlayerContext` | `QueuePlayback` and the Media3 timeline in `PlaybackService` |
+| Position, duration and buffering | `usePlaybackProgress` follows the active audio element | ExoPlayer reports through `PlayerConnection` |
+| Volume and mute | Player preferences and the local audio engine | System music volume and mute |
+| Source, quality and transitions | `usePlaybackEngine` selects the local file or stream and controls both audio elements | `PlaybackService` resolves downloads and streams and manages preload and normalization |
+| Resume after restart | IndexedDB player snapshot | `SavedQueue` and `QueueProgress` |
+
+Restoration starts paused. A transfer carries queue order, index, position
+and play intent. The destination resolves its own sources. Remote controls
+estimate position between reports only while connected, playing and free
+of buffering. Android notifications, Bluetooth and Android Auto control
+the selected output through the same Media3 session.
+
+The backend keeps one in-memory playback registry per process. Each account
+has a session holder, live connections and a shared Connect snapshot.
+The holder takes priority when devices report concurrently. Disconnecting
+the output invalidates its live queue and outstanding commands. Listening
+history is recorded separately.
+
 ## Content lifecycle
 
 1. A startup, periodic or manual scan discovers supported files under
