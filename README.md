@@ -46,8 +46,9 @@ server scans the mounted library on startup. To add listeners, create an invite
 under **Users**.
 
 See [server setup](docs/server-manager.md) for a pinned install, manual Compose,
-updates and backups. The [documentation index](docs/README.md) links to the
-library, client and diagnostics guides. Start with [development](docs/development.md)
+updates and backups. The guides cover the library, apps and server diagnostics
+in [English](docs/README.md) and [Russian](docs/ru/README.md).
+Start with [development](docs/development.md)
 and [contributing](CONTRIBUTING.md) to work on the code.
 
 Caimack is licensed under [AGPL-3.0-only](LICENSE). The optional MERT weights

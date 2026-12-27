@@ -1,9 +1,8 @@
-[Documentation](README.md#run-a-server)
-
 # Server manager
 
-`caimack.sh` manages a Caimack Docker Compose deployment. Its interface, prompts and
-errors are in English.
+Run `./caimack.sh` in your deployment directory to install Caimack or open the
+server console. For your first installation, follow [the quick start](README.md).
+Use this guide to pin a version, manage Compose yourself or recover access.
 
 ## Requirements
 
@@ -24,7 +23,7 @@ runs without MERT or GPU drivers.
 
 Point a DNS hostname at the server and allow inbound TCP 80 and 443, including
 router forwarding if applicable. UDP 443 is used for HTTP/3. Have the absolute
-path to your music folder ready. In a repository checkout, run:
+path to your music folder ready. From a repository checkout, start the installer.
 
 ```bash
 ./caimack.sh
@@ -112,17 +111,18 @@ A non-interactive run without arguments prints status. Use
 Take a [database and filesystem backup](operations.md#back-up-before-updating)
 and read the target [release notes](releases.md#release-notes) first.
 
-```bash
-./caimack.sh update
-./caimack.sh update --version v1.2.3 --yes
-./caimack.sh update --version latest --yes
-./caimack.sh start
-./caimack.sh stop
-./caimack.sh restart
-./caimack.sh status
-./caimack.sh logs backend -f
-./caimack.sh doctor
-```
+Choose the command for the action you want. Replace the example version
+with the tag you intend to run.
+
+| Action | Command |
+| --- | --- |
+| Update within the configured version | `./caimack.sh update` |
+| Pin a release | `./caimack.sh update --version v1.2.3` |
+| Follow the latest images | `./caimack.sh update --version latest` |
+| Start, stop or restart | `./caimack.sh start`, `./caimack.sh stop` or `./caimack.sh restart` |
+| Check container health | `./caimack.sh status` |
+| Follow API logs | `./caimack.sh logs backend -f` |
+| Check Docker, Compose and GPU access | `./caimack.sh doctor` |
 
 See [diagnostics](operations.md#logs-and-request-ids) for log filters.
 
@@ -138,7 +138,7 @@ to build their local sources when updating. Pull source changes with Git first.
 directory and checks Bash syntax. For an existing deployment it also validates
 the NVIDIA and AMD Compose configurations. It then backs up `.env` and the
 deployment files before applying the update. Custom deployment file changes should be
-maintained in a separate Compose override listed in `COMPOSE_FILE`; the manager
+maintained in a separate Compose override listed in `COMPOSE_FILE`. The manager
 preserves that list when toggling recommendations.
 
 For deployment files, `latest` resolves to the highest stable `vX.Y.Z` in
@@ -148,30 +148,36 @@ Use an exact tag when deployment files and images need to move together.
 
 ## Owner and password recovery
 
+To recover access to the configured owner account, run a one-time reset.
+It revokes the owner's active sessions.
+
 ```bash
-./caimack.sh owner --owner new_owner
 ./caimack.sh reset once
-./caimack.sh reset on
-./caimack.sh reset off
-./caimack.sh credentials
 ```
 
+| Other actions | Command |
+| --- | --- |
+| Show the credentials saved in `.env` | `./caimack.sh credentials` |
+| Assign a new owner and set a password | `./caimack.sh owner --owner new_owner` |
+| Disable persistent password reset | `./caimack.sh reset off` |
+| Reset the password and revoke sessions on every startup | `./caimack.sh reset on` |
+
 `owner` selects the configured owner account and sets a new password. An existing
-account is promoted to administrator; a missing account is created. The previous
-account and its permissions are preserved, rather than renamed or deleted.
+account is promoted to administrator. A missing account is created. The previous
+account keeps its original name and permissions.
 Adjust its permissions in the application's Users page if needed.
 
-Passwords are entered with hidden input and confirmation; Enter generates a
+Passwords are entered with hidden input and confirmation. Enter generates a
 password. `--yes` generates one automatically. Passwords cannot be supplied as
 command-line arguments. `.env` and configuration backups use private permissions.
 The value shown by `credentials` may be outdated if the password changed in the app.
 
-`reset once` and `owner` briefly recreate the backend twice: once to apply the
-reset and revoke sessions, then again with reset disabled. If the action fails,
+`reset once` and `owner` recreate the backend to apply the reset and revoke
+sessions, then recreate it again with reset disabled. If the action fails,
 the manager attempts to disarm reset and recreate the backend before exiting.
 If Docker remains unavailable, run `reset off` when it recovers.
 
-`reset on` deliberately leaves `OWNER_RESET_PASSWORD=true`: **every backend
+`reset on` deliberately leaves `OWNER_RESET_PASSWORD=true`. **Every backend
 startup restores the configured password and revokes the owner's sessions**.
 The dashboard marks this state as `ARMED`. Use `reset off` to disarm it.
 

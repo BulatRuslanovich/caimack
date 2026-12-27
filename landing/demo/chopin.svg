@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <path fill="#173f36" d="M0 0h160v160H0z"/>
+  <path fill="none" stroke="#afcd9e" stroke-width="2.2" d="M0 160Q0 41 160 39M0 160Q0 47 160 46M0 160Q0 54 160 53M0 160Q0 60 160 60M0 160Q0 67 160 67M0 160Q0 74 160 74M0 160Q0 81 160 81M0 160Q0 88 160 88M0 160Q0 95 160 95M0 160Q0 102 160 102M0 160Q0 109 160 109M0 160Q0 116 160 116M0 160Q0 123 160 123M0 160Q0 130 160 130M0 160Q0 137 160 137M0 160Q0 144 160 144"/>
+  <circle cx="109" cy="82" r="26" fill="#ff9a71"/>
+  <text x="10" y="29" fill="#ede4c9" font-size="27" font-family="Georgia,serif" font-style="italic">Nocturne</text>
+  <text x="12" y="43" fill="#ede4c9" font-size="7" letter-spacing="2">CHOPIN</text>
+</svg>

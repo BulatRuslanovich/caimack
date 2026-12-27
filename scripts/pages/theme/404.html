@@ -1,0 +1,10 @@
+{% extends "main.html" %}
+{% set static_path = '404.html' %}
+{% block title %}404{% endblock %}
+{% block content %}
+  <article>
+    <h1 id="404-page-not-found">Page not found</h1>
+    <p><a href="{{ 'index.html' | url }}">Browse the documentation</a></p>
+    <p lang="ru"><a href="{{ 'ru/index.html' | url }}">Открыть документацию на русском</a></p>
+  </article>
+{% endblock %}

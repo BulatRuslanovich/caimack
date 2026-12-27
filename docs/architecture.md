@@ -6,18 +6,15 @@ and adds local storage, synchronization and tray integration. PostgreSQL owns
 catalog and account state. The API reads and writes media on mounted volumes
 and sends PCM windows to the optional MERT service for embeddings.
 
-```mermaid
-flowchart LR
-    Client["Web, Android, desktop"] --> Proxy["Caddy"]
-    Proxy --> Web["Next.js"]
-    Proxy --> API["Rust API"]
-    API --> DB[("PostgreSQL")]
-    API --> Disk[("Mounted media")]
-    API --> Workers["Rust background workers"]
-    Workers --> DB
-    Workers --> Disk
-    Workers -. "PCM windows" .-> MERT["Optional Python MERT service"]
-```
+![Requests pass through Caddy to the website and API. The API and its workers share database and media access. Only the optional audio analysis path uses MERT.](diagrams/architecture.svg)
+
+## Follow a playback request
+
+1. Caddy sends a browser page request to Next.js and routes media requests from
+   all clients to the Rust API.
+2. The API checks the session and looks up the current track in PostgreSQL.
+3. The player can read ranges of the original file or ask for an [HLS stream](api.md#audio-and-uploads).
+   It can play while the optional audio analysis service is asleep.
 
 ## Backend boundaries
 

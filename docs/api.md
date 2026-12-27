@@ -1,8 +1,12 @@
 # Client API conventions
 
-The [Axum router](../backend/crates/api/src/routes/mod.rs) and its request
-and response types define the API. The repository has no generated OpenAPI
-specification. Use the handler and existing client code when changing a contract.
+To play a track in a client, [sign in](#authentication-and-errors),
+[search the catalog](#catalog-search) and [request the stream](#audio-and-uploads)
+using the track's ID and media version.
+
+The [Axum router](../backend/crates/api/src/routes/mod.rs) and its request and
+response types define the API. The repository has no generated OpenAPI
+specification. Use the handler and existing clients when changing a contract.
 
 ## Authentication and errors
 

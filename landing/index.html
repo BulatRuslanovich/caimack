@@ -29,7 +29,12 @@
     <link rel="alternate" hreflang="ru" href="https://bulatruslanovich.github.io/caimack/" />
     <link rel="alternate" hreflang="en" href="https://bulatruslanovich.github.io/caimack/en/" />
     <link rel="icon" href="../frontend/public/logo.svg" type="image/svg+xml" />
+    <script src="site.js"></script>
+    <link rel="stylesheet" href="site.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="discovery.css" />
+    <script src="discovery.js" defer></script>
+    <script src="viewer.js" defer></script>
     <script src="landing.js" defer></script>
   </head>
   <body id="top">
@@ -53,20 +58,23 @@
           </svg>
         </button>
         <nav id="sections" aria-label="Навигация">
+          <a href="#map">Карта</a>
           <a href="#interface">Обзор</a>
           <a href="#apps">Приложения</a>
           <a href="#setup">Установка</a>
-          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md"
-            >Документация
-            <svg class="icon external" aria-hidden="true">
-              <use href="icons.svg#external" /></svg
-          ></a>
+          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/README.md"
+            >Документация</a
+          >
         </nav>
         <nav class="languages" aria-label="Выбор языка">
           <a hreflang="ru" aria-current="page" href="./" aria-label="RU — Русский">RU</a
           ><span aria-hidden="true">/</span
           ><a hreflang="en" data-switch href="en/" aria-label="EN — Английский">EN</a>
         </nav>
+        <button class="theme-toggle" type="button" aria-label="Тёмная тема" hidden>
+          <svg class="icon moon" aria-hidden="true"><use href="icons.svg#moon" /></svg
+          ><svg class="icon sun" aria-hidden="true"><use href="icons.svg#sun" /></svg>
+        </button>
         <a class="github" href="https://github.com/BulatRuslanovich/caimack"
           ><svg class="icon github" aria-hidden="true">
             <use href="icons.svg#github" /></svg
@@ -94,19 +102,20 @@
                   <use href="icons.svg#download" /></svg
                 >Установить Caimack</a
               >
-              <a class="button secondary" href="#interface"
-                ><svg class="icon screens" aria-hidden="true">
-                  <use href="icons.svg#screens" /></svg
-                >Обзор</a
+              <a class="button secondary" href="#map"
+                ><svg class="icon stars" aria-hidden="true">
+                  <use href="icons.svg#stars" /></svg
+                >На карту</a
               >
             </div>
+            <audio id="excerpt" preload="none" src="moonlight.mp3"></audio>
             <div class="sample" hidden>
-              <audio id="excerpt" preload="none" src="moonlight.mp3"></audio>
               <button
                 class="listen"
                 aria-controls="excerpt"
                 aria-label="Включить фрагмент Лунной сонаты"
-                data-pause="Приостановить Лунную сонату"
+                data-play="Включить"
+                data-pause="Приостановить"
               >
                 <svg class="icon play" aria-hidden="true"><use href="icons.svg#play" /></svg
                 ><svg class="icon pause" aria-hidden="true"><use href="icons.svg#pause" /></svg>
@@ -123,7 +132,7 @@
                     value="0"
                     step="1"
                     aria-label="Перемотка фрагмента"
-                    data-unit="сек. из 44"
+                    data-unit="сек. из"
                   />
                 </div>
                 <p role="status" hidden>
@@ -146,7 +155,7 @@
                 <path
                   d="M248 440C190 508 86 531 42 498C-10 458 35 396 71 439C110 487 18 510 -104 550"
                 />
-                <g transform="translate(-104 550) rotate(-17)" stroke="#191918" stroke-width="2.5">
+                <g class="plug" transform="translate(-104 550) rotate(-17)" stroke-width="2.5">
                   <rect x="-45" y="-7" width="38" height="14" rx="3" fill="currentColor" />
                   <path d="M-7 0H0M-45 0H-68" stroke-width="6" />
                   <path d="M-38 -6V6M-32 -6V6" />
@@ -184,6 +193,112 @@
           </div>
         </div>
       </section>
+      <section class="discovery" id="map" aria-labelledby="map-title">
+        <div class="wrap discovery-inner">
+          <div class="discovery-copy">
+            <p class="tag" id="map-tab">
+              <svg class="icon wave" aria-hidden="true"><use href="icons.svg#wave" /></svg>Карта
+              медиатеки <small>· Демо</small>
+            </p>
+            <h2 id="map-title">Что включить<br />после Бетховена<span>?</span></h2>
+            <p class="lead">
+              На карте похожие по звучанию треки оказываются рядом.
+              <span hidden>Нажми на одну из четырёх звёзд и послушай фрагмент.</span>
+            </p>
+            <div class="map-sample"></div>
+            <div class="map-guide">
+              <a
+                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/library-map.md"
+                >Как включить карту
+                <svg class="icon arrow" aria-hidden="true"><use href="icons.svg#arrow" /></svg
+              ></a>
+              <p>Для своей карты нужны MERT и совместимая видеокарта NVIDIA или AMD.</p>
+            </div>
+          </div>
+          <div class="sky" hidden>
+            <canvas aria-hidden="true"></canvas>
+            <figure class="selection" aria-live="polite" aria-atomic="true">
+              <div class="record" aria-hidden="true">
+                <div class="sleeve">
+                  <img src="demo/moonlight.svg" width="160" height="160" alt="" />
+                </div>
+              </div>
+              <figcaption>
+                <strong>Лунная соната</strong>
+                <span>Людвиг ван Бетховен</span>
+              </figcaption>
+            </figure>
+            <div class="constellation" role="group" aria-label="Послушать фрагмент">
+              <button
+                class="star beethoven"
+                type="button"
+                aria-pressed="true"
+                data-audio="moonlight.mp3"
+                data-wave="moonlight.svg"
+                data-cover="demo/moonlight.svg"
+                data-duration="44"
+                data-title="Лунная соната"
+                data-artist="Людвиг ван Бетховен"
+                aria-label="Людвиг ван Бетховен · Лунная соната"
+              >
+                <span aria-hidden="true"></span>Бетховен
+              </button>
+              <button
+                class="star chopin"
+                type="button"
+                aria-pressed="false"
+                data-audio="demo/chopin.mp3"
+                data-wave="demo/chopin-wave.svg"
+                data-cover="demo/chopin.svg"
+                data-duration="21"
+                data-title="Ноктюрн, соч. 9 № 2"
+                data-artist="Фридерик Шопен"
+                aria-label="Фридерик Шопен · Ноктюрн, соч. 9 № 2"
+              >
+                <span aria-hidden="true"></span>Шопен
+              </button>
+              <button
+                class="star debussy"
+                type="button"
+                aria-pressed="false"
+                data-audio="demo/debussy.mp3"
+                data-wave="demo/debussy-wave.svg"
+                data-cover="demo/debussy.svg"
+                data-duration="32"
+                data-title="Лунный свет"
+                data-artist="Клод Дебюсси"
+                aria-label="Клод Дебюсси · Лунный свет"
+              >
+                <span aria-hidden="true"></span>Дебюсси
+              </button>
+              <button
+                class="star satie"
+                type="button"
+                aria-pressed="false"
+                data-audio="demo/satie.mp3"
+                data-wave="demo/satie-wave.svg"
+                data-cover="demo/satie.svg"
+                data-duration="32"
+                data-title="Гимнопедия № 1"
+                data-artist="Эрик Сати"
+                aria-label="Эрик Сати · Гимнопедия № 1"
+              >
+                <span aria-hidden="true"></span>Сати
+              </button>
+            </div>
+          </div>
+          <noscript>
+            <a href="../docs/screenshots/landing/moonlight/map-ru.webp">
+              <img
+                src="../docs/screenshots/landing/moonlight/map-ru.webp"
+                width="1550"
+                height="950"
+                alt="Карта медиатеки в Caimack"
+              />
+            </a>
+          </noscript>
+        </div>
+      </section>
       <section class="tour" id="interface" aria-labelledby="overview">
         <div class="wrap">
           <div class="tour-head">
@@ -213,15 +328,6 @@
                 <svg class="icon queue" aria-hidden="true"><use href="icons.svg#queue" /></svg
                 >Очередь
               </button>
-              <button
-                role="tab"
-                id="map-tab"
-                aria-controls="map"
-                aria-selected="false"
-                tabindex="-1"
-              >
-                <svg class="icon map" aria-hidden="true"><use href="icons.svg#map" /></svg>Карта
-              </button>
             </div>
           </div>
           <div class="panel" role="tabpanel" id="library" aria-labelledby="library-tab">
@@ -241,18 +347,16 @@
               <svg class="icon expand" aria-hidden="true"><use href="icons.svg#expand" /></svg
             ></a>
             <div class="copy">
-              <h3>Из папки в медиатеку</h3>
+              <h3>Одна коллекция на всех</h3>
               <p>
-                Укажи папку с музыкой при установке. Caimack прочитает теги и разложит треки по
-                альбомам и исполнителям. Новые файлы можно загрузить прямо в браузере.
+                Caimack соберёт альбомы и исполнителей по тегам в файлах. Пригласи друзей слушать
+                вместе. У каждого будут свои плейлисты, избранное и история.
               </p>
               <p class="note">
                 Для радио и миксов нужен
-                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/mert.md"
-                  >модуль MERT
-                  <svg class="icon external" aria-hidden="true">
-                    <use href="icons.svg#external" /></svg
-                ></a>
+                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/mert.md"
+                  >модуль MERT</a
+                >
               </p>
             </div>
           </div>
@@ -279,7 +383,10 @@
                 сразу перейти к любимому фрагменту. Альбомы играют без пауз между треками.
               </p>
               <p class="note">
-                Если у песни есть синхронизированный текст, плеер подсветит текущую строку.
+                Если у песни есть
+                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/lyrics.md"
+                  >синхронизированный текст</a
+                >, плеер подсветит текущую строку.
               </p>
             </div>
           </div>
@@ -300,46 +407,14 @@
               <svg class="icon expand" aria-hidden="true"><use href="icons.svg#expand" /></svg
             ></a>
             <div class="copy">
-              <h3>Что дальше?</h3>
+              <h3>С компьютера на телефон</h3>
               <p>
-                Решай, что прозвучит после Бетховена. Переставляй треки в очереди и добавляй новые,
-                пока играет соната. Можно начать слушать на компьютере и продолжить на телефоне.
+                Собери очередь на компьютере за завтраком. Когда пора выходить, передай её на
+                телефон и продолжи с того же места.
               </p>
               <p class="note">
                 Для переноса очереди оба устройства должны быть онлайн и подключены к одному
                 аккаунту.
-              </p>
-            </div>
-          </div>
-          <div class="panel" role="tabpanel" id="map" aria-labelledby="map-tab">
-            <a
-              class="preview"
-              data-screenshot
-              href="../docs/screenshots/landing/moonlight/map-ru.webp"
-              data-lightbox-title="Карта медиатеки"
-              aria-label="Увеличить — Карта медиатеки"
-            >
-              <img
-                src="../docs/screenshots/landing/moonlight/map-ru.webp"
-                width="1550"
-                height="950"
-                alt="Трёхмерная карта с группами похожих по звучанию треков"
-                loading="lazy" />
-              <svg class="icon expand" aria-hidden="true"><use href="icons.svg#expand" /></svg
-            ></a>
-            <div class="copy">
-              <h3>Найди похожее по звуку</h3>
-              <p>
-                Каждая точка на карте — трек. Похожие по звучанию композиции оказываются рядом.
-                Выбери одну и запусти от неё радио из своей коллекции.
-              </p>
-              <p class="note">
-                Для карты нужен совместимый графический процессор NVIDIA или AMD и
-                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/mert.md"
-                  >модуль MERT
-                  <svg class="icon external" aria-hidden="true">
-                    <use href="icons.svg#external" /></svg
-                ></a>
               </p>
             </div>
           </div>
@@ -354,8 +429,8 @@
               Музыка останется с тобой, даже когда сервер выключен.
             </p>
             <p>
-              На Android можно взять с собой всю коллекцию. Дома подключись к локальному адресу
-              сервера и включи полную синхронизацию в настройках загрузок.
+              Хочешь взять с собой всю коллекцию? Включи синхронизацию на Android или компьютере.
+              Новые треки тоже будут скачиваться.
             </p>
             <a class="button" href="https://github.com/BulatRuslanovich/caimack/releases"
               ><svg class="icon download" aria-hidden="true">
@@ -365,22 +440,15 @@
             <p class="note">Android 13+ (ARM64), Windows, Linux</p>
             <nav aria-label="Руководства для приложений">
               <a
-                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/android-library-sync.md"
-                >Синхронизация на Android
-                <svg class="icon external" aria-hidden="true">
-                  <use href="icons.svg#external" /></svg
-              ></a>
-              <a
-                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/android-local-http.md"
-                >Локальный HTTP
-                <svg class="icon external" aria-hidden="true">
-                  <use href="icons.svg#external" /></svg
-              ></a>
-              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/desktop.md"
-                >Версия для ПК
-                <svg class="icon external" aria-hidden="true">
-                  <use href="icons.svg#external" /></svg
-              ></a>
+                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/android-library-sync.md"
+                >Синхронизация на Android</a
+              >
+              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/offline.md"
+                >Слушать офлайн</a
+              >
+              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/desktop.md"
+                >Версия для ПК</a
+              >
             </nav>
           </div>
           <div class="phones">
@@ -438,11 +506,10 @@
               Направь домен на сервер, открой TCP-порты 80 и 443 для настройки HTTPS и подготовь
               полный путь к папке с музыкой.
             </p>
-            <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/server-manager.md"
-              >Руководство по установке
-              <svg class="icon external" aria-hidden="true">
-                <use href="icons.svg#external" /></svg
-            ></a>
+            <a
+              href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/server-manager.md"
+              >Руководство по установке</a
+            >
           </div>
           <div class="copy">
             <h3>Запусти установщик</h3>
@@ -472,11 +539,9 @@ cd caimack
               Введи домен, путь к музыке и имя администратора. Открой сайт по HTTPS и войди с
               данными, которые покажет установщик. При запуске Caimack просканирует папку.
             </p>
-            <a href="https://github.com/BulatRuslanovich/caimack#quick-start"
-              >Быстрый старт на GitHub
-              <svg class="icon external" aria-hidden="true">
-                <use href="icons.svg#external" /></svg
-            ></a>
+            <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/README.md"
+              >От установки до первого трека</a
+            >
           </div>
         </div>
       </section>
@@ -487,56 +552,15 @@ cd caimack
           <img src="../frontend/public/wordmark.svg#light" width="163" height="32" alt="Caimack" />
         </a>
         <nav aria-label="Ссылки проекта">
-          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md"
-            >Документация
-            <svg class="icon external" aria-hidden="true">
-              <use href="icons.svg#external" /></svg
-          ></a>
+          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/README.md"
+            >Документация</a
+          >
           <a href="https://github.com/BulatRuslanovich/caimack/releases">Загрузки</a>
           <a href="https://github.com/BulatRuslanovich/caimack">GitHub</a>
-          <a href="moonlight.txt">О фрагменте</a>
+          <a href="demo/credits.txt">О музыке</a>
           <a href="https://github.com/BulatRuslanovich/caimack/blob/master/LICENSE">AGPL-3.0</a>
         </nav>
       </div>
     </footer>
-    <dialog class="lightbox" aria-labelledby="lightbox-title">
-      <form class="lightbox-top" method="dialog">
-        <button class="lightbox-control" aria-label="Закрыть" autofocus>
-          <svg class="icon close" aria-hidden="true">
-            <use href="icons.svg#close" />
-          </svg>
-        </button>
-      </form>
-      <div
-        class="lightbox-view"
-        id="lightbox-view"
-        tabindex="0"
-        role="region"
-        aria-label="Область просмотра скриншота"
-      >
-        <div class="lightbox-canvas">
-          <img alt="" draggable="false" hidden />
-          <p
-            class="lightbox-status"
-            role="status"
-            data-loading="Загрузка скриншота…"
-            data-error="Не удалось загрузить скриншот. Закрой окно и попробуй снова."
-          ></p>
-        </div>
-      </div>
-      <div class="lightbox-footer">
-        <p class="lightbox-caption" id="lightbox-title"></p>
-        <button
-          class="lightbox-control zoom-button"
-          aria-controls="lightbox-view"
-          aria-label="Увеличить"
-          data-fit="Вписать в экран"
-          data-zoom="Увеличить"
-          disabled
-        >
-          <span class="zoom-icon" aria-hidden="true"><span></span></span>
-        </button>
-      </div>
-    </dialog>
   </body>
 </html>

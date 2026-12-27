@@ -1,10 +1,11 @@
-[Documentation](README.md#develop-and-release)
-
 # Development
 
-Run these commands from the repository root unless a command changes
-directories. Run `make` or `make help` to list the available targets. Use a
-Bash-compatible shell to run the development, check, and build targets.
+Use [the website preview](#preview-the-project-website) to work on the
+landing page or guides with Python alone. To run the music app, launch
+the Rust API and the Next.js client in separate terminals.
+
+Start in the repository root in a Bash-compatible shell. Run `make` or
+`make help` to list the available targets.
 
 ## Requirements
 
@@ -14,6 +15,7 @@ Bash-compatible shell to run the development, check, and build targets.
 | ffmpeg on `PATH` | Local audio processing and Rust tests that use fixtures |
 | Node.js 24 and npm | Web and desktop tools, matching CI |
 | Docker with Compose v2 and GNU Make | Local PostgreSQL, development services, and shortcut targets |
+| Python 3.14 and the pinned MkDocs package | Landing page, guides and search index |
 | JDK 25, Android SDK 37, and the Gradle wrapper | Android builds and device tests |
 
 The [Android release workflow](../.github/workflows/android-release.yml) records
@@ -78,7 +80,7 @@ npm ci
 BACKEND_INTERNAL_URL=https://music.example.com npm run dev
 ```
 
-In PowerShell:
+In PowerShell, set the backend address before starting npm.
 
 ```powershell
 cd frontend
@@ -144,14 +146,31 @@ Tags trigger a separate [full verification](releases.md) of the tagged commit.
 
 ## Preview the project website
 
-Build the landing page and documentation with Python 3.14, then open the local
-preview on port 8000.
+Edit the English Markdown under `docs/` and its Russian counterpart under
+`docs/ru/`. The two `README.md` files become the documentation home pages.
+Use the same filename for both translations. Register new pages under the
+matching groups in [mkdocs.yml](../mkdocs.yml). The first group in each
+language also supplies the quick links.
+
+Link to the Markdown source, for example `[Listen offline](offline.md)`.
+MkDocs builds the HTML, section links and local search index. The
+[theme](../scripts/pages/theme) and [reading styles](styles/reading.css)
+control layout. The [landing page](../landing/) and both guides share
+the font, icons, theme switch and clipboard code.
+
+Build both parts with Python 3.14 in a virtual environment.
 
 ```sh
 python -m pip install -r scripts/pages/requirements.txt
 python scripts/pages/build.py
-python -m http.server --directory out/pages 8000
+python -m http.server 8000 --bind 127.0.0.1 --directory out/pages
 ```
+
+Open [the English site](http://127.0.0.1:8000/en/) or
+[the Russian site](http://127.0.0.1:8000/). The guides live at
+`/docs/` and `/docs/ru/`. Rerun the builder after edits. For live
+reload while writing guides, use `python -m mkdocs serve` on its own.
+The combined build also checks links between the site and the guides.
 
 CI calls the [Pages build](../.github/workflows/pages.yml) for website changes
 and deploys the artifact after CI succeeds on `master`. For a manual deployment,
@@ -164,7 +183,7 @@ Each music source lives in its own Rust module under
 [`music/providers/`](../backend/crates/app/src/integrations/music/providers).
 To add a source, add a Rust file there, implement
 [`MusicProvider`](../backend/crates/app/src/integrations/music/providers.rs)
-and expose the module factory:
+and expose the module factory.
 
 ```rust
 pub(super) fn register(context: &ProviderContext) -> Arc<dyn MusicProvider> {

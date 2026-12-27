@@ -1,5 +1,8 @@
 # Backup, recovery and diagnostics
 
+Back up the database, deployment files and media together before an update.
+The [diagnostic table](#diagnose-a-deployment) is a good starting point for a failing server.
+
 Run Compose commands from the deployment directory. The examples below use
 `docker compose` with the manager's saved `COMPOSE_FILE` or the default base
 file. For a manual deployment without `COMPOSE_FILE`, add the same `-f` options
@@ -13,7 +16,8 @@ overrides. Keep `.caimack/backups/` private if you preserve it. These files
 can contain credentials. The manager's configuration backup does not include
 the database or your media files.
 
-Choose a backup directory outside the media and deployment trees. Pause
+Create a backup directory outside the media and deployment trees. Replace
+`/path/to/backup` in the commands with its actual path. Pause
 external writes to your library and audiobook directories. Stop the
 application services while taking the database and filesystem copies so
 catalog rows and files represent the same point in time.
@@ -50,13 +54,11 @@ Restart with `./caimack.sh start` or your normal Compose `up -d`.
    the migrator has not created application tables in the target database.
    Start only PostgreSQL and restore the logical dump into its empty database.
 
-   ```bash
-   docker compose up -d --wait postgres
-   docker compose exec -T postgres sh -ec '
-     pg_restore --exit-on-error --single-transaction --no-owner --no-acl \
-       -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-   ' < /path/to/backup/caimack.dump
-   ```
+        docker compose up -d --wait postgres
+        docker compose exec -T postgres sh -ec '
+          pg_restore --exit-on-error --single-transaction --no-owner --no-acl \
+            -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+        ' < /path/to/backup/caimack.dump
 
 3. Start the rest of the deployment. Confirm `migrate` exits successfully,
    `/health` responds, an existing account can sign in and a restored track
@@ -103,15 +105,21 @@ bytes survived a power loss.
 
 Back up the volume and check that it belongs to the selected database.
 Stop all backend instances and other writers. Leave PostgreSQL running.
-Repeat the report with the backend stopped. Choose a single file that
-still appears in `unreferenced`, then use its exact path and SHA-256.
+Repeat the report with the backend stopped.
 
 ```bash
 docker compose stop backend
 docker compose run --rm --no-deps -T backend storage-report > storage-report-offline.json
-docker compose run --rm --no-deps -T backend storage-quarantine '<path>' '<sha256>'
-docker compose start backend
 ```
+
+Choose a single file that still appears in `unreferenced`. Substitute
+its exact path and SHA-256 in the command. Restart the backend after reviewing the result.
+
+```bash
+docker compose run --rm --no-deps -T backend storage-quarantine '<path>' '<sha256>'
+```
+
+Use `docker compose start backend` to resume service.
 
 The command rechecks the file age, hash, catalog and pending journals.
 It refuses to proceed when the backend holds the storage lock or a

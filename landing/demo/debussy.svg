@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <path fill="#272342" d="M0 0h160v160H0z"/>
+  <circle cx="69" cy="85" r="48" fill="#e2c8f3"/>
+  <circle cx="88" cy="70" r="43" fill="#51487f"/>
+  <path fill="#aca6da" d="M0 119Q48 90 104 113T160 110V160H0z"/>
+  <path fill="#685696" d="M0 141Q18 113 98 133T160 128V160H0z"/>
+  <path fill="#373257" d="M0 146Q65 156 112 146T160 134V160H0z"/>
+  <text x="8" y="22" fill="#f3e6fb" font-size="21" font-family="Georgia,serif" font-style="italic">Clair de lune</text>
+  <text x="10" y="33" fill="#f3e6fb" font-size="6" letter-spacing="2">DEBUSSY</text>
+</svg>

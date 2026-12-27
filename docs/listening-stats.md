@@ -1,10 +1,8 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Listening stats
 
-Open **Settings → Listening stats** in the web or Android client to see what
-you played in Caimack. The weekly overview is available with recommendations
-disabled.
+Open **Settings → Listening stats** on the web or Android to see your most
+played songs, top artists and daily listening time. Only you can see your
+account's stats. Weekly reports work with recommendations disabled.
 
 ## Read the weekly overview
 
@@ -26,7 +24,7 @@ Listening time is derived from the increases in each playback attempt's cumulati
 `listenedSeconds`, including progress checkpoints. Heartbeats, completion events,
 pause checkpoints and retried reports are not summed independently. Playback
 starts delimit repeat attempts on the same device/session. Separate devices have
-separate counters. Seeking and pauses add no listening time; completed and skipped
+separate counters. Seeking and pauses add no listening time. Completed and skipped
 attempts both retain the time actually heard. The play threshold is the lower
 of 30 seconds and the track duration minus one second, with a minimum of one
 second. Time is assigned to the day of the progress report, so the reporting
@@ -34,13 +32,10 @@ interval can shift a small amount of time around midnight. Offline activity
 appears after sync.
 
 Songs rank by counted plays, with listening time breaking ties. Artists rank by
-listening time, with plays breaking ties. A credited artist receives the track's
-listening time; therefore different artists' times must not be added to obtain
-the user's total. Decade cards use catalog years and the share of total listening
+listening time, with plays breaking ties. Each credited artist receives the full listening time. For a duet, the
+same minutes count for both artists. Adding their times can exceed your total. Decade cards use catalog years and the share of total listening
 time, including music whose year is unknown in the denominator. Cards are omitted
 when the required metadata or ranking is unavailable.
-
-These statistics are private to the account.
 
 ## Open your monthly recap
 

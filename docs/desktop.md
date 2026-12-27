@@ -1,17 +1,18 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Caimack Desktop
 
-Caimack Desktop brings the web app's library, search, and player to Windows
-and Linux, with offline downloads and tray playback.
+Play music from the tray on Windows or Linux. Save a few albums inside
+the app with [Downloads](#downloads), or keep your whole collection in
+a [folder you can open in another player](#library-synchronization).
 
 ## Install and connect
 
-Download a package for your platform from
-[GitHub Releases](https://github.com/BulatRuslanovich/caimack/releases).
-Enter the server address, including its scheme and port when needed, and sign
-in with your existing account. For an HTTP endpoint on your own network, turn
-on **Allow HTTP on the local network** on the connection screen.
+1. Get the installer or portable executable for Windows, or the AppImage,
+   Debian package or tarball for Linux, from [GitHub Releases](https://github.com/BulatRuslanovich/caimack/releases).
+2. Enter the full server address, including the scheme and any custom port.
+   For an HTTP endpoint at home, turn on **Allow HTTP on the local network**
+   on the connection screen.
+3. Sign in with your existing account. Open an album and play a track to
+   check the connection.
 
 The portable Windows executable keeps its profile and individual downloads in
 `Caimack Data` beside the executable. Synchronized libraries stay in their

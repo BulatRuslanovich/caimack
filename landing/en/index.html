@@ -29,7 +29,12 @@
     <link rel="alternate" hreflang="ru" href="https://bulatruslanovich.github.io/caimack/" />
     <link rel="alternate" hreflang="en" href="https://bulatruslanovich.github.io/caimack/en/" />
     <link rel="icon" href="../../frontend/public/logo.svg" type="image/svg+xml" />
+    <script src="../site.js"></script>
+    <link rel="stylesheet" href="../site.css" />
     <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../discovery.css" />
+    <script src="../discovery.js" defer></script>
+    <script src="../viewer.js" defer></script>
     <script src="../landing.js" defer></script>
   </head>
   <body id="top">
@@ -37,7 +42,12 @@
     <header>
       <div class="wrap bar">
         <a class="brand" href="#top" aria-label="Caimack — back to top">
-          <img src="../../frontend/public/wordmark.svg#light" width="163" height="32" alt="Caimack" />
+          <img
+            src="../../frontend/public/wordmark.svg#light"
+            width="163"
+            height="32"
+            alt="Caimack"
+          />
         </a>
         <button
           class="menu-toggle"
@@ -53,20 +63,21 @@
           </svg>
         </button>
         <nav id="sections" aria-label="Main navigation">
+          <a href="#map">Map</a>
           <a href="#interface">Overview</a>
           <a href="#apps">Apps</a>
           <a href="#setup">Installation</a>
-          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md"
-            >Docs
-            <svg class="icon external" aria-hidden="true">
-              <use href="../icons.svg#external" /></svg
-          ></a>
+          <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md">Docs</a>
         </nav>
         <nav class="languages" aria-label="Language">
           <a hreflang="ru" data-switch href="../" aria-label="RU — Russian">RU</a
           ><span aria-hidden="true">/</span
           ><a hreflang="en" aria-current="page" href="./" aria-label="EN — English">EN</a>
         </nav>
+        <button class="theme-toggle" type="button" aria-label="Dark theme" hidden>
+          <svg class="icon moon" aria-hidden="true"><use href="../icons.svg#moon" /></svg
+          ><svg class="icon sun" aria-hidden="true"><use href="../icons.svg#sun" /></svg>
+        </button>
         <a class="github" href="https://github.com/BulatRuslanovich/caimack"
           ><svg class="icon github" aria-hidden="true">
             <use href="../icons.svg#github" /></svg
@@ -94,19 +105,20 @@
                   <use href="../icons.svg#download" /></svg
                 >Install Caimack</a
               >
-              <a class="button secondary" href="#interface"
-                ><svg class="icon screens" aria-hidden="true">
-                  <use href="../icons.svg#screens" /></svg
-                >Explore the app</a
+              <a class="button secondary" href="#map"
+                ><svg class="icon stars" aria-hidden="true">
+                  <use href="../icons.svg#stars" /></svg
+                >Try the map</a
               >
             </div>
+            <audio id="excerpt" preload="none" src="../moonlight.mp3"></audio>
             <div class="sample" hidden>
-              <audio id="excerpt" preload="none" src="../moonlight.mp3"></audio>
               <button
                 class="listen"
                 aria-controls="excerpt"
                 aria-label="Play Moonlight Sonata excerpt"
-                data-pause="Pause Moonlight Sonata"
+                data-play="Play"
+                data-pause="Pause"
               >
                 <svg class="icon play" aria-hidden="true"><use href="../icons.svg#play" /></svg
                 ><svg class="icon pause" aria-hidden="true"><use href="../icons.svg#pause" /></svg>
@@ -123,7 +135,7 @@
                     value="0"
                     step="1"
                     aria-label="Seek within the excerpt"
-                    data-unit="seconds of 44"
+                    data-unit="seconds of"
                   />
                 </div>
                 <p role="status" hidden>Playback failed. <a href="../moonlight.mp3">Open MP3</a></p>
@@ -144,7 +156,7 @@
                 <path
                   d="M248 440C190 508 86 531 42 498C-10 458 35 396 71 439C110 487 18 510 -104 550"
                 />
-                <g transform="translate(-104 550) rotate(-17)" stroke="#191918" stroke-width="2.5">
+                <g class="plug" transform="translate(-104 550) rotate(-17)" stroke-width="2.5">
                   <rect x="-45" y="-7" width="38" height="14" rx="3" fill="currentColor" />
                   <path d="M-7 0H0M-45 0H-68" stroke-width="6" />
                   <path d="M-38 -6V6M-32 -6V6" />
@@ -182,6 +194,111 @@
           </div>
         </div>
       </section>
+      <section class="discovery" id="map" aria-labelledby="map-title">
+        <div class="wrap discovery-inner">
+          <div class="discovery-copy">
+            <p class="tag" id="map-tab">
+              <svg class="icon wave" aria-hidden="true"><use href="../icons.svg#wave" /></svg
+              >Library map <small>· Demo</small>
+            </p>
+            <h2 id="map-title">What comes<br />after Beethoven<span>?</span></h2>
+            <p class="lead">
+              On the map, tracks that sound alike sit close together.
+              <span hidden>Pick one of the four stars to hear a piano excerpt.</span>
+            </p>
+            <div class="map-sample"></div>
+            <div class="map-guide">
+              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/library-map.md"
+                >Set up your map
+                <svg class="icon arrow" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
+              ></a>
+              <p>Your own map requires MERT and a supported NVIDIA or AMD GPU.</p>
+            </div>
+          </div>
+          <div class="sky" hidden>
+            <canvas aria-hidden="true"></canvas>
+            <figure class="selection" aria-live="polite" aria-atomic="true">
+              <div class="record" aria-hidden="true">
+                <div class="sleeve">
+                  <img src="../demo/moonlight.svg" width="160" height="160" alt="" />
+                </div>
+              </div>
+              <figcaption>
+                <strong>Moonlight Sonata</strong>
+                <span>Ludwig van Beethoven</span>
+              </figcaption>
+            </figure>
+            <div class="constellation" role="group" aria-label="Listen to a sample">
+              <button
+                class="star beethoven"
+                type="button"
+                aria-pressed="true"
+                data-audio="../moonlight.mp3"
+                data-wave="../moonlight.svg"
+                data-cover="../demo/moonlight.svg"
+                data-duration="44"
+                data-title="Moonlight Sonata"
+                data-artist="Ludwig van Beethoven"
+                aria-label="Ludwig van Beethoven · Moonlight Sonata"
+              >
+                <span aria-hidden="true"></span>Beethoven
+              </button>
+              <button
+                class="star chopin"
+                type="button"
+                aria-pressed="false"
+                data-audio="../demo/chopin.mp3"
+                data-wave="../demo/chopin-wave.svg"
+                data-cover="../demo/chopin.svg"
+                data-duration="21"
+                data-title="Nocturne, Op. 9 No. 2"
+                data-artist="Frédéric Chopin"
+                aria-label="Frédéric Chopin · Nocturne, Op. 9 No. 2"
+              >
+                <span aria-hidden="true"></span>Chopin
+              </button>
+              <button
+                class="star debussy"
+                type="button"
+                aria-pressed="false"
+                data-audio="../demo/debussy.mp3"
+                data-wave="../demo/debussy-wave.svg"
+                data-cover="../demo/debussy.svg"
+                data-duration="32"
+                data-title="Clair de lune"
+                data-artist="Claude Debussy"
+                aria-label="Claude Debussy · Clair de lune"
+              >
+                <span aria-hidden="true"></span>Debussy
+              </button>
+              <button
+                class="star satie"
+                type="button"
+                aria-pressed="false"
+                data-audio="../demo/satie.mp3"
+                data-wave="../demo/satie-wave.svg"
+                data-cover="../demo/satie.svg"
+                data-duration="32"
+                data-title="Gymnopédie No. 1"
+                data-artist="Erik Satie"
+                aria-label="Erik Satie · Gymnopédie No. 1"
+              >
+                <span aria-hidden="true"></span>Satie
+              </button>
+            </div>
+          </div>
+          <noscript>
+            <a href="../../docs/screenshots/landing/moonlight/map-en.webp">
+              <img
+                src="../../docs/screenshots/landing/moonlight/map-en.webp"
+                width="1550"
+                height="950"
+                alt="Caimack library map"
+              />
+            </a>
+          </noscript>
+        </div>
+      </section>
       <section class="tour" id="interface" aria-labelledby="overview">
         <div class="wrap">
           <div class="tour-head">
@@ -212,15 +329,6 @@
                 <svg class="icon queue" aria-hidden="true"><use href="../icons.svg#queue" /></svg
                 >Queue
               </button>
-              <button
-                role="tab"
-                id="map-tab"
-                aria-controls="map"
-                aria-selected="false"
-                tabindex="-1"
-              >
-                <svg class="icon map" aria-hidden="true"><use href="../icons.svg#map" /></svg>Map
-              </button>
             </div>
           </div>
           <div class="panel" role="tabpanel" id="library" aria-labelledby="library-tab">
@@ -240,18 +348,17 @@
               <svg class="icon expand" aria-hidden="true"><use href="../icons.svg#expand" /></svg
             ></a>
             <div class="copy">
-              <h3>From folder to library</h3>
+              <h3>One library to share</h3>
               <p>
-                Choose a folder during setup. Caimack reads the tags and groups your tracks by album
-                and artist. Drop new files into the web app to add them to your collection.
+                Caimack reads the tags in your files and groups tracks by artist and album. Invite
+                friends to share the library. Everyone gets their own playlists, favourites and
+                listening history.
               </p>
               <p class="note">
                 Radio and mixes require the
                 <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/mert.md"
-                  >MERT module
-                  <svg class="icon external" aria-hidden="true">
-                    <use href="../icons.svg#external" /></svg
-                ></a>
+                  >MERT module</a
+                >
               </p>
             </div>
           </div>
@@ -278,7 +385,11 @@
                 or listen to the entire album without gaps between tracks.
               </p>
               <p class="note">
-                When synced lyrics are available, the player highlights the current line.
+                When
+                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/lyrics.md"
+                  >synced lyrics</a
+                >
+                are available, the player highlights the current line.
               </p>
             </div>
           </div>
@@ -299,46 +410,14 @@
               <svg class="icon expand" aria-hidden="true"><use href="../icons.svg#expand" /></svg
             ></a>
             <div class="copy">
-              <h3>Up next</h3>
+              <h3>From desktop to phone</h3>
               <p>
-                Choose what comes after Beethoven. Reorder tracks and add new ones while the sonata
-                plays. You can start on your computer and continue on your phone.
+                Queue up a few albums on your computer over breakfast. When it’s time to leave, move
+                the queue to your phone and pick up where you left off.
               </p>
               <p class="note">
                 To transfer the queue, both devices must be online and signed in to the same
                 account.
-              </p>
-            </div>
-          </div>
-          <div class="panel" role="tabpanel" id="map" aria-labelledby="map-tab">
-            <a
-              class="preview"
-              data-screenshot
-              href="../../docs/screenshots/landing/moonlight/map-en.webp"
-              data-lightbox-title="Library map"
-              aria-label="Enlarge — Library map"
-            >
-              <img
-                src="../../docs/screenshots/landing/moonlight/map-en.webp"
-                width="1550"
-                height="950"
-                alt="A 3D map of tracks clustered by sound"
-                loading="lazy" />
-              <svg class="icon expand" aria-hidden="true"><use href="../icons.svg#expand" /></svg
-            ></a>
-            <div class="copy">
-              <h3>Explore by sound</h3>
-              <p>
-                Every point is a track. The closer two tracks sound, the closer they appear on the
-                map. Pick one to start a radio station drawn from your own collection.
-              </p>
-              <p class="note">
-                The map needs a supported NVIDIA or AMD GPU and the
-                <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/mert.md"
-                  >MERT module
-                  <svg class="icon external" aria-hidden="true">
-                    <use href="../icons.svg#external" /></svg
-                ></a>
               </p>
             </div>
           </div>
@@ -353,8 +432,8 @@
               You can keep listening even when your server is off.
             </p>
             <p>
-              Want your whole collection on Android? Connect to the server’s local address on your
-              home network and turn on full library sync in download settings.
+              Want your whole collection? Turn on library sync on Android or desktop. The app will
+              download new tracks as you add them.
             </p>
             <a class="button" href="https://github.com/BulatRuslanovich/caimack/releases"
               ><svg class="icon download" aria-hidden="true">
@@ -365,21 +444,14 @@
             <nav aria-label="App guides">
               <a
                 href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/android-library-sync.md"
-                >Android sync
-                <svg class="icon external" aria-hidden="true">
-                  <use href="../icons.svg#external" /></svg
-              ></a>
-              <a
-                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/android-local-http.md"
-                >Local HTTP
-                <svg class="icon external" aria-hidden="true">
-                  <use href="../icons.svg#external" /></svg
-              ></a>
+                >Android sync</a
+              >
+              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/offline.md"
+                >Listen offline</a
+              >
               <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/desktop.md"
-                >Desktop guide
-                <svg class="icon external" aria-hidden="true">
-                  <use href="../icons.svg#external" /></svg
-              ></a>
+                >Desktop guide</a
+              >
             </nav>
           </div>
           <div class="phones">
@@ -438,10 +510,8 @@
               the full path to your music folder ready.
             </p>
             <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/server-manager.md"
-              >Server setup guide
-              <svg class="icon external" aria-hidden="true">
-                <use href="../icons.svg#external" /></svg
-            ></a>
+              >Server setup guide</a
+            >
           </div>
           <div class="copy">
             <h3>Run the installer</h3>
@@ -472,11 +542,9 @@ cd caimack
               in with the credentials shown by the installer. Caimack scans your music folder on
               startup.
             </p>
-            <a href="https://github.com/BulatRuslanovich/caimack#quick-start"
-              >Quick start on GitHub
-              <svg class="icon external" aria-hidden="true">
-                <use href="../icons.svg#external" /></svg
-            ></a>
+            <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md"
+              >Play your first track</a
+            >
           </div>
         </div>
       </section>
@@ -484,59 +552,23 @@ cd caimack
     <footer>
       <div class="wrap bar">
         <a class="brand" href="#top" aria-label="Caimack — back to top">
-          <img src="../../frontend/public/wordmark.svg#light" width="163" height="32" alt="Caimack" />
+          <img
+            src="../../frontend/public/wordmark.svg#light"
+            width="163"
+            height="32"
+            alt="Caimack"
+          />
         </a>
         <nav aria-label="Project links">
           <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/README.md"
-            >Documentation
-            <svg class="icon external" aria-hidden="true">
-              <use href="../icons.svg#external" /></svg
-          ></a>
+            >Documentation</a
+          >
           <a href="https://github.com/BulatRuslanovich/caimack/releases">Downloads</a>
           <a href="https://github.com/BulatRuslanovich/caimack">GitHub</a>
-          <a href="../moonlight.txt">Music credits</a>
+          <a href="../demo/credits.txt">Music credits</a>
           <a href="https://github.com/BulatRuslanovich/caimack/blob/master/LICENSE">AGPL-3.0</a>
         </nav>
       </div>
     </footer>
-    <dialog class="lightbox" aria-labelledby="lightbox-title">
-      <form class="lightbox-top" method="dialog">
-        <button class="lightbox-control" aria-label="Close" autofocus>
-          <svg class="icon close" aria-hidden="true">
-            <use href="../icons.svg#close" />
-          </svg>
-        </button>
-      </form>
-      <div
-        class="lightbox-view"
-        id="lightbox-view"
-        tabindex="0"
-        role="region"
-        aria-label="Screenshot viewer"
-      >
-        <div class="lightbox-canvas">
-          <img alt="" draggable="false" hidden />
-          <p
-            class="lightbox-status"
-            role="status"
-            data-loading="Loading screenshot…"
-            data-error="Couldn’t load the screenshot. Close the viewer and try again."
-          ></p>
-        </div>
-      </div>
-      <div class="lightbox-footer">
-        <p class="lightbox-caption" id="lightbox-title"></p>
-        <button
-          class="lightbox-control zoom-button"
-          aria-controls="lightbox-view"
-          aria-label="Zoom in"
-          data-fit="Fit to screen"
-          data-zoom="Zoom in"
-          disabled
-        >
-          <span class="zoom-icon" aria-hidden="true"><span></span></span>
-        </button>
-      </div>
-    </dialog>
   </body>
 </html>

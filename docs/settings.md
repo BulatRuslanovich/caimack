@@ -1,8 +1,12 @@
 # App settings
 
-Changing audio quality follows your account. Changing the equalizer stays on
-the current device. With Connect, commands such as enabling smart transitions
-apply to the player you are controlling.
+Choose a streaming quality on your phone and your computer picks it up too.
+Adjust the equalizer and only that phone changes. With Connect, commands
+such as enabling smart transitions apply to the player you are controlling.
+
+Use the tables to check which settings travel with your account and what
+each device remembers. For Docker and server options, see
+[configuration](configuration.md).
 
 ## Account and server
 

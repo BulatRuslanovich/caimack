@@ -1,9 +1,9 @@
 # Music files and metadata on disk
 
-Caimack scans MP3 and FLAC files from the mounted library. Uploads go to
-the separate writable storage directory. The default library mount is
-read-only. Two independent options let the server write to registered files.
-Back up originals before enabling either option.
+Caimack reads MP3 and FLAC files from a read-only mount by default. Uploads
+go to separate writable storage. If you want Caimack to rename files or
+save artwork and lyrics alongside them, [back up your originals](operations.md#back-up-before-updating)
+before you [enable file changes](#enable-file-changes).
 
 ## Matching recordings and FLAC upgrades
 
