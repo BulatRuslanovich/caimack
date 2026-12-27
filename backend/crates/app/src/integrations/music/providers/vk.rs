@@ -44,6 +44,10 @@ impl MusicProvider for Vk {
         Capabilities { tracks: true, playlist: true, audio: true, ..Default::default() }
     }
 
+    fn uses_browser(&self) -> bool {
+        true
+    }
+
     fn status(&self, user: Uuid) -> SourceStatus {
         if self.0.ready(user) { SourceStatus::Ready } else { SourceStatus::NeedsBrowser }
     }

@@ -14,6 +14,9 @@ use crate::{AppError, AppResult};
 impl Audiobooks {
     pub async fn delete(&self, id: Uuid) -> AppResult<()> {
         let guard = Arc::clone(&self.scan_lock).lock_owned().await;
+        if !self.enabled() {
+            return Err(AppError::forbidden("Audiobooks are disabled."));
+        }
         let audiobooks = self.clone();
 
         tokio::task::spawn_blocking(move || {

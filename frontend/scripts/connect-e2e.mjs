@@ -3,6 +3,7 @@
 // Browser integration checks for the real React player. The deterministic API
 // fixture complements the Rust tests of the production HTTP/SSE protocol.
 import assert from "node:assert/strict";
+import { build } from "vite";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -14,6 +15,20 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
 const { version: appVersion } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+// Seed the browser using the same IndexedDB schema and queue encoder as the player.
+const playerStorage = await build({
+  configFile: false,
+  logLevel: "error",
+  build: {
+    write: false,
+    lib: {
+      entry: join(root, "src/lib/playback/playerDatabase.ts"),
+      name: "playerDb",
+      formats: ["iife"],
+    },
+  },
+});
+const storageCode = [playerStorage].flat()[0].output.find((file) => file.type === "chunk").code;
 const artifacts = await mkdtemp(join(tmpdir(), "caimack-connect-"));
 const browserPath =
   process.env.CAIMACK_TEST_BROWSER ||
@@ -93,6 +108,9 @@ const epoch = randomUUID();
 let playback = null;
 let holder = null;
 let audiobooksEnabled = false;
+const bookId = randomUUID();
+const bookmarkPath = `/api/audiobooks/${bookId}/progress`;
+let bookmark;
 const playbackSignals = [];
 const devices = new Map();
 const pending = new Map();
@@ -170,6 +188,11 @@ const backend = createServer(async (request, response) => {
           event(device.response, "audiobook-experiment", audiobooksEnabled);
       }
       return json(response, { enabled: audiobooksEnabled });
+    }
+    if (path === bookmarkPath && request.method === "PUT") {
+      if (!audiobooksEnabled) return json(response, {}, 403);
+      bookmark = body;
+      return json(response, body);
     }
     if (path === "/api/audiobooks") return json(response, [], audiobooksEnabled ? 200 : 403);
     if (path === "/api/playback/session") {
@@ -337,7 +360,7 @@ const next = spawn(
   ],
   {
     cwd: root,
-    env: { ...process.env, BACKEND_INTERNAL_URL: backendUrl },
+    env: { ...process.env, NODE_ENV: "development", BACKEND_INTERNAL_URL: backendUrl },
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   },
@@ -520,7 +543,17 @@ try {
     const seed =
       savedPlayer &&
       (await page.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: `localStorage.setItem("music-streaming.player:${user.id}", JSON.stringify(${JSON.stringify(savedPlayer)}));`,
+        source: `(() => {
+          ${storageCode}
+          const { queue, ...settings } = ${JSON.stringify(savedPlayer)};
+          const id = "${user.id}";
+          playerDb.updateSession(id, async (tx) => {
+            await playerDb.replaceQueue(tx, id, queue);
+            await tx.objectStore("sessions").put({
+              ...settings, owner: "fixture", revision: 1, queueRevision: 1, length: queue.length
+            }, id);
+          });
+        })();`,
       }));
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
@@ -967,13 +1000,14 @@ try {
     });
     assert.equal(result.ok, true);
     await until(async () => {
-      const links = await Promise.all(
+      const settings = await Promise.all(
         [renderer.page, controller.page].map((page) =>
-          page.eval(`Boolean(document.querySelector('a[href="/audiobooks?view=catalog"]'))`),
+          page.eval(`localStorage.getItem("caimack.server-audiobooks:${user.id}")`),
         ),
       );
-      return links.every((visible) => visible === enabled);
-    }, `audiobook navigation updates on both devices (${enabled})`);
+      return settings.every((value) => value === (enabled ? "on" : "off"));
+    }, `both devices receive the audiobook setting (${enabled})`);
+    assert.ok(await playing(renderer.page), "changing the book setting leaves music playing");
   };
   assert.equal(requests.get("GET /api/audiobooks") ?? 0, 0);
   await setAudiobooks(true);
@@ -981,6 +1015,25 @@ try {
   const enabledCatalogRequests = requests.get("GET /api/audiobooks");
   await delay(21_000);
   assert.equal(requests.get("GET /api/audiobooks"), enabledCatalogRequests);
+  await setAudiobooks(false);
+  const position = {
+    chapterId: randomUUID(),
+    positionMs: 7981,
+    updatedAtMs: Date.now(),
+    completed: false,
+  };
+  const entry = JSON.stringify({ progress: position, pending: true });
+  const key = `caimack-audiobook-progress:${user.id}:${bookId}`;
+  await renderer.page.eval(`localStorage.setItem("${key}", ${JSON.stringify(entry)})`);
+  await delay(500);
+  assert.equal(requests.get(`PUT ${bookmarkPath}`), undefined);
+  await setAudiobooks(true);
+  await until(() => bookmark, "offline bookmark delivered after re-enabling audiobooks");
+  assert.deepEqual(bookmark, position);
+  await until(
+    async () => renderer.page.eval(`JSON.parse(localStorage.getItem("${key}")).pending === false`),
+    "bookmark acknowledgement persisted",
+  );
   await setAudiobooks(false);
   const catalogRequests = requests.get("GET /api/audiobooks");
 

@@ -79,7 +79,7 @@ export function useMusicSources(enabled: boolean) {
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
-    refetchInterval: 15_000,
+    meta: { handlesError: true },
   });
   const sources = (catalog.data ?? []).flatMap((source) => {
     if (source.id === "vk" || source.id === "yandex") {

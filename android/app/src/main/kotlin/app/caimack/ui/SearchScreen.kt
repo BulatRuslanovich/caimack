@@ -106,10 +106,10 @@ fun SearchScreen(
     var category by rememberSaveable { mutableStateOf(initialCategory) }
     var inputFocused by remember { mutableStateOf(false) }
     val categoryState = key(reselection) { rememberSaveableStateHolder() }
-    val catalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
+    val catalog = if (audiobooksEnabled) browsingAudiobooks() else remember { AudiobookCatalog() }
     val selected = category.takeUnless { it == SearchCategory.Audiobooks && !audiobooksEnabled }
-    val books = catalog.books.takeIf { audiobooksEnabled }.orEmpty()
+    val books = catalog.books
     val bookMatches = remember(books, query) { books.matchingAudiobooks(query) }
 
     BackHandler(!WindowInsets.isImeVisible && (inputFocused || input.isNotEmpty() || selected != null)) {

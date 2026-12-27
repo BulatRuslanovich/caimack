@@ -114,8 +114,18 @@ class AudiobookRequestsDeviceTest {
 
                 enabled.set(false)
                 events.offer(false)
-                withTimeout(10_000) { container.audiobooksEnabled.first { !it } }
+                withTimeout(10_000) {
+                    container.audiobooksEnabled.first { !it }
+                    container.audiobookStore.state.first { !it.ready }
+                }
+                assertNull(container.activeBookPlayer)
+                container.refreshLibraryConnection()
+                delay(750)
                 assertEquals(initialCatalogRequests, catalogRequests.get())
+                enabled.set(true)
+                events.offer(true)
+                withTimeout(10_000) { container.audiobookStore.state.first { it.ready && it.online } }
+                assertEquals(initialCatalogRequests + 1, catalogRequests.get())
             } finally {
                 container.session.logout()
                 container.connectionPreferences.setAllowLocalHttp(originalLocalHttp)

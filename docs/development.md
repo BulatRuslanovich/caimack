@@ -201,10 +201,12 @@ shared with desktop. Array order controls the settings order.
 The browser and token adapters still supply credentials when needed.
 Shared HTTP, extraction, and HTML parsing code lives under `music/transport/`.
 
-Older checkouts can have `frontend/src/integrations/generated.ts` from a
-previous build. TypeScript ignores that generated file and it can be removed.
-If you maintain a custom integration, register it in the source files above
-when upgrading. The old manifest and filename discovery steps are gone.
+Both external search and automatic import matching use `Music::search`.
+Each provider has a 48-second timeout and returns its own result or error.
+Local catalog search and playback run independently of provider availability.
+Implement `MusicProvider::uses_browser` for providers that need the browser
+to service queued requests. The web client polls the bridge while sources
+are in use or an active import requires it.
 
 ## Build and test the clients
 

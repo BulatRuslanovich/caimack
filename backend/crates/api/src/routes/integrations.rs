@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::convert::Infallible;
-use std::time::Duration;
 
 use app::AppError;
 use app::integrations::music::{ImportRequest, SearchGroups, SearchKind};
@@ -12,7 +11,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use futures_util::{StreamExt, stream};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -22,6 +21,10 @@ use crate::auth::Admin;
 use crate::extract::{Json, Query, RequestLang, RoutePath};
 use crate::problem::ApiResult;
 use crate::state::AppState;
+
+pub fn supported() -> Vec<&'static str> {
+    vec!["yandex", "vk"]
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -71,24 +74,17 @@ async fn search(
     let kind = search.kind;
     let sources = state.music.search_sources(user.user_id, &search.sources, kind);
     let mut groups = SearchGroups::new(&query);
-    let events = stream::iter(sources).map(move |source| {
-        let music = state.music.clone();
-        let query = query.clone();
-        async move {
-            let result = tokio::time::timeout(Duration::from_secs(48), music.search(user.user_id, source, &query, !matches!(kind, SearchKind::Tracks))).await;
-            (source, result)
-        }
-    }).buffer_unordered(10).map(move |(source, result)| {
+    let results = state.music.search(user.user_id, sources, query, !matches!(kind, SearchKind::Tracks));
+    let events = results.map(move |(source, result)| {
         let event = match result {
-            Ok(Ok(found)) => {
-                let track_groups = groups.add(if matches!(kind, SearchKind::Albums) { Vec::new() } else { found.tracks });
-                json!({ "source": source, "groups": track_groups, "albums": found.albums })
+            Ok(found) => {
+                let tracks = if matches!(kind, SearchKind::Albums) { Vec::new() } else { found.tracks };
+                json!({ "source": source, "groups": groups.add(tracks), "albums": found.albums })
             }
-            Ok(Err(error)) => json!({
-                "source": source,
-                "error": error.message().map(|message| message.localized(lang)).unwrap_or_else(|| "Search failed.".into()),
-            }),
-            Err(_) => json!({ "source": source, "error": "Search timed out." }),
+            Err(error) => {
+                let message = error.message().map_or_else(|| "Search failed.".into(), |text| text.localized(lang));
+                json!({ "source": source, "error": message })
+            }
         };
         Ok::<_, Infallible>(format!("{event}\n"))
     });

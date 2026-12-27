@@ -9,7 +9,6 @@ import { useToast } from "@/lib/useToast";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { loadFullPlayer, preloadFullPlayer } from "./FullPlayerLoader";
 import { Button } from "./ui/button";
 
 const SWIPE_OPEN_PX = 40;
@@ -39,6 +38,7 @@ export function PlayerBar({
   progress,
   progressLine,
   expandedPlayer,
+  loadExpanded,
   next,
   previous,
   label,
@@ -52,6 +52,7 @@ export function PlayerBar({
   progress: ReactNode;
   progressLine: ReactNode;
   expandedPlayer: ExpandedPlayerRenderer;
+  loadExpanded?: () => Promise<unknown>;
   next: () => void;
   previous: () => void;
   label?: string;
@@ -97,9 +98,11 @@ export function PlayerBar({
     void running.finished.then(finish, finish);
   };
 
+  const preload = () => void loadExpanded?.().catch(() => undefined);
+
   const open = (trigger = artworkButton.current) => {
     const request = ++expansionRequest.current;
-    void loadFullPlayer()
+    void (loadExpanded?.() ?? Promise.resolve())
       .then(() => {
         if (request !== expansionRequest.current) return;
         opener.current = trigger;
@@ -178,8 +181,8 @@ export function PlayerBar({
               type="button"
               onClick={(event) => open(event.currentTarget)}
               aria-label={t("player.openFull")}
-              onPointerEnter={preloadFullPlayer}
-              onFocus={preloadFullPlayer}
+              onPointerEnter={preload}
+              onFocus={preload}
               className="player-artwork mr-2.5 shrink-0 leading-none max-md:mr-1 max-[23.75rem]:mr-0"
             >
               {artwork(expanded)}
@@ -201,8 +204,8 @@ export function PlayerBar({
               onClick={(event) => open(event.currentTarget)}
               className="max-lg:hidden"
               aria-label={t("player.openFull")}
-              onPointerEnter={preloadFullPlayer}
-              onFocus={preloadFullPlayer}
+              onPointerEnter={preload}
+              onFocus={preload}
               title={t("player.openFull")}
             >
               <Maximize2Icon size={18} />

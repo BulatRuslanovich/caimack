@@ -102,6 +102,9 @@ impl BookUpload {
 
         // Keep a scan that started before the rename from replacing the new catalog entry.
         let guard = Arc::clone(&catalog.scan_lock).lock_owned().await;
+        if !catalog.enabled() {
+            return Err(AppError::forbidden("Audiobooks are disabled."));
+        }
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let destination = upload.root.join(upload.id.to_string());

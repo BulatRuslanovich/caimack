@@ -3,16 +3,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { isDesktop } from "@/desktop/runtime";
-import { MusicBrowserRuntime } from "./vk/MusicBrowserRuntime";
 
 interface Integration {
   id: string;
   webOnly?: boolean;
   Settings: ComponentType;
-  Runtime?: ComponentType<{ children: ReactNode; available: boolean }>;
+  Runtime?: ComponentType;
 }
 
 const integrations: readonly Integration[] = [
@@ -26,29 +25,28 @@ const integrations: readonly Integration[] = [
     id: "vk",
     webOnly: true,
     Settings: dynamic(() => import("./vk/Settings").then((module) => module.VkMusicSettings)),
-    Runtime: MusicBrowserRuntime,
+    Runtime: dynamic(() =>
+      import("./vk/MusicBrowserRuntime").then((module) => module.MusicBrowserRuntime),
+    ),
   },
 ];
 
-export function useAvailableIntegrations() {
-  const { isAdmin, config } = useAuth();
+export function availableIntegrations(
+  isAdmin: boolean,
+  enabled: readonly string[] | undefined,
+  desktop: boolean,
+) {
   if (!isAdmin) return [];
-  return integrations.filter(
-    ({ id, webOnly }) => !(isDesktop && webOnly) && config?.integrations?.includes(id),
-  );
+  return integrations.filter(({ id, webOnly }) => !(desktop && webOnly) && enabled?.includes(id));
 }
 
-export function IntegrationRuntime({ children }: { children: ReactNode }) {
-  const available = useAvailableIntegrations();
-  return integrations.reduceRight(
-    (content, { id, Runtime }) =>
-      Runtime ? (
-        <Runtime key={id} available={available.some((entry) => entry.id === id)}>
-          {content}
-        </Runtime>
-      ) : (
-        content
-      ),
-    children,
+export function useAvailableIntegrations() {
+  const { isAdmin, config } = useAuth();
+  return availableIntegrations(isAdmin, config?.integrations, isDesktop);
+}
+
+export function IntegrationRuntime() {
+  return useAvailableIntegrations().map(({ id, Runtime }) =>
+    Runtime ? <Runtime key={id} /> : null,
   );
 }

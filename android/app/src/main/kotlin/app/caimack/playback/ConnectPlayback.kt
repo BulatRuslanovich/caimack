@@ -136,7 +136,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                 snapshot = ConnectSnapshot()
                 sentBook = null
                 sentBookSession = null
-                container.audiobookPlayback.showRemote(null)
+                container.activeBookPlayer?.showRemote(null)
                 current.value = ConnectUiState()
                 remoteTracks = emptyList()
                 wantsLocal = false
@@ -158,7 +158,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
                     while (isActive && epoch == generation) {
                         try {
                             if (beats++ % 5 == 0) connectionId?.let { container.api.connectHeartbeat(ConnectHeartbeat(container.deviceId, it)) }
-                            reportBook()
+                            if (container.audiobooksEnabled.value) reportBook()
                             if (hasPeer && beats % 5 == 0) report()
                         }
                         catch (cancelled: CancellationException) { throw cancelled }
@@ -210,7 +210,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
 
     private fun transportLost() {
         connectionId = null
-        container.audiobookPlayback.showRemote(snapshot.audiobook?.takeIf { container.audiobooksEnabled.value }?.copy(playing = false))
+        container.activeBookPlayer?.showRemote(snapshot.audiobook?.copy(playing = false))
         current.value = current.value.copy(devices = emptyList(), bookDeviceId = null, connected = false, pending = false)
         updateFallback()
     }
@@ -311,13 +311,14 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
         snapshot = next
         connectionId = next.devices.find { it.id == container.deviceId }?.connectionId
         if (!hadPeer && hasPeer) changed()
-        val book = next.audiobook?.takeIf { container.audiobooksEnabled.value }
+        val player = container.activeBookPlayer
+        val book = next.audiobook?.takeIf { player != null }
         if (book != previousBook) bookReceivedAt = SystemClock.elapsedRealtime()
-        val remoteBook = book?.takeIf { it.deviceId != container.deviceId || container.audiobookPlayback.localState == null }
+        val remoteBook = book?.takeIf { it.deviceId != container.deviceId || player?.localState == null }
         if (previousBook?.deviceId == container.deviceId && book?.deviceId != container.deviceId && (book != null || next.playback?.isPlaying == true) &&
-            container.audiobookPlayback.localState != null) container.audiobookPlayback.pauseForMusic()
+            player?.localState != null) player.pauseForMusic()
         if (remoteBook != null && previousBook?.deviceId != remoteBook.deviceId && container.player.localState.playing) container.player.pauseLocal()
-        container.audiobookPlayback.showRemote(remoteBook)
+        player?.showRemote(remoteBook)
         val selected = current.value.selectedId
         val selectedDevice = next.devices.find { it.id == selected }
         current.value = current.value.copy(devices = next.devices, bookDeviceId = remoteBook?.deviceId?.takeIf { id -> id != container.deviceId && next.devices.any { it.id == id } }, connected = transport || current.value.connected,
@@ -445,7 +446,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             is ConnectCommand.StartRadio -> true
             else -> false
         }
-        return if (startsMusic) container.audiobookPlayback.prepareMusicHandoff() else null
+        return if (startsMusic) container.activeBookPlayer?.prepareMusicHandoff() else null
     }
 
     private suspend fun send(
@@ -525,8 +526,8 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
 
     private suspend fun reportBook() = bookReports.withLock {
         val connection = connectionId ?: return@withLock
-        val player = container.audiobookPlayback
-        val local = player.localState?.takeIf { container.audiobooksEnabled.value }
+        val player = container.activeBookPlayer ?: return@withLock
+        val local = player.localState
         val value = local?.let { app.caimack.api.ConnectBook(it.bookId, it.chapterId, it.positionMs, it.playing) }
         val claim = value != null && (sentBook == null || sentBookSession != player.sessionId || (value.playing && sentBookConnection != connection))
         if (!claim && value == sentBook && (value == null || sentBookConnection == connection)) return@withLock
@@ -553,7 +554,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
     }
 
     suspend fun transferAudiobook(target: String?) {
-        val player = container.audiobookPlayback
+        val player = container.activeBookPlayer ?: return
         if (target == current.value.bookDeviceId) return
         val book = snapshot.audiobook
         if (book != null && player.localState == null) {
@@ -582,8 +583,7 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             check(remaining > 0) { "Playback command expired" }
             if (envelope.id !in executed) withTimeout(remaining) {
                 if (envelope.command is ConnectCommand.PlayAudiobook) {
-                    check(container.audiobooksEnabled.value)
-                    container.audiobookPlayback.receiveHandoff(envelope.command)
+                    checkNotNull(container.activeBookPlayer).receiveHandoff(envelope.command)
                     reportBook()
                     remember(envelope.id)
                     return@withTimeout

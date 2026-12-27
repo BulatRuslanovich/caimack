@@ -16,11 +16,19 @@ import { ChevronDownIcon, CircleAlertIcon, CircleCheckIcon, Clock3Icon } from "l
 import { Button } from "@/components/ui/button";
 import { useT } from "@/contexts/I18nContext";
 import { MusicSourceIcon } from "./MusicSourceIcon";
-import { musicApi, type MusicCandidate, type MusicImport } from "./music";
+import {
+  activeImport,
+  musicApi,
+  refreshImports,
+  type MusicCandidate,
+  type MusicImport,
+} from "./music";
 
 function importItemsQuery(job: MusicImport | undefined, page: number) {
   return queryOptions({
-    queryKey: ["music-import-items", job?.id, page, job?.done],
+    queryKey: ["music-import-items", job?.id, page, job?.done, job?.state],
+    // Progress is part of the key. Drop superseded pages when the observer moves on.
+    gcTime: 0,
     queryFn: job ? ({ signal }) => musicApi.items(job.id, page, signal) : skipToken,
   });
 }
@@ -31,7 +39,7 @@ function useImportAction() {
     mutationFn: ({ id, action }: { id: string; action: "cancel" | "retry" | number }) =>
       typeof action === "number" ? musicApi.upgrade(id, action) : musicApi[action](id),
     onSuccess: (_, { id, action }) => {
-      void client.invalidateQueries({ queryKey: ["music-imports"] });
+      void refreshImports(client);
       void client.invalidateQueries({ queryKey: ["music-import-items", id] });
       if (typeof action === "number") {
         void client.invalidateQueries({ queryKey: ["search"] });
@@ -150,7 +158,7 @@ function ImportDetails({
     refetchInterval: job.state === "running" ? 2500 : false,
   });
   const act = useImportAction();
-  const active = ["queued", "running", "waiting"].includes(job.state);
+  const active = activeImport(job);
 
   return (
     <div className="grid gap-3 rounded-lg border border-border p-3 text-sm">

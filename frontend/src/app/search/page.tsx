@@ -19,14 +19,7 @@ import { Query } from "@/components/Query";
 import { TrackList } from "@/components/TrackList";
 import { SearchIcon } from "lucide-react";
 import { hiddenScrollbar, Shelf } from "@/components/Shelf";
-import { useAuth } from "@/contexts/AuthContext";
-import { isMusicLink } from "@/integrations/music";
-import {
-  useExternalMusicSearch,
-  useMusicDefaults,
-  useMusicSources,
-  usePlaylistLinkImport,
-} from "@/integrations/useMusicSources";
+import { useMusicSearch } from "./useMusicSearch";
 import { MusicSourceFilter } from "./MusicSourceFilter";
 import { MusicSearch } from "./MusicSearch";
 import { useT } from "@/contexts/I18nContext";
@@ -68,12 +61,6 @@ function SearchView() {
   const client = useQueryClient();
 
   const { enabled: audiobooksEnabled, books, result: audiobookCatalog } = useBookLibrary();
-  const { isAdmin } = useAuth();
-  const externalSearch = useExternalMusicSearch();
-  const linkImport = usePlaylistLinkImport();
-  const disabledSources = useMusicDefaults();
-  const [filters, setFilters] = useState<Record<string, boolean>>({});
-
   const query = (params.get("q") ?? "").trim();
   const searchable = isSearchable(query);
   const [draft, setDraft] = useState({ query, value: query });
@@ -81,22 +68,8 @@ function SearchView() {
   const tabParam = params.get("tab");
   const tab =
     isCatalogTab(tabParam) && (tabParam !== "audiobooks" || audiobooksEnabled) ? tabParam : null;
-  const musicLink = isAdmin && isMusicLink(query);
-  const playlistLink = musicLink && linkImport === true;
-  const musicWorkspace =
-    isAdmin && (musicLink || tab === null || tab === "tracks" || tab === "albums");
-  const searchEnabled = musicWorkspace && externalSearch && !musicLink;
-  const unified = playlistLink || searchEnabled;
-  const { sources, catalog, vk } = useMusicSources(unified);
-  const searchableSources = sources.filter(({ capabilities }) =>
-    tab === "albums" && !playlistLink
-      ? capabilities.albums
-      : tab === "tracks" || playlistLink
-        ? capabilities.tracks
-        : capabilities.tracks || capabilities.albums,
-  );
-  const enabled = (id: string) => filters[id] ?? !disabledSources.includes(id);
-  const selected = searchableSources.filter(({ id, status }) => status === "ready" && enabled(id));
+  const music = useMusicSearch(query, tab);
+  const { musicLink, playlistLink, linkImport, unified } = music;
   const [visited, setVisited] = useState<CatalogTab[]>([]);
   if (tab && tab !== "audiobooks" && !visited.includes(tab)) setVisited([...visited, tab]);
 
@@ -136,7 +109,7 @@ function SearchView() {
   const searchPlaceholder =
     tab === "audiobooks"
       ? "search.audiobookPlaceholder"
-      : musicWorkspace && linkImport === true
+      : music.workspace && linkImport === true
         ? "music.placeholder"
         : audiobooksEnabled
           ? "search.placeholderWithAudiobooks"
@@ -156,17 +129,7 @@ function SearchView() {
             className="min-w-0 basis-64 grow max-md:max-w-none max-md:basis-36 max-md:bg-raised"
             autoFocus
           />
-          {unified && (
-            <MusicSourceFilter
-              sources={searchableSources}
-              vkStatus={vk}
-              enabled={enabled}
-              count={selected.length}
-              loading={catalog.isPending}
-              failed={catalog.isError}
-              onToggle={(id) => setFilters((current) => ({ ...current, [id]: !enabled(id) }))}
-            />
-          )}
+          {unified && <MusicSourceFilter {...music.filter} />}
         </div>
         {!musicLink && (
           <SearchTabs
@@ -338,15 +301,10 @@ function SearchView() {
             )}
           </Activity>
         ))}
-        {musicWorkspace && (!musicLink || playlistLink) && (
+        {unified && (
           <MusicSearch
             query={query}
-            searchEnabled={searchEnabled}
-            linkImportEnabled={linkImport === true}
-            selection={selected.map(({ id }) => id)}
-            sources={sources}
-            kind={tab === "albums" ? "albums" : tab === "tracks" ? "tracks" : "all"}
-            link={playlistLink}
+            {...music.search}
             linkPending={playlistLink && draft.query === query && draft.value.trim() !== query}
             onQuery={(next) => navigate(next, null)}
           />

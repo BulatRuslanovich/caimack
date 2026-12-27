@@ -4,8 +4,7 @@
 
 import { SkipForwardIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { DeferredAudiobookFullPlayer } from "@/components/FullPlayerLoader";
-import { Player } from "@/components/Player";
+import { AudiobookFullScreenPlayer } from "./AudiobookFullScreenPlayer";
 import { PlayerBar } from "@/components/PlayerBar";
 import { PlayPauseButton } from "@/components/PlayPauseButton";
 import { PrefetchLink } from "@/components/PrefetchLink";
@@ -26,12 +25,7 @@ import {
   BOOK_SKIP_MS,
 } from "./AudiobookControls";
 
-export function PlaybackFooter() {
-  const { player } = useAudiobooks();
-  return player.active ? <AudiobookPlayer book={player.active.book} /> : <Player />;
-}
-
-function AudiobookPlayer({ book }: { book: Audiobook }) {
+export function AudiobookPlayer({ book }: { book: Audiobook }) {
   const t = useT();
   const { player } = useAudiobooks();
   const artwork = useAudiobookArtwork(book);
@@ -119,7 +113,7 @@ function AudiobookPlayer({ book }: { book: Audiobook }) {
           </div>
         }
         expandedPlayer={(onClose, restoreFocus) => (
-          <DeferredAudiobookFullPlayer
+          <AudiobookFullScreenPlayer
             artwork={artwork}
             onClose={onClose}
             restoreFocus={restoreFocus}

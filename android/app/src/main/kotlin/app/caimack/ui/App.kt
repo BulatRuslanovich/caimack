@@ -196,12 +196,12 @@ fun App(user: User, dark: Boolean, colorway: Colorway, applySystemBars: (Boolean
     val playback by playbackState
     val sync by container.syncStore.enabledState.collectAsStateWithLifecycle()
     val librarySync by remember(container) { derivedStateOf { sync && container.syncStore.active } }
-    val audiobookPlayback = container.audiobookPlayback.state.collectAsStateWithLifecycle()
-    val audiobookCatalog by container.audiobookStore.state.collectAsStateWithLifecycle()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val bookId by remember(audiobookPlayback) { derivedStateOf { audiobookPlayback.value?.bookId } }
-    val activeAudiobook = remember(audiobooksEnabled, bookId, audiobookCatalog.books) {
-        if (audiobooksEnabled && bookId != null) audiobookCatalog.books.firstOrNull { it.id == bookId } else null
+    val audiobookPlayback = if (audiobooksEnabled) container.audiobookPlayback.state.collectAsStateWithLifecycle() else null
+    val bookId by remember(audiobookPlayback) { derivedStateOf { audiobookPlayback?.value?.bookId } }
+    val activeAudiobook = if (bookId == null) null else {
+        val catalog by container.audiobookStore.state.collectAsStateWithLifecycle()
+        remember(bookId, catalog.books) { catalog.books.firstOrNull { it.id == bookId } }
     }
     val bookCover = audiobookCover(activeAudiobook)
     val toneEnabled by container.appearance.coverTone.collectAsStateWithLifecycle()
@@ -250,7 +250,7 @@ private fun AppContent(
     user: User,
     playback: PlayerState,
     activeAudiobook: Audiobook?,
-    audiobookPlayback: State<AudiobookPlaybackState?>,
+    audiobookPlayback: State<AudiobookPlaybackState?>?,
     bookCover: String?,
     toneEnabled: Boolean,
     coverTone: PlayerBackdropTone?,
@@ -266,7 +266,7 @@ private fun AppContent(
     val primaryPage = destination == null || tabs.any { destination.hasRoute(it.type) }
     val searchPage = destination?.hasRoute<SearchRoute>() == true
     LaunchedEffect(destination) {
-        if (destination != null && (
+        if (container.audiobooksEnabled.value && destination != null && (
                 destination.hasRoute<HomeRoute>() || searchPage ||
                 destination.hasRoute<LibraryRoute>() || destination.hasRoute<SavedAudiobooksRoute>() ||
                 destination.hasRoute<AudiobookRoute>()
@@ -303,7 +303,7 @@ private fun AppContent(
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val openAudiobook by container.audiobookPlayback.openFromNotification.collectAsStateWithLifecycle()
+    val openAudiobook = audiobooksEnabled && container.audiobookPlayback.openFromNotification.collectAsStateWithLifecycle().value
     val catalog by container.localLibrary.collectAsStateWithLifecycle()
     val localLibrary = catalog.takeIf { it.account == container.accountKey } ?: app.caimack.playback.LocalLibrary()
     val availableTracks = localLibrary.trackIds
@@ -400,7 +400,7 @@ private fun AppContent(
         menu = {
             SettingsMenu(user, onClose = { focus.clearFocus(); account = false }, onSignOut = {
                 account = false
-                container.audiobookPlayback.pauseForMusic()
+                container.activeBookPlayer?.pauseForMusic()
                 container.player.stop()
                 scope.launch { container.session.logout() }
             })
@@ -446,7 +446,7 @@ private fun AppContent(
             BottomBar(nav, swipeModifier)
         },
         miniPlayer = {
-            val bookPlayback = audiobookPlayback.value?.takeIf { it.bookId == activeAudiobook?.id }
+            val bookPlayback = audiobookPlayback?.value?.takeIf { it.bookId == activeAudiobook?.id }
             if (activeAudiobook != null && bookPlayback != null) {
                 AudiobookMiniPlayer(activeAudiobook, bookPlayback, bookCover,
                     onOpen = { expanded = true })
@@ -538,7 +538,7 @@ private fun AppContent(
         exit = slideOutVertically(tween(if (motion) NOW_PLAYING_TRANSITION_MS else 0, easing = FastOutSlowInEasing)) { it },
     ) {
         CompositionLocalProvider(LocalFullPlayerVisibility provides this) {
-            val bookPlayback = audiobookPlayback.value?.takeIf { it.bookId == activeAudiobook?.id }
+            val bookPlayback = audiobookPlayback?.value?.takeIf { it.bookId == activeAudiobook?.id }
             if (activeAudiobook != null && bookPlayback != null) {
                 AudiobookFullPlayer(activeAudiobook, bookPlayback, bookCover,
                     onOpenBook = { navigate(AudiobookRoute(activeAudiobook.id)) }, onClose = { expanded = false })

@@ -530,5 +530,3 @@ function FullScreenPlayerContent({
     </FullPlayerLayout>
   );
 }
-
-export { AudiobookFullScreenPlayer } from "./audiobooks/AudiobookFullScreenPlayer";

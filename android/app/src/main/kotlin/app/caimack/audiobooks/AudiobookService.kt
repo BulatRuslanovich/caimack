@@ -58,7 +58,11 @@ class AudiobookService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        owner = container.audiobookAccount()
+        owner = container.audiobookAccount()?.takeIf { container.audiobooksEnabled.value }
+        if (owner == null) {
+            stopSelf()
+            return
+        }
         val data = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(container.http))
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
@@ -135,6 +139,11 @@ class AudiobookService : MediaSessionService() {
         accounts = container.scope.launch(Dispatchers.Main) {
             container.audiobookAccounts.distinctUntilChanged().collect { account ->
                 if (account == owner) return@collect
+                if (account == null) {
+                    releasePlayback()
+                    stopSelf()
+                    return@collect
+                }
                 player.stop()
                 player.clearMediaItems()
                 owner = account
@@ -250,7 +259,9 @@ class AudiobookService : MediaSessionService() {
         container.audiobookPlayback.recordProgress(account, state.bookId, progress, basedOn)
     }
 
-    override fun onDestroy() {
+    private fun releasePlayback() {
+        val active = session ?: return
+        session = null
         if (player.isPlaying) {
             publish()
             last?.let { checkpoint(it) }
@@ -260,9 +271,13 @@ class AudiobookService : MediaSessionService() {
         ticking?.cancel()
         sleeping?.cancel()
         container.audiobookPlayback.sleepTimer.cancel()
-        session?.release()
+        active.release()
         player.release()
         container.audiobookPlayback.publish(null)
+    }
+
+    override fun onDestroy() {
+        releasePlayback()
         super.onDestroy()
     }
 }

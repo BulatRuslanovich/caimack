@@ -176,6 +176,9 @@ async fn report_book(
     CurrentUser(user): CurrentUser,
     Json(report): Json<BookReport>,
 ) -> ApiResult<axum::http::StatusCode> {
+    if report.state.is_some() && !state.audiobooks.enabled() {
+        return Err(AppError::forbidden("Audiobooks are disabled.").into());
+    }
     state.playback.connect.report_book(
         user.user_id,
         &report.device_id,
@@ -191,6 +194,9 @@ async fn command(
     CurrentUser(user): CurrentUser,
     Json(request): Json<connect::CommandRequest>,
 ) -> ApiResult<Response> {
+    if matches!(request.command, connect::Command::PlayAudiobook { .. }) && !state.audiobooks.enabled() {
+        return Err(AppError::forbidden("Audiobooks are disabled.").into());
+    }
     let device_id = request.device_id.clone();
     let mut receipt = state.playback.connect.send(user.user_id, request)?;
     let outcome = tokio::time::timeout(connect::COMMAND_TIMEOUT, async {
@@ -321,6 +327,21 @@ mod tests {
             .error_for_status()
             .unwrap();
         Events { response, buffered: String::new() }
+    }
+
+    #[tokio::test]
+    async fn disabled_books_reject_remote_play_and_claims_before_device_lookup() {
+        let (url, client, shutdown) = server().await;
+        let book = json!({"bookId":Uuid::now_v7(),"chapterId":Uuid::now_v7(),"positionMs":7,"playing":true});
+        let report = json!({"deviceId":"computer","connectionId":Uuid::now_v7(),"state":book,"claim":true});
+        let response = client.put(format!("{url}/api/playback/connect/audiobook")).json(&report).send().await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let mut command = book;
+        command["type"] = json!("playAudiobook");
+        let request = json!({"id":Uuid::now_v7(),"deviceId":"computer","command":command});
+        let response = client.post(format!("{url}/api/playback/connect/commands")).json(&request).send().await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        shutdown.cancel();
     }
 
     #[tokio::test]

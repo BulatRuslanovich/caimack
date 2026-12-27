@@ -348,6 +348,31 @@ class CarMediaSessionDeviceTest {
         }
     }
 
+    @Test fun disablingDuringPlaybackKeepsTheOfflinePositionAndReleasesMusic() {
+        val online = AtomicBoolean(true)
+        fixture(online = online, audiobookRequest = {}) {
+            await { container.audiobooksEnabled.value && container.audiobookStore.state.value.books.any { it.id == book.id } }
+            val owner = checkNotNull(container.audiobookAccount())
+            onMain { container.audiobookPlayback.play(book) }
+            await { container.audiobookPlayback.state.value?.playing == true }
+            online.set(false)
+            onMain { container.audiobookPlayback.seek(7_000) }
+            await { container.audiobookPlayback.state.value?.let { it.playing && it.positionMs >= 7_000 } == true }
+            onMain { container.receiveAudiobookExperiment(owner, false) }
+            await { container.audiobookPlayback.state.value == null && !container.audiobookStore.state.value.ready }
+            online.set(true)
+            onMain { container.player.play(songs, 1) }
+            await { container.player.state.value.let { it.playing && it.current?.id == songs[1].id } }
+            onMain { container.receiveAudiobookExperiment(owner, true) }
+            await {
+                val catalog = container.audiobookStore.state.value
+                catalog.online && catalog.books.any { it.id == book.id && (it.progress?.positionMs ?: 0L) >= 7_000 }
+            }
+            assertTrue(container.player.state.value.playing)
+            assertNull(container.audiobookPlayback.state.value)
+        }
+    }
+
     @Test fun delayedTrackRadioCannotOverrideANewerAlbumOrPause() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -447,6 +472,8 @@ class CarMediaSessionDeviceTest {
                         "/api/experiments/audiobooks" -> MockResponse.Builder()
                             .body("""{"enabled":${audiobookRequest != null}}""").build()
                         "/api/audiobooks" -> json(listOf(book))
+                        "/api/audiobooks/${book.id}/progress" -> MockResponse.Builder()
+                            .addHeader("Content-Type", "application/json").body(request.body?.utf8().orEmpty()).build()
                         "/api/audiobooks/${book.id}" -> {
                             audiobookRequest?.invoke()
                             json(book)

@@ -390,17 +390,17 @@ class AppContainer(context: Context) {
         AudiobookStore(File(context.filesDir, "audiobooks"), json, http, retrofit.create(AudiobookApi::class.java),
             scope, ::audiobookAccount, audiobookAccounts) { audiobooksEnabled.value }
     }
-    internal val audiobookPlayback by lazy {
+    private val bookPlayer = lazy {
         AudiobookPlayback(context.applicationContext, scope, audiobookStore, {
             if (audiobooksEnabled.value) audiobookAccount() else null
         }, connect::pauseForAudiobook, connect::routeBook, player.requests::invalidate)
     }
 
+    internal val audiobookPlayback by bookPlayer
+    internal val activeBookPlayer get() = if (audiobooksEnabled.value) audiobookPlayback else null
+
     private fun applyAudiobookExperiment(enabled: Boolean) {
-        if (!enabled && audiobooksEnabled.value) {
-            audiobookPlayback.pauseForMusic()
-            audiobookPlayback.openFromNotification.value = false
-        }
+        if (!enabled && bookPlayer.isInitialized()) audiobookPlayback.disconnect()
         audiobookExperiment.value = enabled
     }
 

@@ -120,10 +120,12 @@ private fun DreamScreen() {
     val palette = LocalPalette.current
     val container = LocalContainer.current
     val state by container.player.state.collectAsState()
-    val playback by container.audiobookPlayback.state.collectAsState()
-    val catalog by container.audiobookStore.state.collectAsState()
     val enabled by container.audiobooksEnabled.collectAsState()
-    val book = if (enabled) catalog.books.find { it.id == playback?.bookId } else null
+    val book = if (enabled) {
+        val playback by container.audiobookPlayback.state.collectAsState()
+        val catalog by container.audiobookStore.state.collectAsState()
+        catalog.books.find { it.id == playback?.bookId }
+    } else null
     val track = state.current.takeIf { book == null }
     val bookCover = audiobookCover(book)
 

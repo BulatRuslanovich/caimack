@@ -34,7 +34,7 @@ To listen together, open **Users → Invite a user**. Copy the invitation before
 
 ### Import from music services
 
-[Connect a music source and import a playlist](music-sources.md). Review matches before adding tracks, or [set up the VK Music extension](../extensions/vk-music/README.md).
+[Connect a music source and import a playlist](music-sources.md) or [set up the VK Music extension](../extensions/vk-music/README.md). If an import stops, [retry unfinished tracks](music-sources.md#resume-an-import) without creating another playlist.
 
 ## Run a server
 
