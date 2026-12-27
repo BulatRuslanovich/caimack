@@ -3,6 +3,9 @@ name: Component checks
 on:
   workflow_call:
     inputs:
+      stage_renderer:
+        type: boolean
+        default: false
       source_sha:
         required: true
         type: string
@@ -70,6 +73,7 @@ jobs:
       cancel-in-progress: ${{ inputs.base_sha != '' && github.event_name == 'push' }}
     uses: ./.github/workflows/desktop-ci.yml
     with:
+      stage_renderer: ${{ inputs.stage_renderer }}
       source_sha: ${{ inputs.source_sha }}
 
   android:

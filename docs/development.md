@@ -142,9 +142,13 @@ sides. An unavailable Git base triggers a full run.
 [Web](../.github/workflows/frontend-ci.yml) and [Desktop](../.github/workflows/desktop-ci.yml)
 run independently. The shared renderer, assets and npm dependencies trigger
 both checks. Next.js configuration and Web unit tests skip Desktop. Changes to
-the API routes or shared response types also select Android, Web and Desktop.
+API routes, shared request and response types, JSON serialization or error
+codes also select Android, Web and Desktop. Keep `API_CONTRACT` in the path
+rules up to date when moving or adding API types.
 Migrations select Rust, including the upgrade test. Package manifests and
-lockfiles also run the release tools tests.
+lockfiles also trigger the server tools check, which compares all six
+version files against the Web manifest on branches and the version tag
+on releases.
 
 A new push can replace an older check for the same component. Unrelated
 checks continue. A new pull request revision replaces the entire previous

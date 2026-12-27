@@ -50,35 +50,33 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            desktop/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
-      - name: Validate package versions
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          for (const directory of ['frontend', 'desktop']) {
-            const { version } = JSON.parse(readFileSync(directory + '/package.json', 'utf8'));
-            assert.equal('v' + version, process.env.RELEASE_TAG, directory + ' version must match the release tag');
-          }
-          JS
+      - uses: actions/download-artifact@v7
+        with:
+          name: renderer-${{ inputs.source_sha }}
+          path: desktop/renderer
 
-      - name: Install dependencies
-        run: |
-          npm ci --prefix frontend
-          npm ci --prefix desktop
+      - name: Install packaging dependencies
+        run: npm ci --prefix desktop --prefer-offline --no-audit --no-fund
       - name: Test on Windows
         if: matrix.platform == 'windows'
         run: npm test --prefix desktop
 
-      - name: Build desktop packages
+      - name: Package the verified renderer
+        working-directory: desktop
+        shell: bash
         env:
-          CAIMACK_SOURCE_URL: https://github.com/${{ github.repository }}/tree/${{ inputs.source_sha }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run dist:${{ matrix.platform }} --prefix desktop
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          test -s renderer/desktop.html
+          if [[ "$PLATFORM" == windows ]]; then
+            npm exec --no -- electron-builder --win --x64 --publish never
+          else
+            npm exec --no -- electron-builder --linux --x64 --publish never
+            npm run prepare:arch
+          fi
 
       - name: Build the Arch Linux package
         if: matrix.platform == 'linux'

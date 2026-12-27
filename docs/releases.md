@@ -37,7 +37,9 @@ git push origin vX.Y.Z
 ```
 
 To check a prepared checkout, including a detached tag, run the following
-read-only command. CI runs it for every pushed release tag before publishing.
+read-only command from the project root. Both tag pushes and manual retries
+check the six Web, Desktop and Rust manifests and lockfiles in the tagged
+commit. Android takes its version from `frontend/package.json`.
 For a prerelease such as `v1.2.3-rc.1`, the manifests and lockfiles must
 contain the numeric version `1.2.3`.
 
@@ -52,6 +54,12 @@ The workflow resolves the tag to a commit and runs the full
 works even if the branch CI is still running or checked only a subset.
 The release requires a successful **CI Complete** for the same SHA.
 The website is built without deployment.
+
+When Desktop packages are requested, Desktop CI builds the renderer once.
+Windows and Linux download the same artifact for the verified commit. It
+expires after seven days. Rerun the whole workflow if it has expired.
+Packaging checks the versioned filenames of two Windows and four Linux
+packages and keeps them as Actions artifacts for 30 days.
 
 For stable tags, Desktop packaging runs alongside Android Media3 tests.
 The signed APK build waits for Media3. Both app builds must succeed before

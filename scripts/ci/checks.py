@@ -11,19 +11,31 @@ from fnmatch import fnmatchcase
 
 WORKFLOWS = ".github/workflows/"
 SHARED = (WORKFLOWS + "ci.yml", WORKFLOWS + "checks.yml", "scripts/ci/*")
-# Routes and response types are consumed independently by both clients.
+# API routes and the application modules that own wire types. Internal
+# storage, analysis, ranking and database changes stay backend-only.
 API_CONTRACT = (
     "backend/crates/api/src/routes/*", "backend/crates/api/src/problem.rs",
-    "backend/crates/app/src/catalog/dto.rs", "backend/crates/app/src/playback/connect.rs",
-    "backend/crates/app/src/sync/manifest.rs",
-)
+    "backend/crates/api/src/extract.rs", "backend/crates/api/src/auth.rs",
+    "backend/crates/api/src/client.rs", "backend/crates/api/src/csrf.rs", "backend/crates/api/src/files.rs",
+) + tuple("backend/crates/app/src/" + path + ".rs" for path in (
+    "audiobooks/mod", "audiobooks/edits", "auth/mod", "auth/invitations", "auth/journal",
+    "catalog/albums", "catalog/artists", "catalog/dto", "catalog/edit", "catalog/lyrics",
+    "catalog/overview", "catalog/search", "catalog/tracks", "error", "integrations/music/model", "json",
+    "library/admin", "library/collection", "library/folders", "library/history", "library/listening",
+    "library/playlists", "library/settings", "library_scan", "paging", "playback/connect",
+    "playback/signals", "recommendations/duplicates", "recommendations/home/mod",
+    "recommendations/home/mix", "recommendations/map", "recommendations/mod",
+    "recommendations/radio", "recommendations/recap", "recommendations/rules",
+    "sync/actions", "sync/manifest", "sync/mod", "sync/revisions", "sync/tags",
+    "upload/decision", "upload/mod", "upload/probe",
+))
 # fnmatchcase matches nested paths too. Renames contribute both the old and new names.
 PATHS = {
-    "backend": ("backend/*", "db/*", WORKFLOWS + "backend-ci.yml"),
+    "backend": ("backend/*", "db/migrations/*", WORKFLOWS + "backend-ci.yml"),
     "frontend": ("frontend/*", WORKFLOWS + "frontend-ci.yml"),
     # Vite builds the desktop renderer from the web sources and dependencies.
     "desktop": (
-        "desktop/*", "frontend/src/*", "frontend/public/*", "frontend/desktop.html",
+        "LICENSE", "desktop/*", "frontend/src/*", "frontend/public/*", "frontend/desktop.html",
         "frontend/postcss.config.*", "frontend/tsconfig.json", "frontend/package*.json",
         WORKFLOWS + "desktop-ci.yml", WORKFLOWS + "desktop-release.yml",
     ),
@@ -48,7 +60,7 @@ def select(paths):
     for path in paths:
         if any(fnmatchcase(path, pattern) for pattern in SHARED):
             return list(PATHS)
-        if any(fnmatchcase(path, pattern) for pattern in API_CONTRACT):
+        if not path.endswith("/tests.rs") and any(fnmatchcase(path, pattern) for pattern in API_CONTRACT):
             selected.update(("frontend", "desktop", "android"))
         if "/" not in path and fnmatchcase(path, "*compose*.yml"):
             selected.add("tools")

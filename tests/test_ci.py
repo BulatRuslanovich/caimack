@@ -11,11 +11,15 @@ class ComponentChecks(unittest.TestCase):
     def test_scopes_and_shared_inputs(self):
         examples = {
             "db/migrations/0031_example.sql": {"backend"},
+            "db/README.md": set(),
+            "LICENSE": {"desktop"},
             "desktop/app/main.mjs": {"desktop"},
             "desktop/package-lock.json": {"desktop", "tools"},
             "backend/Cargo.lock": {"backend", "tools"},
             "backend/crates/api/src/routes/catalog.rs": {"backend", "frontend", "desktop", "android"},
             "backend/crates/app/src/catalog/dto.rs": {"backend", "frontend", "desktop", "android"},
+            "backend/crates/api/src/files.rs": {"backend", "frontend", "desktop", "android"},
+            "backend/crates/api/src/routes/media/tests.rs": {"backend"},
             "backend/crates/app/src/storage.rs": {"backend"},
             "frontend/next.config.ts": {"frontend"},
             "frontend/src/lib/example.test.ts": {"frontend"},
@@ -39,6 +43,10 @@ class ComponentChecks(unittest.TestCase):
             "scripts/ci/checks.py": set(PATHS),
             "README.md": set(),
         }
+        for path in ("auth/mod", "error", "json", "playback/signals", "sync/actions", "sync/revisions",
+                     "sync/tags", "upload/probe", "upload/decision",
+                     "library/playlists", "audiobooks/mod", "integrations/music/model", "recommendations/map"):
+            examples[f"backend/crates/app/src/{path}.rs"] = {"backend", "frontend", "desktop", "android"}
         for path, expected in examples.items():
             with self.subTest(path=path):
                 self.assertEqual(set(select([path])), expected)

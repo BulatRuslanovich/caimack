@@ -41,6 +41,10 @@ test("release synchronizes manifests, commits, tags, and rejects unsafe inputs",
     assert.equal(JSON.parse(readFileSync(join(dir, "desktop/package.json"))).version, "1.0.0");
     assert.equal(JSON.parse(readFileSync(join(dir, "desktop/package-lock.json"))).packages[""].version, "1.0.0");
 
+    // A retry can use the current workflow to verify a tag that predates --verify.
+    const verifier = join(import.meta.dirname, "../scripts/release/release.mjs");
+    execFileSync(process.execPath, [verifier, "1.0.0", "--verify"], { cwd: dir });
+
     const cargo = readFileSync(join(dir, "backend/Cargo.lock"), "utf8");
     const original = readFileSync(new URL("../backend/Cargo.lock", import.meta.url), "utf8");
     const dependencies = (text) => text.split("[[package]]").filter((block) => /^source = /m.test(block));

@@ -3,6 +3,9 @@ name: Desktop CI
 on:
   workflow_call:
     inputs:
+      stage_renderer:
+        type: boolean
+        default: false
       source_sha:
         required: true
         type: string
@@ -42,6 +45,17 @@ jobs:
         run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Build desktop renderer
+        env:
+          CAIMACK_SOURCE_URL: https://github.com/${{ github.repository }}/tree/${{ inputs.source_sha }}
         run: |
           npm run build
           test -s renderer/desktop.html
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.stage_renderer
+        with:
+          name: renderer-${{ inputs.source_sha }}
+          path: desktop/renderer
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

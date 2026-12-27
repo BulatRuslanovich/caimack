@@ -58,6 +58,7 @@ jobs:
     with:
       source_sha: ${{ needs.source.outputs.revision }}
       stage_media3: ${{ needs.source.outputs.stable == 'true' }}
+      stage_renderer: ${{ needs.source.outputs.stable == 'true' && (github.event_name == 'push' || inputs.include_desktop) }}
 
   desktop:
     needs: [source, checks]
@@ -266,7 +267,7 @@ jobs:
 
           existing_assets="$RUNNER_TEMP/existing-release-assets"
           lookup_error="$RUNNER_TEMP/release-lookup-error"
-          if gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.size > 0) | .name' > "$existing_assets" 2> "$lookup_error"; then
+          if gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name' > "$existing_assets" 2> "$lookup_error"; then
             for asset in "${assets[@]}"; do
               if ! grep -Fxq -- "${asset##*/}" "$existing_assets"; then
                 gh release upload "$RELEASE_TAG" "$asset" --clobber
@@ -290,9 +291,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REPOSITORY: ${{ github.repository }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
+          INCLUDE_DESKTOP: ${{ needs.desktop.result == 'success' }}
         run: |
+          args=()
+          if [[ "$INCLUDE_DESKTOP" == true ]]; then args+=(--desktop dist/desktop); fi
           python3 .release-tools/scripts/release/publish_android_release.py --apk "dist/$APK_NAME" \
-            --tag "$RELEASE_TAG" --repository "$SOURCE_REPOSITORY" --release-id "$RELEASE_ID"
+            --tag "$RELEASE_TAG" --repository "$SOURCE_REPOSITORY" --release-id "$RELEASE_ID" "${args[@]}"
 
       - name: Send APK to the configured Telegram group
         env:

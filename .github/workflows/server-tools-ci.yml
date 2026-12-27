@@ -21,11 +21,27 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Verify the release version embedded in apps and images
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+      - uses: actions/checkout@v7
+        if: github.event.inputs.release_tag != ''
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - name: Verify versions across apps and images
+        env:
+          RETRY_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          node scripts/release/release.mjs "${version%%-*}" --verify
+          verifier=scripts/release/release.mjs
+          if [[ -n "$RETRY_TAG" ]]; then
+            verifier=.release-tools/$verifier
+            version=${RETRY_TAG#v}
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=$(node -p "require('./frontend/package.json').version")
+          fi
+          node "$verifier" "${version%%-*}" --verify
       - name: Check offline fixtures
         run: |
           for file in scripts/offline/*.mjs; do node --check "$file"; done

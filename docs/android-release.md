@@ -6,7 +6,7 @@ version is missing.
 
 To publish a build, follow the [release guide](releases.md) to create and push a version tag.
 The [Android release workflow](../.github/workflows/android-release.yml)
-checks the tag against `frontend/package.json`, runs unit tests, and builds
+checks the tag against the app and server versions, runs unit tests, and builds
 a signed APK. It verifies the signature, package ID, version name, numeric
 version code and ARM64 ABI. It keeps the APK as a workflow artifact for 30 days, publishes the APK and [desktop packages](desktop.md#releases) to
 GitHub Releases, then sends the APK to the configured Telegram group.
@@ -44,7 +44,9 @@ update checks and downloads.
 
 If the tag has no release, the workflow creates a draft with [release notes from
 Git history](releases.md#release-notes), uploads `caimack-vX.Y.Z-arm64.apk`, and
-publishes only after GitHub confirms the attachment. You can prepare your own notes
+checks the name, upload state, size and SHA-256 digest returned by GitHub.
+When Desktop is included, all six packages must also be present, uploaded
+and nonempty before publication. You can prepare your own notes
 in a draft before pushing the tag. Rebuilding an existing release replaces
 its APK attachment when its content differs, uploading the replacement before
 removing the old file. Identical uploaded files are reused. If immutable releases
@@ -103,9 +105,8 @@ The workflow definition comes from the selected branch. The workflow resolves
 Manual runs skip Docker image publication. Version validation, artifact names,
 the APK source URL and the Telegram caption use the selected tag and its actual
 commit. The normal test, signing, artifact, GitHub Release and Telegram delivery
-steps still run. The release tools are checked out from the workflow's own commit
-so manual runs can also publish APKs for tags predating the updater.
-The selected tag must already exist and match its own `frontend/package.json`.
+steps still run. The release tools come from the workflow's own commit and
+check the version in all six manifests and lockfiles of the existing tag.
 
 You can start the same workflow with the GitHub CLI.
 

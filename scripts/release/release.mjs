@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootUrl = new URL("../../", import.meta.url);
 const root = fileURLToPath(rootUrl);
-const read = (path) => readFileSync(new URL(path, rootUrl), "utf8");
 const git = (...args) => execFileSync("git", ["-c", `safe.directory=${root.replaceAll("\\", "/").replace(/\/$/, "")}`, ...args], { cwd: root, encoding: "utf8" }).trim();
 
 try {
@@ -15,6 +15,9 @@ try {
     throw new Error("Usage: node scripts/release/release.mjs X.Y.Z [--check|--verify]");
   }
 
+  // A manual retry uses the workflow's verifier against a separate tagged checkout.
+  const source = flag === "--verify" ? process.cwd() : root;
+  const read = (path) => readFileSync(resolve(source, path), "utf8");
   const parts = version.split(".").map(Number);
 
   if (parts.some((part) => part > 99)) throw new Error("Version components must be between 0 and 99 (Android versionCode).");
