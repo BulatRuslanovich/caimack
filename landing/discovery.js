@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Only the four labelled stars are controls. The background has no animation
-// loop. Keep the same distribution as the browser resizes or rotates.
+// Paint the dense field once per size. Only a few foreground stars twinkle.
 (() => {
   const sky = document.querySelector(".sky canvas");
   const ctx = sky.getContext("2d");
@@ -26,7 +25,7 @@
   }
 
   function paint() {
-    const { width, height, left, top } = sky.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = sky;
     if (!width || !height) return;
     const field = sky.parentElement.getBoundingClientRect();
     const scale = Math.min(field.width, field.height);
@@ -49,7 +48,7 @@
     }
     for (const [x, y, a, b, angle, color] of clouds) {
       ctx.save();
-      ctx.translate(field.left - left + x * field.width, field.top - top + y * field.height);
+      ctx.translate(x * field.width - sky.offsetLeft, y * field.height - sky.offsetTop);
       ctx.rotate(angle);
       const radius = scale * a;
       ctx.save();
@@ -80,6 +79,28 @@
       ctx.restore();
     }
   }
+
+  const field = sky.parentElement;
+  const dust = document.createElement("div");
+  dust.className = "dust";
+  dust.setAttribute("aria-hidden", "true");
+  for (let i = 1; i <= 24; i++) {
+    const point = document.createElement("i");
+    point.style.left = `${(i * 61.8) % 100}%`;
+    point.style.top = `${(i * i * 7.3) % 100}%`;
+    point.style.animationDuration = `${3 + (i % 7) * 0.7}s`;
+    point.style.animationDelay = `-${i}s`;
+    dust.append(point);
+  }
+  sky.after(dust);
+  field.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "mouse" || !field.classList.contains("moving")) return;
+    const rect = field.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width - 0.5;
+    const y = (event.clientY - rect.top) / rect.height - 0.5;
+    dust.style.translate = `${x * 22}px ${y * 16}px`;
+  });
+  field.addEventListener("pointerleave", () => dust.style.removeProperty("translate"));
 
   let pending;
   new ResizeObserver(() => {

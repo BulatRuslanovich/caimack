@@ -67,9 +67,83 @@ function updatePlayback() {
   }
   phone.setAttribute("aria-label", players[0].button.getAttribute("aria-label"));
   phone.classList.toggle("playing", playing && selected === moonlight);
-  document.querySelector(".label").classList.toggle("spinning", playing && selected === moonlight);
-  art.classList.toggle("playing", playing);
+  syncMotion();
 }
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const label = document.querySelector(".label");
+const artwork = document.querySelector(".art");
+const sky = document.querySelector(".sky");
+const levelsUrl = new URL("demo/levels.json", document.currentScript.src);
+const visible = new Set();
+let levels;
+let loadingLevels = false;
+let speed = 0;
+let angle = 0;
+let frame;
+let lightTimer;
+
+function syncMotion() {
+  const enabled = !reducedMotion.matches && !document.hidden;
+  const onMap = enabled && visible.has(sky);
+  const onCover = enabled && visible.has(artwork);
+  const playing = !audio.paused && !audio.ended && audio.readyState >= 3;
+  sky.classList.toggle("moving", onMap);
+  art.classList.toggle("playing", onMap && playing);
+  if (!onCover) speed = 0;
+  if (!onCover || !playing || selected !== moonlight) artwork.style.removeProperty("--light");
+  if (!onMap || !playing) sky.style.removeProperty("--light");
+  cancelAnimationFrame(frame);
+  clearInterval(lightTimer);
+  const spinning = onCover && playing && selected === moonlight;
+  if (spinning || (playing && onMap)) {
+    syncLight(spinning, onMap);
+    lightTimer = setInterval(syncLight, 100, spinning, onMap);
+  }
+  if (!speed && !spinning) return;
+
+  let previous = performance.now();
+  function tick(now) {
+    const elapsed = Math.max(0, Math.min(now - previous, 80));
+    previous = now;
+    speed = spinning ? Math.min(1, speed + elapsed / 800) : Math.max(0, speed - elapsed / 1200);
+    if (!speed && !spinning) return;
+    angle = (angle + elapsed * speed * 0.09) % 360;
+    label.style.rotate = `${12 + angle}deg`;
+    frame = requestAnimationFrame(tick);
+  }
+  frame = requestAnimationFrame(tick);
+}
+
+function syncLight(spinning, onMap) {
+  // Keep the native audio path intact, even if the optional light data is unavailable.
+  if (!loadingLevels) {
+    loadingLevels = true;
+    fetch(levelsUrl)
+      .then((response) => response.json())
+      .then((data) => (levels = data))
+      .catch(() => {});
+  }
+  if (!levels) return;
+  const track = levels[selected.dataset.audio.split("/").pop()];
+  const light = (track?.[Math.floor(audio.currentTime * levels.rate)] ?? 0) / 100;
+  if (spinning) artwork.style.setProperty("--light", light);
+  if (onMap) sky.style.setProperty("--light", light);
+}
+
+const visibility = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) visible.add(entry.target);
+    else visible.delete(entry.target);
+  }
+  syncMotion();
+});
+visibility.observe(artwork);
+visibility.observe(sky);
+document.addEventListener("visibilitychange", syncMotion);
+reducedMotion.addEventListener("change", syncMotion);
+for (const name of ["playing", "waiting", "seeking", "seeked"])
+  audio.addEventListener(name, syncMotion);
 
 function showError(error) {
   if (error.name === "AbortError") return;
@@ -91,7 +165,13 @@ function selectSample(star) {
   art.querySelector("img").src = cover;
   art.querySelector("strong").textContent = title;
   art.querySelector("figcaption span").textContent = artist;
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!reducedMotion.matches) {
+    star
+      .querySelector("span")
+      .animate(
+        { boxShadow: ["0 0 0 0 #ff9465aa", "0 0 0 18px #ff946500"] },
+        { duration: 650, easing: "ease-out" },
+      );
     art.querySelector(".sleeve").animate(
       [
         { translate: "14% 0", rotate: "2deg", opacity: 0.6 },

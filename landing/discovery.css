@@ -248,7 +248,62 @@
   opacity: 1;
 }
 
+.dust {
+  display: none;
+}
 @media (prefers-reduced-motion: no-preference) {
+  .sky canvas {
+    animation: drift 26s ease-in-out infinite alternate paused;
+  }
+  @keyframes drift {
+    from {
+      transform: scale(1.05) translate(-1%, 0.8%);
+    }
+    to {
+      transform: scale(1.05) translate(1%, -0.8%);
+    }
+  }
+  .dust {
+    display: block;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transition: translate 900ms ease-out;
+  }
+  .dust i {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 0 5px 1px #a5cdff;
+    animation: shimmer ease-in-out infinite alternate paused;
+  }
+  @keyframes shimmer {
+    from {
+      opacity: 0.08;
+    }
+    to {
+      opacity: 0.9;
+    }
+  }
+  .moving canvas,
+  .moving .dust i {
+    animation-play-state: running;
+  }
+  .star[aria-pressed="true"] span::before {
+    scale: calc(1 + var(--light, 0) * 0.65);
+    transition: scale 240ms ease-out;
+  }
+  .record::after {
+    content: "";
+    position: absolute;
+    inset: -65%;
+    z-index: -1;
+    background: radial-gradient(closest-side, #ff9860, transparent);
+    opacity: calc(var(--light, 0) * 0.6);
+    transition: opacity 320ms ease-out;
+  }
   .star span,
   .star span::after,
   .map-guide .arrow {
@@ -273,6 +328,12 @@
   }
 }
 @media (max-width: 47rem) {
+  .dust {
+    translate: none !important;
+  }
+  .dust i:nth-child(even) {
+    display: none;
+  }
   .discovery-inner {
     grid-template-columns: 100%;
     padding-block: 2.6rem;
