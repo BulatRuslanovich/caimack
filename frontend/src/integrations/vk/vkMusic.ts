@@ -37,7 +37,7 @@ export class VkMusicError extends Error {
   }
 }
 
-export interface VkTrack {
+interface VkTrack {
   id: string;
   title: string;
   artist: string;

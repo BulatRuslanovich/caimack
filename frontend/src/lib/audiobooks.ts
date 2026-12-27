@@ -4,7 +4,7 @@ import { request } from "./http";
 import type { AudiobookValues } from "./schemas";
 import { uploadAudiobook } from "./upload/audiobookUpload";
 
-export interface AudiobookChapter {
+interface AudiobookChapter {
   id: string;
   title: string;
   durationMs: number;

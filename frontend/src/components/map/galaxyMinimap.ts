@@ -11,7 +11,7 @@ const HEIGHT = 96;
 const PADDING = 8;
 
 // A fixed view along the home camera axis keeps the landmarks stationary while orbiting.
-export function minimapProjection({ positions, centre }: GalaxyCatalog) {
+function minimapProjection({ positions, centre }: GalaxyCatalog) {
   const relative = new Vector3();
   let horizontal = 0.06;
   let vertical = 0.06;
@@ -31,7 +31,7 @@ export function minimapProjection({ positions, centre }: GalaxyCatalog) {
 }
 
 // The cross-section of the camera frustum through the point we are looking at.
-export function viewFootprint({ lens, target, distance }: GalaxyCamera) {
+function viewFootprint({ lens, target, distance }: GalaxyCamera) {
   const h = distance * Math.tan(MathUtils.degToRad(lens.fov / 2));
   const w = h * lens.aspect;
   return [

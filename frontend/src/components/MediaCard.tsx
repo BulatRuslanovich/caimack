@@ -325,7 +325,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   );
 });
 
-export function CardPlayButton({
+function CardPlayButton({
   name,
   tracks,
   load,

@@ -3,8 +3,8 @@
 import { toScreen, type MapView, type Spot } from "@/lib/libraryMap";
 import type { MapPoint } from "@/lib/types";
 
-export const LANDMARK_TOP = 23;
-export const LANDMARK_BOTTOM = 65;
+const LANDMARK_TOP = 23;
+const LANDMARK_BOTTOM = 65;
 export const LANDMARK_ZOOM = 4;
 
 // These are actual tracks spread across the map, not inferred genre regions.
@@ -39,7 +39,7 @@ export function mapLandmarks(points: MapPoint[], limit = 12): MapPoint[] {
   return chosen;
 }
 
-export interface Landmark {
+interface Landmark {
   point: MapPoint;
   at: Spot;
   labelX: number;

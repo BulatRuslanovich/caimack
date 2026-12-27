@@ -94,7 +94,7 @@ export function useCoverTone(
   return tone;
 }
 
-export function useVividTone(urls: (string | null | undefined)[]): CoverTone | null | undefined {
+function useVividTone(urls: (string | null | undefined)[]): CoverTone | null | undefined {
   const key = JSON.stringify(urls.filter((url): url is string => Boolean(url)));
   const sources = useMemo<string[]>(() => JSON.parse(key), [key]);
   const tone = useSyncExternalStore(

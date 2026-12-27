@@ -3,9 +3,9 @@
 import type { RepeatMode } from "@/lib/playback/playerTypes";
 import type { TrackCues } from "@/lib/types";
 
-export type TransitionKind = "gapless" | "crossfade" | "cut";
+type TransitionKind = "gapless" | "crossfade" | "cut";
 
-export interface TransitionPlan {
+interface TransitionPlan {
   kind: TransitionKind;
   at: number;
   fade: number;
@@ -111,7 +111,7 @@ function onBeats(seconds: number, bpm: number): number {
   return whole * beat;
 }
 
-export type TransitionStage = "wait" | "preload" | "due";
+type TransitionStage = "wait" | "preload" | "due";
 
 export function transitionStage(position: number, plan: TransitionPlan | null): TransitionStage {
   if (!plan) return "wait";

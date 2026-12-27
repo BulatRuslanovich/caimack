@@ -5,7 +5,7 @@ import type { ListeningWeek } from "./types";
 export const WINTER_KEY = "music-streaming.winter";
 export const levels = ["minimal", "cozy", "festive"] as const;
 export const effects = ["garland", "snow", "vinyl", "drifts"] as const;
-export type Level = (typeof levels)[number];
+type Level = (typeof levels)[number];
 export type Winter = { level: Level } & Record<(typeof effects)[number], boolean>;
 
 export function preset(level: Level): Winter {

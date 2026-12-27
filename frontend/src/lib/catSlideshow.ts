@@ -88,7 +88,7 @@ export class CatSlideClock {
   }
 }
 
-export interface CatSlides {
+interface CatSlides {
   trackId: string | null;
   current: number;
   previous: number | null;

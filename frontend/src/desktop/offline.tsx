@@ -30,7 +30,7 @@ import {
   type Transfer,
 } from "./api";
 
-export const downloadsTitle = (locale: Locale) => (locale === "ru" ? "Загрузки" : "Downloads");
+const downloadsTitle = (locale: Locale) => (locale === "ru" ? "Загрузки" : "Downloads");
 
 function useCopy() {
   const { locale } = useI18n();

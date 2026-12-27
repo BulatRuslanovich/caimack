@@ -25,7 +25,7 @@ export interface MusicEvent {
   error?: string;
 }
 
-export interface MusicAlbum {
+interface MusicAlbum {
   url: string;
   title: string;
   artist: string;
@@ -35,7 +35,7 @@ export interface MusicAlbum {
 
 export type MusicSearchKind = "all" | "tracks" | "albums";
 
-export type MusicStatus = "ready" | "needsToken" | "needsBrowser" | "missingExtractor";
+type MusicStatus = "ready" | "needsToken" | "needsBrowser" | "missingExtractor";
 
 export interface MusicSource {
   id: string;
@@ -65,7 +65,7 @@ export interface MusicImport {
   failed: number;
 }
 
-export interface MusicImportItem {
+interface MusicImportItem {
   position: number;
   track: MusicCandidate;
   state: "queued" | "added" | "reused" | "failed" | "review";

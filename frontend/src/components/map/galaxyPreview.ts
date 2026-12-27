@@ -5,7 +5,7 @@ import type { Spot } from "@/lib/libraryMap";
 type Size = { width: number; height: number };
 type Box = { left: number; top: number; right: number; bottom: number };
 
-export function controlBounds(canvas: HTMLCanvasElement) {
+function controlBounds(canvas: HTMLCanvasElement) {
   const { x, y, width, height } = canvas.getBoundingClientRect();
   const controls = canvas
     .closest(".map-workspace")
@@ -40,7 +40,7 @@ export function markerVisibility(canvas: HTMLCanvasElement) {
 
 // The closest free rectangle touches either an obstacle or the preferred position.
 // Check those edges instead of nudging the card across the map pixel by pixel.
-export function previewPosition(
+function previewPosition(
   bounds: Size & { boxes: Box[] },
   card: Size,
   at: Spot,

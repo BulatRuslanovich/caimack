@@ -45,7 +45,7 @@ interface CatSlideshowProps {
   onClose: () => void;
 }
 
-export function CatSlideshow({
+function CatSlideshow({
   track,
   playing,
   buffering = false,

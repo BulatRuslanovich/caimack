@@ -197,9 +197,6 @@ val LocalColorway = staticCompositionLocalOf { Colorway.Coffee }
 val LocalToneEnabled = staticCompositionLocalOf { true }
 
 @Composable
-fun rememberToneColor(url: String?): Color = animatedTone(rememberCoverTone(url?.takeIf { LocalToneEnabled.current }))
-
-@Composable
 fun rememberVividToneColor(urls: List<String?>): Color {
     val context = LocalPlatformContext.current
     val enabled = LocalToneEnabled.current

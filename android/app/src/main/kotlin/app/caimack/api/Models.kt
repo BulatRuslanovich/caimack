@@ -334,9 +334,6 @@ data class RecapTrack(val track: Track, val plays: Int)
 data class RecapArtist(val artist: Artist, val plays: Int, val listenedSeconds: Long)
 
 @Serializable
-data class RecapGenre(val id: String, val name: String, val share: Double)
-
-@Serializable
 data class Recap(
     val year: Int,
     val month: Int,

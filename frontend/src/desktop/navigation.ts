@@ -44,10 +44,6 @@ export function useSearchParams() {
   return useMemo(() => new URLSearchParams(search), [search]);
 }
 
-export function useSelectedLayoutSegment() {
-  return usePathname().split("/")[1] || null;
-}
-
 export function useParams<T = Record<string, string>>(): T {
   const pathname = usePathname();
   return useMemo(() => {

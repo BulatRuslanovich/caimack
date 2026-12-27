@@ -18,7 +18,7 @@ export interface MusicalKey {
   camelot: string;
 }
 
-export interface TrackLoudness {
+interface TrackLoudness {
   lufs: number;
   truePeak: number;
   range?: number | null;
@@ -181,7 +181,7 @@ export interface HistoryEntry {
   playbackPosition: number;
 }
 
-export interface LibraryStats {
+interface LibraryStats {
   trackCount: number;
   albumCount: number;
   totalDurationSeconds: number;
@@ -529,7 +529,7 @@ export interface UploadProbeResult {
   }[];
 }
 
-export interface LibraryScanProblem {
+interface LibraryScanProblem {
   path: string;
   reason: string;
 }

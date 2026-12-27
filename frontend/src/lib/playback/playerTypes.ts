@@ -26,7 +26,7 @@ export interface RadioSessionState {
   manualTrackIds?: string[];
 }
 
-export type PlaylistRadioStatus = "started" | "noAudio" | "empty" | "unavailable";
+type PlaylistRadioStatus = "started" | "noAudio" | "empty" | "unavailable";
 
 export interface PlaybackCollection {
   kind: "album" | "playlist";

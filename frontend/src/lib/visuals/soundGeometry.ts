@@ -17,7 +17,7 @@ export function sampleBand(bands: Float32Array, x: number): number {
   );
 }
 
-export const RIBBON_RANGES = [
+const RIBBON_RANGES = [
   [0, 6],
   [6, 11],
   [11, 15],

@@ -71,7 +71,7 @@ import type {
 const SECTION_SIZE = 12;
 const EVENTS_FLUSH_WAIT_MS = 1500;
 
-export interface SearchTabResult {
+interface SearchTabResult {
   tracks: Paged<Track>;
   albums: Paged<Album>;
   artists: Paged<Artist>;

@@ -18,10 +18,10 @@ export function playerEffectLevel(value: number): number {
 function snapLevel(value: number): number {
   return PLAYER_EFFECT_LEVELS[playerEffectLevel(value) - 1];
 }
-export type PlayerEffect = (typeof PLAYER_EFFECTS)[number];
+type PlayerEffect = (typeof PLAYER_EFFECTS)[number];
 export type ReactivePlayerEffect = (typeof REACTIVE_PLAYER_EFFECTS)[number];
 export type PlayerEffectChoice = PlayerEffect | "off";
-export interface PlayerEffectsState {
+interface PlayerEffectsState {
   effect: PlayerEffectChoice;
   intensity: number;
   sensitivity: number;

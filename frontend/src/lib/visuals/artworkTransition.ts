@@ -11,11 +11,11 @@ export interface ArtworkRequest<T> {
   direction: ArtworkDirection;
 }
 
-export type ArtworkFrame<T> = Omit<ArtworkRequest<T>, "tone" | "direction"> & {
+type ArtworkFrame<T> = Omit<ArtworkRequest<T>, "tone" | "direction"> & {
   tone: PlayerTone | null;
 };
 
-export interface ArtworkTransition<T> {
+interface ArtworkTransition<T> {
   current: ArtworkFrame<T>;
   previous: ArtworkFrame<T> | null;
   pending: (ArtworkFrame<T> & { direction: ArtworkDirection }) | null;

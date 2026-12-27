@@ -34,14 +34,14 @@ export const PLAYER_BACKDROP = {
 } as const;
 
 type Triple = [number, number, number];
-export type CoverSwatch = BackdropTone & { rgb: Triple; share: number };
+type CoverSwatch = BackdropTone & { rgb: Triple; share: number };
 export type PlayerTone = BackdropTone & { secondary?: BackdropTone };
 const SECONDARY = { minimumShare: 0.05, minimumChroma: 0.04, hueSeparation: 50 };
 const distance = (a: Triple, b: Triple) => a.reduce((sum, v, i) => sum + (v - b[i]) ** 2, 0);
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 /** Bounded, deterministic, population-weighted k-means in perceptual OKLab. */
-export function coverPalette(pixels: ArrayLike<number>): CoverSwatch[] {
+function coverPalette(pixels: ArrayLike<number>): CoverSwatch[] {
   const bins = new Map<number, { rgb: Triple; count: number }>();
   let count = 0;
   const shift = 8 - PLAYER_BACKDROP.quantizationBits;
@@ -119,7 +119,7 @@ export function coverPalette(pixels: ArrayLike<number>): CoverSwatch[] {
     .sort((a, b) => b.share - a.share);
 }
 
-export function selectPlayerTone(palette: CoverSwatch[]): BackdropTone | null {
+function selectPlayerTone(palette: CoverSwatch[]): BackdropTone | null {
   const s = PLAYER_BACKDROP;
   let selected: CoverSwatch | null = null,
     bestScore = 0;

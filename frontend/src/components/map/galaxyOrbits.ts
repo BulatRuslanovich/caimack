@@ -69,7 +69,7 @@ function circle(
   return area > Math.hypot(dx, dy) * 10 ? path : null;
 }
 
-export function visibleOrbits(
+function visibleOrbits(
   centre: Vector3,
   neighbours: readonly GalaxyStar[],
   project: Project,

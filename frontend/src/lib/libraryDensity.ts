@@ -3,9 +3,9 @@
 import { useSyncExternalStore } from "react";
 import { readStored, writeStored } from "./storage";
 
-export const DENSITY_KEY = "music-streaming.library-density";
+const DENSITY_KEY = "music-streaming.library-density";
 export const LIBRARY_DENSITIES = ["compact", "comfortable", "spacious"] as const;
-export type LibraryDensity = (typeof LIBRARY_DENSITIES)[number];
+type LibraryDensity = (typeof LIBRARY_DENSITIES)[number];
 const listeners = new Set<() => void>();
 
 function current(): LibraryDensity {
