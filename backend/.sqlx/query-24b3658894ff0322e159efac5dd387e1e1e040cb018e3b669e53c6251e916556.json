@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id AS \"id!\", t.content_hash AS \"content_hash!\",\n                      work.cpu AS \"cpu!\", work.embed AS \"embed!\"\n             FROM readable_tracks t\n             LEFT JOIN track_cues c ON c.track_id = t.id\n             LEFT JOIN track_embeddings e ON e.track_id = t.id\n             CROSS JOIN LATERAL (\n                 SELECT (c.track_id IS NULL OR c.version <> $1 OR c.source_hash <> t.content_hash\n                         OR (NOT c.succeeded AND c.analyzed_at <= $4)) AS cpu,\n                        ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3\n                         OR e.source_hash <> t.content_hash OR (e.succeeded AND e.dimension <> $6)\n                         OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS embed\n             ) work\n             WHERE work.cpu OR work.embed\n             ORDER BY t.created_at DESC\n             LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "content_hash!",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "readable_tracks",
+            "name": "content_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cpu!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "embed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Int8",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "24b3658894ff0322e159efac5dd387e1e1e040cb018e3b669e53c6251e916556"
+}

@@ -15,7 +15,8 @@ const RECENT_DAYS: i32 = 30;
 
 pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        crate::background::periodic(&cancel, STARTUP_DELAY, INTERVAL, || async {
+        let mut schedule = crate::background::Schedule::new(STARTUP_DELAY, INTERVAL);
+        while schedule.wait(&cancel).await {
             match refresh_track_stats(&db, None).await {
                 Ok(changed) if changed > 0 => index.request_reload(),
                 Ok(_) => {}
@@ -33,8 +34,7 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
             if let Err(error) = crate::auth::journal::prune(&db, EVENT_RETENTION_DAYS).await {
                 tracing::error!("Pruning the sign-in journal failed: {error}");
             }
-        })
-        .await;
+        }
     })
 }
 

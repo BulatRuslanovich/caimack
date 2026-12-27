@@ -106,9 +106,12 @@ not been configured. You can still run the standard CPU deployment.
 
 ## Recommendation pipeline
 
-1. **Analysis.** The Rust worker polls for new or changed tracks. It also
-   computes waveform, loudness, cue points, tempo and fingerprint data on
-   the CPU. With MERT enabled it decodes audio to 24 kHz mono PCM, walks the
+1. **Analysis.** Rust checks CPU results and embeddings independently.
+   Audio changes invalidate both. A new CPU analysis version refreshes waveform,
+   loudness, cue points, tempo, key and fingerprint. A missing vector or a change
+   in model, strategy or dimension only requires fresh embeddings when CPU data
+   is current. Both jobs share one decode when due together. For MERT the worker
+   converts audio to 24 kHz mono PCM, walks the
    full track in consecutive five-second windows including the tail, and sends
    up to eight windows per request to `POST /embed/windows`. The model averages
    final-layer frame activations and normalizes each result. The API weights

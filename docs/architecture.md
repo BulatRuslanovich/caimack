@@ -105,3 +105,20 @@ to book progress.
    builds a separate view of compatible analysed tracks. Offline clients
    synchronize against a versioned catalog and file manifest, with action
    receipts keeping retried mutations idempotent.
+
+## Server background jobs
+
+[Server shutdown](../backend/crates/api/src/lifecycle.rs) signals all workers and allows five seconds to drain.
+[Analysis and HLS](../backend/crates/app/src/background.rs) share a limit of `BACKGROUND_HEAVY_JOBS` (by default half the available CPUs, bounded to 1–4). Periodic passes wait after completion, so slow jobs do not accumulate missed runs.
+
+| Job and consumer | When it runs | Recovery and cancellation |
+| --- | --- | --- |
+| Music files → catalog | After 15 s, on request and every `LIBRARY_SCAN_INTERVAL_MINUTES` (default 60, zero disables periodic scans). Automatic scans skip unchanged files with consistent records. | Replay rename and tag journals before scanning. When enabled, check pending edits every 30 s. Interrupted edits resume from the journal. |
+| Audiobooks → book library | While enabled, on activation, on request and at the scan interval. | Disabling cancels scanning. The next scan reconciles files. |
+| Covers, artist images and lyrics → catalog and player | Notifications wake separate queues. Workers check due jobs at startup and every 30 s when idle. Discover missing work after 60 s, then daily or after 5 s for a full batch of 500. | Interrupted claims expire after 10 min. Errors back off from 1 min to 6 h plus 0–29 s. Recheck misses and instrumentals after 7 days, high-quality lyrics after 30 days, other successes after a day. |
+| Audio → seek bar, transitions, normalization, duplicate detection and [MERT](mert.md#recommendation-pipeline) | After 20 s and every 30 s. After an empty pass, check the catalog revision first. Recheck all candidates after 5 min even if unchanged. | Stop decoding on cancellation. Retry unavailable MERT on the next pass and recorded analysis failures after 7 days. |
+| HLS → streaming | Encode only a requested track and quality once per pending request. Under space pressure, sweep at most every 30 s, protecting variants used within 15 min. | Stop FFmpeg on cancellation or low space. Remove interrupted staging files at startup. New requests can retry. |
+| Music import → tracks and playlists | Wake on enqueue or retry, otherwise wait for the next runnable job or lease expiry, up to 5 min. At startup and hourly, expire previews and prune up to 40 cancelled or fully resolved imports older than 30 days. | Retry queue errors after 5 s. Renew 45 s leases every 10 s and release on shutdown. Keep unresolved jobs. |
+| Recommendation index → radio, mixes and map | When enabled, load at startup, check for changes each minute and after analysis. Explicit reloads can force a rebuild. The map is built on demand. | Keep the previous snapshot on failure and retry on the next wake-up. |
+| Sound matches → duplicate detection | After 90 s and every 10 min, reuse matches while the signature is unchanged. | Retry on the next pass. |
+| Playback statistics, radio training and journal retention | After 60 s, then every 6 h. Training is eligible weekly. | Each operation logs failures independently and retries on a later pass. |

@@ -142,7 +142,8 @@ async fn load(db: &PgPool) -> sqlx::Result<Vec<Recording>> {
 
 pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        crate::background::periodic(&cancel,STARTUP_DELAY,INTERVAL,|| async {
+        let mut schedule = crate::background::Schedule::new(STARTUP_DELAY, INTERVAL);
+        while schedule.wait(&cancel).await {
             match index.sound.refresh(&db).await {
                 Ok((_, true)) => index.request_reload(),
                 Ok(_) => {}
@@ -150,6 +151,6 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
                     tracing::error!(error = ?error, retry_after_secs = INTERVAL.as_secs(), "Duplicate recording comparison failed")
                 }
             }
-        }).await;
+        }
     })
 }

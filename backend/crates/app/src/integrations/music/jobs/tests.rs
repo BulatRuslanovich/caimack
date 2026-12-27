@@ -402,9 +402,12 @@ async fn cancellation_invalidates_the_lease_and_history_keeps_active_imports(db:
     let scratch = Scratch::new().await?;
     let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
     let user = admin(&db).await?;
+    assert_eq!(music.next_claim_delay().await?, 300);
     let job = music.enqueue(user, yandex("album/1")).await?;
     let claim = music.claim().await?.unwrap();
+    assert!((1..=45).contains(&music.next_claim_delay().await?));
     music.cancel(user, job).await?;
+    assert_eq!(music.next_claim_delay().await?, 300);
     music.finish(&claim).await?;
     assert_eq!(music.imports(user).await?[0].state, "cancelled");
     music.retry(user, job).await?;
@@ -562,6 +565,7 @@ async fn partial_preview_requires_consent_and_waits_for_any_connected_source(db:
     let waiting = music.imports(user).await?.remove(0);
     assert_eq!((waiting.state.as_str(), waiting.total, waiting.done, waiting.omitted), ("waiting", 1, 0, 1));
     assert!(waiting.uses_browser && waiting.partial);
+    assert!((1..=12).contains(&music.next_claim_delay().await?));
     music.register_token(user, Some("restored"));
     music.retry(user, id).await?;
     let resumed = music.claim().await?.unwrap();

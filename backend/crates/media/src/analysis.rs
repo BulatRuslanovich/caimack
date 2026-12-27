@@ -18,6 +18,7 @@ use crate::loudness::{Loudness, LoudnessMeter};
 use crate::mert;
 use crate::resample::Resampler;
 
+#[derive(Default)]
 pub struct Analysis {
     pub cues: Option<TrackCuePoints>,
 
@@ -66,7 +67,9 @@ pub fn analyze_cancelable(
 /// Chromaprint only consumes the first two minutes of audio.
 pub fn fingerprint_only(path: &Path) -> anyhow::Result<Option<Vec<u32>>> {
     let file = File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
-    decode(file, path, None, None, || false)
+    let mut fingerprint = FingerprintBuilder::default();
+    decode(file, path, None, Some(&mut fingerprint), None, || false)?;
+    Ok(fingerprint.complete())
 }
 
 #[derive(Default)]
@@ -83,22 +86,34 @@ pub fn analyze_file(
     cancelled: impl Fn() -> bool,
 ) -> anyhow::Result<Analysis> {
     let mut detectors = Detectors::default();
-    let fingerprint = decode(file, path, Some(&mut detectors), emit, cancelled)?;
+    let mut fingerprint = FingerprintBuilder::default();
+    decode(file, path, Some(&mut detectors), Some(&mut fingerprint), emit, cancelled)?;
     Ok(Analysis {
         cues: detectors.cues.complete(),
         loudness: detectors.loudness.complete(),
         key: detectors.key.complete(),
-        fingerprint,
+        fingerprint: fingerprint.complete(),
     })
+}
+
+/// Backfill an embedding without running the CPU detectors or Chromaprint again.
+pub fn embedding_windows(
+    file: File,
+    path: &Path,
+    emit: &mut dyn FnMut(Vec<f32>) -> bool,
+    cancelled: impl Fn() -> bool,
+) -> anyhow::Result<()> {
+    decode(file, path, None, None, Some(emit), cancelled)
 }
 
 fn decode(
     file: File,
     path: &Path,
     mut detectors: Option<&mut Detectors>,
+    mut fingerprint: Option<&mut FingerprintBuilder>,
     emit: Option<&mut dyn FnMut(Vec<f32>) -> bool>,
     cancelled: impl Fn() -> bool,
-) -> anyhow::Result<Option<Vec<u32>>> {
+) -> anyhow::Result<()> {
     const _: () = assert!(key::SAMPLE_RATE == cues::SAMPLE_RATE && fingerprint::SAMPLE_RATE == cues::SAMPLE_RATE);
 
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
@@ -119,8 +134,8 @@ fn decode(
 
     let mut windows = emit.map(|emit| WindowSink { emit, samples: Vec::with_capacity(mert::WINDOW_SAMPLES) });
 
-    let mut fingerprint = FingerprintBuilder::default();
-    let mut streams: Option<(Resampler, Option<Resampler>)> = None;
+    let mut to_cues = None;
+    let mut to_mert = None;
     let mut interleaved: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     let mut for_cues: Vec<f32> = Vec::new();
@@ -153,39 +168,41 @@ fn decode(
         mono.clear();
         mono.extend(interleaved.chunks_exact(channels).map(downmix));
 
-        let (to_cues, to_mert) = streams.get_or_insert_with(|| {
-            let to_mert = windows.is_some().then(|| Resampler::new(rate, mert::SAMPLE_RATE));
-            (Resampler::new(rate, cues::SAMPLE_RATE), to_mert)
-        });
-        for_cues.clear();
-        to_cues.process(&mono, &mut for_cues);
-        fingerprint.feed(&for_cues);
-        if let Some(full) = &mut detectors {
-            full.cues.feed(&for_cues);
-            full.key.feed(&for_cues);
-        } else if fingerprint.is_full() {
-            return Ok(fingerprint.complete());
+        if let Some(fp) = &mut fingerprint {
+            for_cues.clear();
+            to_cues.get_or_insert_with(|| Resampler::new(rate, cues::SAMPLE_RATE)).process(&mono, &mut for_cues);
+            fp.feed(&for_cues);
+            if let Some(full) = &mut detectors {
+                full.cues.feed(&for_cues);
+                full.key.feed(&for_cues);
+            } else if fp.is_full() {
+                return Ok(());
+            }
         }
 
-        if let (Some(to_mert), Some(sink)) = (to_mert, windows.as_mut()) {
+        if let Some(sink) = windows.as_mut() {
+            let to_mert = to_mert.get_or_insert_with(|| Resampler::new(rate, mert::SAMPLE_RATE));
             for_mert.clear();
             to_mert.process(&mono, &mut for_mert);
             if !sink.push(&for_mert) {
+                if detectors.is_none() {
+                    return Ok(());
+                }
                 windows = None;
             }
         }
     }
 
-    let Some((mut to_cues, to_mert)) = streams else {
-        bail!("The file holds no decodable audio");
-    };
-    for_cues.clear();
-    to_cues.finish(&mut for_cues);
-    if let Some(full) = detectors {
-        full.cues.feed(&for_cues);
-        full.key.feed(&for_cues);
+    anyhow::ensure!(to_cues.is_some() || to_mert.is_some(), "The file holds no decodable audio");
+    if let (Some(mut resampler), Some(fp)) = (to_cues, fingerprint) {
+        for_cues.clear();
+        resampler.finish(&mut for_cues);
+        if let Some(full) = detectors {
+            full.cues.feed(&for_cues);
+            full.key.feed(&for_cues);
+        }
+        fp.feed(&for_cues);
     }
-    fingerprint.feed(&for_cues);
 
     if let (Some(mut to_mert), Some(mut sink)) = (to_mert, windows) {
         for_mert.clear();
@@ -195,7 +212,7 @@ fn decode(
         }
     }
 
-    Ok(fingerprint.complete())
+    Ok(())
 }
 
 fn downmix(frame: &[f32]) -> f32 {

@@ -396,7 +396,10 @@ impl Music {
                         self.run_claim(&claim, &shutdown).await;
                         continue;
                     }
-                    Ok(None) => 12,
+                    Ok(None) => self.next_claim_delay().await.unwrap_or_else(|error| {
+                        tracing::warn!(%error, "Could not read the next music import deadline");
+                        5
+                    }),
                     Err(error) => {
                         tracing::warn!(%error, "Could not claim a music import");
                         5
@@ -406,9 +409,22 @@ impl Music {
                     () = shutdown.cancelled() => break,
                     () = self.wake.notified() => (),
                     () = tokio::time::sleep(Duration::from_secs(delay)) => (),
+                    () = tokio::time::sleep_until(cleanup_at) => (),
                 }
             }
         })
+    }
+
+    // Enqueue and retry notify this worker after commit. Only delayed imports
+    // and expired leases need a timer. Keep a fallback for missed notifications.
+    async fn next_claim_delay(&self) -> sqlx::Result<u64> {
+        let seconds: Option<i64> = sqlx::query_scalar(
+            "SELECT ceil(extract(epoch FROM min(greatest(runnable_at, locked_until)) - now()))::bigint
+             FROM music_imports WHERE state IN ('queued','running','waiting')",
+        )
+        .fetch_one(&self.uploads.db)
+        .await?;
+        Ok(seconds.unwrap_or(300).clamp(1, 300) as u64)
     }
 
     async fn claim(&self) -> AppResult<Option<Claim>> {
