@@ -236,7 +236,7 @@ function PlayerSessionProvider({
   );
 
   useEffect(() => {
-    connectEqualizer(
+    return connectEqualizer(
       [primaryAudioRef.current, secondaryAudioRef.current].filter(
         (element): element is HTMLAudioElement => element !== null,
       ),

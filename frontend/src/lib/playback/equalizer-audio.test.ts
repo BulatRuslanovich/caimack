@@ -17,6 +17,7 @@ const filterNode = () => ({
   gain: parameter(),
 });
 class AudioGraph {
+  state: AudioContextState = "running";
   currentTime = 0;
   sampleRate = 48_000;
   destination = node();
@@ -44,29 +45,126 @@ class AudioGraph {
   }
 }
 let graph: AudioGraph;
+const createGraph = vi.fn(() => new AudioGraph());
 
 beforeEach(() => {
   vi.resetModules();
+  createGraph.mockClear();
   const saved = new Map<string, string>();
+  const events = new EventTarget();
   vi.stubGlobal("window", {
     isSecureContext: true,
     localStorage: {
       getItem: (key: string) => saved.get(key) ?? null,
       setItem: (key: string, value: string) => saved.set(key, value),
     },
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
   });
   vi.stubGlobal("navigator", { userAgent: "test", platform: "Linux", maxTouchPoints: 0 });
-  vi.stubGlobal(
-    "AudioContext",
-    vi.fn(function () {
-      graph = new AudioGraph();
-      return graph;
-    }),
-  );
+  function TestContext() {
+    graph = createGraph();
+    return graph;
+  }
+  TestContext.prototype = AudioGraph.prototype;
+  vi.stubGlobal("AudioContext", TestContext);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+const iphone = {
+  userAgent: "Mozilla/5.0 (iPhone) Safari/604.1",
+  platform: "iPhone",
+  maxTouchPoints: 5,
+};
+
+it.each([
+  iphone,
+  { userAgent: "Mozilla/5.0 (Macintosh) Safari/605.1", platform: "MacIntel", maxTouchPoints: 5 },
+])("offers EQ on $platform without routing native audio until enabled", async (device) => {
+  const audioSession = { type: "auto" };
+  vi.stubGlobal("navigator", { ...device, audioSession });
+  vi.stubGlobal("AudioWorkletNode", vi.fn());
+  const eq = await import("./equalizer");
+  const audio = { paused: true } as HTMLMediaElement;
+  const standby = { paused: true } as HTMLMediaElement;
+  eq.connectEqualizer([audio, standby]);
+  expect(eq.useEqualizer().supported).toBe(true);
+  eq.preparePlaybackAudio(audio);
+  expect(await eq.prepareVinylScratch()).toBe(false);
+  expect(createGraph).not.toHaveBeenCalled();
+  expect(audioSession.type).toBe("auto");
+  eq.useEqualizer().setEnabled(true);
+  expect(audioSession.type).toBe("playback");
+  expect(graph.sources).toEqual([audio, standby]);
+  eq.useEqualizer().applyPreset("bass");
+  expect(graph.filters[0].gain.setTargetAtTime).toHaveBeenLastCalledWith(6, 0, 0.02);
+  eq.useEqualizer().setEnabled(false);
+  expect(graph.filters[0].gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, 0.02);
+  eq.connectEqualizer([{ paused: true } as HTMLMediaElement]);
+  expect(graph.sources).toHaveLength(2);
+});
+
+it("restores saved iOS settings on touch and resumes interrupted playback on return", async () => {
+  vi.stubGlobal("navigator", iphone);
+  vi.stubGlobal("document", { hidden: false });
+  window.localStorage.setItem(
+    "music-streaming.equalizer",
+    JSON.stringify({ enabled: true, preampDb: -6 }),
+  );
+  const eq = await import("./equalizer");
+  const audio = { paused: false } as HTMLMediaElement;
+  const disconnect = eq.connectEqualizer([audio]);
+  expect(createGraph).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event("pointerup"));
+  expect(graph.sources).toEqual([audio]);
+  expect(graph.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(10 ** (-6 / 20), 0, 0.02);
+  graph.state = "interrupted";
+  window.dispatchEvent(new Event("visibilitychange"));
+  expect(graph.resume).toHaveBeenCalledOnce();
+  eq.preparePlaybackAudio(audio);
+  expect(graph.resume).toHaveBeenCalledTimes(2);
+  disconnect();
+  window.dispatchEvent(new Event("visibilitychange"));
+  expect(graph.resume).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+  "waits for Safari to resume before connecting audio (enabled: %s)",
+  async (enabled) => {
+    vi.stubGlobal("navigator", iphone);
+    const pending = new AudioGraph();
+    pending.state = "suspended";
+    createGraph.mockReturnValueOnce(pending);
+    const eq = await import("./equalizer");
+    eq.connectEqualizer([{ paused: false } as HTMLMediaElement]);
+    eq.useEqualizer().setEnabled(true);
+    expect(graph.sources).toHaveLength(0);
+    if (!enabled) eq.useEqualizer().setEnabled(false);
+    graph.state = "running";
+    await Promise.resolve();
+    expect(graph.sources).toHaveLength(enabled ? 1 : 0);
+  },
+);
+
+it("leaves playback native if Safari rejects the initial resume", async () => {
+  vi.stubGlobal("navigator", iphone);
+  const blocked = new AudioGraph();
+  blocked.state = "suspended";
+  blocked.resume.mockRejectedValueOnce(new Error("blocked"));
+  createGraph.mockReturnValueOnce(blocked);
+  const eq = await import("./equalizer");
+  eq.connectEqualizer([{ paused: false } as HTMLMediaElement]);
+  eq.useEqualizer().setEnabled(true);
+  await vi.waitFor(() => expect(eq.useEqualizer().enabled).toBe(false));
+  expect(graph.sources).toHaveLength(0);
+});
+
+it("hides EQ when the browser lacks media element sources", async () => {
+  vi.stubGlobal("AudioContext", class {});
+  const eq = await import("./equalizer");
+  expect(eq.useEqualizer().supported).toBe(false);
+});
 
 it("uses a separate fast analyser with headroom for fullscreen drum attacks", async () => {
   const { connectEqualizer, useEqualizer, audioAnalyser } = await import("./equalizer");
@@ -186,7 +284,7 @@ it("does not initialize Web Audio for scratching on unsupported browsers", async
   const eq = await import("./equalizer");
   eq.connectEqualizer([{} as HTMLMediaElement]);
   expect(await eq.prepareVinylScratch()).toBe(false);
-  expect(AudioContext).not.toHaveBeenCalled();
+  expect(createGraph).not.toHaveBeenCalled();
 });
 
 it("attaches both decks once before playback and reuses them for fullscreen analysis", async () => {
@@ -216,7 +314,7 @@ it("does not reroute a native stream already playing when fullscreen opens", asy
   eq.connectEqualizer([audio]);
   eq.preparePlaybackAudio(audio);
   expect(eq.audioAnalyser()).toBeNull();
-  expect(AudioContext).not.toHaveBeenCalled();
+  expect(createGraph).not.toHaveBeenCalled();
   expect(await eq.prepareVinylScratch()).toBe(true);
   expect(graph.sources).toHaveLength(0);
   expect(eq.audioAnalyser()).toBeNull();

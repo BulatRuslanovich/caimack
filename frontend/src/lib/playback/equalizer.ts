@@ -42,12 +42,20 @@ function update(next: EqualizerState): void {
 }
 
 function equalizerSupported(): boolean {
-  if (typeof window === "undefined" || typeof AudioContext === "undefined") return false;
+  return (
+    typeof window !== "undefined" &&
+    typeof AudioContext === "function" &&
+    typeof AudioContext.prototype.createMediaElementSource === "function" &&
+    typeof AudioContext.prototype.createBiquadFilter === "function" &&
+    typeof AudioContext.prototype.createGain === "function"
+  );
+}
 
-  const ios =
+function isIOS(): boolean {
+  return (
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return !ios;
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
 let context: AudioContext | null = null;
@@ -65,10 +73,39 @@ const ANALYSER_BIN_HZ = 12;
 let elements: HTMLMediaElement[] = [];
 const attached = new WeakSet<HTMLMediaElement>();
 
+function resumePlaybackAudio(): void {
+  if (context?.state === "suspended" || context?.state === "interrupted") {
+    void context.resume().catch(() => {});
+  }
+}
+
+function configureIOSPlayback(): void {
+  try {
+    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+    if (audioSession) audioSession.type = "playback";
+  } catch {
+    // Audio Session is optional, even when Web Audio is available.
+  }
+}
+
+function attachMediaElements(): void {
+  if (!context || !inputMix) return;
+  for (const element of elements) {
+    if (attached.has(element)) continue;
+    context.createMediaElementSource(element).connect(inputMix);
+    attached.add(element);
+  }
+}
+
 function ensureGraph(attachMedia = true): void {
   if (!equalizerSupported() || elements.length === 0) return;
+  // A media element cannot be detached from Web Audio. Keep iOS playback
+  // native until the listener opts in, including after a player remount.
+  const ios = isIOS();
+  if (!current().enabled && ios) return;
 
   if (!context) {
+    if (ios) configureIOSPlayback();
     context = new AudioContext();
     filters = EQ_BANDS.map((frequency, band) => {
       const filter = context!.createBiquadFilter();
@@ -86,16 +123,33 @@ function ensureGraph(attachMedia = true): void {
     filters[filters.length - 1].connect(preamp).connect(context.destination);
   }
 
-  if (attachMedia) {
-    for (const element of elements) {
-      if (attached.has(element)) continue;
-      context.createMediaElementSource(element).connect(inputMix!);
-      attached.add(element);
-    }
-  }
-
-  void context.resume().catch(() => {});
   apply();
+  if (ios && context.state !== "running") {
+    // Safari can defer resume until a tap. Do not silence a playing track
+    // by routing it into a suspended context while waiting for permission.
+    void context
+      .resume()
+      .then(() => {
+        if (attachMedia && current().enabled && context?.state === "running") attachMediaElements();
+      })
+      .catch(disableEqualizer);
+    return;
+  }
+  if (attachMedia) attachMediaElements();
+  resumePlaybackAudio();
+}
+
+function disableEqualizer(): void {
+  if (current().enabled) update({ ...current(), enabled: false });
+}
+
+function connectPlaybackAudio(): void {
+  try {
+    ensureGraph();
+  } catch {
+    // A browser may refuse a new context. Keep native playback available.
+    disableEqualizer();
+  }
 }
 
 // Moving an already playing element to Web Audio can interrupt its output.
@@ -103,20 +157,21 @@ function ensureGraph(attachMedia = true): void {
 export function preparePlaybackAudio(element: HTMLMediaElement): void {
   if (!elements.includes(element) || !equalizerSupported()) return;
   if (attached.has(element)) {
-    if (context?.state === "suspended") void context.resume().catch(() => {});
+    resumePlaybackAudio();
     return;
   }
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   if (elements.some((media) => !media.paused)) return;
-  try {
-    ensureGraph();
-  } catch {
-    // A browser may refuse a new context. Keep native playback available.
-  }
+  connectPlaybackAudio();
 }
 
 function vinylScratchSupported(): boolean {
-  return equalizerSupported() && typeof AudioWorkletNode !== "undefined" && window.isSecureContext;
+  return (
+    equalizerSupported() &&
+    !isIOS() &&
+    typeof AudioWorkletNode !== "undefined" &&
+    window.isSecureContext
+  );
 }
 
 export function prepareVinylScratch(): Promise<boolean> {
@@ -238,22 +293,33 @@ export function audioAnalyser(profile: "ambient" | "transients" = "ambient"): An
   return selected;
 }
 
-function attachOnGesture(): void {
-  const attach = () => {
-    window.removeEventListener("pointerdown", attach, true);
-    window.removeEventListener("keydown", attach, true);
-    if (current().enabled) ensureGraph();
-  };
-
-  window.addEventListener("pointerdown", attach, true);
-  window.addEventListener("keydown", attach, true);
-}
-
-export function connectEqualizer(media: HTMLMediaElement[]): void {
+export function connectEqualizer(media: HTMLMediaElement[]): () => void {
   elements = media;
 
-  if (context) ensureGraph();
-  else if (current().enabled) attachOnGesture();
+  if (context) connectPlaybackAudio();
+  const resumeIfPlaying = () => {
+    if (elements.some((element) => attached.has(element) && !element.paused)) {
+      resumePlaybackAudio();
+    }
+  };
+  const onGesture = () => {
+    if (current().enabled && elements.some((element) => !attached.has(element))) {
+      connectPlaybackAudio();
+    } else resumeIfPlaying();
+  };
+  const onVisible = () => {
+    if (!document.hidden) resumeIfPlaying();
+  };
+  const pointerEvent = isIOS() ? "pointerup" : "pointerdown";
+  window.addEventListener(pointerEvent, onGesture, true);
+  window.addEventListener("keydown", onGesture, true);
+  window.addEventListener("visibilitychange", onVisible);
+  return () => {
+    window.removeEventListener(pointerEvent, onGesture, true);
+    window.removeEventListener("keydown", onGesture, true);
+    window.removeEventListener("visibilitychange", onVisible);
+    if (elements === media) elements = [];
+  };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -278,7 +344,7 @@ export function useEqualizer() {
     preset,
     setEnabled(enabled: boolean) {
       update({ ...current(), enabled });
-      if (enabled) ensureGraph();
+      if (enabled) connectPlaybackAudio();
     },
     setGain(band: number, gain: number) {
       update({
