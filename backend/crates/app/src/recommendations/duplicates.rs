@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -79,13 +78,12 @@ impl Recommendations {
             return Err(AppError::validation("Select at least two tracks."));
         }
         sqlx::query!(
-            "INSERT INTO duplicate_dismissals (first_track_id, second_track_id, dismissed_at)
-             SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), $2
+            "INSERT INTO duplicate_dismissals (first_track_id, second_track_id)
+             SELECT a.id, b.id
              FROM tracks a JOIN tracks b ON a.id < b.id
              WHERE a.id = ANY($1) AND b.id = ANY($1)
              ON CONFLICT DO NOTHING",
-            &ids,
-            Utc::now()
+            &ids
         )
         .execute(&self.db)
         .await?;

@@ -31,8 +31,11 @@ pub fn spawn(db: PgPool, index: EmbeddingIndex, cancel: CancellationToken) -> to
             if let Err(error) = super::impressions::prune(&db, EVENT_RETENTION_DAYS).await {
                 tracing::error!("Pruning radio impressions failed: {error}");
             }
+            if let Err(error) = super::map::prune(&db).await {
+                tracing::error!("Pruning obsolete library maps failed: {error}");
+            }
             if let Err(error) = crate::auth::journal::prune(&db, EVENT_RETENTION_DAYS).await {
-                tracing::error!("Pruning the sign-in journal failed: {error}");
+                tracing::error!("Pruning authentication records failed: {error}");
             }
         }
     })

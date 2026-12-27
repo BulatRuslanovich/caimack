@@ -90,7 +90,7 @@ async fn seed(db: &PgPool, storage: &Storage, audio: &Path) -> anyhow::Result<(U
         .bind(album).bind(album.to_string()).bind(artist).execute(db).await?;
     sqlx::query("INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,duration_seconds,file_path,original_file_name,mime_type,file_size,content_hash,codec,bitrate_kbps,created_at,file_name_verified) VALUES($1,'Song','song',$2,$3,2,$4,$5,'audio/mpeg',$6,$7,'mp3',128,now(),true)")
         .bind(id).bind(artist).bind(album).bind(&relative).bind(leaf).bind(size).bind(&hash).execute(db).await?;
-    sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at) VALUES($1,$2,now(),$3,$4,1,now())")
+    sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status) VALUES($1,$2,now(),$3,$4,1)")
         .bind(leaf).bind(size).bind(&hash).bind(id).execute(db).await?;
     sqlx::query(
         "INSERT INTO track_lyrics(track_id,plain,synced,source,updated_at) VALUES($1,'First\nNext',$2,2,now())",

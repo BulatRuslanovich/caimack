@@ -214,7 +214,7 @@ mod tests {
             .bind(album.id).bind(artist).execute(&db).await?;
         sqlx::query("INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,duration_seconds,file_path,original_file_name,mime_type,file_size,content_hash,created_at) VALUES($1,'Track','track',$2,$3,2,$4,'Track.flac','audio/flac',14,'track-hash',now())")
             .bind(track).bind(artist).bind(album.id).bind(format!("library/{path}")).execute(&db).await?;
-        sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at) VALUES($1,14,now(),'track-hash',$2,1,now())")
+        sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status) VALUES($1,14,now(),'track-hash',$2,1)")
             .bind(path).bind(track).execute(&db).await?;
         let cover_path = || async {
             sqlx::query_scalar::<_, Option<String>>("SELECT cover_path FROM albums WHERE id=$1")

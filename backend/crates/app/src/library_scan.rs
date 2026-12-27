@@ -661,12 +661,12 @@ impl LibraryScanner {
     ) -> anyhow::Result<()> {
         sqlx::query!(
             "INSERT INTO library_files (path, size_bytes, modified_at, content_hash, track_id, status, problem,
-                                        missing_since, scanned_at, next_attempt_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9)
+                                        missing_since, next_attempt_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8)
              ON CONFLICT (path) DO UPDATE SET
                  size_bytes = EXCLUDED.size_bytes, modified_at = EXCLUDED.modified_at,
                  content_hash = EXCLUDED.content_hash, track_id = EXCLUDED.track_id, status = EXCLUDED.status,
-                 problem = EXCLUDED.problem, missing_since = NULL, scanned_at = EXCLUDED.scanned_at,
+                 problem = EXCLUDED.problem, missing_since = NULL,
                  next_attempt_at = EXCLUDED.next_attempt_at",
             file.path,
             file.size,
@@ -675,7 +675,6 @@ impl LibraryScanner {
             track,
             status as i16,
             problem.map(|reason| reason.to_string().chars().take(300).collect::<String>()),
-            Utc::now(),
             matches!(status, Status::Failed | Status::RetryChange).then(|| Utc::now() + RETRY_DELAY)
         )
         .execute(db)

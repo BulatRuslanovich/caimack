@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO duplicate_dismissals (first_track_id, second_track_id)\n             SELECT a.id, b.id\n             FROM tracks a JOIN tracks b ON a.id < b.id\n             WHERE a.id = ANY($1) AND b.id = ANY($1)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1b6f497cc8fb0713e85a31f4ad531999f22daa75ddc76856ba2ffad84ce900eb"
+}

@@ -319,6 +319,8 @@ async fn a_rejected_edit_does_not_block_following_actions_and_receipts_bind_the_
     assert_eq!(result["results"][0]["status"], "rejected");
     assert_eq!(result["results"][1]["status"], "applied");
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM favorites").fetch_one(&db).await?, 1);
+    let replay = actions::exchange(&db, &storage, user, batch(user, server, &edits)?).await?;
+    assert_eq!(replay, result);
     edits[1].payload = json!({"value":false});
     assert!(matches!(
         actions::exchange(&db, &storage, user, batch(user, server, &edits)?).await,

@@ -25,12 +25,11 @@ const TONICS: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A"
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MusicalKey {
     pub index: u8,
-    pub confidence: f32,
 }
 
 impl MusicalKey {
     pub fn from_index(index: i16) -> Option<Self> {
-        u8::try_from(index).ok().filter(|index| *index < 24).map(|index| Self { index, confidence: 1.0 })
+        u8::try_from(index).ok().filter(|index| *index < 24).map(|index| Self { index })
     }
 
     pub fn tonic(self) -> &'static str {
@@ -60,9 +59,7 @@ impl MusicalKey {
             'B' => false,
             _ => return None,
         };
-        (0..24)
-            .map(|index| Self { index, confidence: 1.0 })
-            .find(|key| key.is_minor() == minor && key.camelot_number() == number)
+        (0..24).map(|index| Self { index }).find(|key| key.is_minor() == minor && key.camelot_number() == number)
     }
 }
 
@@ -131,7 +128,7 @@ impl KeyDetector {
                 (index, correlation(&self.chroma, &rotated))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (confidence >= MINIMUM_CONFIDENCE).then_some(MusicalKey { index, confidence: confidence as f32 })
+        (confidence >= MINIMUM_CONFIDENCE).then_some(MusicalKey { index })
     }
 
     fn frame(&mut self) {

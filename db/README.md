@@ -20,6 +20,17 @@ the data used for personalization. It also deletes radio queue
 receipts (event type 16). Back up the database before upgrading if you need
 those measurements. Update clients together with the server.
 
+Migration `0033` rewrites `sync_receipts` under an exclusive lock. Back up
+the database, stop application writers and allow space for the rewritten
+table, its index and WAL. The action IDs, request digests and rejection
+messages survive the upgrade. A reply with an unknown shape aborts the
+migration. The old server cannot read the new receipt format.
+
+It also drops unused scan and duplicate-dismissal timestamps, the stored
+key confidence and four trigram indexes superseded by `0030`. The detected
+key and dismissed track pairs are preserved. A partial index on import
+items speeds up the foreign key lookup when a recording is removed.
+
 For a native deployment, point `DATABASE_URL` at the target database and run
 the migration command with the new binary.
 
@@ -80,6 +91,23 @@ Other targeted filters include `file_names` and `metadata_export`. Add
 `-- --include-ignored` to the filter `integrations::enrichment_jobs::tests`
 to exercise enrichment jobs against PostgreSQL. See the
 [development guide](../docs/development.md#run-checks) for the full checks.
+
+## Storage and retention
+
+[Periodic maintenance](../backend/crates/app/src/recommendations/maintenance.rs)
+starts after one minute and runs every six hours. The file scanner and
+music importer have [separate schedules](../docs/architecture.md#server-background-jobs).
+
+| Data | Lifetime and purpose |
+| --- | --- |
+| Accounts, settings, server experiments, collections, folders, playlists, favourites, listening history, audiobook edits and checkpoints | Per-account listening history is trimmed to the newest 1,000 entries when it exceeds 1,100. Removing playback events leaves this history and book progress intact. |
+| Invitations, sign-ins and sessions | Remove unused invitations at expiry, used invitations after 30 days and expired refresh tokens after one day. Token rotation also prunes old revoked tokens for that account. Keep sign-in events for 180 days. |
+| Playback events and recommendation impressions | Retain 180 days for listening statistics, attribution and ranking. Generating a daily mix clears earlier dates for that account. Listing taste rules clears expired rules. Track aggregates and trained models are updated in place. |
+| Catalog, credits, lyrics, cues, fingerprints, embeddings and duplicate dismissals | Tied to recordings. Tag exports preserve audio identity. A replacement invalidates derived audio data. |
+| Library scanner, pending file changes and export journals | Keep pending work for recovery. Completed journals associate old paths and numbered backups with their source files. Keep them with the [storage backup](../docs/library-files.md). |
+| Enrichment and music import | Enrichment keeps retry state per entity and job type. Hourly cleanup removes at most 40 cancelled or fully resolved imports older than 30 days. Keep incomplete work and pending upgrades. |
+| Recommendation cache | Maintenance retains only the current 2D and 3D map keys for the configured model and strategy. |
+| Offline synchronization | Revision counters publish committed changes. Audio and image fingerprints identify unchanged assets. Preserve server identity, action receipts and playlist creation IDs across restarts, including after a playlist is deleted. A device can replay an action after any length of time. |
 
 ## Schema landmarks
 

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod persistence;
+pub(super) use persistence::prune;
 #[cfg(all(test, feature = "integration-tests"))]
 mod tests;
 

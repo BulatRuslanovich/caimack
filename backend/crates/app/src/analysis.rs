@@ -354,15 +354,15 @@ async fn save_cpu(
     sqlx::query!(
         "INSERT INTO track_cues (track_id, source_hash, version, succeeded, audio_start_seconds, audio_end_seconds,
                                  outro_start_seconds, tempo_bpm, waveform, loudness_lufs, true_peak_db,
-                                 loudness_range_lu, musical_key, key_confidence, analyzed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                                 loudness_range_lu, musical_key, analyzed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (track_id) DO UPDATE SET
              source_hash = EXCLUDED.source_hash, version = EXCLUDED.version, succeeded = EXCLUDED.succeeded,
              audio_start_seconds = EXCLUDED.audio_start_seconds, audio_end_seconds = EXCLUDED.audio_end_seconds,
              outro_start_seconds = EXCLUDED.outro_start_seconds, tempo_bpm = EXCLUDED.tempo_bpm,
              waveform = EXCLUDED.waveform, loudness_lufs = EXCLUDED.loudness_lufs,
              true_peak_db = EXCLUDED.true_peak_db, loudness_range_lu = EXCLUDED.loudness_range_lu,
-             musical_key = EXCLUDED.musical_key, key_confidence = EXCLUDED.key_confidence,
+             musical_key = EXCLUDED.musical_key,
              analyzed_at = EXCLUDED.analyzed_at",
         track,
         content_hash,
@@ -377,7 +377,6 @@ async fn save_cpu(
         loudness.map(|l| hundredths(l.true_peak_db)),
         loudness.and_then(|l| l.range_lu).map(hundredths),
         cpu.key.map(|k| i16::from(k.index)),
-        cpu.key.map(|k| k.confidence),
         now
     )
     .execute(&mut **tx)

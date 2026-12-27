@@ -97,6 +97,18 @@ pub async fn recent(db: &PgPool, user: Uuid, username: &str) -> sqlx::Result<Vec
 }
 
 pub async fn prune(db: &PgPool, days: i32) -> sqlx::Result<()> {
+    // Also cover accounts that no longer sign in. Rotation handles revoked
+    // tokens separately so an unexpired token can still signal reuse.
+    sqlx::query("DELETE FROM refresh_tokens WHERE expires_at < $1")
+        .bind(chrono::Utc::now() - super::STALE_TOKEN_AGE)
+        .execute(db)
+        .await?;
+    sqlx::query(
+        "DELETE FROM invitations WHERE (used_at IS NULL AND expires_at <= now())
+                 OR used_at <= now() - interval '30 days'",
+    )
+    .execute(db)
+    .await?;
     sqlx::query!("DELETE FROM auth_events WHERE occurred_at < now() - make_interval(days => $1)", days)
         .execute(db)
         .await?;

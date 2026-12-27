@@ -169,8 +169,7 @@ async fn shuffle_applies_the_same_search_tempo_and_key_filters_as_the_track_list
         .execute(&db)
         .await?;
     }
-    let filter =
-        TrackFilter { bpm_min: Some(70.0), bpm_max: Some(90.0), keys: vec![MusicalKey { index: 0, confidence: 1.0 }] };
+    let filter = TrackFilter { bpm_min: Some(70.0), bpm_max: Some(90.0), keys: vec![MusicalKey { index: 0 }] };
     let listed = tracks::list(&db, user, PageRequest::default(), TrackSort::Title, None, Some("slow"), &filter).await?;
     let shuffled = tracks::shuffle(&db, user, None, Some("slow"), &filter).await?;
     assert_eq!(listed.total, 1);

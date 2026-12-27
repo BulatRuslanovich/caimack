@@ -115,6 +115,23 @@ fn prepare(
     Ok((Layout { points: Arc::new(saved.layout), deferred: false }, Some(payload)))
 }
 
+fn cache_key(projection: MapProjection) -> String {
+    let version = match projection {
+        MapProjection::TwoD => LAYOUT_VERSION_2D.to_string(),
+        MapProjection::ThreeD => format!("3d:{LAYOUT_VERSION_3D}"),
+    };
+    format!("{version}:{}:{}", media::mert::MODEL_ID, media::mert::windows::STRATEGY)
+}
+
+pub(in crate::recommendations) async fn prune(db: &PgPool) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM library_map_cache WHERE cache_key NOT IN ($1, $2)")
+        .bind(cache_key(MapProjection::TwoD))
+        .bind(cache_key(MapProjection::ThreeD))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn build(
     db: &PgPool,
     pool: &ComputePool,
@@ -123,11 +140,7 @@ pub(super) async fn build(
     current: impl Fn() -> bool,
 ) -> AppResult<Option<Layout>> {
     let started = std::time::Instant::now();
-    let version = match projection {
-        MapProjection::TwoD => LAYOUT_VERSION_2D.to_string(),
-        MapProjection::ThreeD => format!("3d:{LAYOUT_VERSION_3D}"),
-    };
-    let key = format!("{version}:{}:{}", media::mert::MODEL_ID, media::mert::windows::STRATEGY);
+    let key = cache_key(projection);
     // Release the connection before waiting for a worker or decoding JSON.
     let saved: Option<(String, String)> =
         sqlx::query_as("SELECT xmin::text, payload::text FROM library_map_cache WHERE cache_key = $1")
