@@ -136,10 +136,10 @@ to build their local sources when updating. Pull source changes with Git first.
 
 `self-update` downloads the manager and deployment files into a private staging
 directory and checks Bash syntax. For an existing deployment it also validates
-the NVIDIA and AMD Compose configurations. It then backs up `.env` and the
-deployment files before applying the update. Custom deployment file changes should be
-maintained in a separate Compose override listed in `COMPOSE_FILE`. The manager
-preserves that list when toggling recommendations.
+the NVIDIA, AMD and [LAN HTTP](android-local-http.md) Compose configurations.
+It then backs up `.env` and the deployment files before applying the update.
+Keep local changes in a separate Compose override listed in `COMPOSE_FILE`.
+The manager preserves that list when toggling recommendations.
 
 For deployment files, `latest` resolves to the highest stable `vX.Y.Z` in
 the first page of the repository's tag listing. For images it uses the GHCR

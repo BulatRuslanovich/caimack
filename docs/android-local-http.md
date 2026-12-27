@@ -17,8 +17,8 @@ also grant local network permission in Android's app settings.
 
 ## Enable the LAN endpoint on the server
 
-Use the [Compose overlay](../compose.lan.yml) from a checkout containing
-this guide. Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
+Use the [Compose overlay](../compose.lan.yml) supplied with the deployment.
+Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
 address assigned to the Docker host. Set `LAN_HTTP_CIDR` to the client
 subnet. Add the following values to the deployment `.env` and replace them
 with your network settings.
@@ -39,9 +39,10 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml -f compose.lan
 
 For a source deployment, omit `docker-compose.images.yml` and add `--build`.
 For a manager deployment, append `:compose.lan.yml` to the existing
-`COMPOSE_FILE` in `.env` and run `./caimack.sh start`. Standalone installs
-also need `compose.lan.yml` and `deploy/Caddyfile.lan` from the same
-checkout as their base deployment files.
+`COMPOSE_FILE` in `.env` and run `./caimack.sh start`. The standalone manager
+downloads both
+`compose.lan.yml` and `deploy/Caddyfile.lan`. If an older installation lacks
+them, copy both files from its release tag.
 
 Use a frontend built after the [local HTTP compatibility fix](https://github.com/BulatRuslanovich/caimack/commit/0eca0fd499141fcba12bcc1063cf6174a99cadae)
 for browser playback and session features. With `v1.3.0` images, use the

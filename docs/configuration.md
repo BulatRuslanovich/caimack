@@ -70,6 +70,7 @@ directory.
 | `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy ports. HTTPS also publishes UDP. |
 | `BACKEND_PORT` | `8080` | Host loopback port. The container always listens on 8080 in the base stack. |
 | `CAIMACK_VERSION` | `latest` | GHCR image tag for image deployments, e.g. `1.3.0`. Use a matching release checkout to keep deployment files in sync. |
+| `COMPOSE_PROJECT_NAME` | `music-streaming` | Compose project for the deployment. Changing it selects different containers and named volumes. |
 | `COMPOSE_FILE` | Manager uses base + image override | Colon-separated file list for the manager. It saves the selected build and MERT overrides here. |
 | `CAIMACK_SOURCE_URL` | Upstream repository | HTTP(S) source URL embedded in a locally built web image. |
 

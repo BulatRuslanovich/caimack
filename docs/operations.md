@@ -11,8 +11,9 @@ name and environment across lifecycle commands.
 
 ## Back up before updating
 
-Save the deployment version, `.env`, Compose files, Caddyfile and custom
-overrides. Keep `.caimack/backups/` private if you preserve it. These files
+Save the deployment version, `.env`, Compose files, `deploy/Caddyfile` and
+custom overrides. Include `deploy/Caddyfile.lan` when using local HTTP.
+Keep `.caimack/backups/` private if you preserve it. These files
 can contain credentials. The manager's configuration backup does not include
 the database or your media files.
 
@@ -50,7 +51,10 @@ Restart with `./caimack.sh start` or your normal Compose `up -d`.
    backup. Restore deployment files, `.env` and the three media directories.
    Preserve the original database settings and JWT key. Leave owner reset
    disabled unless recovery requires a password change.
-2. Use a fresh project or a fresh database volume. Keep the backend stopped so
+2. Use a fresh project or a fresh database volume. The base file sets the
+   project name to `music-streaming`, even in a different directory. To isolate
+   a restore, set a unique `COMPOSE_PROJECT_NAME` for all commands, use copies of
+   the media directories and choose unused host ports. Keep the backend stopped so
    the migrator has not created application tables in the target database.
    Start only PostgreSQL and restore the logical dump into its empty database.
 

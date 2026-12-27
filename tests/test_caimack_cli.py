@@ -21,6 +21,8 @@ DEPLOY_FILES = (
     "docker-compose.recommendations.yml",
     "docker-compose.mert-amd.yml",
     "deploy/Caddyfile",
+    "compose.lan.yml",
+    "deploy/Caddyfile.lan",
 )
 
 
@@ -386,6 +388,42 @@ fi
             self.assertNotIn("HLS_WARMUP", backend)
 
     @unittest.skipUnless(os.environ.get("TEST_REAL_COMPOSE"), "opt-in Docker Compose validation")
+    def test_release_services_and_optional_lan(self):
+        self.install()
+        args = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.images.yml"]
+        env = {
+            **os.environ,
+            "LAN_HTTP_HOST": "192.168.10.5",
+            "LAN_HTTP_CIDR": "192.168.10.0/24",
+            "LAN_HTTP_PORT": "8888",
+            "LOG_FORMAT": "json",
+            "RUST_LOG": "warn",
+        }
+        env.pop("COMPOSE_PROFILES", None)
+        for lan in (False, True):
+            with self.subTest(lan=lan):
+                files = ["-f", "compose.lan.yml"] if lan else []
+                config = subprocess.check_output(
+                    args + files + ["config", "--format", "json"], cwd=self.root, env=env, timeout=20,
+                )
+                services = json.loads(config)["services"]
+                self.assertNotIn("mert", services)
+                self.assertFalse(any("build" in service for service in services.values()))
+                api = services["backend"]["environment"]
+                self.assertEqual(api["RECOMMENDATIONS_ENABLED"], "false")
+                for key in ("DATABASE_URL", "LOG_FORMAT", "RUST_LOG"):
+                    self.assertEqual(api[key], services["migrate"]["environment"][key])
+                caddy = services["caddy"]
+                for settings in (api, caddy["environment"]):
+                    self.assertEqual(settings.get("LAN_HTTP_HOST"), env["LAN_HTTP_HOST"] if lan else None)
+                ports = [port for port in caddy["ports"] if port["target"] == 8082]
+                self.assertEqual(len(ports), int(lan))
+                if lan:
+                    self.assertEqual(ports[0]["host_ip"], env["LAN_HTTP_HOST"])
+                    self.assertEqual(str(ports[0]["published"]), "8888")
+                    self.assertEqual(caddy["environment"]["LAN_HTTP_CIDR"], env["LAN_HTTP_CIDR"])
+
+    @unittest.skipUnless(os.environ.get("TEST_REAL_COMPOSE"), "opt-in Docker Compose validation")
     def test_real_compose_gpu_variants(self):
         self.install()
         for release in [False, True]:
@@ -505,20 +543,20 @@ fi
 
     def test_standalone_install_downloads_missing_files_and_managed_updates(self):
         self.mock_downloads()
-        for name in [
-            ".env.example",
-            "docker-compose.yml",
-            "docker-compose.images.yml",
-            "docker-compose.recommendations.yml",
-            "deploy/Caddyfile",
-        ]:
-            (self.root / name).unlink()
+        for name in DEPLOY_FILES:
+            if name != "caimack.sh":
+                (self.root / name).unlink()
         self.install()
         self.assertTrue((self.root / ".caimack/managed").exists())
-        self.assertTrue((self.root / "deploy/Caddyfile").exists())
+        for name in DEPLOY_FILES:
+            self.assertTrue((self.root / name).is_file(), name)
+        self.assertNotIn(":compose.lan.yml", self.configuration())
         before = self.configuration()
         self.run_cli("update", "--yes")
         self.assertEqual(before, self.configuration())
+        backups = list((self.root / ".caimack/backups").glob("*/.env"))
+        self.assertEqual(len(backups), 1)
+        self.assertTrue((backups[0].parent / "deploy/Caddyfile.lan").is_file())
 
     def test_failed_self_update_does_not_overwrite_working_files(self):
         self.install()
@@ -527,14 +565,11 @@ fi
             stream.write("# New release\n")
         before = (self.root / "docker-compose.yml").read_bytes()
         original_env = self.configuration()
-        self.run_cli(
-            "self-update",
-            "--yes",
-            success=False,
-            extra={"TEST_FAIL_DOWNLOAD": "docker-compose.recommendations.yml"},
-        )
-        self.assertEqual((self.root / "docker-compose.yml").read_bytes(), before)
-        self.assertEqual(self.configuration(), original_env)
+        for missing in ("docker-compose.recommendations.yml", "deploy/Caddyfile.lan"):
+            with self.subTest(missing=missing):
+                self.run_cli("self-update", "--yes", success=False, extra={"TEST_FAIL_DOWNLOAD": missing})
+                self.assertEqual((self.root / "docker-compose.yml").read_bytes(), before)
+                self.assertEqual(self.configuration(), original_env)
 
     def test_self_update_preserves_configuration_and_backs_up_files(self):
         self.install()

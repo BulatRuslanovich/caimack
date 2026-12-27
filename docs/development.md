@@ -51,7 +51,7 @@ make frontend
 Open `http://localhost:3000`. For native MERT development, run `make mert`
 and set `RECOMMENDATIONS_ENABLED=true` in `backend/.env`. Restart the API.
 The default `MERT_URL` is `http://127.0.0.1:8090`. The development service
-uses NVIDIA and caches weights in `storage/models/mert`. `make model`
+uses NVIDIA and caches weights in `backend/storage/models/mert`. `make model`
 preloads them using the same Compose file. In Git Bash on Windows, use
 `make SHELL=sh mert` and `make SHELL=sh backend`.
 
@@ -59,7 +59,13 @@ The Python service, benchmark and tests moved from `backend/scripts/` to
 [mert/](../mert/). The standalone development and benchmark files moved
 from `docker-compose.dev.yml` and `docker-compose.mert.yml` into `deploy/`.
 Use the repository root as the project directory to keep paths relative
-to it. The benchmark writes to `storage/experiments/mert` by default.
+to it. Development and benchmarking use separate Compose projects
+(`caimack-dev` and `caimack-benchmark`). The benchmark reads media through
+read-only mounts and writes to `backend/storage/experiments/mert` by default.
+Set `MERT_EXPERIMENT_PATH` to reuse an existing output directory. Earlier
+model caches and experiment results under `storage/` stay in place.
+Stop the old development container `caimack-rust-dev-mert` if it still uses
+port 8090. Leave `COMPOSE_PROJECT_NAME` unset for the default project names.
 
 ```bash
 docker compose --project-directory . -f deploy/compose.dev.yml build mert

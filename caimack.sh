@@ -259,7 +259,7 @@ download_files() {
   local ref destination file
   ref=$(release_ref)
   STAGING=$(mktemp -d "$STATE/download.XXXXXX")
-  local assets=(.env.example docker-compose.yml docker-compose.images.yml "$MODULE" "$AMD_MODULE" deploy/Caddyfile caimack.sh)
+  local assets=(.env.example docker-compose.yml "$IMAGE_OVERRIDE" "$MODULE" "$AMD_MODULE" compose.lan.yml deploy/Caddyfile deploy/Caddyfile.lan caimack.sh)
   for file in "${assets[@]}"; do
     mkdir -p -- "$STAGING/$(dirname -- "$file")"
     fetch "https://raw.githubusercontent.com/$REPOSITORY/$ref/$file" "$STAGING/$file" || die "Could not download $file from $ref. Existing files were preserved."
@@ -267,8 +267,10 @@ download_files() {
   bash -n "$STAGING/caimack.sh";
   if [[ -f $ENV_FILE ]]; then
     cp -- "$ENV_FILE" "$STAGING/.env"
-    docker compose --env-file "$STAGING/.env" -f "$STAGING/docker-compose.yml" -f "$STAGING/docker-compose.images.yml" -f "$STAGING/$MODULE" config --quiet
-    MERT_KFD_GID=0 MERT_RENDER_GID=0 docker compose --env-file "$STAGING/.env" -f "$STAGING/docker-compose.yml" -f "$STAGING/docker-compose.images.yml" -f "$STAGING/$MODULE" -f "$STAGING/$AMD_MODULE" config --quiet
+    local check=(docker compose --env-file "$STAGING/.env" -f "$STAGING/docker-compose.yml" -f "$STAGING/$IMAGE_OVERRIDE")
+    "${check[@]}" -f "$STAGING/$MODULE" config --quiet
+    MERT_KFD_GID=0 MERT_RENDER_GID=0 "${check[@]}" -f "$STAGING/$MODULE" -f "$STAGING/$AMD_MODULE" config --quiet
+    LAN_HTTP_HOST=127.0.0.1 LAN_HTTP_CIDR=127.0.0.0/8 "${check[@]}" -f "$STAGING/compose.lan.yml" config --quiet
   fi
   destination=$(backup)
   for file in "${assets[@]}"; do
@@ -372,7 +374,7 @@ install() {
   heading; section bootstrap
   info 'CPU deployment by default. Recommendations can be enabled later.'
   require_docker
-  [[ -f .env.example && -f docker-compose.yml && -f docker-compose.images.yml ]] || download_files
+  [[ -f .env.example && -f docker-compose.yml && -f $IMAGE_OVERRIDE && -f deploy/Caddyfile ]] || download_files
   DOMAIN=$(ask 'Domain' "${DOMAIN:-localhost}")
   [[ $DOMAIN =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die 'Enter a domain without a scheme, port or path.'
   LIBRARY=$(ask 'Music library directory (read-only)' "${LIBRARY:-./library}")
@@ -397,8 +399,7 @@ install() {
 update() {
   require_install; require_docker
   confirm 'Download updates and reconcile changed services?' || return 0
-  backup >/dev/null
-  [[ ! -f $STATE/managed ]] || download_files
+  if [[ -f $STATE/managed ]]; then download_files; else backup >/dev/null; fi
   if [[ -n $VERSION ]]; then VERSION=$(normalize_version "$VERSION"); cfg_set CAIMACK_VERSION "$VERSION"; fi
   acquire_images; apply; ok 'Update applied. Library, database and settings preserved.'
 }

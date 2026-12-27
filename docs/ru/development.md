@@ -71,7 +71,7 @@ npm run dev
 
 ### Рекомендации при разработке
 
-Выполни `make mert`, установи `RECOMMENDATIONS_ENABLED=true` в `backend/.env` и перезапусти API. По умолчанию `MERT_URL` указывает на `http://127.0.0.1:8090`. Служба разработки использует NVIDIA и каталог `storage/models/mert`. Команда `make model` загружает веса заранее. В Git Bash на Windows используй `make SHELL=sh mert` и `make SHELL=sh backend`.
+Выполни `make mert`, установи `RECOMMENDATIONS_ENABLED=true` в `backend/.env` и перезапусти API. По умолчанию `MERT_URL` указывает на `http://127.0.0.1:8090`. Служба разработки использует NVIDIA и каталог `backend/storage/models/mert`. Команда `make model` загружает веса заранее. В Git Bash на Windows используй `make SHELL=sh mert` и `make SHELL=sh backend`.
 
 Сервис и тесты лежат в [mert/](../../mert/), отдельные файлы Compose — в `deploy/`. Для сборки, измерений и тестов используй корень проекта как базовый каталог.
 
@@ -81,7 +81,7 @@ docker compose --project-directory . -f deploy/compose.benchmark.yml run --rm me
 python -m unittest discover -s mert
 ```
 
-Результаты измерений по умолчанию попадут в `storage/experiments/mert`. См. также [настройку MERT](mert.md).
+Разработка и измерения используют отдельные проекты Compose `caimack-dev` и `caimack-benchmark`. Для измерений музыка подключается только для чтения, результаты по умолчанию попадут в `backend/storage/experiments/mert`. Чтобы продолжить запись в прежний каталог, задай `MERT_EXPERIMENT_PATH`. Старые веса и результаты остаются в `storage/`. Если порт 8090 занят прежним контейнером разработки `caimack-rust-dev-mert`, останови его. Для стандартных имён проектов оставь `COMPOSE_PROJECT_NAME` незаданным. См. также [настройку MERT](mert.md).
 
 ## Проверки
 
