@@ -6,8 +6,7 @@ import { Scene, Vector3, WebGLRenderer } from "three";
 import { GalaxyCatalog } from "./galaxyCatalog";
 import { GalaxyInertia } from "./galaxyInertia";
 import { galaxyPosition, lassoGalaxyPoints, pickGalaxyPoint } from "./galaxyMath";
-import { createGalaxyMinimap } from "./galaxyMinimap";
-import { GalaxyNavigation, type Pilot, type PilotMode } from "./galaxyNavigation";
+import { GalaxyNavigation, type FollowState } from "./galaxyNavigation";
 import { createGalaxyObjects, type GalaxyContent } from "./galaxyObjects";
 import { createGalaxyOverlay } from "./galaxyOverlay";
 import { readPalette } from "./paint";
@@ -30,8 +29,7 @@ const TRAVEL_KEYS: Partial<Record<string, [number, number, number]>> = {
 };
 
 export interface GalaxyViewState {
-  pilot: Pilot;
-  mode: PilotMode;
+  follow: FollowState;
   canGoBack: boolean;
   zoom: number;
   anchorId: string | null;
@@ -40,7 +38,6 @@ export interface GalaxyViewState {
 export function createGalaxyScene(
   canvas: HTMLCanvasElement,
   overlayCanvas: HTMLCanvasElement,
-  minimapCanvas: HTMLCanvasElement,
   events: {
     onView: (state: GalaxyViewState) => void;
     onNavigate: () => void;
@@ -61,7 +58,6 @@ export function createGalaxyScene(
   const scene = new Scene();
   const objects = createGalaxyObjects(scene, ratio, maxPointSize);
   const overlay = createGalaxyOverlay(overlayCanvas, invalidate);
-  const minimap = createGalaxyMinimap(minimapCanvas);
   const nav = new GalaxyNavigation();
   const camera = nav.camera;
   const travel = new Vector3();
@@ -127,21 +123,12 @@ export function createGalaxyScene(
     if (dirty) {
       dirty = false;
       events.onView({
-        pilot: nav.pilot,
-        mode: nav.mode,
+        follow: nav.follow,
         canGoBack: nav.canGoBack,
         zoom: camera.zoom,
         anchorId: nav.anchorId,
       });
-      if (content) {
-        minimap(
-          nav.catalog,
-          camera,
-          palette.light,
-          !selecting && !nav.atHome && content.layers.has("minimap"),
-        );
-        overlay.draw(nav, content, palette.light, now, selecting);
-      }
+      if (content) overlay.draw(nav, content, palette.light, now, selecting);
     }
     if (nav.flight || nav.cruising || pulse || heldKeys.size || inertia.active) schedule();
   }
@@ -267,8 +254,7 @@ export function createGalaxyScene(
     reset: () => action(() => nav.reset()),
     locate: (id: string) => action(() => nav.locate(id)),
     back: () => action(() => nav.back()),
-    togglePilot: (id?: string) => action(() => nav.togglePilot(id)),
-    startPilot: (mode: PilotMode, id?: string) => action(() => nav.startPilot(mode, id)),
+    toggleFollow: () => action(() => nav.toggleFollow()),
     interrupt: () => action(() => nav.interrupt()),
     beginGesture: () => action(() => nav.beginGesture()),
     drag(dx: number, dy: number, spin: boolean) {
@@ -369,6 +355,7 @@ export function createGalaxyScene(
       themes.disconnect();
       scheme.removeEventListener("change", themeChanged);
       if (frame !== null) cancelAnimationFrame(frame);
+      overlay.dispose();
       objects.dispose();
       renderer.dispose();
       canvas.removeEventListener("webglcontextlost", contextLost);

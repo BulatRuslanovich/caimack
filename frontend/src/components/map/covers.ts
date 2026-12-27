@@ -7,9 +7,6 @@ const TILE_PX = 72;
 const KEPT = 600;
 const IN_FLIGHT = 16;
 
-const tiles = new Map<string, HTMLCanvasElement | null>();
-let loading = 0;
-
 function roundTile(image: HTMLImageElement): HTMLCanvasElement {
   const tile = document.createElement("canvas");
   tile.width = TILE_PX;
@@ -35,33 +32,49 @@ function roundTile(image: HTMLImageElement): HTMLCanvasElement {
   return tile;
 }
 
-export function coverTile(point: MapPoint, ready: () => void): HTMLCanvasElement | null {
-  const url = coverUrl({
-    albumId: point.albumId,
-    trackId: point.id,
-    hasCover: point.hasCover,
-    variant: "thumb",
-  });
-  if (!url) return null;
-  if (tiles.has(url)) return tiles.get(url) ?? null;
-  if (loading >= IN_FLIGHT) return null;
+export function createCoverTiles(ready: () => void) {
+  const tiles = new Map<string, HTMLCanvasElement | null>();
+  const pending = new Set<HTMLImageElement>();
 
-  tiles.set(url, null);
-  if (tiles.size > KEPT) tiles.delete(tiles.keys().next().value!);
-  loading += 1;
+  function get(point: MapPoint): HTMLCanvasElement | null {
+    const url = coverUrl({
+      albumId: point.albumId,
+      trackId: point.id,
+      hasCover: point.hasCover,
+      variant: "thumb",
+    });
+    if (!url) return null;
+    if (tiles.has(url)) return tiles.get(url) ?? null;
+    if (pending.size >= IN_FLIGHT) return null;
 
-  const image = new Image();
-  image.decoding = "async";
-  image.onload = () => {
-    loading -= 1;
-    if (tiles.has(url) && image.naturalWidth > 0) tiles.set(url, roundTile(image));
-    ready();
-  };
-  image.onerror = () => {
-    loading -= 1;
-    ready();
-  };
-  image.src = url;
+    tiles.set(url, null);
+    if (tiles.size > KEPT) tiles.delete(tiles.keys().next().value!);
 
-  return null;
+    const image = new Image();
+    pending.add(image);
+    image.decoding = "async";
+    image.onload = () => {
+      pending.delete(image);
+      if (tiles.has(url) && image.naturalWidth > 0) tiles.set(url, roundTile(image));
+      ready();
+    };
+    image.onerror = () => {
+      pending.delete(image);
+      ready();
+    };
+    image.src = url;
+
+    return null;
+  }
+
+  function dispose() {
+    for (const image of pending) {
+      image.onload = image.onerror = null;
+      image.removeAttribute("src");
+    }
+    pending.clear();
+    tiles.clear();
+  }
+
+  return { get, dispose };
 }

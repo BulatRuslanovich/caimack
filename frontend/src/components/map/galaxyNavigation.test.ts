@@ -25,15 +25,16 @@ function setup(points = songs) {
 }
 
 describe("3D map navigation", () => {
-  it("keeps the orbit display and history in place when resuming at the same song", () => {
+  it("keeps the view and history in place when resuming at the same song", () => {
     const { nav, tick } = setup();
     nav.locate("b");
     tick(800);
-    nav.startPilot("explore");
+    nav.setPlayback("b", true);
+    nav.toggleFollow();
     expect(nav.flight).toBeNull();
-    nav.togglePilot();
-    nav.togglePilot();
-    expect(nav.pilot).toBe("active");
+    nav.toggleFollow();
+    nav.toggleFollow();
+    expect(nav.follow).toBe("active");
     expect(nav.flight).toBeNull();
     nav.back();
     tick(800);
@@ -44,8 +45,8 @@ describe("3D map navigation", () => {
   it("keeps an empty queue at the overview until a song is available", () => {
     const { nav, tick } = setup();
     nav.reset();
-    nav.startPilot("follow");
-    expect(nav.pilot).toBe("waiting");
+    nav.toggleFollow();
+    expect(nav.follow).toBe("waiting");
     expect(nav.atHome).toBe(true);
     expect(nav.canGoBack).toBe(false);
     nav.resize(320, 680);
@@ -58,64 +59,10 @@ describe("3D map navigation", () => {
     expect(nav.camera.zoom).toBeCloseTo(1);
   });
 
-  it("completes a full exploration loop before repeating a song", () => {
-    const { nav, tick } = setup(
-      Array.from({ length: 18 }, (_, i) => song(String(i), 0.025 + i * 0.05)),
-    );
-    nav.startPilot("explore");
-    const first = nav.anchorId;
-    const seen = new Set<string | null>();
-    for (let i = 0; i < 18; i++) {
-      seen.add(nav.anchorId);
-      tick(2600);
-      expect(nav.camera.target).toEqual(nav.anchor!.position);
-      tick(5500);
-    }
-    expect(seen).toHaveLength(18);
-    expect(nav.anchorId).toBe(first);
-  });
-
-  it("uses only distinct library tracks in the tour, including tiny libraries", () => {
-    const empty = new GalaxyCatalog([]);
-    expect(empty.stops).toHaveLength(0);
-    const { nav, tick } = setup([songs[0]]);
-    nav.togglePilot();
-    tick(5000);
-    tick(20000);
-    expect(nav.anchor?.point).toBe(songs[0]);
-    expect(nav.flight).toBeNull();
-    const catalog = new GalaxyCatalog(songs);
-    expect(new Set(catalog.stops).size).toBe(catalog.stops.length);
-    expect(catalog.stops.every((star) => songs.includes(star.point))).toBe(true);
-  });
-
-  it("explores independently of a playing or paused queue until follow is selected", () => {
+  it("follows playback changes without restarting on metadata updates", () => {
     const { nav, tick } = setup();
-    nav.setPlayback("a", false);
-    nav.startPilot("explore", "c");
-    tick(3000);
-    nav.setPlayback("d", true);
-    expect(nav.cruising).toBe(true);
-    expect(nav.anchorId).toBe("c");
-    nav.setPlayback("unmapped", false);
-    tick(6000);
-    expect(nav.anchorId).not.toBe("c");
-    expect(nav.pilot).toBe("active");
     nav.setPlayback("a", true);
-    nav.startPilot("follow");
-    tick(3000);
-    expect(nav.anchorId).toBe("a");
-  });
-
-  it("respects the selected travel mode and does not reset on queue updates", () => {
-    const { nav, tick } = setup();
-    nav.togglePilot("c");
-    tick(3000);
-    expect(nav.anchorId).toBe("c");
-    tick(6000);
-    expect(nav.anchorId).not.toBe("c");
-    nav.setPlayback("a", true);
-    nav.startPilot("follow");
+    nav.toggleFollow();
     tick(3000);
     expect(nav.camera.target).toEqual(nav.catalog.byId.get("a")!.position);
     nav.setCatalog(new GalaxyCatalog(songs.map((s) => ({ ...s, plays: 2 }))));
@@ -132,7 +79,7 @@ describe("3D map navigation", () => {
   it("hands over mid-flight, stays put across track changes and resumes explicitly", () => {
     const { nav, tick } = setup();
     nav.setPlayback("a", true);
-    nav.togglePilot();
+    nav.toggleFollow();
     tick(490);
     const previous = nav.camera.snapshot();
     nav.interrupt();
@@ -140,42 +87,42 @@ describe("3D map navigation", () => {
     tick(20000);
     expect(nav.camera.snapshot()).toEqual(previous);
     expect(nav.flight).toBeNull();
-    expect(nav.pilot).toBe("paused");
-    nav.togglePilot();
+    expect(nav.follow).toBe("off");
+    nav.toggleFollow();
     tick(3000);
-    expect(nav.pilot).toBe("active");
+    expect(nav.follow).toBe("active");
     expect(nav.anchorId).toBe("b");
     expect(nav.camera.target).toEqual(nav.catalog.byId.get("b")!.position);
     nav.reset();
     tick(800);
-    expect(nav.pilot).toBe("off");
+    expect(nav.follow).toBe("off");
     expect(nav.camera.zoom).toBeCloseTo(1);
   });
 
   it("waits at a gap and resumes on the next mapped song or a refreshed map", () => {
     const { nav, tick } = setup();
     nav.setPlayback("a", true);
-    nav.togglePilot();
+    nav.toggleFollow();
     tick(4000);
     const previous = nav.camera.snapshot();
     nav.setPlayback("unmapped", true);
     tick(10000);
     expect(nav.camera.snapshot()).toEqual(previous);
-    expect(nav.pilot).toBe("waiting");
+    expect(nav.follow).toBe("waiting");
     expect(nav.cruising).toBe(false);
     nav.setPlayback("b", true);
-    expect(nav.pilot).toBe("active");
+    expect(nav.follow).toBe("active");
     expect(nav.anchorId).toBe("b");
     tick(3000);
     nav.setCatalog(new GalaxyCatalog(songs.slice(2)));
-    expect(nav.pilot).toBe("waiting");
+    expect(nav.follow).toBe("waiting");
     nav.setCatalog(new GalaxyCatalog(songs));
     expect(nav.anchorId).toBe("b");
-    expect(nav.pilot).toBe("active");
+    expect(nav.follow).toBe("active");
     nav.setPlayback("unmapped", true);
     nav.interrupt();
     nav.setPlayback("c", true);
-    expect(nav.pilot).toBe("paused");
+    expect(nav.follow).toBe("off");
     expect(nav.flight).toBeNull();
   });
 
@@ -235,7 +182,7 @@ describe("3D map navigation", () => {
     const { nav, tick } = setup();
     nav.setMotion(false);
     nav.setPlayback("c", true);
-    nav.togglePilot();
+    nav.toggleFollow();
     expect(nav.camera.target).toEqual(nav.catalog.byId.get("c")!.position);
     expect(nav.cruising).toBe(false);
     nav.setPlayback("b", true);
@@ -245,7 +192,7 @@ describe("3D map navigation", () => {
     tick(50000);
     expect(nav.camera.snapshot()).toEqual(before);
     nav.setPlayback(null, false);
-    expect(nav.pilot).toBe("waiting");
+    expect(nav.follow).toBe("waiting");
     expect(nav.camera.snapshot()).toEqual(before);
   });
 });

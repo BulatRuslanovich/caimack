@@ -230,12 +230,29 @@ describe("waveform analysis upgrades", () => {
 });
 
 describe("library map refresh", () => {
+  it("does not start a map build on navigation intent", async () => {
+    const client = new QueryClient();
+    const request = vi.spyOn(api, "libraryMap").mockResolvedValue({ points: [], totalTracks: 0 });
+    try {
+      await prefetchRouteData(client, "/map");
+      expect(request).not.toHaveBeenCalled();
+      await client.fetchQuery(queries.libraryMap());
+      await client.fetchQuery(queries.libraryMap());
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+
   it("keeps the default map and 3D projection in separate caches", () => {
     expect(queries.libraryMap().queryKey).toEqual(["libraryMap"]);
     expect(queries.libraryMap("3d").queryKey).toEqual(["libraryMap", "3d"]);
   });
 
   it.each([
+    { count: 0, total: 0, updating: false, interval: false },
+    { count: 0, total: 0, updating: true, interval: 2_000 },
     { count: 0, total: 40, updating: false, interval: 15_000 },
     { count: 0, total: 40, updating: true, interval: 2_000 },
     { count: 0, total: 10000, updating: false, deferred: true, interval: false },

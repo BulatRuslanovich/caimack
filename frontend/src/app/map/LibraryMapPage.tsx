@@ -11,7 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ComponentType,
 } from "react";
 import { api } from "@/lib/api";
@@ -64,27 +63,17 @@ const ROUTE_BEHIND = 3;
 const LAYERS_KEY = "music-streaming.map-layers";
 type GalaxySurface = ComponentType<MapSurfaceProps & { onUnavailable: () => void }>;
 
-const layerListeners = new Set<() => void>();
-
 function useMapLayers(): [ReadonlySet<MapLayer>, (layer: MapLayer) => void] {
-  const hidden = useSyncExternalStore(
-    (listener) => {
-      layerListeners.add(listener);
-      return () => layerListeners.delete(listener);
-    },
-    () => readStored(LAYERS_KEY) ?? "",
-    () => "",
-  );
-
-  const layers = useMemo(() => {
-    const off = new Set(hidden.split(","));
-    return new Set(MAP_LAYERS.filter((layer) => !off.has(layer)));
-  }, [hidden]);
+  const [layers, setLayers] = useState(() => {
+    const hidden = (readStored(LAYERS_KEY) ?? "").split(",");
+    return new Set(MAP_LAYERS.filter((layer) => !hidden.includes(layer)));
+  });
 
   const toggle = (layer: MapLayer) => {
-    const off = MAP_LAYERS.filter((each) => (each === layer) === layers.has(each));
-    writeStored(LAYERS_KEY, off.join(","));
-    for (const listener of layerListeners) listener();
+    const next = new Set(layers);
+    if (!next.delete(layer)) next.add(layer);
+    setLayers(next);
+    writeStored(LAYERS_KEY, MAP_LAYERS.filter((each) => !next.has(each)).join(","));
   };
 
   return [layers, toggle];
@@ -221,22 +210,17 @@ function MapExplorer({
       .map(([name]) => name);
   }, [points]);
 
-  const labels = useMemo<MapLabel[]>(() => {
-    if (!genre) return [];
-
+  const genreLabel = useMemo<MapLabel | null>(() => {
+    if (!genre) return null;
     const members = points.filter((point) => point.genre === genre);
-    if (members.length === 0) return [];
-
-    return [
-      {
-        text: genreName(genre),
-        x: median(members.map((point) => point.x)),
-        y: median(members.map((point) => point.y)),
-        z: median(members.map((point) => point.z ?? 0.5)),
-        strong: true,
-      },
-    ];
-  }, [genre, points]);
+    if (!members.length) return null;
+    return {
+      text: genreName(genre),
+      x: median(members.map((point) => point.x)),
+      y: median(members.map((point) => point.y)),
+      z: projection === "3d" ? median(members.map((point) => point.z ?? 0.5)) : undefined,
+    };
+  }, [genre, points, projection]);
 
   const byId = useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
   const selection = useMemo(
@@ -309,7 +293,7 @@ function MapExplorer({
 
   const surface: MapSurfaceProps = {
     points,
-    labels,
+    genreLabel,
     highlightGenre: genre,
     nowPlayingId: currentTrack?.id ?? null,
     playing: isPlaying,
@@ -360,7 +344,7 @@ function MapExplorer({
             </SelectContent>
           </Select>
 
-          <MapLayersMenu layers={layers} galaxy={projection === "3d"} onToggle={toggleLayer} />
+          <MapLayersMenu layers={layers} onToggle={toggleLayer} />
 
           {onSwitchProjection && (
             <Button

@@ -6,11 +6,9 @@ import { GalaxyCatalog, type GalaxyStar } from "./galaxyCatalog";
 import { MAX_DISTANCE, MIN_DISTANCE } from "./galaxyMath";
 
 const HISTORY_LIMIT = 20;
-const TOUR_DWELL_MS = 5500;
 const ROTATION_SPEED = 0.055;
 
-export type Pilot = "off" | "active" | "waiting" | "paused";
-export type PilotMode = "follow" | "explore";
+export type FollowState = "off" | "active" | "waiting";
 type Framing = "home" | "track" | "free";
 interface Bookmark {
   view: CameraView;
@@ -23,8 +21,7 @@ export class GalaxyNavigation {
   readonly camera = new GalaxyCamera();
   catalog = new GalaxyCatalog([]);
   anchorId: string | null = null;
-  pilot: Pilot = "off";
-  mode: PilotMode = "explore";
+  follow: FollowState = "off";
   flight: Flight | null = null;
   private readonly history: Bookmark[] = [];
   private width = 0;
@@ -33,7 +30,6 @@ export class GalaxyNavigation {
   private motion = false;
   private currentId: string | null = null;
   private playing = false;
-  private nextStop = 0;
   private lastFrame = 0;
   private wheelAt = -Infinity;
 
@@ -48,7 +44,7 @@ export class GalaxyNavigation {
   }
 
   get cruising() {
-    return this.motion && this.pilot === "active" && (this.mode === "explore" || this.playing);
+    return this.motion && this.follow === "active" && this.playing;
   }
 
   get anchor() {
@@ -60,7 +56,7 @@ export class GalaxyNavigation {
     if (this.framing === "home") return this.camera.overview();
     const star = this.anchor;
     if (this.framing === "track" && star) {
-      const { radius } = this.catalog.neighbourhood(star);
+      const radius = this.catalog.focusRadius(star);
       view.target.copy(star.position);
       view.offset.radius = this.camera.focus(star.position, radius).offset.radius;
     }
@@ -85,10 +81,10 @@ export class GalaxyNavigation {
     if (!this.anchor) this.anchorId = null;
     this.resize(this.width, this.height);
     if (
-      this.pilot === "waiting" ||
-      (this.pilot === "active" && (!this.anchor || !old?.position.equals(this.anchor.position)))
+      this.follow === "waiting" ||
+      (this.follow === "active" && (!this.anchor || !old?.position.equals(this.anchor.position)))
     ) {
-      this.automaticTarget();
+      this.followCurrent();
     }
   }
 
@@ -98,21 +94,13 @@ export class GalaxyNavigation {
       this.camera.apply(this.flight.to);
       this.flight = null;
     }
-    if (!enabled && this.mode === "explore" && this.pilot === "active") this.pilot = "paused";
   }
 
   setPlayback(id: string | null, playing: boolean) {
     const changed = id !== this.currentId;
     this.currentId = id;
     this.playing = playing;
-    if (this.pilot === "off") this.mode = id ? "follow" : "explore";
-    if (
-      changed &&
-      this.mode === "follow" &&
-      (this.pilot === "active" || this.pilot === "waiting")
-    ) {
-      this.automaticTarget();
-    }
+    if (changed && this.follow !== "off") this.followCurrent();
   }
 
   private fly(to: CameraView, duration = 660, curved = false) {
@@ -136,7 +124,7 @@ export class GalaxyNavigation {
 
   /** Interrupt at the last rendered frame, without jumping to the end of the flight. */
   interrupt() {
-    if (this.pilot === "active" || this.pilot === "waiting") this.pilot = "paused";
+    this.follow = "off";
     if (this.flight) this.framing = "free";
     this.flight = null;
   }
@@ -166,15 +154,14 @@ export class GalaxyNavigation {
     const home = this.atHome;
     if (!home) this.beginGesture();
     this.anchorId = null;
-    this.pilot = "off";
-    this.mode = this.currentId ? "follow" : "explore";
+    this.follow = "off";
     this.framing = "home";
     if (!home) this.fly(this.camera.overview());
   }
 
   zoomBy(factor: number) {
     const to =
-      this.pilot === "active"
+      this.follow === "active"
         ? this.camera.snapshot()
         : (this.flight?.to ?? this.camera.snapshot());
     this.beginGesture();
@@ -187,20 +174,19 @@ export class GalaxyNavigation {
   }
 
   private approach(star: GalaxyStar, automatic: boolean) {
-    const { radius } = this.catalog.neighbourhood(star);
+    const radius = this.catalog.focusRadius(star);
     const to = this.camera.focus(star.position, radius);
     const distance = this.camera.target.distanceTo(star.position);
-    // Resuming on the same song should keep its planets visible and Back useful.
+    // Resuming on the same song should preserve the current view and history.
     const settled = distance < 1e-8 && Math.abs(to.offset.radius - this.camera.distance) < 1e-8;
     if (settled) this.flight = null;
     else {
-      if (!automatic || this.pilot !== "active") this.remember();
+      if (!automatic || this.follow !== "active") this.remember();
       this.fly(to, automatic ? Math.min(2450, 1150 + distance * 1700) : 720, automatic);
     }
     this.wheelAt = -Infinity;
     this.anchorId = star.point.id;
     this.framing = "track";
-    this.nextStop = this.now() + (this.flight?.duration ?? 0) + TOUR_DWELL_MS;
   }
 
   locate(id: string) {
@@ -210,35 +196,23 @@ export class GalaxyNavigation {
     this.approach(star, false);
   }
 
-  // An unmapped song is a temporary gap in the route, not a manual interruption.
-  private automaticTarget(preferred?: string) {
-    const id = this.mode === "follow" ? this.currentId : (preferred ?? this.anchorId);
-    let star = id ? this.catalog.byId.get(id) : undefined;
-    if (!star && this.mode === "explore") {
-      const { stops } = this.catalog;
-      star = stops[Math.floor(Math.random() * stops.length)];
-    }
+  private followCurrent() {
+    const star = this.currentId && this.catalog.byId.get(this.currentId);
     if (!star) {
       this.flight = null;
       this.anchorId = null;
       if (this.framing !== "home") this.framing = "free";
-      this.pilot = "waiting";
+      this.follow = "waiting";
       return;
     }
     this.approach(star, true);
-    this.pilot = "active";
+    this.follow = "active";
   }
 
-  startPilot(mode: PilotMode, preferred?: string) {
-    if (mode === "explore" && !this.motion) return;
+  toggleFollow() {
+    const start = this.follow === "off";
     this.interrupt();
-    this.mode = mode;
-    this.automaticTarget(preferred);
-  }
-
-  togglePilot(preferred?: string) {
-    if (this.pilot === "active" || this.pilot === "waiting") this.interrupt();
-    else this.startPilot(this.mode, preferred);
+    if (start) this.followCurrent();
   }
 
   step(now: number) {
@@ -250,13 +224,7 @@ export class GalaxyNavigation {
       this.camera.apply(t === 1 ? to : flightView(from, to, t, curved));
       if (t === 1) this.flight = null;
     } else if (this.cruising) {
-      const { stops } = this.catalog;
-      if (this.mode === "explore" && now >= this.nextStop && stops.length > 1) {
-        const index = stops.findIndex(({ point }) => point.id === this.anchorId);
-        this.approach(stops[(index + 1) % stops.length], true);
-      } else {
-        this.camera.rotate(ROTATION_SPEED * delta, 0);
-      }
+      this.camera.rotate(ROTATION_SPEED * delta, 0);
     }
   }
 }

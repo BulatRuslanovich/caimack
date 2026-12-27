@@ -18,7 +18,7 @@ camera.updateMatrixWorld();
 describe("3D map double tap", () => {
   const tap = { x: 120, y: 200, time: 100, id: "song", touch: false };
 
-  it("keeps the first planet when the new orbit exposes another star or empty space", () => {
+  it("keeps the first track when its cover disappears between taps", () => {
     expect(isGalaxyDoubleTap(tap, { ...tap, id: "other", time: 250 })).toBe(true);
     expect(isGalaxyDoubleTap(tap, { ...tap, id: null, x: 123, time: 230 })).toBe(true);
     const finger = { ...tap, touch: true };

@@ -607,34 +607,12 @@
   padding-inline: 0;
 }
 
-.galaxy-pilot-group {
-  display: flex;
-  pointer-events: auto;
+.galaxy-controls .galaxy-follow {
   margin-inline-start: auto;
-  border-radius: 0.75rem;
+}
+
+.galaxy-controls .galaxy-follow[aria-pressed="true"] {
   background: light-dark(#244f8e, #b7e1ff);
-  color: light-dark(#fff, #091b32);
-}
-
-.galaxy-controls .galaxy-pilot-group button {
-  min-height: 2.5rem;
-  background: transparent;
-  border: none;
-  color: inherit;
-  border-radius: 0.75rem 0 0 0.75rem;
-}
-
-.galaxy-controls .galaxy-pilot-group .galaxy-pilot-modes {
-  min-width: 2.5rem;
-  padding: 0;
-  border-radius: 0 0.75rem 0.75rem 0;
-  border-inline-start: 1px solid currentColor;
-  border-inline-start-color: color-mix(in srgb, currentColor 20%, transparent);
-}
-
-.galaxy-controls .galaxy-pilot-group button:not(:disabled):hover,
-.galaxy-controls .galaxy-pilot-group button[data-state="open"] {
-  background: light-dark(#163e7a, #d6eeff);
   color: light-dark(#fff, #091b32);
 }
 
@@ -657,73 +635,6 @@
   height: 0.3125rem;
   border: 1px solid;
   border-top: 0;
-}
-
-.galaxy-minimap {
-  position: absolute;
-  right: 0.875rem;
-  bottom: 0.875rem;
-  width: 9rem;
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid var(--sky-edge);
-  background: color-mix(in srgb, var(--sky-panel) 92%, transparent);
-  border-radius: 0.75rem;
-  cursor: pointer;
-}
-
-.galaxy-minimap:not([data-active]) {
-  display: none;
-}
-
-.galaxy-minimap:is(:hover, :focus-visible) {
-  border-color: var(--sky-muted);
-  background: var(--sky-panel);
-}
-
-.galaxy-minimap canvas {
-  display: block;
-  width: 100%;
-}
-
-@container galaxy (380px <= height < 490px) {
-  .galaxy-minimap {
-    width: 5.75rem;
-    bottom: 0.5rem;
-  }
-}
-
-@container galaxy (height < 380px) and (width >= 520px) {
-  .galaxy-minimap {
-    width: 5.75rem;
-    bottom: 3.75rem;
-  }
-}
-
-@container galaxy (width < 520px) or ((width < 600px) and (height >= 380px)) {
-  .galaxy-minimap {
-    inset: auto auto 0.5rem 0.5rem;
-    width: clamp(4.125rem, 100% - 16rem, 6.25rem);
-  }
-  .galaxy-map-surface:has(.galaxy-minimap[data-active]) .galaxy-scale:not([hidden]) {
-    display: none;
-  }
-  .galaxy-map-surface:has(.map-track-panel) .galaxy-minimap,
-  .map-stage:has(.map-selection) .galaxy-minimap {
-    width: 4.125rem;
-  }
-}
-
-@container galaxy (width >= 600px) and (width < 880px) and (height >= 380px) {
-  .map-stage:has(.map-selection) .galaxy-minimap {
-    display: none;
-  }
-}
-
-@container galaxy (height < 190px) {
-  .galaxy-minimap {
-    display: none;
-  }
 }
 
 .map-workspace:has(.galaxy-map-surface) .map-tools {
@@ -784,9 +695,7 @@
 }
 
 @media (pointer: coarse), (width < 600px) {
-  .galaxy-controls button,
-  .galaxy-controls .galaxy-pilot-group button,
-  .galaxy-controls .galaxy-pilot-group .galaxy-pilot-modes {
+  .galaxy-controls button {
     min-width: 2.75rem;
     min-height: 2.75rem;
   }
@@ -859,7 +768,7 @@
   .galaxy-scale:not([hidden]) {
     display: none;
   }
-  .galaxy-pilot svg {
+  .galaxy-follow svg {
     display: none;
   }
 }

@@ -7,8 +7,6 @@ import {
   ChevronDownIcon,
   ImageIcon,
   LayersIcon,
-  MapIcon,
-  OrbitIcon,
   ActivityIcon,
   RouteIcon,
   SparklesIcon,
@@ -29,25 +27,19 @@ const LAYER_ICONS = {
   route: RouteIcon,
   covers: ImageIcon,
   links: WaypointsIcon,
-  orbits: OrbitIcon,
-  minimap: MapIcon,
   nebula: SparklesIcon,
   motion: ActivityIcon,
 };
 
 export function MapLayersMenu({
   layers,
-  galaxy,
   onToggle,
 }: {
   layers: ReadonlySet<MapLayer>;
-  galaxy: boolean;
   onToggle: (layer: MapLayer) => void;
 }) {
   const t = useT();
-  const choices = MAP_LAYERS.filter(
-    (layer) => layer !== "motion" && (galaxy || (layer !== "orbits" && layer !== "minimap")),
-  );
+  const choices = MAP_LAYERS.filter((layer) => layer !== "motion");
   const count = choices.filter((layer) => layers.has(layer)).length;
 
   const item = (layer: MapLayer) => {

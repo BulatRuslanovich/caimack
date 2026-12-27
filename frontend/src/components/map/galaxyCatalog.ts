@@ -33,7 +33,6 @@ export class GalaxyCatalog {
   readonly spatial: SpatialIndex;
   readonly stars: GalaxyStar[];
   readonly byId: Map<string, GalaxyStar>;
-  readonly stops: GalaxyStar[];
 
   constructor(points: MapPoint[]) {
     this.positions = points.map(galaxyPosition);
@@ -41,40 +40,34 @@ export class GalaxyCatalog {
     this.centre = new Box3().setFromPoints(this.positions).getCenter(new Vector3());
     const groups = soundClusters(this.positions, TINTS.length);
     this.stars = new Array(points.length);
-    const order = new Float64Array(points.length);
     groups.forEach(({ members, centre }, group) => {
       const tint = TINTS[Math.round((group * (TINTS.length - 1)) / Math.max(1, groups.length - 1))];
-      members.sort(
-        (a, b) =>
-          this.positions[a].distanceToSquared(centre) -
-            this.positions[b].distanceToSquared(centre) || points[a].id.localeCompare(points[b].id),
-      );
-      members.forEach((index, rank) => {
+      const beacon = members.reduce((best, index) => {
+        const delta =
+          this.positions[index].distanceToSquared(centre) -
+          this.positions[best].distanceToSquared(centre);
+        return delta < 0 || (delta === 0 && points[index].id.localeCompare(points[best].id) < 0)
+          ? index
+          : best;
+      });
+      for (const index of members) {
         this.stars[index] = {
           index,
           point: points[index],
           position: this.positions[index],
           tint,
-          beacon: rank === 0,
+          beacon: index === beacon,
         };
-        // Interleave regions in proportion to their size, visiting every song once.
-        order[index] = (rank + group / groups.length) / members.length;
-      });
+      }
     });
     this.byId = new Map(this.stars.map((star) => [star.point.id, star]));
-    this.stops = [...this.stars].sort(
-      (a, b) => order[a.index] - order[b.index] || a.point.id.localeCompare(b.point.id),
-    );
   }
 
-  neighbourhood(star: GalaxyStar) {
+  focusRadius(star: GalaxyStar) {
     const neighbours = this.spatial
       .nearest(star.position, 32, { exclude: star.index })
       .filter(({ distanceSquared }) => distanceSquared > 1e-10);
     const tenth = neighbours[Math.min(neighbours.length - 1, 9)];
-    return {
-      radius: tenth ? Math.sqrt(tenth.distanceSquared) : 0.03,
-      stars: neighbours.map(({ index }) => this.stars[index]),
-    };
+    return tenth ? Math.sqrt(tenth.distanceSquared) : 0.03;
   }
 }

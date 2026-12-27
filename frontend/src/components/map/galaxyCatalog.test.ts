@@ -18,7 +18,7 @@ function island(z: number) {
   }));
 }
 
-describe("sound regions and the 3D tour", () => {
+describe("3D sound regions", () => {
   it("finds distinct regions in depth and highlights only real songs near their centres", () => {
     const a = island(0.1);
     const b = island(0.9);
@@ -31,24 +31,23 @@ describe("sound regions and the 3D tour", () => {
     expect(catalog.stars.filter((s) => s.beacon).map((s) => s.point)).toEqual([a[4], b[4]]);
   });
 
-  it("interleaves regions and visits every song once, regardless of play counts and input order", () => {
+  it("keeps the same landmarks and colours when metadata or input order changes", () => {
     const points = [...island(0.15), ...island(0.85)];
-    const { stops } = new GalaxyCatalog(points);
-    expect(stops).toHaveLength(points.length);
-    expect(new Set(stops.map((s) => s.point))).toEqual(new Set(points));
-    for (let i = 1; i < stops.length; i++) expect(stops[i - 1].tint).not.toEqual(stops[i].tint);
-    const second = new GalaxyCatalog(
+    const original = new GalaxyCatalog(points);
+    const reordered = new GalaxyCatalog(
       [...points].reverse().map((point) => ({ ...point, genre: "Rock", plays: 200 - point.plays })),
     );
-    const sequence = (stars: typeof stops) => stars.map((s) => [s.point.id, s.tint, s.beacon]);
-    expect(sequence(second.stops)).toEqual(sequence(stops));
+    for (const { point, tint, beacon } of original.stars) {
+      expect(reordered.byId.get(point.id)).toMatchObject({ tint, beacon });
+    }
   });
 
   it("keeps all tracks at coincident positions without inventing separate groups", () => {
     const points = island(0.5).map((point) => ({ ...point, x: 0.5 }));
     const catalog = new GalaxyCatalog(points);
-    expect(catalog.stops).toHaveLength(points.length);
+    expect(catalog.stars).toHaveLength(points.length);
     expect(catalog.stars.filter((s) => s.beacon)).toHaveLength(1);
-    expect(catalog.neighbourhood(catalog.stars[0]).stars).toEqual([]);
+    expect(catalog.focusRadius(catalog.stars[0])).toBeGreaterThan(0);
+    expect(catalog.stars.find((s) => s.beacon)?.point.id).toBe(points[0].id);
   });
 });

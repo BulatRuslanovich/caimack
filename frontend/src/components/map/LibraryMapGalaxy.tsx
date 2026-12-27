@@ -6,23 +6,22 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/contexts/I18nContext";
 import type { Spot } from "@/lib/libraryMap";
 import { useMotionVisibility } from "@/lib/useMotionVisibility";
-import { MoveIcon, OrbitIcon, Undo2Icon } from "lucide-react";
+import { MoveIcon, OrbitIcon, Undo2Icon, NavigationIcon, PauseIcon } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createGalaxyScene, type GalaxyScene, type GalaxyViewState } from "./galaxyScene";
-import { GalaxyPilot } from "./GalaxyPilot";
 import type { MapSurfaceProps } from "./LibraryMapCanvas";
 import { CARD_WIDTH_PX, MapTrackCard, MapTrackPanel, type MapCard } from "./MapTrackCard";
 import { useGalaxyGestures } from "./useGalaxyGestures";
 
 export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () => void }) {
   const { onUnavailable, onSelect, onPlay, onRadio, selecting, layers, controllerRef } = props;
-  const { points, labels, highlightGenre, nowPlayingId, playing, route, path, selectedIds } = props;
+  const { points, genreLabel, highlightGenre, nowPlayingId, playing, route, path, selectedIds } =
+    props;
   const t = useT();
   const { reduced } = useMotionVisibility();
   const motion = layers.has("motion") && !reduced;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
-  const minimapRef = useRef<HTMLCanvasElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<HTMLSpanElement>(null);
@@ -35,12 +34,12 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
   const [spin, setSpin] = useState(false);
   const [view, setView] = useState<GalaxyViewState>({
     canGoBack: false,
-    pilot: "off",
-    mode: nowPlayingId ? "follow" : "explore",
+    follow: "off",
     anchorId: null,
     zoom: 1,
   });
-  const active = view.pilot === "active";
+  const active = view.follow === "active";
+  const following = view.follow !== "off";
 
   useLayoutEffect(() => {
     latest.current = props;
@@ -55,20 +54,18 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const overlay = overlayRef.current;
-    const minimap = minimapRef.current;
-    if (!canvas || !overlay || !minimap) return;
+    if (!canvas || !overlay) return;
 
     let scene: GalaxyScene;
     let previous: GalaxyViewState | undefined;
     try {
-      scene = createGalaxyScene(canvas, overlay, minimap, {
+      scene = createGalaxyScene(canvas, overlay, {
         onUnavailable,
         onNavigate: hidePreview,
         onView: (next) => {
           if (
             previous?.canGoBack !== next.canGoBack ||
-            previous.pilot !== next.pilot ||
-            previous.mode !== next.mode ||
+            previous.follow !== next.follow ||
             previous.anchorId !== next.anchorId
           )
             setView(next);
@@ -79,7 +76,7 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
           }
           previous = next;
           const label = labelRef.current;
-          const point = latest.current.labels[0];
+          const point = latest.current.genreLabel;
           const spot = point && scene.project(point);
           if (label) {
             label.hidden = !spot;
@@ -197,7 +194,6 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
     },
   });
   const picked = !selecting && pickedId ? points.find((point) => point.id === pickedId) : undefined;
-  const genreLabel = labels[0];
 
   return (
     <div className="library-map-surface galaxy-map-surface absolute inset-0 overflow-hidden">
@@ -255,19 +251,6 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
       <p id="galaxy-controls" className="sr-only">
         {t("map.galaxyControls")}
       </p>
-      <button
-        type="button"
-        className="galaxy-minimap"
-        aria-label={t("map.miniHome")}
-        title={t("map.miniHome")}
-        onClick={() => {
-          setPickedId(null);
-          sceneRef.current?.reset();
-          canvasRef.current?.focus({ preventScroll: true });
-        }}
-      >
-        <canvas aria-hidden="true" ref={minimapRef} />
-      </button>
       {genreLabel && (
         <div ref={labelRef} hidden className="galaxy-genre-label">
           {genreLabel.text}
@@ -310,19 +293,29 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
         >
           <Undo2Icon size={17} />
         </Button>
-        <GalaxyPilot
-          pilot={view.pilot}
-          mode={view.mode}
-          motion={motion}
-          onToggle={() => {
-            sceneRef.current?.togglePilot(picked?.id);
+        <Button
+          className="galaxy-follow"
+          size="auto"
+          variant="ghost"
+          aria-pressed={following}
+          aria-label={t("map.followMode")}
+          title={
+            view.follow === "waiting"
+              ? t("map.offMap")
+              : following
+                ? t("map.stopFollowing")
+                : t("map.follow")
+          }
+          onClick={() => {
+            sceneRef.current?.toggleFollow();
             setPickedId(null);
           }}
-          onStart={(mode) => {
-            sceneRef.current?.startPilot(mode, picked?.id);
-            setPickedId(null);
-          }}
-        />
+        >
+          {following ? <PauseIcon size={16} /> : <NavigationIcon size={16} />}
+          <span aria-live="polite">
+            {t(view.follow === "waiting" ? "map.waiting" : "map.followMode")}
+          </span>
+        </Button>
       </div>
       <div
         className="galaxy-scale"

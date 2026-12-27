@@ -3,7 +3,6 @@
 import { api, type SearchTab } from "@/lib/api";
 import { settingsOptions } from "./settingsWrites";
 import { ApiError } from "@/lib/http";
-import { defaultMapProjection } from "@/lib/mapProjection";
 import { WAVEFORM_VERSION } from "@/lib/waveform";
 import { CARD_PAGE_SIZE, TRACK_PAGE_SIZE } from "@/lib/pageSizes";
 import { isCatalogTab, type CatalogTab } from "@/lib/searchNavigation";
@@ -271,8 +270,8 @@ export const queries = {
       staleTime: 300_000,
       refetchInterval: (query) => {
         const data = query.state.data;
-        if (!data) return false;
-        if (data.deferredReason) return false;
+        if (!data || data.deferredReason) return false;
+        if (!data.updating && data.totalTracks === 0) return false;
         if (data.updating && data.points.length === 0) return 2_000;
         if (data.updating || data.points.length === 0) return 15_000;
         return data.points.length < data.totalTracks ? 60_000 : false;
@@ -363,7 +362,6 @@ export const navigationPrefetch: Record<string, (client: QueryClient) => Promise
     ]);
   },
   "/search": (client) => client.prefetchQuery(queries.genres()),
-  "/map": (client) => client.prefetchQuery(queries.libraryMap(defaultMapProjection())),
   "/favorites": (client) =>
     client.prefetchQuery(queries.favorites({ page: 1, pageSize: TRACK_PAGE_SIZE })),
   "/recently-played": (client) =>

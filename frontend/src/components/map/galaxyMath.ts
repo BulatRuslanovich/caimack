@@ -51,8 +51,7 @@ export interface GalaxyTap extends Spot {
 
 export function isGalaxyDoubleTap(first: GalaxyTap, second: GalaxyTap) {
   if (!first.id || first.touch !== second.touch || second.time - first.time >= 400) return false;
-  // Picking a planet replaces its orbit with a new one. The next hit at the
-  // very same screen position can be a different star, or empty space.
+  // The first tap can hide a cover and expose a different star under the pointer.
   return (
     first.id === second.id ||
     Math.hypot(first.x - second.x, first.y - second.y) <= (first.touch ? 12 : 5)

@@ -16,47 +16,33 @@ panel stays in place as the view moves and offers playback and radio actions.
 - Zoom with the wheel, a two-finger pinch or `+` and `-`. Drag with two fingers
   to pan. Double-click or double-tap a star to fly to it. You can also use
   Focus in the track panel or press `F` with the map focused.
-- At close range, up to three orbits connect the centre to nearby songs.
-  Each orbit passes through a selectable track. Tracks without artwork have
-  a planet marker. The same songs stay on their orbits as the camera turns.
-  When a marker moves behind a control or outside the view, its orbit hides
-  with it. Both can reappear when you turn back.
+- At close range, enable **Covers** to see artwork for up to six nearby
+  tracks in 3D. Select a cover to open its track panel. Tracks without
+  artwork remain selectable as stars.
 - Use the back arrow to return to the previous view or `0` to fit the whole
   galaxy. The overview fits the current window even after a screen rotation.
   The toolbar also offers fullscreen and a shortcut to the current track.
-- Once you move away from the overview, the mini-map shows the current
-  view against a fixed projection of the library. A dot marks the centre of
-  the view. An arrow shows the camera position when you rotate to the side.
-  Click the mini-map to return to the overview.
 - With the map focused, hold `W`/`S` to fly forward or back, `A`/`D` to move
   sideways and `Q`/`E` to move down or up. The arrow keys pan and Shift with
   the arrow keys rotates.
 
-## Autopilot
+## Follow music
 
-Open the arrow next to **Autopilot** to choose a mode.
+Select **Follow music** in 3D to centre the camera on the current track
+and follow the player as tracks change. If the queue is empty or the
+track is missing from the map, the camera waits for a mapped track or
+a map update. Following never starts playback or changes the queue.
 
-- **Follow music** moves to the current track and follows the player as
-  tracks change. If a song is missing from the map, the camera waits for
-  the next mapped song or a map update. This is the default when the
-  player has a current track.
-- **Explore** tours different parts of the library, visiting each mapped
-  song once per circuit. Select a star first to start there. Starting from
-  the overview without a selection picks a random song. This mode works
-  independently of playback and is the default when the player is empty.
-
-Neither mode starts playback or changes the queue. Moving the camera by
-hand pauses autopilot until you choose **Resume**. Turning animation off
-or enabling reduced motion disables Explore, camera transitions, inertia and
-the pulse. Follow music still centres each new track.
+Select the button again or move the camera manually to stop following.
+With animation off or reduced motion enabled, the camera still centres
+each new track without transitions, inertia or pulsing.
 
 ## Layers and selection
 
 Highlight a genre from the toolbar. Use the Layers menu to show or hide the
-queue route, covers, constellation links, 3D orbits, the mini-map, nebulae
-and animation. Nebulae include a faint dust background. The queue layer
-also controls the light trail during automatic flights.
-You can keep covers visible at close range with orbits turned off.
+queue route, covers, constellation links, nebulae and animation in either
+projection. Nebulae include a faint dust background. The queue layer
+also controls the light trail when following music in 3D.
 When stars overlap, the one closest to the pointer wins, with depth breaking
 ties in 3D. The lasso holds the camera still and selects every visible star
 whose projected centre falls inside the outline. The playback path uses
@@ -81,12 +67,14 @@ three dimensions and includes an `x`, `y` and `z` for each track. PCA initialize
 all three axes from the embeddings and the graph optimizer works in 3D.
 The web client uses bisecting k-means on these three coordinates to assign
 up to nine colours. It needs no additional API request or raw audio vectors.
-Each region contributes its songs to the tour in order of increasing distance
-from its centre. Larger regions contribute more stops throughout the tour.
+The closest track to each region's centre becomes its landmark.
 
 `GET /api/library/map` or `?projection=2d` returns the existing 2D response with
 `x` and `y`. Both responses report `totalTracks` and `updating`, and each
-projection has its own React Query entry.
+projection has its own React Query entry. Opening the page requests the
+selected projection. Hovering over the navigation link does not start a
+server build. Leaving the page releases the map's cover tiles and stops
+client refreshes. The server can finish a shared layout already in progress.
 
 ## Saved coordinates
 
@@ -121,8 +109,11 @@ concurrent API instances from building and writing the same cache simultaneously
 Invalid cache payloads are discarded and rebuilt.
 
 While a background update runs, the API serves the previous map with
-`updating: true`. The frontend checks every 15 seconds while the map is empty
-or updating, and every minute while a nonempty map is still missing tracks.
+`updating: true`. The client checks every two seconds during an update
+with no visible points and every 15 seconds during other updates or while
+a nonempty library awaits its first points. A partially mapped library
+refreshes every minute. Polling stops for a complete map, a settled empty
+library or a deferred build.
 The camera keeps its position when coordinates update. The home button fits
 the updated map.
 

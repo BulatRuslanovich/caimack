@@ -10,7 +10,7 @@ function controlBounds(canvas: HTMLCanvasElement) {
   const controls = canvas
     .closest(".map-workspace")
     ?.querySelectorAll(
-      ".map-tools, .map-track-panel, .map-selection, .galaxy-controls > *, .galaxy-scale, .galaxy-genre-label, .galaxy-minimap",
+      ".map-tools, .map-track-panel, .map-selection, .galaxy-controls > *, .galaxy-scale, .galaxy-genre-label",
     );
   const boxes: Box[] = [];
   for (const element of controls ?? []) {

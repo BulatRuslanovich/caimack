@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { createCoverTiles } from "./covers";
 import { rgba } from "@/lib/cssColor";
 import { alongPath, smoothPath, toScreen, type MapView } from "@/lib/libraryMap";
 import {
@@ -79,7 +80,8 @@ function prepareMotion(palette: Palette, view: MapView, size: Size, halo: HaloCa
   };
 }
 
-export function createMapPainter(context: CanvasRenderingContext2D) {
+export function createMapPainter(context: CanvasRenderingContext2D, redraw: () => void) {
+  const covers = createCoverTiles(redraw);
   const background = document.createElement("canvas"),
     foreground = document.createElement("canvas");
   const back = background.getContext("2d"),
@@ -90,6 +92,7 @@ export function createMapPainter(context: CanvasRenderingContext2D) {
   let motion: ReturnType<typeof prepareMotion> | null = null;
   let cached = false;
   return {
+    cover: covers.get,
     themeChanged() {
       palette = null;
       cached = false;
@@ -136,6 +139,7 @@ export function createMapPainter(context: CanvasRenderingContext2D) {
       return motion?.moving ?? false;
     },
     destroy() {
+      covers.dispose();
       background.width = background.height = foreground.width = foreground.height = 0;
       motion = null;
       palette = null;
