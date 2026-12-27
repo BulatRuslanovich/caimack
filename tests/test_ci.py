@@ -12,9 +12,17 @@ class ComponentChecks(unittest.TestCase):
         examples = {
             "db/migrations/0031_example.sql": {"backend"},
             "desktop/app/main.mjs": {"desktop"},
-            "desktop/package-lock.json": {"desktop"},
-            "frontend/package.json": {"frontend", "desktop", "android"},
-            "frontend/package-lock.json": {"frontend", "desktop"},
+            "desktop/package-lock.json": {"desktop", "tools"},
+            "backend/Cargo.lock": {"backend", "tools"},
+            "backend/crates/api/src/routes/catalog.rs": {"backend", "frontend", "desktop", "android"},
+            "backend/crates/app/src/catalog/dto.rs": {"backend", "frontend", "desktop", "android"},
+            "backend/crates/app/src/storage.rs": {"backend"},
+            "frontend/next.config.ts": {"frontend"},
+            "frontend/src/lib/example.test.ts": {"frontend"},
+            "frontend/desktop.html": {"frontend", "desktop"},
+            "deploy/Caddyfile.lan": {"tools"},
+            "frontend/package.json": {"frontend", "desktop", "android", "tools"},
+            "frontend/package-lock.json": {"frontend", "desktop", "tools"},
             "frontend/src/integrations/vk/index.ts": {"tools", "frontend", "desktop"},
             "android/app/src/main/kotlin/app/caimack/ui/Theme.kt": {"android"},
             "backend/.env.example": {"backend", "tools"},
@@ -37,7 +45,7 @@ class ComponentChecks(unittest.TestCase):
 
     @patch("scripts.ci.checks.subprocess.run")
     def test_diff_keeps_both_sides_of_moves_and_handles_unusual_names(self, run):
-        run.return_value = subprocess.CompletedProcess([], 0, b"backend/a\nfile\0frontend/b\0")
+        run.return_value = subprocess.CompletedProcess([], 0, b"backend/a\nfile\0frontend/src/b\0")
         base, head = "a" * 40, "b" * 40
         self.assertEqual(plan(base, head), ["backend", "desktop", "frontend"])
         self.assertIn("--no-renames", run.call_args.args[0])

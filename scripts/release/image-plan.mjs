@@ -5,11 +5,12 @@ import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const mert = ["mert/Dockerfile", "mert/.dockerignore", "mert/mert_model.py", "mert/serve_mert.py"];
 const inputs = {
   backend: ["backend", "db/migrations"],
   frontend: ["frontend"],
-  mert: ["mert"],
-  "mert-rocm": ["mert"],
+  mert,
+  "mert-rocm": mert,
 };
 
 function git(root, ...args) {
@@ -19,39 +20,12 @@ function git(root, ...args) {
   });
 }
 
-// Ignore only the versions synchronized by release.mjs. Dependency versions,
-// package additions and every other manifest field remain build inputs.
-function normalize(path, data) {
-  if (path === "frontend/package.json" || path === "frontend/package-lock.json") {
-    const pkg = JSON.parse(data);
-    delete pkg.version;
-    if (path.endsWith("package-lock.json") && pkg.packages?.[""]) delete pkg.packages[""].version;
-    return JSON.stringify(pkg);
-  }
-  if (path === "backend/Cargo.toml") {
-    return data.toString().replace(/(\[workspace.package\]\r?\n)version = "[^"]+"/, '$1version = "RELEASE"');
-  }
-  if (path === "backend/Cargo.lock") {
-    return data.toString().replace(/\[\[package\]\][\s\S]*?(?=\[\[package\]\]|$)/g, (block) =>
-      /^source = /m.test(block) ? block : block.replace(/^version = "[^"]+"/m, 'version = "RELEASE"'),
-    );
-  }
-  return data;
-}
-
 export function fingerprint(root, component, ref) {
   if (!Object.hasOwn(inputs, component)) throw new Error(`Unknown image: ${component}`);
-  const hash = createHash("sha256");
-  const files = git(root, "ls-tree", "-r", "-z", ref, "--", ...inputs[component], ".github/workflows/images.yml", "scripts/release/image-plan.mjs")
-    .toString().split("\0").filter(Boolean);
-  for (const entry of files) {
-    const [metadata, path] = entry.split("\t");
-    const [mode, type, oid] = metadata.split(" ");
-    const normalized = /^(frontend\/package(-lock)?\.json|backend\/Cargo\.(toml|lock))$/.test(path);
-    const content = normalized ? normalize(path, git(root, "show", `${ref}:${path}`)) : oid;
-    hash.update(`${mode} ${type} ${path}\0`).update(content).update("\0");
-  }
-  return hash.digest("hex");
+  // The API and Web embed their versions, so manifest changes must invalidate both images.
+  const tree = git(root, "ls-tree", "-r", "-z", ref, "--", ...inputs[component],
+    ".github/workflows/images.yml", "scripts/release/image-plan.mjs");
+  return createHash("sha256").update(tree).digest("hex");
 }
 
 function version(tag) {

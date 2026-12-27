@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      source_ref:
-        description: Tagged application source for release verification
+      source_sha:
+        description: Commit of the isolated APKs built by Android checks
         required: true
         type: string
 
@@ -19,15 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_ref || github.sha }}
-          persist-credentials: false
-      # On manual retries the tagged app may predate the current test driver.
-      - uses: actions/checkout@v7
-        with:
           ref: ${{ github.workflow_sha }}
-          path: .release-tools
-          sparse-checkout: scripts/release/check_media3.py
-          sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -36,25 +28,39 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 emulator"
+      - uses: actions/download-artifact@v7
+        if: inputs.source_sha != ''
+        with:
+          name: media3-${{ inputs.source_sha }}
+          path: android/app/build/outputs/apk
       - uses: gradle/actions/setup-gradle@v6
-      - name: Build isolated test APKs
+        if: inputs.source_sha == ''
+      - name: Build isolated test APKs for a standalone run
+        if: inputs.source_sha == ''
         working-directory: android
         run: ./gradlew -PcaimackIsolatedUiTests=true :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
-      - name: Run playback, car and streaming tests on Android 37
+      - name: Run playback, car and streaming tests
         env:
           ANDROID_SERIAL: emulator-5554
-          IMAGE: system-images;android-37.0;google_apis_playstore;x86_64
         run: |
           set -euo pipefail
           sudo chown "$USER" /dev/kvm
-          sdkmanager "$IMAGE"
-          echo no | avdmanager create avd --name media3 --package "$IMAGE" --device pixel_6
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          image='system-images;android-37.0;default;x86_64'
+          # Older tags only ship ARM64 libraries and need an emulator with ARM translation.
+          if ! unzip -Z1 "$apk" 'lib/x86_64/*.so' >/dev/null; then
+            image='system-images;android-36;google_apis;x86_64'
+          fi
+          sdkmanager "$image"
+          echo no | avdmanager create avd --name media3 --package "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd media3 -port 5554 -accel on \
             -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 3072 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 300 bash -c 'adb wait-for-device && until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
-          adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
-          adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+          timeout 300 bash -e <<'BASH'
+          adb wait-for-device
+          until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done
+          BASH
+          adb install -r -t "$apk"
           adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          python3 .release-tools/scripts/release/check_media3.py
+          python3 scripts/release/check_media3.py

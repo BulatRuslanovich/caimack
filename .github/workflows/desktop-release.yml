@@ -66,14 +66,17 @@ jobs:
           }
           JS
 
-      - name: Install dependencies and test
+      - name: Install dependencies
         run: |
           npm ci --prefix frontend
           npm ci --prefix desktop
-          npm test --prefix desktop
+      - name: Test on Windows
+        if: matrix.platform == 'windows'
+        run: npm test --prefix desktop
 
       - name: Build desktop packages
         env:
+          CAIMACK_SOURCE_URL: https://github.com/${{ github.repository }}/tree/${{ inputs.source_sha }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run dist:${{ matrix.platform }} --prefix desktop
 
@@ -96,9 +99,9 @@ jobs:
               test -s "desktop/release/caimack-desktop-$version-windows-x64-$target.exe"
             done
           else
-            for extension in AppImage deb tar.xz; do
-              compgen -G "desktop/release/*.$extension" >/dev/null
-            done
+            test -s "desktop/release/caimack-desktop-$version-linux-x86_64.AppImage"
+            test -s "desktop/release/caimack-desktop-$version-linux-amd64.deb"
+            test -s "desktop/release/caimack-desktop-$version-linux-x64.tar.xz"
             test -s "desktop/release/arch/caimack-desktop-$version-1-x86_64.pkg.tar.zst"
           fi
 

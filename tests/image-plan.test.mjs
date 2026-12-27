@@ -23,7 +23,10 @@ function fixture(t) {
   git("config", "user.name", "Image plan test");
   git("config", "user.email", "images@example.test");
   git("config", "core.autocrlf", "false");
-  for (const path of ["frontend/package.json", "frontend/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
+  for (const path of [
+    "frontend/package.json", "frontend/package-lock.json", "desktop/package.json", "desktop/package-lock.json",
+    "backend/Cargo.toml", "backend/Cargo.lock", "scripts/release/release.mjs",
+  ]) {
     write(path, readFileSync(new URL(`../${path}`, import.meta.url)));
   }
   for (const path of ["frontend/Dockerfile", "frontend/src/app.ts", "backend/Dockerfile", "backend/crates/app/src/main.rs", "db/migrations/001.sql", "mert/Dockerfile", "mert/serve_mert.py", "mert/.dockerignore", ".github/workflows/images.yml"]) {
@@ -45,30 +48,16 @@ test("first release builds every image", (t) => {
   assert.deepEqual(decisions(root), [false, false, false]);
 });
 
-test("Android-only releases and synchronized version bumps reuse every image", (t) => {
+test("Android sources alone do not change images, but the API and Web embed release versions", (t) => {
   const { root, git, write, commit } = fixture(t);
   git("tag", "-a", "v1.0.5", "-m", "previous release");
   write("android/app/MainActivity.kt", "changed Android code\n");
-  for (const path of ["frontend/package.json", "frontend/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
-    const old = readFileSync(join(root, path), "utf8");
-    const changed = path.endsWith(".json")
-      ? (() => {
-          const pkg = JSON.parse(old);
-          pkg.version = "1.0.6";
-          if (pkg.packages?.[""]) pkg.packages[""].version = "1.0.6";
-          return JSON.stringify(pkg, null, 2);
-        })()
-      : path.endsWith(".toml")
-        ? old.replace(/(\[workspace.package\]\r?\nversion = ")[^"]+/, '$11.0.6')
-        : old.replace(/\[\[package\]\][\s\S]*?(?=\[\[package\]\]|$)/g, (block) =>
-            /^source = /m.test(block) ? block : block.replace(/^(version = ")[^"]+/m, '$11.0.6'),
-          );
-    write(path, changed);
-  }
   commit();
-  git("tag", "v1.0.6");
   assert.deepEqual(decisions(root), [true, true, true]);
   assert.equal(planImage(root, "frontend", "v1.0.6").sourceTag, "1.0.5");
+
+  execFileSync(process.execPath, ["scripts/release/release.mjs", "1.0.6"], { cwd: root });
+  assert.deepEqual(decisions(root), [false, false, true]);
 });
 
 for (const [path, expected] of [
@@ -77,6 +66,9 @@ for (const [path, expected] of [
   ["backend/crates/app/src/main.rs", [false, true, true]],
   ["backend/Dockerfile", [false, true, true]],
   ["db/migrations/001.sql", [false, true, true]],
+  ["mert/mert_model.py", [true, true, false]],
+  ["mert/benchmark_mert.py", [true, true, true]],
+  ["mert/test_serve_mert.py", [true, true, true]],
   ["mert/serve_mert.py", [true, true, false]],
   ["mert/Dockerfile", [true, true, false]],
   ["mert/.dockerignore", [true, true, false]],

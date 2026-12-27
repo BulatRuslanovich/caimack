@@ -6,6 +6,9 @@ on:
       source_sha:
         required: true
         type: string
+      stage_media3:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -31,3 +34,14 @@ jobs:
       - name: Check Android and build isolated instrumentation tests
         working-directory: android
         run: ./gradlew -PcaimackIsolatedUiTests=true :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v7
+        if: inputs.stage_media3
+        with:
+          name: media3-${{ inputs.source_sha }}
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

@@ -45,6 +45,7 @@ import okhttp3.OkHttpClient
 
 @OptIn(UnstableApi::class)
 data class Offline(val download: Download, val track: Track?, val intact: Boolean = true) {
+    val requestId: String get() = download.request.id
     val done: Boolean get() = intact && download.state == Download.STATE_COMPLETED
     val pending: Boolean get() = when (download.state) {
         Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_STOPPED, Download.STATE_RESTARTING -> true

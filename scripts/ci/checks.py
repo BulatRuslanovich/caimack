@@ -11,16 +11,28 @@ from fnmatch import fnmatchcase
 
 WORKFLOWS = ".github/workflows/"
 SHARED = (WORKFLOWS + "ci.yml", WORKFLOWS + "checks.yml", "scripts/ci/*")
+# Routes and response types are consumed independently by both clients.
+API_CONTRACT = (
+    "backend/crates/api/src/routes/*", "backend/crates/api/src/problem.rs",
+    "backend/crates/app/src/catalog/dto.rs", "backend/crates/app/src/playback/connect.rs",
+    "backend/crates/app/src/sync/manifest.rs",
+)
 # fnmatchcase matches nested paths too. Renames contribute both the old and new names.
 PATHS = {
     "backend": ("backend/*", "db/*", WORKFLOWS + "backend-ci.yml"),
     "frontend": ("frontend/*", WORKFLOWS + "frontend-ci.yml"),
     # Vite builds the desktop renderer from the web sources and dependencies.
-    "desktop": ("desktop/*", "frontend/*", WORKFLOWS + "desktop-ci.yml", WORKFLOWS + "desktop-release.yml"),
+    "desktop": (
+        "desktop/*", "frontend/src/*", "frontend/public/*", "frontend/desktop.html",
+        "frontend/postcss.config.*", "frontend/tsconfig.json", "frontend/package*.json",
+        WORKFLOWS + "desktop-ci.yml", WORKFLOWS + "desktop-release.yml",
+    ),
     "android": ("android/*", "frontend/package.json", WORKFLOWS + "android-*.yml", "scripts/release/check_media3.py"),
     "tools": (
         "caimack.sh", "Makefile", "mert/*", "tests/*", "scripts/release/*", "scripts/offline/*",
-        "extensions/vk-music/*", "frontend/src/integrations/vk/*", "deploy/compose*.yml",
+        "extensions/vk-music/*", "frontend/src/integrations/vk/*", "deploy/*",
+        "frontend/package*.json", "desktop/package*.json", "backend/Cargo.toml", "backend/Cargo.lock",
+        "android/app/src/androidTest/assets/sync/tone.mp3", "frontend/public/cats/02.jpg",
         ".env.example", "backend/.env.example", WORKFLOWS + "server-tools-ci.yml",
         WORKFLOWS + "images.yml", WORKFLOWS + "*-release.yml", WORKFLOWS + "android-media3.yml",
     ),
@@ -36,9 +48,13 @@ def select(paths):
     for path in paths:
         if any(fnmatchcase(path, pattern) for pattern in SHARED):
             return list(PATHS)
+        if any(fnmatchcase(path, pattern) for pattern in API_CONTRACT):
+            selected.update(("frontend", "desktop", "android"))
         if "/" not in path and fnmatchcase(path, "*compose*.yml"):
             selected.add("tools")
         for component, patterns in PATHS.items():
+            if component == "desktop" and path.startswith("frontend/src/") and path.endswith((".test.ts", ".test.tsx")):
+                continue
             if any(fnmatchcase(path, pattern) for pattern in patterns):
                 selected.add(component)
     return sorted(selected)

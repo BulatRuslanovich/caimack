@@ -7,8 +7,8 @@ version is missing.
 To publish a build, follow the [release guide](releases.md) to create and push a version tag.
 The [Android release workflow](../.github/workflows/android-release.yml)
 checks the tag against `frontend/package.json`, runs unit tests, and builds
-and verifies a signed ARM64 APK. It keeps the APK as a workflow artifact for
-30 days, publishes the APK and [desktop packages](desktop.md#releases) to
+a signed APK. It verifies the signature, package ID, version name, numeric
+version code and ARM64 ABI. It keeps the APK as a workflow artifact for 30 days, publishes the APK and [desktop packages](desktop.md#releases) to
 GitHub Releases, then sends the APK to the configured Telegram group.
 Manual runs can include desktop packages with `include_desktop`.
 
@@ -16,13 +16,17 @@ Manual runs can include desktop packages with `include_desktop`.
 
 Run **Actions → Android Media3 → Run workflow** on the branch you plan to release.
 This only runs tests. It uses a GitHub-hosted Ubuntu runner with an API 37
-emulator and the isolated `app.caimack.uitest` package. The release workflow
-repeats this check on the tagged app before building the signed APK.
+AOSP emulator and the isolated `app.caimack.uitest` package. Only isolated
+builds include x86_64 libraries alongside ARM64. For older ARM64-only tags,
+the workflow uses an API 36 Google APIs emulator with ARM translation. The release workflow
+runs these tests on the two debug APKs from the Android checks for the same
+commit. The test APKs expire after seven days. If they have expired, rerun
+the full workflow. A standalone Media3 run builds its own test APKs.
 
 The [test driver](../scripts/release/check_media3.py) runs the queue, Android
 Auto and streaming suites through AndroidJUnitRunner. A missing suite, skipped
 test, failure or incomplete run blocks the release. To repeat the check on a
-local ARM64-compatible device or emulator, set `ANDROID_SERIAL` to its adb
+local ARM64 device or x86_64 emulator, set `ANDROID_SERIAL` to its adb
 serial. Open a Bash shell in the repository root and run the test driver.
 
 ```bash

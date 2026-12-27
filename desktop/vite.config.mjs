@@ -23,7 +23,7 @@ export default {
   define: {
     "process.env.APP_VERSION": JSON.stringify(version),
     "process.env.APP_SOURCE_URL": JSON.stringify(
-      process.env.CAIMACK_SOURCE_URL ?? "https://github.com/MX-Goliath/caimack",
+      process.env.CAIMACK_SOURCE_URL ?? "https://github.com/BulatRuslanovich/caimack",
     ),
     "process.env.NEXT_PUBLIC_CAIMACK_DESKTOP": JSON.stringify("1"),
   },

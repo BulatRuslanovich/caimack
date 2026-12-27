@@ -36,6 +36,15 @@ git push origin HEAD
 git push origin vX.Y.Z
 ```
 
+To check a prepared checkout, including a detached tag, run the following
+read-only command. CI runs it for every pushed release tag before publishing.
+For a prerelease such as `v1.2.3-rc.1`, the manifests and lockfiles must
+contain the numeric version `1.2.3`.
+
+```bash
+node scripts/release/release.mjs X.Y.Z --verify
+```
+
 ## Release checks
 
 The workflow resolves the tag to a commit and runs the full
@@ -93,9 +102,10 @@ python scripts/release/release_notes.py HEAD --repository BulatRuslanovich/caima
 
 The [image planner](../scripts/release/image-plan.mjs) compares inputs with the previous
 stable release reachable from the tag. Backend inputs include migrations.
-MERT uses the Python service and its Dockerfile. Version-only changes made by
-the release script are ignored. Changes to image workflow or planner inputs can
-trigger rebuilds.
+The API and Web embed the version at build time, so a version bump rebuilds
+both images. CUDA and ROCm share the MERT runtime inputs (Dockerfile,
+`.dockerignore`, model and service). Benchmark and test changes alone leave
+the runtime images unchanged.
 
 When the inputs match and the previous image is available in the registry, the
 workflow applies the new release tags to that digest, retaining its build

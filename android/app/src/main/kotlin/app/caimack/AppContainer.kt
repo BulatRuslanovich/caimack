@@ -383,7 +383,7 @@ class AppContainer(context: Context) {
             val ready = downloads.available(entries)
             val synced = syncStore.tracks(downloads.originalIds(ready))
             val all = localTracks(ready, synced)
-            val result = LocalLibrary(owner, ready.mapValues { it.value.download.request.id }, synced,
+            val result = LocalLibrary(owner, ready.mapValues { it.value.requestId }, synced,
                 downloadedCatalog.availableCollections(all), all)
             syncStore.reportAvailable(synced.size)
             if (owner == accountKey) result else LocalLibrary()

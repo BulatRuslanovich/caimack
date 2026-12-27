@@ -140,9 +140,11 @@ Android, server tools and the website. A move across components checks both
 sides. An unavailable Git base triggers a full run.
 
 [Web](../.github/workflows/frontend-ci.yml) and [Desktop](../.github/workflows/desktop-ci.yml)
-run independently. Changes under `frontend/` trigger both because the desktop
-renderer uses the web sources. Changes confined to `desktop/` trigger only
-Desktop. Changes confined to Android's `Theme.kt` trigger only Android.
+run independently. The shared renderer, assets and npm dependencies trigger
+both checks. Next.js configuration and Web unit tests skip Desktop. Changes to
+the API routes or shared response types also select Android, Web and Desktop.
+Migrations select Rust, including the upgrade test. Package manifests and
+lockfiles also run the release tools tests.
 
 A new push can replace an older check for the same component. Unrelated
 checks continue. A new pull request revision replaces the entire previous

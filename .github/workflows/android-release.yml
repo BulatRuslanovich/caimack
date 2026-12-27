@@ -57,6 +57,7 @@ jobs:
     uses: ./.github/workflows/checks.yml
     with:
       source_sha: ${{ needs.source.outputs.revision }}
+      stage_media3: ${{ needs.source.outputs.stable == 'true' }}
 
   desktop:
     needs: [source, checks]
@@ -74,7 +75,7 @@ jobs:
     if: needs.source.outputs.stable == 'true' && needs.checks.outputs.verified_sha == needs.source.outputs.revision
     uses: ./.github/workflows/android-media3.yml
     with:
-      source_ref: ${{ needs.checks.outputs.verified_sha }}
+      source_sha: ${{ needs.checks.outputs.verified_sha }}
 
   apk:
     needs: [checks, media3]
@@ -100,24 +101,19 @@ jobs:
           import base64, binascii, json, os, re, subprocess
           from pathlib import Path
 
-          # INFO: Read the version from frontend/package.json
           version = json.loads(Path('frontend/package.json').read_text())['version']
-
 
           if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or os.environ['RELEASE_TAG'] != f'v{version}':
               raise SystemExit('Release tag must match frontend/package.json (for example v1.2.3).')
 
-          # INFO: List of required secrets for signing the release APK
           required = ['CAIMACK_KEYSTORE_BASE64', 'CAIMACK_KEYSTORE_PASSWORD', 'CAIMACK_KEY_ALIAS', 'CAIMACK_KEY_PASSWORD']
 
           missing = [name for name in required if not os.environ.get(name)]
-
 
           if missing:
               raise SystemExit('Missing repository secrets: ' + ', '.join(missing))
 
           try:
-              # INFO: Decode the base64-encoded release keystore
               key = base64.b64decode(''.join(os.environ['CAIMACK_KEYSTORE_BASE64'].split()), validate=True)
           except (ValueError, binascii.Error):
               raise SystemExit('CAIMACK_KEYSTORE_BASE64 is not valid base64.') from None
@@ -129,35 +125,29 @@ jobs:
           if revision != os.environ['SOURCE_REVISION']:
               raise SystemExit('Checkout differs from the verified release commit.')
 
-          # INFO: Set private permissions for the keystore file
           os.umask(0o077)
 
-          # INFO: Save key to a temporary file
           target = Path(os.environ['RUNNER_TEMP']) / 'caimack-release.jks'
           target.write_bytes(key)
 
-          # INFO: Export environment variables for the next steps
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f'CAIMACK_KEYSTORE_FILE={target}\nAPK_NAME=caimack-v{version}-arm64.apk\n')
           PY
 
-      # INFO: Setup Java
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
 
-      # INFO: Setup Android SDK
       - uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools platforms;android-37.0 build-tools;36.0.0"
 
-      # INFO: Setup Gradle
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
 
-      - name: Test and build signed release APK
+      - name: Build signed release APK
         working-directory: android
         env:
           CAIMACK_KEYSTORE_PASSWORD: ${{ secrets.CAIMACK_KEYSTORE_PASSWORD }}
@@ -165,20 +155,22 @@ jobs:
           CAIMACK_KEY_PASSWORD: ${{ secrets.CAIMACK_KEY_PASSWORD }}
           CAIMACK_SOURCE_URL: https://github.com/${{ github.repository }}/tree/${{ env.SOURCE_REVISION }}
           CAIMACK_UPDATE_REPOSITORY: ${{ github.repository }}
-        # INFO: Run unit tests
-        # --no-daemon: not to use the Gradle daemon
-        # --no-configuration-cache: not to use the Gradle configuration cache
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --no-configuration-cache
+        run: ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache
 
-      - name: Verify signature and prepare artifact
+      - name: Verify signature, package and version
         run: |
-          # INFO: Verify the APK signature
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose android/app/build/outputs/apk/release/app-release.apk
-
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          badging=$("$tools/aapt" dump badging "$apk")
+          version=${RELEASE_TAG#v}
+          IFS=. read -r major minor patch <<< "$version"
+          code=$((1000000 + 10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+          grep -F "package: name='app.caimack' versionCode='$code' versionName='$version'" <<< "$badging"
+          grep -Fx "native-code: 'arm64-v8a'" <<< "$badging"
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/$APK_NAME"
+          cp "$apk" "dist/$APK_NAME"
 
-      # INFO: Upload the signed APK as an artifact
       - uses: actions/upload-artifact@v7
         with:
           name: caimack-android-${{ env.RELEASE_TAG }}
