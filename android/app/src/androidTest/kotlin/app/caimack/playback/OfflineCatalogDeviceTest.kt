@@ -112,7 +112,8 @@ class OfflineCatalogDeviceTest {
                     }
                     val body = when (path) {
                         "/api/auth/login", "/api/auth/me" -> container.json.encodeToString(user)
-                        "/api/config", "/api/me/settings", "/api/me/library/order" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config", "/api/me/library/order" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/me/library/folders" -> "[]"
                         "/api/me/library" -> container.json.encodeToString(saved)

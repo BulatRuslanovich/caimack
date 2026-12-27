@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::Utc;
-use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -10,7 +8,7 @@ use crate::{AppError, AppResult};
 
 const DEFAULT_TIME_ZONE: &str = "UTC";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AudioQuality {
     Low,
     Normal,
@@ -56,32 +54,7 @@ impl AudioQuality {
             "low" => Some(Self::Low),
             "normal" => Some(Self::Normal),
             "original" => Some(Self::Original),
-            number => number.parse().ok().and_then(Self::from_db),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestedQuality {
-    Known(AudioQuality),
-    Unknown,
-}
-
-impl<'de> Deserialize<'de> for RequestedQuality {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        match &value {
-            serde_json::Value::String(name) => match AudioQuality::parse(name) {
-                Some(quality) => Ok(Self::Known(quality)),
-                None if name.trim().parse::<i64>().is_ok() => Ok(Self::Unknown),
-                None => Err(de::Error::custom(format!("unknown audio quality '{name}'"))),
-            },
-            serde_json::Value::Number(number) => Ok(number
-                .as_i64()
-                .and_then(|n| i32::try_from(n).ok())
-                .and_then(AudioQuality::from_db)
-                .map_or(Self::Unknown, Self::Known)),
-            _ => Err(de::Error::custom("audio quality must be a name or a number")),
+            _ => None,
         }
     }
 }
@@ -97,9 +70,19 @@ pub struct UserSettingsDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateUserSettingsRequest {
-    pub quality: Option<RequestedQuality>,
+    pub quality: Option<AudioQuality>,
     pub time_zone: Option<String>,
     pub disable_auto_transfer: Option<bool>,
+}
+
+impl From<(i32, String, bool)> for UserSettingsDto {
+    fn from((quality, time_zone, disable_auto_transfer): (i32, String, bool)) -> Self {
+        Self {
+            quality: AudioQuality::from_db(quality).unwrap_or(AudioQuality::Normal),
+            time_zone,
+            disable_auto_transfer,
+        }
+    }
 }
 
 pub async fn get(db: &PgPool, user: Uuid) -> AppResult<UserSettingsDto> {
@@ -109,30 +92,16 @@ pub async fn get(db: &PgPool, user: Uuid) -> AppResult<UserSettingsDto> {
     .bind(user)
     .fetch_optional(db)
     .await?;
-    Ok(match row {
-        Some(row) => UserSettingsDto {
-            quality: AudioQuality::from_db(row.0).unwrap_or(AudioQuality::Normal),
-            time_zone: row.1,
-            disable_auto_transfer: row.2,
-        },
-        None => UserSettingsDto {
-            quality: AudioQuality::Normal,
-            time_zone: DEFAULT_TIME_ZONE.to_owned(),
-            disable_auto_transfer: false,
-        },
-    })
+    Ok(row.map(Into::into).unwrap_or_else(|| UserSettingsDto {
+        quality: AudioQuality::Normal,
+        time_zone: DEFAULT_TIME_ZONE.to_owned(),
+        disable_auto_transfer: false,
+    }))
 }
 
 pub async fn update(db: &PgPool, user: Uuid, request: UpdateUserSettingsRequest) -> AppResult<UserSettingsDto> {
-    let mut settings = get(db, user).await?;
-
-    match request.quality {
-        Some(RequestedQuality::Known(quality)) => settings.quality = quality,
-        Some(RequestedQuality::Unknown) => return Err(AppError::validation("Unknown audio quality.")),
-        None => {}
-    }
-
-    if let Some(time_zone) = request.time_zone.as_deref().map(str::trim) {
+    let zone = request.time_zone.as_deref().map(str::trim);
+    if let Some(time_zone) = zone {
         if time_zone.is_empty() || time_zone.chars().count() > 64 {
             return Err(AppError::validation("The time zone name is not valid."));
         }
@@ -145,23 +114,75 @@ pub async fn update(db: &PgPool, user: Uuid, request: UpdateUserSettingsRequest)
         if !known {
             return Err(AppError::validation("Unknown time zone '{0}'.").arg(time_zone));
         }
-        settings.time_zone = time_zone.to_owned();
     }
 
-    settings.disable_auto_transfer = sqlx::query_scalar::<_, bool>(
-        "INSERT INTO user_settings (user_id, quality, time_zone, updated_at, disable_auto_transfer)
-         VALUES ($1, $2, $3, $4, COALESCE($5, false))
-         ON CONFLICT (user_id) DO UPDATE SET quality = EXCLUDED.quality, time_zone = EXCLUDED.time_zone,
-             updated_at = EXCLUDED.updated_at,
-             disable_auto_transfer = COALESCE($5, user_settings.disable_auto_transfer)
-         RETURNING disable_auto_transfer",
+    // Only the supplied fields win when two devices update the account concurrently.
+    let row = sqlx::query_as::<_, (i32, String, bool)>(
+        "INSERT INTO user_settings (user_id, quality, time_zone, disable_auto_transfer, updated_at)
+         VALUES ($1, COALESCE($2, $5), COALESCE($3, $6), COALESCE($4, false), now())
+         ON CONFLICT (user_id) DO UPDATE SET
+             quality = COALESCE($2, user_settings.quality),
+             time_zone = COALESCE($3, user_settings.time_zone),
+             disable_auto_transfer = COALESCE($4, user_settings.disable_auto_transfer),
+             updated_at = now()
+         RETURNING quality, time_zone, disable_auto_transfer",
     )
     .bind(user)
-    .bind(settings.quality.to_db())
-    .bind(&settings.time_zone)
-    .bind(Utc::now())
+    .bind(request.quality.map(AudioQuality::to_db))
+    .bind(zone)
     .bind(request.disable_auto_transfer)
+    .bind(AudioQuality::Normal.to_db())
+    .bind(DEFAULT_TIME_ZONE)
     .fetch_one(db)
     .await?;
-    Ok(settings)
+    Ok(row.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn quality_settings_use_named_levels() {
+        for quality in [AudioQuality::Low, AudioQuality::Normal, AudioQuality::Original] {
+            let change: UpdateUserSettingsRequest = serde_json::from_value(json!({"quality":quality})).unwrap();
+            assert_eq!(change.quality, Some(quality));
+            assert_eq!(AudioQuality::parse(quality.slug()), Some(quality));
+        }
+        for invalid in [json!(1), json!("1"), json!("High")] {
+            assert!(serde_json::from_value::<UpdateUserSettingsRequest>(json!({"quality":invalid})).is_err());
+        }
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn concurrent_device_changes_preserve_unrelated_preferences(db: PgPool) -> anyhow::Result<()> {
+        let user = Uuid::new_v4();
+        sqlx::query("INSERT INTO users(id,username,password_hash,created_at) VALUES($1,'listener','test',now())")
+            .bind(user)
+            .execute(&db)
+            .await?;
+        let initial = get(&db, user).await?;
+        assert_eq!(initial.quality, AudioQuality::Normal);
+        assert_eq!(initial.time_zone, "UTC");
+        assert!(!initial.disable_auto_transfer);
+
+        let change = |body| update(&db, user, serde_json::from_value(body).unwrap());
+        tokio::try_join!(
+            change(json!({"quality":"Original"})),
+            change(json!({"timeZone":" Europe/Moscow "})),
+            change(json!({"disableAutoTransfer":true})),
+        )?;
+        let saved = get(&db, user).await?;
+        assert_eq!(saved.quality, AudioQuality::Original);
+        assert_eq!(saved.time_zone, "Europe/Moscow");
+        assert!(saved.disable_auto_transfer);
+        assert!(change(json!({"quality":"Low","timeZone":"Not/AZone"})).await.is_err());
+        let next = change(json!({"disableAutoTransfer":false})).await?;
+        assert_eq!(next.quality, saved.quality);
+        assert_eq!(next.time_zone, saved.time_zone);
+        assert!(!next.disable_auto_transfer);
+        Ok(())
+    }
 }

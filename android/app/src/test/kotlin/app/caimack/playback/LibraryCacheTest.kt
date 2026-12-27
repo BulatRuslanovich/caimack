@@ -9,11 +9,37 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryCacheTest {
+    @Test fun offlineRestartUsesOnlyTheCurrentAccountsConfirmedSettings() {
+        val directory = Files.createTempDirectory("account-settings").toFile()
+        var owner = "one"
+        fun client(): OkHttpClient {
+            val cache = LibraryCache(directory, { owner }, ::local, json)
+            return OkHttpClient.Builder().addInterceptor(cache.interceptor).build()
+        }
+        try {
+            MockWebServer().use { web ->
+                web.start()
+                val request = Request.Builder().url(web.url("/api/me/settings")).build()
+                val save = request.newBuilder().put("""{"quality":"Low"}""".toRequestBody()).build()
+                val confirmed = """{"quality":"Low","timeZone":"UTC","disableAutoTransfer":false}"""
+                web.enqueue(MockResponse.Builder().body(confirmed).build())
+                client().newCall(save).execute().use { assertTrue(it.isSuccessful) }
+                val restarted = client()
+                repeat(3) { web.enqueue(MockResponse.Builder().code(503).build()) }
+                restarted.newCall(save).execute().use { assertEquals(503, it.code) }
+                restarted.newCall(request).execute().use { assertEquals(confirmed, it.body.string()) }
+                owner = "two"
+                restarted.newCall(request).execute().use { assertEquals(503, it.code) }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun `inactive account caches are bounded`() {
         val directory = Files.createTempDirectory("library-accounts").toFile()
         var owner = "alice"

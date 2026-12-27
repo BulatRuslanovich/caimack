@@ -714,6 +714,23 @@ async function syncFixture(t) {
   return { ...ctx, run, interruptAudio };
 }
 
+test("account settings override an older library snapshot after an offline restart", async (t) => {
+  const { run, state, request, restart } = await syncFixture(t);
+  assert.equal((await run()).error, null);
+  const path = "/api/me/settings";
+  state.quality = "Normal";
+  assert.equal((await (await request(path)).json()).quality, "Normal");
+  const saved = await request(path, { quality: "Low" }, "PUT");
+  assert.equal((await saved.json()).quality, "Low");
+  state.online = false;
+  await restart();
+  assert.equal((await (await request(path)).json()).quality, "Low");
+  assert.equal(
+    (await request(path, { quality: "Original" }, "PUT")).status,
+    503,
+  );
+});
+
 test("idle status, state-only updates and recovery preserve local detail and audio", async (t) => {
   const { run, state, client, restart } = await syncFixture(t);
   state.headerRevision = "actual";

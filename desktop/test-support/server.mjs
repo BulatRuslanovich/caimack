@@ -161,7 +161,11 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
     };
     const personal = {
       user: account,
-      settings: { quality: "Original", timeZone: "UTC" },
+      settings: {
+        quality: state.quality,
+        timeZone: "UTC",
+        disableAutoTransfer: false,
+      },
       recent: [],
       savedLibrary: [],
       libraryFolders: [],
@@ -275,8 +279,18 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
         accessTokenMinutes: 15,
         integrations: ["yandex", "vk"],
       });
-    if (path === "/api/me/settings")
-      return json({ quality: state.quality, timeZone: "UTC" });
+    if (path === "/api/me/settings") {
+      if (request.method === "PUT") {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        state.quality = JSON.parse(Buffer.concat(chunks)).quality;
+      }
+      return json({
+        quality: state.quality,
+        timeZone: "UTC",
+        disableAutoTransfer: false,
+      });
+    }
     if (path === "/api/home/feed" || path === "/api/library/overview") {
       const stats = {
         trackCount: state.present ? trackCount : 0,

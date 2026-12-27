@@ -60,7 +60,7 @@ class HomeNavigationUiTest {
                         "/api/auth/login", "/api/auth/me" -> Json.encodeToString(user)
                         "/api/auth/logout" -> return MockResponse.Builder().code(204).build()
                         "/api/config" -> """{"recommendationsEnabled":true}"""
-                        "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
                         "/api/home/feed" -> Json.encodeToString(HomeFeed(listOf(preview)))
                         "/api/home/mixes/daily" -> Json.encodeToString(HomeMix(tracks))
                         "/api/tracks/daily-1/stream", "/api/tracks/daily-2/stream" -> return MockResponse.Builder()
@@ -131,7 +131,8 @@ class HomeNavigationUiTest {
                         "/api/auth/login", "/api/auth/me" -> Json.encodeToString(user)
                         "/api/auth/logout" -> return MockResponse.Builder().code(204).build()
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
-                        "/api/config", "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/genres" -> "[]"
                         "/api/audiobooks" -> books

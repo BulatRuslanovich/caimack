@@ -223,7 +223,7 @@ data class SearchResults(
 )
 
 @Serializable
-data class UserSettings(val quality: String = "Original")
+data class UserSettings(val quality: String)
 
 @Serializable
 data class LyricLine(
@@ -310,9 +310,6 @@ data class RadioBatch(
     val mode: String? = null,
     val sessionId: String? = null,
 )
-
-@Serializable
-data class SettingsChanges(val quality: String? = null)
 
 @Serializable
 data class PlaybackStateReport(

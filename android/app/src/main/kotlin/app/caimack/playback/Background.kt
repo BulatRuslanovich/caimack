@@ -126,10 +126,10 @@ class AutoDownloadJob : ContainerJob() {
             !container.syncStore.active && limit == prefs.favoritesLimit.value && !network.isActiveNetworkMetered
         if (!active()) return
 
-        val settings = runCatching { container.api.settings() }.getOrElse {
+        runCatching { container.accountSettings.sync { container.api.settings() } }.onFailure {
             if (it is CancellationException) throw it
-            container.settings.value
         }
+        if (!active()) return
         val liked = container.api.favoriteSelection(limit, ::active)
         if (!active()) return
         val daily = container.api.homeMix("daily", NetworkOnly).tracks
@@ -141,7 +141,7 @@ class AutoDownloadJob : ContainerJob() {
         val wanted = automaticSelection(liked, daily)
         val wantedIds = wanted.map { it.id }.toSet()
 
-        container.downloads.addInBackground(wanted, settings, ::active)
+        container.downloads.addInBackground(wanted, container.settings.value, ::active)
         withContext(Dispatchers.Main) {
             if (!active()) return@withContext
             container.downloads.pruneAutomatic(wantedIds, ::active)

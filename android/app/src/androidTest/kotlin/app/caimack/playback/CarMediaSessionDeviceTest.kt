@@ -251,7 +251,7 @@ class CarMediaSessionDeviceTest {
                 controller.transportControls.pause()
                 await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
                 val next = songs[1]
-                runBlocking { container.downloads.addInBackground(listOf(next), UserSettings()) }
+                runBlocking { container.downloads.addInBackground(listOf(next), UserSettings("Original")) }
                 await { container.locallyAvailable(next.id) }
                 instrumentation.waitForIdleSync()
                 online.set(false)
@@ -274,7 +274,7 @@ class CarMediaSessionDeviceTest {
         val online = AtomicBoolean(true)
         fixture(online = online) {
             try {
-                runBlocking { container.downloads.addInBackground(listOf(songs[1]), UserSettings()) }
+                runBlocking { container.downloads.addInBackground(listOf(songs[1]), UserSettings("Original")) }
                 await { container.locallyAvailable(songs[1].id) }
                 online.set(false)
                 val browser = legacyBrowser()
@@ -437,7 +437,7 @@ class CarMediaSessionDeviceTest {
                     return when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> json(User("car-fixture", "Car fixture"))
                         "/api/config" -> MockResponse.Builder().body("""{"recommendationsEnabled":true}""").build()
-                        "/api/me/settings" -> json(UserSettings())
+                        "/api/me/settings" -> json(UserSettings("Original"))
                         "/api/favorites" -> json(Paged(songs, songs.size, 1, 200))
                         "/api/search" -> json(SearchResults(tracks = search(request)))
                         "/api/recommendations/radio" -> {

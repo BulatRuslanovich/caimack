@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_quality_failed">Не удалось сохранить качество звука. Попробуйте ещё раз.</string>
     <string name="settings_experimental">Эксперименты</string>
     <string name="settings_colorway_new_year">Новый год</string>
     <string name="settings_new_year">Новогодний режим</string>

@@ -152,10 +152,7 @@ class LibraryTree(
     ): ListenableFuture<LibraryResult<MediaItem>> {
         browserScope.launch {
             if (!signedIn()) return@launch
-            val owner = container.accountKey
-            val settings = runCatching { container.api.settings() }.getOrNull() ?: return@launch
-            coroutineContext.ensureActive()
-            if (owner == container.accountKey) container.settings.value = settings
+            runCatching { container.accountSettings.sync { container.api.settings() } }
         }
         val limit = params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, ROOT_TAB_COUNT)
             ?: ROOT_TAB_COUNT

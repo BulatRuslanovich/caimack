@@ -52,7 +52,7 @@ class OfflineCatalog(private val store: SyncStore, private val changed: () -> Un
             )
         }
         fun local() = readCatalog(path, request.url, body, request.method, store::catalogIndex)
-        if (path != "auth/me" && path != "config") {
+        if (path != "auth/me" && path != "config" && path != "me/settings") {
             val local = local() ?: return@Interceptor chain.proceed(request)
             return@Interceptor response(request, local)
         }

@@ -111,7 +111,7 @@ interface CaimackApi {
     suspend fun settings(): UserSettings
 
     @PUT("api/me/settings")
-    suspend fun updateSettings(@Body changes: SettingsChanges): UserSettings
+    suspend fun updateSettings(@Body changes: UserSettings): UserSettings
 
     @GET("api/home/feed")
     suspend fun homeFeed(@Query("sectionSize") sectionSize: Int = 12): HomeFeed

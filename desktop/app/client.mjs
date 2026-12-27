@@ -70,6 +70,11 @@ class Account {
     this.controller = new AbortController();
   }
 
+  downloadQuality(settings) {
+    const quality = settings?.quality ?? this.catalog.settings?.quality;
+    return ["Low", "Normal", "Original"].includes(quality) ? quality : "Normal";
+  }
+
   configureAuto(enabled) {
     this.autoDownloads = enabled;
     this.client.db.set(this.scope + ":automatic", enabled);
@@ -157,7 +162,7 @@ class Account {
         }
         this.downloads.add(
           included,
-          settings.status === "fulfilled" ? settings.value.quality : "Original",
+          this.downloadQuality(settings.value),
           true,
         );
       }
@@ -375,7 +380,7 @@ export class Client {
       }
       const account = this.currentAccount();
       if (!account) return problem("Sign in to manage your downloads.", 401);
-      const { sync, downloads, catalog } = account;
+      const { sync, downloads } = account;
       if (path === "/desktop/downloads") {
         if (sync.config.enabled)
           return problem("Library synchronization is enabled.", 409);
@@ -390,21 +395,12 @@ export class Client {
             if (page >= artist.tracks.totalPages) break;
           }
         }
-        let quality = catalog.cached("/api/me/settings")?.quality ?? "Original";
-        if (this.online) {
-          const settings = await this.server
-            .json("/api/me/settings")
-            .catch(() => null);
-          if (settings?.quality) quality = settings.quality;
-        }
+        const settings = this.online
+          ? await this.server.json("/api/me/settings").catch(() => null)
+          : null;
         if (account !== this.currentAccount())
           return problem("The active account changed.", 409);
-        downloads.add(
-          tracks,
-          ["Low", "Normal", "Original"].includes(quality)
-            ? quality
-            : "Original",
-        );
+        downloads.add(tracks, account.downloadQuality(settings));
       } else if (path.startsWith("/desktop/downloads/")) {
         const id = path.split("/").at(-1);
         if (!uuid.test(id)) return problem("Invalid track.", 400);
@@ -588,6 +584,7 @@ export class Client {
     if (
       journaling &&
       path !== "/api/config" &&
+      path !== "/api/me/settings" &&
       path !== "/api/search/popular" &&
       (browse.test(path) ||
         ["/api/tracks/shuffle", "/api/tracks/lookup"].includes(path))
@@ -622,6 +619,8 @@ export class Client {
         void assets
           .save(path, { force: true, signal: account.controller.signal })
           .catch(() => {});
+      } else if (path === "/api/me/settings" && response.ok) {
+        await catalog.cacheResponse(path, response.clone()).catch(() => {});
       } else if (
         method === "GET" &&
         response.status === 200 &&

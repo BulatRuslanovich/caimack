@@ -2,7 +2,7 @@
 
 "use client";
 
-import { AudioLinesIcon, ChevronDownIcon, Volume1Icon, Volume2Icon } from "lucide-react";
+import { AudioLinesIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { formatAudioSpec } from "@/lib/format";
@@ -10,6 +10,7 @@ import { STREAM_CHANGE } from "@/lib/playback/adaptivePlayback";
 import type { AudioQuality, Track } from "@/lib/types";
 import { useSettings } from "@/lib/useSettings";
 import { useT } from "@/contexts/I18nContext";
+import { qualityOptions } from "./qualityOptions";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -20,12 +21,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-
-const QUALITIES = [
-  { value: "Low", bitrate: 64, icon: Volume1Icon },
-  { value: "Normal", bitrate: 128, icon: Volume2Icon },
-  { value: "Original", bitrate: null, icon: AudioLinesIcon },
-] as const;
 
 const AUDIO_EVENTS = [STREAM_CHANGE, "loadedmetadata", "playing"];
 
@@ -99,11 +94,11 @@ export function StreamQuality({ track, className }: { track: Track; className?: 
             if (quality !== settings.quality) settings.update({ quality: quality as AudioQuality });
           }}
         >
-          {QUALITIES.map(({ value, bitrate, icon: Icon }) => (
+          {qualityOptions(t).map(({ value, label, hint, icon: Icon }) => (
             <DropdownMenuRadioItem
               key={value}
               value={value}
-              textValue={t(`settings.quality.${value}`)}
+              textValue={label}
               className="gap-3 py-3"
               onSelect={() => {
                 if (settings.quality === value)
@@ -112,12 +107,8 @@ export function StreamQuality({ track, className }: { track: Track; className?: 
             >
               <Icon aria-hidden="true" />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="font-medium">{t(`settings.quality.${value}`)}</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  {bitrate
-                    ? t("settings.qualityBitrate", { bitrate })
-                    : t("settings.qualityOriginal")}
-                </span>
+                <span className="font-medium">{label}</span>
+                <span className="text-xs font-normal text-muted-foreground">{hint}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}

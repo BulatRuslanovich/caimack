@@ -54,6 +54,9 @@ describe("storage", () => {
     const unsubscribe = setting.subscribe(() => values.push(setting.read()));
 
     setting.write("off");
+    expect(storedSetting("quality").read()).toBe("off");
+    setting.write(null);
+    expect(storedSetting("quality").read()).toBeNull();
     changed("volume");
     localStorage.setItem("quality", "on");
     changed("quality");
@@ -61,7 +64,7 @@ describe("storage", () => {
     changed(null);
     unsubscribe();
     changed("quality");
-    expect(values).toEqual(["off", "on", null]);
+    expect(values).toEqual(["off", null, "on", null]);
   });
 
   it("round-trips strings and JSON in the chosen area", () => {

@@ -415,7 +415,7 @@ class AppFlowsDeviceTest {
         try {
             container.appearance.setLanguage("ru")
             compose.activityRule.scenario.recreate()
-            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings(), active = { true }) }
+            runBlocking { container.downloads.add(saved, app.caimack.api.UserSettings("Original"), active = { true }) }
             compose.waitUntil(15_000) { saved.all { it.id in container.localLibrary.value.trackIds } }
             tab(R.string.nav_library).performClick()
             awaitLabel("Ночной город")
@@ -459,7 +459,7 @@ class AppFlowsDeviceTest {
         val downloads = container.downloads
         val ids = original.map { it.id }
         try {
-            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings(), active = { true }) }
+            runBlocking { downloads.add(listOf(saved), app.caimack.api.UserSettings("Original"), active = { true }) }
             compose.waitUntil(15_000) { container.localLibrary.value.collections["playlist" to playlist.id] == 1 }
             tab(R.string.nav_library).performClick()
             awaitLabel(playlist.name)
@@ -472,7 +472,7 @@ class AppFlowsDeviceTest {
             compose.runOnIdle { container.player.pause() }
             assertEquals(listOf(saved.id), container.player.state.value.queue.map { it.id })
             val adding = container.scope.launch {
-                downloads.add(original, app.caimack.api.UserSettings(), active = { true }) { release.await() }
+                downloads.add(original, app.caimack.api.UserSettings("Original"), active = { true }) { release.await() }
             }
             compose.waitUntil(10_000) { downloads.preparing.value.contains(original.first().id) }
             tab(R.string.nav_search).performClick()

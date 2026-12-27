@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import { DEFAULTS } from "./settingsWrites";
 import { ApiError } from "./http";
 import { WAVEFORM_VERSION } from "./waveform";
 import { invalidateScopes, navigationPrefetch, prefetchRouteData, queries } from "./queries";
@@ -327,7 +328,7 @@ describe("favorite cache invalidation", () => {
       queries.libraryOverview().queryKey,
     ];
     for (const key of keys) client.setQueryData(key, {});
-    client.setQueryData(queries.settings().queryKey, { quality: "Normal", timeZone: "UTC" });
+    client.setQueryData(queries.settings().queryKey, DEFAULTS);
 
     await invalidateScopes(client, ["favorites"]);
 

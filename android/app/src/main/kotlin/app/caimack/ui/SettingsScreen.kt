@@ -72,7 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
 import app.caimack.playback.RadioTile
-import app.caimack.api.SettingsChanges
+import android.widget.Toast
+import app.caimack.api.UserSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private data class Option(
@@ -147,10 +150,17 @@ fun SettingsScreen(category: SettingsCategory? = null) {
         dismissButton = { TextButton(onClick = { permissionExplanation = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 
-    val update = { changes: SettingsChanges ->
-        container.settings.value = settings.copy(quality = changes.quality ?: settings.quality)
-        scope.launch { runCatching { container.api.updateSettings(changes) }.onSuccess { container.settings.value = it } }
-        Unit
+    fun updateQuality(quality: String) {
+        val context = sourceContext.applicationContext
+        container.scope.launch(Dispatchers.Main.immediate) {
+            try {
+                container.accountSettings.sync { container.api.updateSettings(UserSettings(quality)) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.settings_quality_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -179,7 +189,7 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                                 Option("Normal", stringResource(R.string.settings_quality_normal), stringResource(R.string.settings_quality_bitrate, 128)),
                                 Option("Original", stringResource(R.string.settings_quality_original), stringResource(R.string.settings_quality_as_uploaded)),
                             ),
-                        ) { update(SettingsChanges(quality = it)) }
+                        ) { updateQuality(it) }
                     }
 
                     if (SettingKey.Transitions in visible) {
@@ -226,60 +236,55 @@ fun SettingsScreen(category: SettingsCategory? = null) {
 
             if (SettingKey.Downloads in visible) {
                 Panel(stringResource(R.string.settings_downloads)) {
-                    if (SettingKey.Downloads in visible) {
-                        val autoDownloads by container.playbackPrefs.autoDownloads.collectAsStateWithLifecycle()
-                        val limit by container.playbackPrefs.favoritesLimit.collectAsStateWithLifecycle()
-                        val syncStatus by container.syncStore.status.collectAsStateWithLifecycle()
-                        val managed = syncStatus.enabled && container.syncStore.active
-                        Row(
-                            Modifier.fillMaxWidth().clickable(enabled = !managed) { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_auto_downloads),
-                                style = Type.body.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            )
-                            Toggle(autoDownloads, enabled = !managed) { container.playbackPrefs.setAutoDownloads(it) }
-                        }
-                        val label = stringResource(R.string.favorite_limit)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label, style = Type.body.copy(fontWeight = FontWeight.Medium))
-                            OptionSelector(label, limit.toString(),
-                                app.caimack.playback.favoriteLimits.map { value ->
-                                    value.toString() to when (value) {
-                                        0 -> stringResource(R.string.favorite_limit_all)
-                                        1000 -> "1 000"
-                                        else -> value.toString()
-                                    }
-                                }, Modifier.fillMaxWidth(), enabled = autoDownloads && !managed,
-                            ) { container.playbackPrefs.setFavoritesLimit(it.toInt()) }
-                            Text(stringResource(if (managed) R.string.favorite_managed else R.string.favorite_limit_hint),
-                                style = Type.small, color = palette.muted)
-                            if (limit == 0 && !managed) Text(stringResource(R.string.favorite_limit_space),
-                                style = Type.small, color = palette.muted)
-                        }
+                    val autoDownloads by container.playbackPrefs.autoDownloads.collectAsStateWithLifecycle()
+                    val limit by container.playbackPrefs.favoritesLimit.collectAsStateWithLifecycle()
+                    val syncStatus by container.syncStore.status.collectAsStateWithLifecycle()
+                    val managed = syncStatus.enabled && container.syncStore.active
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !managed) { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_auto_downloads),
+                            style = Type.body.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                        Toggle(autoDownloads, enabled = !managed) { container.playbackPrefs.setAutoDownloads(it) }
+                    }
+                    val label = stringResource(R.string.favorite_limit)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, style = Type.body.copy(fontWeight = FontWeight.Medium))
+                        OptionSelector(label, limit.toString(),
+                            app.caimack.playback.favoriteLimits.map { value ->
+                                value.toString() to when (value) {
+                                    0 -> stringResource(R.string.favorite_limit_all)
+                                    1000 -> "1 000"
+                                    else -> value.toString()
+                                }
+                            }, Modifier.fillMaxWidth(), enabled = autoDownloads && !managed,
+                        ) { container.playbackPrefs.setFavoritesLimit(it.toInt()) }
+                        Text(stringResource(if (managed) R.string.favorite_managed else R.string.favorite_limit_hint),
+                            style = Type.small, color = palette.muted)
+                        if (limit == 0 && !managed) Text(stringResource(R.string.favorite_limit_space),
+                            style = Type.small, color = palette.muted)
                     }
                     app.caimack.sync.SyncSettings()
                 }
             }
             if (SettingKey.Reminder in visible) {
                 Panel(stringResource(R.string.nav_account)) {
-                    if (SettingKey.Reminder in visible) {
-                        val recapReminder by container.playbackPrefs.recapReminder.collectAsStateWithLifecycle()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { reminderChange(!(recapReminder && notificationsAllowed)) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_recap_reminder),
-                                style = Type.body.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            )
-                            Toggle(recapReminder && notificationsAllowed, onCheckedChange = reminderChange)
-                        }
+                    val recapReminder by container.playbackPrefs.recapReminder.collectAsStateWithLifecycle()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { reminderChange(!(recapReminder && notificationsAllowed)) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_recap_reminder),
+                            style = Type.body.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                        Toggle(recapReminder && notificationsAllowed, onCheckedChange = reminderChange)
                     }
-
                 }
             }
 

@@ -359,7 +359,7 @@ private fun AppContent(
     }
 
     LaunchedEffect(user.id) {
-        runCatching { withNetworkRetries { container.api.settings() } }.onSuccess { container.settings.value = it }
+        runCatching { container.accountSettings.sync { withNetworkRetries { container.api.settings() } } }
     }
 
     val navigate: (Any) -> Unit = { route ->

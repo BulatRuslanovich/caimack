@@ -3,48 +3,18 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { readStored, writeStored } from "@/lib/storage";
+import { storedSetting } from "@/lib/storage";
 
-const STORAGE_KEY = "music-streaming.remaining";
-
-const listeners = new Set<() => void>();
-
-let value = false;
-let hydrated = false;
-
-function notify() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  if (!hydrated) {
-    hydrated = true;
-
-    const stored = readStored(STORAGE_KEY) === "1";
-    if (stored !== value) {
-      value = stored;
-      queueMicrotask(notify);
-    }
-  }
-
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const remaining = storedSetting("music-streaming.remaining");
 
 export function toggleRemainingTime() {
-  value = !value;
-
-  writeStored(STORAGE_KEY, value ? "1" : "0");
-
-  notify();
+  remaining.write(remaining.read() === "1" ? "0" : "1");
 }
 
 export function useRemainingTime(): boolean {
   return useSyncExternalStore(
-    subscribe,
-    () => value,
+    remaining.subscribe,
+    () => remaining.read() === "1",
     () => false,
   );
 }

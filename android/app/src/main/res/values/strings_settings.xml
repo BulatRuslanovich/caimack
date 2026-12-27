@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_quality_failed">Couldn’t save audio quality. Try again.</string>
     <string name="settings_experimental">Experimental</string>
     <string name="settings_colorway_new_year">New Year</string>
     <string name="settings_new_year">New Year mode</string>

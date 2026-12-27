@@ -63,7 +63,8 @@ class OfflineHomeDeviceTest {
                     if (!online.get()) return MockResponse.Builder().code(503).build()
                     val body = when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> container.json.encodeToString(User("covers", "Cover listener"))
-                        "/api/config", "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
                         "/api/audiobooks" -> container.json.encodeToString(listOf(book()))
@@ -139,7 +140,8 @@ class OfflineHomeDeviceTest {
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
                         "/api/audiobooks" -> container.json.encodeToString(listOf(localBook, remoteBook))
                         "/api/book-audio" -> return MockResponse.Builder().body(Buffer().write(audio)).build()
-                        "/api/config", "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config" -> "{}"
                         "/api/home/feed" -> container.json.encodeToString(HomeFeed(if (includeMix.get()) listOf(
                             HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = listOf(missing, saved)),
                             HomeBlock("quick", "quickTiles", "QuickTiles", "Quick", tracks = listOf(missing, saved)),

@@ -142,6 +142,10 @@ export class Catalog {
     return this.db.get(this.scope + "cache:" + this.cacheKey(path), undefined);
   }
 
+  get settings() {
+    return this.cached("/api/me/settings") ?? this.snapshot?.settings;
+  }
+
   rememberTrack(track) {
     if (isTrack(track)) {
       this.db.set(this.scope + "track:" + track.id, track);
@@ -151,8 +155,10 @@ export class Catalog {
 
   cache(path, value) {
     if (!browse.test(path.split("?")[0])) return;
+    const key = this.scope + "cache:" + this.cacheKey(path);
+    if (path === "/api/me/settings") return this.db.set(key, value);
     this.db.transaction(() => {
-      this.db.set(this.scope + "cache:" + this.cacheKey(path), value);
+      this.db.set(key, value);
       const collect = (part) => {
         if (isTrack(part)) this.rememberTrack(part);
         else if (part && typeof part === "object")
@@ -807,6 +813,8 @@ export class Catalog {
   }
 
   read(path, params, method, body, ready) {
+    if (path === "/api/me/settings")
+      return method === "GET" ? this.settings : undefined;
     const view = this.view();
     const q = lower(params.get("q"));
     const exact = this.cached(path + (params.size ? "?" + params : ""));
@@ -845,7 +853,6 @@ export class Catalog {
         return details ?? (version ? exact : undefined) ?? { peaks: [] };
       }
     }
-    if (path === "/api/me/settings") return this.snapshot?.settings ?? exact;
     if (path === "/api/config")
       return (
         exact ?? {

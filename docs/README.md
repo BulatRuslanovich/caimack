@@ -9,6 +9,7 @@ of the app.
 
 | Guide | What you'll find |
 | --- | --- |
+| [App settings](settings.md) | Which preferences follow your account, what stays on each device and how offline changes work. |
 | [Android downloads](android-downloads.md) | Download specific tracks, albums, or playlists and browse them offline. |
 | [Android library synchronization](android-library-sync.md) | Get your entire music library onto your phone over your home network. |
 | [Local HTTP on Android](android-local-http.md) | Connect to a configured HTTP endpoint on your local network. |

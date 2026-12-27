@@ -23,7 +23,7 @@ import app.caimack.api.PlaybackSignal
 import app.caimack.api.RadioRequest
 import app.caimack.api.RadioBatch
 import app.caimack.api.Track
-import app.caimack.api.UserSettings
+import app.caimack.session.AccountSettings
 import app.caimack.audiobooks.AudiobookAccount
 import app.caimack.audiobooks.AudiobookApi
 import app.caimack.audiobooks.AudiobookPlayback
@@ -214,10 +214,18 @@ class AppContainer(context: Context) {
 
     internal val serverConfig = ServerConfig(server, api)
 
+    internal val accountSettings = AccountSettings { accountKey.takeUnless { loggingOut } }
+    val settings = accountSettings.state
+
     val session = Session(api, server, cookies, json, { deviceName }, syncStore::offlineUser,
-        onLogin = { user -> syncStore.login(user); loggingOut = false },
+        onLogin = { user ->
+            syncStore.login(user)
+            accountSettings.reset()
+            loggingOut = false
+        },
         onLogout = {
             loggingOut = true
+            accountSettings.reset()
             favoriteDownloads.stop()
             syncStore.logout()
         })
@@ -240,7 +248,6 @@ class AppContainer(context: Context) {
             }
         })
 
-    val settings = MutableStateFlow(UserSettings())
     val playbackDelivery = MutableStateFlow<app.caimack.playback.PlaybackDelivery?>(null)
 
     val appearance = Appearance(context)

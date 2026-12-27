@@ -42,7 +42,7 @@ export function storedSetting(key: string, onChange?: (value: string | null) => 
 
   return {
     read,
-    write(value: string) {
+    write(value: string | null) {
       writeStored(key, value);
       notify(value);
     },
