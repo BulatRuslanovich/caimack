@@ -23,18 +23,19 @@ header.addEventListener("keydown", (event) => {
   }
 });
 
-// The first star, the hero and the phone share one recording. The whole
-// page uses one audio element, even while the selected star changes.
+// One audio element drives every player, including the controls over the phone.
 const audio = document.querySelector("#excerpt");
 const hero = document.querySelector(".sample");
 const mapSample = hero.cloneNode(true);
 document.querySelector(".map-sample").append(mapSample);
-const phone = hero.querySelector(".listen").cloneNode(true);
-document.querySelector(".device").append(phone);
+const device = document.querySelector(".device");
+const screenLink = device.querySelector(".phone");
+const screenImage = screenLink.querySelector("img");
+const phone = hero.cloneNode(true);
+device.append(phone);
 const stars = [...document.querySelectorAll(".star")];
-const moonlight = stars[0];
 const art = document.querySelector(".selection");
-const players = [hero, mapSample].map((element) => ({
+const players = [hero, mapSample, phone].map((element) => ({
   element,
   button: element.querySelector(".listen"),
   title: element.querySelector(".track span"),
@@ -42,31 +43,29 @@ const players = [hero, mapSample].map((element) => ({
   seek: element.querySelector("input"),
   error: element.querySelector('[role="status"]'),
 }));
-let selected = moonlight;
+let selected = stars[0];
 let pendingSeek;
 let bufferRequest;
 
 function updatePosition() {
+  const duration = Number(selected.dataset.duration);
+  const seconds = Math.min(duration, pendingSeek ?? audio.currentTime);
+  const elapsed = `0:${String(Math.floor(seconds)).padStart(2, "0")}`;
   for (const { element, clock, seek } of players) {
-    const current = element === mapSample || selected === moonlight;
-    const seconds = current ? Math.min(Number(seek.max), pendingSeek ?? audio.currentTime) : 0;
     seek.value = seconds;
     seek.setAttribute("aria-valuetext", `${seek.value} ${seek.dataset.unit} ${seek.max}`);
-    clock.textContent = `0:${String(Math.floor(seconds)).padStart(2, "0")} / 0:${seek.max}`;
-    element.style.setProperty("--progress", `${(seconds / seek.max) * 100}%`);
+    clock.textContent = element === phone ? elapsed : `${elapsed} / 0:${duration}`;
+    element.style.setProperty("--progress", `${(seconds / duration) * 100}%`);
   }
 }
 
 function updatePlayback() {
   const playing = !audio.paused && !audio.ended;
-  for (const { element, button, title } of players) {
-    const active = playing && (element === mapSample || selected === moonlight);
-    const action = active ? button.dataset.pause : button.dataset.play;
-    button.classList.toggle("playing", active);
+  for (const { button, title } of players) {
+    const action = playing ? button.dataset.pause : button.dataset.play;
+    button.classList.toggle("playing", playing);
     button.setAttribute("aria-label", `${action} ${title.textContent}`);
   }
-  phone.setAttribute("aria-label", players[0].button.getAttribute("aria-label"));
-  phone.classList.toggle("playing", playing && selected === moonlight);
   syncMotion();
 }
 
@@ -91,11 +90,11 @@ function syncMotion() {
   sky.classList.toggle("moving", onMap);
   art.classList.toggle("playing", onMap && playing);
   if (!onCover) speed = 0;
-  if (!onCover || !playing || selected !== moonlight) artwork.style.removeProperty("--light");
+  if (!onCover || !playing) artwork.style.removeProperty("--light");
   if (!onMap || !playing) sky.style.removeProperty("--light");
   cancelAnimationFrame(frame);
   clearInterval(lightTimer);
-  const spinning = onCover && playing && selected === moonlight;
+  const spinning = onCover && playing;
   if (spinning || (playing && onMap)) {
     syncLight(spinning, onMap);
     lightTimer = setInterval(syncLight, 100, spinning, onMap);
@@ -147,9 +146,7 @@ for (const name of ["playing", "waiting", "seeking", "seeked"])
 
 function showError(error) {
   if (error.name === "AbortError") return;
-  for (const { element, error: status } of players) {
-    status.hidden = element === hero && selected !== moonlight;
-  }
+  for (const { error: status } of players) status.hidden = false;
 }
 
 function selectSample(star) {
@@ -159,8 +156,24 @@ function selectSample(star) {
   pendingSeek = undefined;
   audio.pause();
   if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
-  const { audio: src, cover, title, artist, duration, wave } = star.dataset;
+  const {
+    audio: src,
+    cover,
+    title,
+    artist,
+    duration,
+    wave,
+    screen,
+    tone,
+    controlsY,
+  } = star.dataset;
   audio.src = src;
+  screenLink.href = screen;
+  screenImage.src = screen;
+  screenImage.alt = star.getAttribute("aria-label");
+  device.style.setProperty("--controls-y", controlsY || "748");
+  device.style.setProperty("--screen-color", star.dataset.background);
+  artwork.style.setProperty("--record-color", tone);
   for (const button of stars) button.setAttribute("aria-pressed", String(button === star));
   art.querySelector("img").src = cover;
   art.querySelector("strong").textContent = title;
@@ -180,12 +193,15 @@ function selectSample(star) {
       { duration: 300, easing: "ease-out" },
     );
   }
-  const map = players[1];
-  map.title.textContent = `${star.textContent.trim()} · ${title}`;
-  map.seek.max = duration;
-  map.error.querySelector("a").href = src;
-  map.element.style.setProperty("--waveform", `url("${new URL(wave, document.baseURI).href}")`);
-  for (const { error } of players) error.hidden = true;
+  for (const player of players) {
+    player.title.textContent = `${star.textContent.trim()} · ${title}`;
+    player.seek.max = duration;
+    player.error.querySelector("a").href = src;
+    player.element.style.setProperty(
+      "--waveform",
+      `url("${new URL(wave, document.baseURI).href}")`,
+    );
+  }
   updatePlayback();
   updatePosition();
 }
@@ -234,17 +250,21 @@ async function applySeek() {
 
 for (const { element, button, seek } of players) {
   element.hidden = false;
-  button.addEventListener("click", () => togglePlayback(element === hero ? moonlight : selected));
+  button.addEventListener("click", () => togglePlayback(selected));
   seek.addEventListener("input", () => {
     const seconds = seek.valueAsNumber;
-    if (element === hero) selectSample(moonlight);
     pendingSeek = seconds;
     updatePosition();
     if (!audio.readyState) audio.preload = "auto";
     applySeek();
   });
 }
-phone.addEventListener("click", () => togglePlayback(moonlight));
+for (const button of document.querySelectorAll(".transport [data-step]")) {
+  button.addEventListener("click", () => {
+    const index = stars.indexOf(selected) + Number(button.dataset.step);
+    togglePlayback(stars[(index + stars.length) % stars.length]);
+  });
+}
 for (const star of stars) star.addEventListener("click", () => togglePlayback(star));
 audio.addEventListener("canplay", applySeek);
 audio.addEventListener("timeupdate", updatePosition);
@@ -277,6 +297,11 @@ function showLinkedTab() {
 selectTourTab(tourTabs[0]);
 showLinkedTab();
 window.addEventListener("hashchange", showLinkedTab);
+
+// Make the target visible before the browser follows the link into the tour.
+document.querySelector('.map-guide a[href="#galaxy"]').addEventListener("click", () => {
+  selectTourTab(document.getElementById("galaxy-tab"));
+});
 
 for (const tab of tourTabs) {
   tab.addEventListener("click", () => selectTourTab(tab));

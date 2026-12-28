@@ -82,7 +82,7 @@
         >
       </div>
     </header>
-    <main id="main" tabindex="-1">
+    <main id="main" tabindex="-1" data-gallery>
       <section class="hero" aria-labelledby="headline">
         <div class="wrap hero-inner">
           <div class="intro">
@@ -110,16 +110,34 @@
             </div>
             <audio id="excerpt" preload="none" src="moonlight.mp3"></audio>
             <div class="sample" hidden>
-              <button
-                class="listen"
-                aria-controls="excerpt"
-                aria-label="Включить фрагмент Лунной сонаты"
-                data-play="Включить"
-                data-pause="Приостановить"
-              >
-                <svg class="icon play" aria-hidden="true"><use href="icons.svg#play" /></svg
-                ><svg class="icon pause" aria-hidden="true"><use href="icons.svg#pause" /></svg>
-              </button>
+              <div class="transport">
+                <button
+                  class="skip"
+                  data-step="-1"
+                  aria-controls="excerpt"
+                  aria-label="Предыдущий фрагмент"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#skip" /></svg>
+                </button>
+                <button
+                  class="listen"
+                  aria-controls="excerpt"
+                  aria-label="Включить фрагмент Лунной сонаты"
+                  data-play="Включить"
+                  data-pause="Приостановить"
+                >
+                  <svg class="icon play" aria-hidden="true"><use href="icons.svg#play" /></svg
+                  ><svg class="icon pause" aria-hidden="true"><use href="icons.svg#pause" /></svg>
+                </button>
+                <button
+                  class="skip"
+                  data-step="1"
+                  aria-controls="excerpt"
+                  aria-label="Следующий фрагмент"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#skip" /></svg>
+                </button>
+              </div>
               <div class="sample-info">
                 <div class="track">
                   <span>Бетховен · Лунная соната</span><span class="time">0:00 / 0:44</span>
@@ -207,9 +225,8 @@
             </p>
             <div class="map-sample"></div>
             <div class="map-guide">
-              <a
-                href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/library-map.md"
-                >Как включить карту
+              <a href="#galaxy"
+                >Посмотреть 3D-карту
                 <svg class="icon arrow" aria-hidden="true"><use href="icons.svg#arrow" /></svg
               ></a>
               <p>Для своей карты нужны MERT и совместимая видеокарта NVIDIA или AMD.</p>
@@ -236,6 +253,9 @@
                 data-audio="moonlight.mp3"
                 data-wave="moonlight.svg"
                 data-cover="demo/moonlight.svg"
+                data-screen="../docs/screenshots/landing/moonlight/mobile-ru.webp"
+                data-tone="#ff522d"
+                data-background="#0e304b"
                 data-duration="44"
                 data-title="Лунная соната"
                 data-artist="Людвиг ван Бетховен"
@@ -250,6 +270,9 @@
                 data-audio="demo/chopin.mp3"
                 data-wave="demo/chopin-wave.svg"
                 data-cover="demo/chopin.svg"
+                data-screen="../docs/screenshots/landing/moonlight/mobile-chopin-ru.webp"
+                data-tone="#ff9a71"
+                data-background="#154034"
                 data-duration="21"
                 data-title="Ноктюрн, соч. 9 № 2"
                 data-artist="Фридерик Шопен"
@@ -264,6 +287,10 @@
                 data-audio="demo/debussy.mp3"
                 data-wave="demo/debussy-wave.svg"
                 data-cover="demo/debussy.svg"
+                data-screen="../docs/screenshots/landing/moonlight/mobile-debussy-ru.webp"
+                data-tone="#c6a9ec"
+                data-background="#292249"
+                data-controls-y="716"
                 data-duration="32"
                 data-title="Лунный свет"
                 data-artist="Клод Дебюсси"
@@ -278,6 +305,9 @@
                 data-audio="demo/satie.mp3"
                 data-wave="demo/satie-wave.svg"
                 data-cover="demo/satie.svg"
+                data-screen="../docs/screenshots/landing/moonlight/mobile-satie-ru.webp"
+                data-tone="#ffaf59"
+                data-background="#724621"
                 data-duration="32"
                 data-title="Гимнопедия № 1"
                 data-artist="Эрик Сати"
@@ -327,6 +357,15 @@
               >
                 <svg class="icon queue" aria-hidden="true"><use href="icons.svg#queue" /></svg
                 >Очередь
+              </button>
+              <button
+                role="tab"
+                id="galaxy-tab"
+                aria-controls="galaxy"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <svg class="icon stars" aria-hidden="true"><use href="icons.svg#stars" /></svg>Карта
               </button>
             </div>
           </div>
@@ -415,6 +454,36 @@
               <p class="note">
                 Для переноса очереди оба устройства должны быть онлайн и подключены к одному
                 аккаунту.
+              </p>
+            </div>
+          </div>
+          <div class="panel" role="tabpanel" id="galaxy" aria-labelledby="galaxy-tab">
+            <a
+              class="preview"
+              data-screenshot
+              href="../docs/screenshots/landing/moonlight/map-ru.webp"
+              data-lightbox-title="3D-карта медиатеки"
+              aria-label="Увеличить — 3D-карта медиатеки"
+            >
+              <img
+                src="../docs/screenshots/landing/moonlight/map-ru.webp"
+                width="1550"
+                height="950"
+                alt="Карта из 3 400 треков с открытой карточкой «Лунной сонаты»"
+                loading="lazy" />
+              <svg class="icon expand" aria-hidden="true"><use href="icons.svg#expand" /></svg
+            ></a>
+            <div class="copy">
+              <h3>Радио с любой звезды</h3>
+              <p>
+                Каждая звезда — трек из твоей коллекции. Приблизь карту, выбери знакомую запись и
+                нажми «Радио». Caimack подберёт похожие по звучанию треки из твоей медиатеки.
+              </p>
+              <p class="note">
+                <a
+                  href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/ru/library-map.md"
+                  >Настройка карты и требования к видеокарте</a
+                >
               </p>
             </div>
           </div>

@@ -24,7 +24,7 @@ class Page(HTMLParser):
             self.ids.add(identifier)
         if tag == "link" and attributes.get("rel") == "canonical":
             self.canonical = attributes["href"]
-        for key in ("href", "src", "data-index", "data-cover", "data-wave", "data-audio"):
+        for key in ("href", "src", "data-index", "data-cover", "data-wave", "data-audio", "data-screen"):
             if value := attributes.get(key):
                 self.links.add(value)
 

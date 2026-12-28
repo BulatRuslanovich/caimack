@@ -197,8 +197,18 @@ body:has(.lightbox[open]) {
 }
 
 .lightbox-top {
-  justify-items: end;
+  grid-template-columns: 1fr auto;
   padding-block: max(1rem, env(safe-area-inset-top)) 0.5rem;
+}
+.lightbox-top > button {
+  grid-column: 2;
+}
+.lightbox-nav {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
 }
 
 .lightbox-footer {

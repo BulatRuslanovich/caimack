@@ -167,9 +167,29 @@ html:lang(en) h1 {
 .sample {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  width: min(84%, 27.5rem);
+  gap: 0.8rem;
+  width: min(96%, 31rem);
   margin-top: clamp(1.65rem, 2.4vw, 2.3rem);
+}
+.transport,
+.skip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sample .transport {
+  margin-left: -0.5rem;
+}
+.skip {
+  width: 2.5rem;
+  height: 2.75rem;
+  border-radius: 50%;
+}
+.skip[data-step="-1"] .icon {
+  rotate: 180deg;
+}
+.skip:hover {
+  color: var(--accent);
 }
 .listen {
   display: grid;
@@ -195,6 +215,7 @@ html:lang(en) h1 {
 .sample-info {
   flex: 1;
   min-width: 0;
+  container-type: inline-size;
 }
 .track {
   font-variant-numeric: tabular-nums;
@@ -212,6 +233,20 @@ html:lang(en) h1 {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   font-weight: 500;
+}
+@container (width < 18.5rem) {
+  .track {
+    display: grid;
+    gap: 0;
+    line-height: 1.3;
+    margin-bottom: 0.15rem;
+  }
+}
+@container (width < 12rem) {
+  .track span:first-child {
+    min-height: 2lh;
+    text-wrap: balance;
+  }
 }
 .waveform {
   position: relative;
@@ -258,20 +293,25 @@ html:lang(en) h1 {
     content: "";
     position: absolute;
     inset: -14% -20% -14% 6%;
-    background: radial-gradient(closest-side, #ff602d 45%, transparent);
+    background: radial-gradient(closest-side, var(--record-color, #ff602d) 45%, transparent);
     opacity: calc(var(--light, 0) * 0.45);
     transition: opacity 320ms ease-out;
     pointer-events: none;
   }
   .listen,
+  .skip,
   .button {
     transition:
       scale 160ms ease-out,
       background-color 160ms;
   }
   .listen:active,
+  .skip:active,
   .button:active {
     scale: 0.96;
+  }
+  .label {
+    transition: background-color 350ms;
   }
 }
 
@@ -371,7 +411,7 @@ html:lang(en) h1 {
   grid-template-rows: 1.2fr 1fr 1.2fr;
   place-items: center;
   color: #121212;
-  background: var(--accent);
+  background: var(--record-color, var(--accent));
   box-shadow:
     0 0 0 0.2cqw #080808,
     0 0 0 0.36cqw #fff3,
@@ -429,12 +469,90 @@ html:lang(en) h1 {
   cursor: zoom-in;
   border-radius: 4.5cqw;
 }
-.device .listen {
+/* Match the controls on the 430 × 900 player capture, inside the bezel. */
+.device .sample {
   position: absolute;
+  inset: 1.24cqw;
+  width: auto;
+  display: block;
+  margin: 0;
+  pointer-events: none;
+  --button-center: calc(var(--controls-y, 748) / 900 * 100%);
+}
+.device .track > span:first-child,
+.device .sample-info p {
+  display: none;
+}
+.device .sample-info {
+  position: absolute;
+  top: calc(var(--button-center) - 14.22%);
+  left: 4.65%;
+  width: 90.7%;
+  height: 6.22%;
+  container-type: normal;
+}
+.device .time {
+  position: absolute;
+  top: 100%;
+  color: #fff;
+  background: var(--screen-color, #0e304b);
+  font-size: 1.1cqw;
+  width: 10%;
+  line-height: 1.3;
+}
+.device .waveform {
+  pointer-events: auto;
+  margin: 0;
+  height: 100%;
+  /* Cover the fixed seek handle at the right edge of the capture. */
+  box-shadow:
+    inset -0.5cqw 0 var(--screen-color, #0e304b),
+    0.5cqw 0 var(--screen-color, #0e304b);
+}
+.device .waveform input {
+  height: 100%;
+}
+.device .waveform::before {
+  inset: 0 auto 0 var(--progress);
+  width: 1px;
+  background: white;
+  mask: none;
+}
+.device .waveform::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--progress);
+  translate: -50% 0;
+  width: 0.65cqw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: white;
+  pointer-events: none;
+}
+.device .transport button {
+  position: absolute;
+  pointer-events: auto;
+  top: var(--button-center);
+  width: 15.6%;
+  height: auto;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+}
+.device .skip[data-step="-1"] {
+  left: 33.72%;
+}
+.device .skip[data-step="1"] {
+  left: 66.28%;
+}
+.device .skip .icon {
+  display: none;
+}
+.device .skip:hover {
+  background: #ffffff30;
+}
+.device .listen {
   left: 50%;
-  top: 81.95%;
-  width: 14.5%;
-  transform: translate(-50%, -50%);
   color: #131313;
   background: #f7f7f7;
 }
@@ -444,7 +562,7 @@ html:lang(en) h1 {
 .device .listen::before {
   content: "";
   position: absolute;
-  inset: -0.52rem;
+  inset: -0.52rem 0;
 }
 .phone img {
   border-radius: 4.5cqw;
@@ -998,7 +1116,7 @@ footer .bar nav:not(.languages) {
     max-width: 28rem;
   }
   .tour-tabs button {
-    padding: 0.65rem 0.68rem;
+    padding: 0.65rem 0.45rem;
     font-size: 0.91rem;
     flex-direction: column;
   }
@@ -1050,8 +1168,8 @@ footer .bar nav:not(.languages) {
     padding-inline: 0.87em;
   }
   .tour-tabs button {
-    padding-inline: 0.55rem;
-    font-size: 0.82rem;
+    padding-inline: 0.35rem;
+    font-size: 0.8rem;
   }
   .actions .icon {
     display: none;

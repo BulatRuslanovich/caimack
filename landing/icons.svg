@@ -15,6 +15,7 @@
   <symbol id="map" viewBox="0 0 24 24"><path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3zm6-3v15m8-12v15"/></symbol>
   <symbol id="screens" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="15" rx="2"/><path d="M2 9h20M8 9v10"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z"/></symbol>
+  <symbol id="skip" viewBox="0 0 24 24"><path fill="currentColor" d="M5 5v14l11-7z"/><path d="M19 5v14" stroke-width="2.5"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M7.5 5v14m9-14v14"/></symbol>
   <symbol id="plane" viewBox="0 0 24 24"><path d="M2 14l2-2 4 1 4-4L4 5l2-2 10 2 3-3c3-2 5 0 3 3l-3 3 2 10-2 2-4-8-4 4 1 4-2 2-3-5z"/></symbol>
 

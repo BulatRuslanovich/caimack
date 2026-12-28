@@ -35,14 +35,7 @@
   max-width: 22em;
 }
 .discovery .sample {
-  width: min(95%, 26rem);
-  container-type: inline-size;
-}
-@container (width < 20rem) {
-  .discovery .track {
-    min-height: 2lh;
-    align-items: center;
-  }
+  width: min(95%, 30rem);
 }
 .discovery .waveform::before {
   background: linear-gradient(to right, #ff714e var(--progress), #b5b4b6 var(--progress));

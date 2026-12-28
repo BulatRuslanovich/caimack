@@ -85,7 +85,7 @@
         >
       </div>
     </header>
-    <main id="main" tabindex="-1">
+    <main id="main" tabindex="-1" data-gallery>
       <section class="hero" aria-labelledby="headline">
         <div class="wrap hero-inner">
           <div class="intro">
@@ -113,16 +113,36 @@
             </div>
             <audio id="excerpt" preload="none" src="../moonlight.mp3"></audio>
             <div class="sample" hidden>
-              <button
-                class="listen"
-                aria-controls="excerpt"
-                aria-label="Play Moonlight Sonata excerpt"
-                data-play="Play"
-                data-pause="Pause"
-              >
-                <svg class="icon play" aria-hidden="true"><use href="../icons.svg#play" /></svg
-                ><svg class="icon pause" aria-hidden="true"><use href="../icons.svg#pause" /></svg>
-              </button>
+              <div class="transport">
+                <button
+                  class="skip"
+                  data-step="-1"
+                  aria-controls="excerpt"
+                  aria-label="Previous excerpt"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="../icons.svg#skip" /></svg>
+                </button>
+                <button
+                  class="listen"
+                  aria-controls="excerpt"
+                  aria-label="Play Moonlight Sonata excerpt"
+                  data-play="Play"
+                  data-pause="Pause"
+                >
+                  <svg class="icon play" aria-hidden="true"><use href="../icons.svg#play" /></svg
+                  ><svg class="icon pause" aria-hidden="true">
+                    <use href="../icons.svg#pause" />
+                  </svg>
+                </button>
+                <button
+                  class="skip"
+                  data-step="1"
+                  aria-controls="excerpt"
+                  aria-label="Next excerpt"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="../icons.svg#skip" /></svg>
+                </button>
+              </div>
               <div class="sample-info">
                 <div class="track">
                   <span>Beethoven · Moonlight Sonata</span><span class="time">0:00 / 0:44</span>
@@ -208,8 +228,8 @@
             </p>
             <div class="map-sample"></div>
             <div class="map-guide">
-              <a href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/library-map.md"
-                >Set up your map
+              <a href="#galaxy"
+                >See the 3D map
                 <svg class="icon arrow" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
               ></a>
               <p>Your own map requires MERT and a supported NVIDIA or AMD GPU.</p>
@@ -236,6 +256,9 @@
                 data-audio="../moonlight.mp3"
                 data-wave="../moonlight.svg"
                 data-cover="../demo/moonlight.svg"
+                data-screen="../../docs/screenshots/landing/moonlight/mobile-en.webp"
+                data-tone="#ff522d"
+                data-background="#0e304b"
                 data-duration="44"
                 data-title="Moonlight Sonata"
                 data-artist="Ludwig van Beethoven"
@@ -250,6 +273,9 @@
                 data-audio="../demo/chopin.mp3"
                 data-wave="../demo/chopin-wave.svg"
                 data-cover="../demo/chopin.svg"
+                data-screen="../../docs/screenshots/landing/moonlight/mobile-chopin-en.webp"
+                data-tone="#ff9a71"
+                data-background="#154034"
                 data-duration="21"
                 data-title="Nocturne, Op. 9 No. 2"
                 data-artist="Frédéric Chopin"
@@ -264,6 +290,10 @@
                 data-audio="../demo/debussy.mp3"
                 data-wave="../demo/debussy-wave.svg"
                 data-cover="../demo/debussy.svg"
+                data-screen="../../docs/screenshots/landing/moonlight/mobile-debussy-en.webp"
+                data-tone="#c6a9ec"
+                data-background="#292249"
+                data-controls-y="716"
                 data-duration="32"
                 data-title="Clair de lune"
                 data-artist="Claude Debussy"
@@ -278,6 +308,9 @@
                 data-audio="../demo/satie.mp3"
                 data-wave="../demo/satie-wave.svg"
                 data-cover="../demo/satie.svg"
+                data-screen="../../docs/screenshots/landing/moonlight/mobile-satie-en.webp"
+                data-tone="#ffaf59"
+                data-background="#724621"
                 data-duration="32"
                 data-title="Gymnopédie No. 1"
                 data-artist="Erik Satie"
@@ -328,6 +361,16 @@
               >
                 <svg class="icon queue" aria-hidden="true"><use href="../icons.svg#queue" /></svg
                 >Queue
+              </button>
+              <button
+                role="tab"
+                id="galaxy-tab"
+                aria-controls="galaxy"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <svg class="icon stars" aria-hidden="true"><use href="../icons.svg#stars" /></svg
+                >Map
               </button>
             </div>
           </div>
@@ -418,6 +461,36 @@
               <p class="note">
                 To transfer the queue, both devices must be online and signed in to the same
                 account.
+              </p>
+            </div>
+          </div>
+          <div class="panel" role="tabpanel" id="galaxy" aria-labelledby="galaxy-tab">
+            <a
+              class="preview"
+              data-screenshot
+              href="../../docs/screenshots/landing/moonlight/map-en.webp"
+              data-lightbox-title="3D library map"
+              aria-label="Enlarge — 3D library map"
+            >
+              <img
+                src="../../docs/screenshots/landing/moonlight/map-en.webp"
+                width="1550"
+                height="950"
+                alt="A map of 3,400 tracks with Moonlight Sonata selected"
+                loading="lazy" />
+              <svg class="icon expand" aria-hidden="true"><use href="../icons.svg#expand" /></svg
+            ></a>
+            <div class="copy">
+              <h3>Start radio from any star</h3>
+              <p>
+                Each star is a track in your collection. Zoom in, select a recording and press Radio
+                to play tracks from your library that sound like it.
+              </p>
+              <p class="note">
+                <a
+                  href="https://github.com/BulatRuslanovich/caimack/blob/master/docs/library-map.md"
+                  >Map setup and GPU requirements</a
+                >
               </p>
             </div>
           </div>
