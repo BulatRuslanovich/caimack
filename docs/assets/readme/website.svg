@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="38" viewBox="-12 0 132 38" role="img" aria-label="Website">
+  <style>
+    rect { fill: #f9f8f4; stroke: #dad8d1; }
+    text { fill: #242320; }
+    @media (prefers-color-scheme: dark) {
+      rect { fill: #242422; stroke: #494943; }
+      text { fill: #f8f7f2; }
+    }
+  </style>
+  <rect x="-7.5" y="3.5" width="123" height="31" rx="15.5"/>
+  <g transform="translate(16 11) scale(.8)" fill="none" stroke="#e85130" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="10" cy="10" r="8"/><path d="M2 10h16M10 2c-5 4-5 12 0 16 5-4 5-12 0-16Z"/>
+  </g>
+  <text x="38" y="23.5" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="#1b1815">Website</text>
+</svg>
