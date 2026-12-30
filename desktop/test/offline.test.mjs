@@ -124,6 +124,21 @@ test("recent API responses replace connectivity probes without blocking recovery
   assert.equal(probe.mock.callCount(), 2);
 });
 
+test("year recap and unsaved mix survive offline restart with no downloads", async (t) => {
+  const { request, state, restart, client } = await context(t);
+  const path = "/api/me/year-recap";
+  const recap = await (await request(path, {})).json();
+  assert.equal(recap.story.firstTrack.id, track.id);
+  const mix = "/api/playlists/" + recap.playlists[0].id;
+  const detail = await (await request(mix)).json();
+  await waitFor(() => client().account.catalog.cached(mix));
+  state.online = false;
+  await restart();
+  assert.deepEqual(await (await request(path, {})).json(), recap);
+  assert.deepEqual(await (await request(mix)).json(), detail);
+  assert.equal(client().account.downloads.entries().length, 0);
+});
+
 test("offline lookup matches server limits and resolves distinct tracks in request order", async (t) => {
   const { client, request, state } = await context(t);
   const catalog = client().account.catalog;

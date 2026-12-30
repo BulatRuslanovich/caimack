@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import app.caimack.AppContainer
 import app.caimack.storage.sha256
 import app.caimack.sync.PlaybackSync
 import java.io.File
@@ -34,6 +35,23 @@ import java.io.IOException
 import java.net.HttpURLConnection.HTTP_ACCEPTED
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+@OptIn(UnstableApi::class)
+internal fun AppContainer.localRecording(item: MediaItem, version: String?): MediaItem? {
+    val localVersion = version.takeUnless { libraryCache.offline.value }
+    downloads.entry(item.mediaId)?.takeIf {
+        it.done && (localVersion == null || it.track?.mediaVersion == localVersion)
+    }?.download?.request?.let { request ->
+        return item.buildUpon()
+            .setUri(request.uri)
+            .setMimeType(request.mimeType)
+            .setCustomCacheKey(request.customCacheKey)
+            .setStreamKeys(request.streamKeys)
+            .setTag(request.id)
+            .build()
+    }
+    return null
+}
 
 @OptIn(UnstableApi::class)
 internal class StreamCache(

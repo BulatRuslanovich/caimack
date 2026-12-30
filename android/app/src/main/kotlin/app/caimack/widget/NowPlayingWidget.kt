@@ -122,6 +122,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             val container = (app as CaimackApp).container
             if (audiobook != (container.activeBookPlayer?.state?.value != null)) return
             if (!audiobook) preferences(app).edit { putLong(POSITION, positionMs); if (durationMs > 0) putLong(DURATION, durationMs) }
+            if (container.years.invitation() != null) return
             // The system merges partial updates into its cached full RemoteViews. Remove
             // transition commands first, so a progress tick cannot replay an old animation.
             settle()
@@ -137,7 +138,8 @@ class NowPlayingWidget : AppWidgetProvider() {
             val square = ComponentName(app, RecordWidget::class.java)
             val wideIds = manager.getAppWidgetIds(wide)
             val hasWide = wideIds.isNotEmpty()
-            val hasSquare = manager.getAppWidgetIds(square).isNotEmpty()
+            val squareIds = manager.getAppWidgetIds(square)
+            val hasSquare = squareIds.isNotEmpty()
             if (!hasWide && !hasSquare) return
 
             val container = (app as CaimackApp).container
@@ -150,6 +152,14 @@ class NowPlayingWidget : AppWidgetProvider() {
                 PLAYING to playback.playing, POSITION to playback.positionMs, DURATION to playback.durationMs,
             ), audiobook = true) else Snapshot(preferences(app).all)
             latestUpdate.submit(container.scope) {
+                container.years.invitation()?.let { edition ->
+                    val show = yearInvitation(app, manager, wideIds + squareIds, edition)
+                    return@submit {
+                        settleJob?.cancel()
+                        pendingSteady = null
+                        show()
+                    }
+                }
                 val cover = stored.getString(COVER, null)?.let { url ->
                     val request = ImageRequest.Builder(app).data(url).size(240).allowHardware(false).build()
                     try { (SingletonImageLoader.get(app).execute(request) as? SuccessResult)?.image?.toBitmap() }

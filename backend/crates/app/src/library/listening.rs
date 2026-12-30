@@ -17,6 +17,8 @@ use crate::recommendations::listener::EVENT_RETENTION_DAYS;
 const WEEKS: usize = EVENT_RETENTION_DAYS as usize / 7;
 const TOP: usize = 20;
 
+pub mod year;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListeningOverview {
@@ -98,16 +100,15 @@ fn monday(day: NaiveDate) -> NaiveDate {
 /// Progress reports contain a cumulative counter, not additional listening time.
 /// A start bounds one attempt; repeated reports and terminal events add no time.
 /// Keep the state across week boundaries, so a heartbeat cannot count twice.
-fn accumulate(events: &[Event], first: NaiveDate, weeks: usize) -> Vec<Totals> {
-    let mut totals: Vec<Totals> = (0..weeks).map(|_| Totals::default()).collect();
+fn increments(events: &[Event]) -> impl Iterator<Item = (&Event, Count)> {
     let mut attempts = HashMap::new();
-    for event in events {
+    events.iter().filter_map(move |event| {
         // Two attempts can share a session and, after a merge, a track ID.
         // Older reports without an attempt ID still use the start/track boundaries.
         let key = (event.session_id, event.attempt_id);
         if event.kind == 1 {
             attempts.insert(key, (event.track_id, 0, false));
-            continue;
+            return None;
         }
         let attempt = attempts.entry(key).or_insert((event.track_id, 0, false));
         if attempt.0 != event.track_id {
@@ -119,13 +120,20 @@ fn accumulate(events: &[Event], first: NaiveDate, weeks: usize) -> Vec<Totals> {
         let threshold = super::history::THRESHOLD_SECONDS.min(event.duration_seconds.saturating_sub(1).max(1));
         let play = !attempt.2 && heard >= threshold;
         attempt.2 |= play;
+        (delta > 0 || play).then_some((event, Count { plays: i32::from(play), seconds: i64::from(delta) }))
+    })
+}
+
+fn accumulate(events: &[Event], first: NaiveDate, weeks: usize) -> Vec<Totals> {
+    let mut totals: Vec<Totals> = (0..weeks).map(|_| Totals::default()).collect();
+    for (event, delta) in increments(events) {
         let day = (event.local_date - first).num_days();
         let Ok(day) = usize::try_from(day) else { continue };
         let Some(week) = totals.get_mut(day / 7) else { continue };
         let count = week.tracks.entry(event.track_id).or_default();
-        count.seconds += i64::from(delta);
-        count.plays += i32::from(play);
-        week.days[day % 7] += i64::from(delta);
+        count.seconds += delta.seconds;
+        count.plays += delta.plays;
+        week.days[day % 7] += delta.seconds;
     }
     totals
 }
@@ -146,19 +154,20 @@ fn position(ranking: &[(Uuid, Count)], id: Uuid) -> Option<usize> {
     ranking.iter().position(|(candidate, _)| *candidate == id).map(|index| index + 1)
 }
 
-pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
-    let (zone, today): (String, NaiveDate) = sqlx::query_as(
+async fn calendar(db: &PgPool, user: Uuid) -> AppResult<(String, NaiveDate)> {
+    Ok(sqlx::query_as(
         "SELECT zone, (now() AT TIME ZONE zone)::date
          FROM (SELECT COALESCE((SELECT time_zone FROM user_settings WHERE user_id=$1), 'UTC') AS zone) settings",
     )
     .bind(user)
     .fetch_one(db)
-    .await?;
-    let current = monday(today);
-    let first = current - Duration::weeks((WEEKS - 1) as i64);
+    .await?)
+}
+
+async fn retained_events(db: &PgPool, user: Uuid, zone: &str) -> AppResult<Vec<Event>> {
     // Deduplicate retries from clients predating stable event identifiers. The
     // timestamp and cumulative counter identify the same report, not a repeat play.
-    let events = sqlx::query_as::<_, Event>(
+    Ok(sqlx::query_as::<_, Event>(
         "SELECT e.session_id, e.attempt_id, e.track_id, e.type AS kind, e.occurred_at,
                 (e.occurred_at AT TIME ZONE $2)::date AS local_date,
                 e.listened_seconds, COALESCE(NULLIF(e.duration_seconds, 0), t.duration_seconds) AS duration_seconds
@@ -170,10 +179,17 @@ pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
          ORDER BY e.session_id, e.occurred_at, e.id",
     )
     .bind(user)
-    .bind(&zone)
+    .bind(zone)
     .bind(EVENT_RETENTION_DAYS)
     .fetch_all(db)
-    .await?;
+    .await?)
+}
+
+pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
+    let (zone, today) = calendar(db, user).await?;
+    let current = monday(today);
+    let first = current - Duration::weeks((WEEKS - 1) as i64);
+    let events = retained_events(db, user, &zone).await?;
     let updated_at = events.iter().map(|event| event.occurred_at).max();
     let mut totals = accumulate(&events, first, WEEKS);
     let ids: Vec<Uuid> =

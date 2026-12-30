@@ -4,6 +4,8 @@ import { digest, uuid } from "./storage.mjs";
 import { isTrack } from "./downloads.mjs";
 import { filterCatalog, searchCatalog } from "./catalog-search.mjs";
 
+export const yearRecapPath = "/api/me/year-recap";
+
 const browse =
   /^\/api\/(config|me\/(?:library(?:\/folders|\/order)?|settings)|home\/(?:feed|mixes\/(?:daily|new|top))|library\/overview|tracks(?:\/[0-9a-f-]+\/(?:lyrics|waveform))?|artists(?:\/[0-9a-f-]+(?:\/top-tracks)?)?|albums(?:\/[0-9a-f-]+)?|genres(?:\/[0-9a-f-]+\/tracks)?|playlists(?:\/(?:public|[0-9a-f-]+))?|favorites|search(?:\/(?:popular|tracks|albums|artists|genres))?|history(?:\/recent)?|recommendations\/rules)$/i;
 const entities = { album: "albums", artist: "artists", playlist: "playlists" };
@@ -154,6 +156,10 @@ export class Catalog {
   }
 
   cache(path, value) {
+    if (path === yearRecapPath) {
+      this.db.set(this.scope + "cache:" + path, value);
+      return;
+    }
     if (!browse.test(path.split("?")[0])) return;
     const key = this.scope + "cache:" + this.cacheKey(path);
     if (path === "/api/me/settings") return this.db.set(key, value);
@@ -815,6 +821,8 @@ export class Catalog {
   read(path, params, method, body, ready) {
     if (path === "/api/me/settings")
       return method === "GET" ? this.settings : undefined;
+    if (method === "POST" && path === yearRecapPath)
+      return this.cached(path) ?? { story: null, playlists: [] };
     const view = this.view();
     const q = lower(params.get("q"));
     const exact = this.cached(path + (params.size ? "?" + params : ""));

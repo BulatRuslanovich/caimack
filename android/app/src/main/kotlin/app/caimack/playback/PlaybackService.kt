@@ -652,18 +652,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun source(container: AppContainer, item: MediaItem): MediaItem {
         val version = container.tracks[item.mediaId]?.mediaVersion
-        val localVersion = version.takeUnless { container.libraryCache.offline.value }
-        container.downloads.entry(item.mediaId)?.takeIf {
-            it.done && (localVersion == null || it.track?.mediaVersion == localVersion)
-        }?.download?.request?.let { request ->
-            return item.buildUpon()
-                .setUri(request.uri)
-                .setMimeType(request.mimeType)
-                .setCustomCacheKey(request.customCacheKey)
-                .setStreamKeys(request.streamKeys)
-                .setTag(request.id)
-                .build()
-        }
+        container.localRecording(item, version)?.let { return it }
 
         val quality = container.settings.value.quality
         if (quality == ORIGINAL || item.mediaId in fellBack) {

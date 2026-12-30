@@ -58,6 +58,8 @@ export function sourceFromPath(pathname: string | null): string | null {
       return detail ? `mix:${detail}` : null;
     case "recently-played":
       return "history";
+    case "year":
+      return "recap";
     case "favorites":
     case "search":
     case "tracks":

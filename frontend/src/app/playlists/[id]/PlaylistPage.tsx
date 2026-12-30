@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { api } from "@/lib/api";
 import { playlistCoverUrl } from "@/lib/media";
 import { queries } from "@/lib/queries";
+import { useBrowserOffline } from "@/lib/useBrowserOffline";
 import { useFormat } from "@/lib/useFormat";
 import { useInvalidate } from "@/lib/useInvalidate";
 import { useAuth } from "@/contexts/AuthContext";
@@ -36,7 +37,7 @@ import { TrackSortMenu } from "@/components/TrackSortMenu";
 import { EmptyState } from "@/components/EmptyState";
 import { Query } from "@/components/Query";
 import { TrackList, type TrackSortColumn } from "@/components/TrackList";
-import { isDesktop } from "@/desktop/api";
+import { isDesktop, usePlayableTracks } from "@/desktop/api";
 import { DesktopCollectionDownload } from "@/desktop/offline";
 import { useConfirm } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,9 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
   const { t, locale } = useI18n();
   const format = useFormat();
   const { id } = detail;
+  const browserOffline = useBrowserOffline();
+  const recap = useQuery({ ...queries.yearRecap(), enabled: browserOffline });
+  const unavailable = browserOffline && recap.data?.playlists.some((mix) => mix.id === id);
   const collection = useMemo<PlaybackCollection>(() => ({ kind: "playlist", id }), [id]);
   const router = useRouter();
   const client = useQueryClient();
@@ -149,6 +153,7 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
       ].some((name) => name?.toLocaleLowerCase(locale).includes(term)),
     );
   }, [sorted, search, locale]);
+  const playable = usePlayableTracks(unavailable ? [] : displayed);
   const ids = useMemo(() => displayed.map((track) => track.id), [displayed]);
   const selection = useRowSelection(ids, JSON.stringify([id, search]));
   const { clear } = selection;
@@ -305,12 +310,12 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
       <div className="playlist-toolbar">
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <PlayAllButton
-            tracks={displayed}
+            tracks={playable}
             name={detail.name}
             collection={collection}
             className="size-14 sm:size-15"
           />
-          <ShuffleButton tracks={displayed} iconOnly />
+          <ShuffleButton tracks={playable} iconOnly />
           <LibrarySaveButton kind="playlist" id={id} />
           {isDesktop && <DesktopCollectionDownload tracks={detail.tracks} />}
           <DropdownMenu>
@@ -459,6 +464,7 @@ function PlaylistContent({ detail }: { detail: PlaylistDetail }) {
           )}
           <TrackList
             tracks={displayed}
+            playbackDisabled={unavailable}
             collection={collection}
             addedAt={detail.trackAddedAt ?? {}}
             sort={{

@@ -12,7 +12,7 @@ use reco::map::MapLayout;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 use sqlx::PgPool;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use uuid::Uuid;
 
 use super::index::EmbeddingIndex;
@@ -33,7 +33,7 @@ struct MapState {
 }
 
 #[derive(Clone, Default)]
-pub struct MapCache(Arc<Mutex<MapState>>, MapProjection);
+pub struct MapCache(Arc<Mutex<MapState>>, MapProjection, Arc<Notify>);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 pub enum MapProjection {
@@ -88,7 +88,7 @@ fn rounded(value: f32) -> f64 {
 
 impl MapCache {
     pub(super) fn new(projection: MapProjection) -> Self {
-        Self(Arc::default(), projection)
+        Self(Arc::default(), projection, Arc::default())
     }
 
     async fn layout(&self, db: &PgPool, pool: &ComputePool, index: &EmbeddingIndex) -> (Layout, bool) {
@@ -122,12 +122,32 @@ impl MapCache {
                     tracing::error!(?error, "Cannot rebuild music map; keeping the previous layout");
                 }
             }
+            cache.2.notify_waiters();
         });
         (state.layout.clone(), true)
     }
 }
 
 impl Recommendations {
+    /// The recap needs geometry only, without loading every title and cover in the catalog.
+    pub(crate) async fn recap_layout(&self) -> Arc<MapLayout> {
+        if !self.enabled {
+            return Arc::default();
+        }
+        // The story is fetched once. Give the background loader a short chance to
+        // read persisted coordinates on cold start, without waiting for a full rebuild.
+        let ready = self.map_3d.2.notified();
+        let (layout, updating) = self.map_3d.layout(&self.db, &self.map_compute, &self.index).await;
+        if updating
+            && layout.points.is_empty()
+            && self.index.library().generation != 0
+            && tokio::time::timeout(std::time::Duration::from_millis(450), ready).await.is_ok()
+        {
+            return self.map_3d.0.lock().await.layout.points.clone();
+        }
+        layout.points
+    }
+
     pub async fn map(&self, user: Uuid, projection: MapProjection) -> AppResult<LibraryMapDto> {
         let cache = match projection {
             MapProjection::TwoD => &self.map,

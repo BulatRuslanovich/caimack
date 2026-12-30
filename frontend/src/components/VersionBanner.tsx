@@ -3,27 +3,22 @@
 "use client";
 
 import { usePageVisible } from "@/lib/useMotionVisibility";
-import { onlineManager, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { TriangleAlert, X } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useT } from "@/contexts/I18nContext";
 import { useDesktopOffline } from "@/desktop/api";
 import { BACKGROUND_REFRESH_MS, queries } from "@/lib/queries";
+import { useBrowserOffline } from "@/lib/useBrowserOffline";
 import { Button } from "./ui/button";
-
-const subscribeToOnline = (listener: () => void) => onlineManager.subscribe(listener);
 
 export function VersionBanner() {
   const offline = useDesktopOffline();
-  const online = useSyncExternalStore(
-    subscribeToOnline,
-    () => onlineManager.isOnline() && navigator.onLine,
-    () => true,
-  );
+  const browserOffline = useBrowserOffline();
   const client = process.env.APP_VERSION;
   const [dismissedVersion, setDismissedVersion] = useState<string | null>();
 
-  if (!client || offline || !online) return null;
+  if (!client || offline || browserOffline) return null;
 
   return (
     <ConnectedVersionBanner

@@ -18,6 +18,7 @@
 @import "./styles/backdrop.css" layer(components);
 @import "./styles/player-effects.css" layer(components);
 @import "./styles/recap.css" layer(components);
+@import "./styles/year.css" layer(components);
 @import "./styles/lean-back.css" layer(components);
 @import "./styles/home.css";
 @import "./styles/ambient.css" layer(components);

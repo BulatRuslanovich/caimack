@@ -308,6 +308,51 @@ export interface Recap {
   newArtistPicks: Artist[];
 }
 
+export interface YearSong {
+  track: Track;
+  plays: number;
+  firstDate: string;
+}
+
+export interface YearStory {
+  year: number;
+  fromDate: string;
+  toDate: string;
+  firstTrack: Track;
+  firstDate: string;
+  listenedSeconds: number;
+  distinctTracks: number;
+  distinctArtists: number;
+  distinctGenres: number;
+  topTracks: YearSong[];
+  topArtists: {
+    artist: Artist;
+    listenedSeconds: number;
+    days: number;
+    topTrack: Track;
+    monthSeconds: number[];
+  }[];
+  topAlbums: { album: Album; plays: number; track: Track }[];
+  topGenres: string[];
+  decade: number | null;
+  listeningAge: number | null;
+  daySeconds: number[];
+  busiestDay: string;
+  streak: number;
+  galaxy: {
+    position: [number, number, number];
+    plays: number;
+    months: number;
+    artist: string;
+    favorite: boolean;
+  }[];
+}
+
+export interface YearRecap {
+  story: YearStory | null;
+  playlists: { year: number; id: string; trackCount: number; hasCover: boolean }[];
+}
+
 export interface ListeningOverview {
   updatedAt: string | null;
   timeZone: string;

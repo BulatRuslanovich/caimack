@@ -13,7 +13,56 @@ import { ApiError } from "./http";
 import { WAVEFORM_VERSION } from "./waveform";
 import { invalidateScopes, navigationPrefetch, prefetchRouteData, queries } from "./queries";
 import { CARD_PAGE_SIZE } from "./pageSizes";
-import type { Album, LibraryMap, Paged } from "./types";
+import type { Album, LibraryMap, Paged, YearRecap, YearStory } from "./types";
+
+it("keeps the annual mix list per account after the cached story expires", async () => {
+  const saved = new Map<string, Response>();
+  const cache = {
+    put: async (key: string, value: Response) => saved.set(key, value),
+    match: async (key: string) => saved.get(key)?.clone(),
+  };
+  const caches = { open: async () => cache };
+  const signedIn = (id: string) => ({
+    cookie: "ms_session=" + btoa(JSON.stringify({ id, username: id })),
+  });
+  const data: YearRecap = {
+    story: { year: 2026 } as YearStory,
+    playlists: [{ year: 2026, id: "mix", trackCount: 2, hasCover: true }],
+  };
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 22));
+  vi.stubGlobal("window", { caches });
+  vi.stubGlobal("caches", caches);
+  vi.stubGlobal("navigator", { onLine: true });
+  vi.stubGlobal("document", signedIn("alice"));
+  const recap = vi.spyOn(api, "yearRecap").mockResolvedValue(data);
+  const mix = vi.spyOn(api, "playlist").mockRejectedValue(new TypeError("disconnected"));
+  const client = new QueryClient();
+  const load = () => {
+    client.clear();
+    return client.fetchQuery(queries.yearRecap());
+  };
+  try {
+    expect(await load()).toEqual(data);
+    expect(mix).toHaveBeenCalledWith("mix", expect.any(AbortSignal));
+    vi.stubGlobal("navigator", { onLine: false });
+    vi.setSystemTime(new Date(2027, 0, 15));
+    expect(await load()).toEqual(data);
+    vi.stubGlobal("document", signedIn("bob"));
+    expect(await load()).toEqual({ story: null, playlists: [] });
+    vi.stubGlobal("document", signedIn("alice"));
+    vi.setSystemTime(new Date(2027, 1, 1));
+    expect(await load()).toEqual({ ...data, story: null });
+    expect(recap).toHaveBeenCalledTimes(1);
+    expect(mix).toHaveBeenCalledTimes(1);
+  } finally {
+    client.clear();
+    mix.mockRestore();
+    recap.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 describe("library navigation cache", () => {
   it("counts two characters in the same way as the catalog", () => {
@@ -346,6 +395,7 @@ describe("favorite cache invalidation", () => {
       queries.history({ page: 1 }).queryKey,
       queries.recentlyPlayed({ page: 1 }).queryKey,
       queries.duplicates().queryKey,
+      queries.yearRecap().queryKey,
       queries.recap().queryKey,
       queries.homeFeed().queryKey,
       queries.homeMix("daily").queryKey,

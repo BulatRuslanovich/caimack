@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
         (application as CaimackApp).container.refreshDownloadMetadata()
         (application as CaimackApp).container.refreshLibraryConnection()
         (application as CaimackApp).container.updates.check()
+        (application as CaimackApp).container.years.refresh()
     }
 
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(Appearance.localized(newBase))
@@ -104,6 +105,10 @@ class MainActivity : ComponentActivity() {
 
     private fun openFromNotification(intent: Intent) {
         val container = (application as CaimackApp).container
+        if (intent.action == YearRecaps.WIDGET_ACTION) {
+            container.years.open.value = intent.getStringExtra(YearRecaps.INVITATION)
+            container.years.refresh()
+        }
         if (intent.getStringExtra(Background.EXTRA_OPEN) == Background.OPEN_RECAP) {
             container.openRecap.value = true
         }

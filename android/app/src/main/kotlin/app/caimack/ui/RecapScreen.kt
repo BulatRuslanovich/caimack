@@ -54,7 +54,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
@@ -75,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.caimack.R
 import app.caimack.api.Recap
 import app.caimack.api.RecapTrack
+import app.caimack.api.Track
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -82,7 +82,14 @@ import kotlin.math.abs
 
 private const val RECAP = "recap"
 private const val HOLD_MS = 250L
-private class RecapSlide(val scene: RecapScene, val durationMs: Int = 9000, val content: @Composable () -> Unit)
+internal class RecapSlide(
+    val scene: RecapScene,
+    val durationMs: Int = 9000,
+    val preview: Track? = null,
+    val waitForAnswer: Boolean = false,
+    val record: Int = 0,
+    val content: @Composable () -> Unit,
+)
 
 @Composable
 fun RecapBanner() {
@@ -153,7 +160,12 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
         recap.topTracks.firstOrNull { it.plays >= 3 && !container.favorites.isFavorite(it.track) }?.track?.id
     }
     val slides = recapSlides(recap, recap.topTracks.firstOrNull { it.track.id == repeatId })
-    var index by remember(recap.year, recap.month) { mutableIntStateOf(0) }
+    StoryPlayer(slides, onClose)
+}
+
+@Composable
+internal fun StoryPlayer(slides: List<RecapSlide>, onClose: () -> Unit, annual: Boolean = false, onReplay: () -> Unit = {}) {
+    var index by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     var held by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -161,12 +173,13 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
     val last = slides.lastIndex
     val current = index.coerceAtMost(last)
     val slide = slides[current]
-    val progress = remember(slide.scene) { mutableFloatStateOf(0f) }
+    val progress = remember(current) { mutableFloatStateOf(0f) }
     val go: (Int) -> Unit = { step -> index = (index.coerceAtMost(last) + step).coerceIn(0, last) }
     val latestGo by rememberUpdatedState(go)
 
-    LaunchedEffect(current, paused, held, dragging, lifecycle) {
-        if (paused || held || dragging || current == last || lifecycle != Lifecycle.State.RESUMED) return@LaunchedEffect
+    val playing = !paused && !held && !dragging && lifecycle == Lifecycle.State.RESUMED
+    LaunchedEffect(current, playing, slide.waitForAnswer) {
+        if (!playing || current == last || slide.waitForAnswer) return@LaunchedEffect
         // The story clock also works when reduced motion disables transition animations.
         val duration = slide.durationMs * 1_000_000L
         val start = withFrameNanos { it } - (progress.floatValue * duration).toLong()
@@ -183,11 +196,13 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
     SideEffect {
         window?.let { dialog ->
             WindowCompat.getInsetsController(dialog, view).apply {
-                isAppearanceLightStatusBars = colors.paper.luminance() > 0.5f
+                isAppearanceLightStatusBars = colors.paper.luminance() > (if (annual) .39f else .5f)
                 isAppearanceLightNavigationBars = isAppearanceLightStatusBars
             }
         }
     }
+    val motion = !annual || systemMotionEnabled()
+    val animation = if (!motion || (paused && progress.floatValue == 0f)) remember { mutableFloatStateOf(1f) } else progress
     CompositionLocalProvider(LocalRecapColors provides colors) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF171120), contentColor = colors.ink) {
             Box(contentAlignment = Alignment.Center) {
@@ -195,7 +210,8 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                     Modifier
                         .widthIn(max = 520.dp)
                         .fillMaxSize()
-                        .recapPaper(colors, slide.scene.groovesX, slide.scene.groovesY)
+                        .then(if (annual) Modifier.yearPaper(remember { YearArt.Animated(1536) }, slide, current, animation)
+                            else Modifier.recapPaper(colors, slide.scene.groovesX, slide.scene.groovesY))
                         .safeDrawingPadding()
                         .padding(horizontal = 24.dp, vertical = 10.dp),
                 ) {
@@ -214,7 +230,10 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.recap_title), style = Type.heading, modifier = Modifier.weight(1f))
+                        Text(stringResource(if (annual) R.string.year_title else R.string.recap_title), style = Type.heading, modifier = Modifier.weight(1f))
+                        if (annual) {
+                            YearSound(current, slide, playing)
+                        }
                         RecapIconButton(
                             if (paused) Lucide.Play else Lucide.Pause,
                             stringResource(if (paused) R.string.recap_resume else R.string.recap_pause),
@@ -223,7 +242,9 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                     }
 
                     AnimatedContent(
-                        targetState = current,
+                        // Keep the outgoing slide on its own clock until it has faded away.
+                        targetState = current to animation,
+                        contentKey = { it.first },
                         modifier = Modifier.weight(1f).fillMaxWidth()
                             .pointerInput(Unit) {
                                 var distance = 0f
@@ -239,10 +260,12 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                             }
                             .pointerInput(Unit) {
                                 awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    // Observe unconsumed taps after the buttons. The up helper
+                                    // checks Final itself, so starting there can skip the release.
+                                    val down = awaitFirstDown()
                                     held = true
                                     val up = try {
-                                        waitForUpOrCancellation(PointerEventPass.Final)
+                                        waitForUpOrCancellation()
                                     } finally {
                                         held = false
                                     }
@@ -258,12 +281,13 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                             },
                         transitionSpec = { (fadeIn(tween(320)) + slideInVertically(tween(320)) { it / 48 }) togetherWith fadeOut(tween(150)) },
                         label = "recap slide",
-                    ) { shown ->
+                    ) { (shown, slideProgress) ->
                         slides.getOrNull(shown)?.let { item ->
-                            CompositionLocalProvider(LocalRecapColors provides item.scene.colors) {
+                            CompositionLocalProvider(LocalRecapColors provides item.scene.colors, LocalYearProgress provides slideProgress) {
                                 Column(
                                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                                    horizontalAlignment = if (annual) Alignment.CenterHorizontally else Alignment.Start,
                                 ) { item.content() }
                             }
                         }
@@ -279,7 +303,10 @@ private fun RecapStory(recap: Recap, onClose: () -> Unit) {
                                 liveRegion = LiveRegionMode.Polite
                             },
                         )
-                        if (current == last) RecapIconButton(Lucide.History, stringResource(R.string.recap_again), outline = true) { index = 0 }
+                        if (current == last) RecapIconButton(Lucide.History, stringResource(R.string.recap_again), outline = true) {
+                            onReplay()
+                            index = 0
+                        }
                         RecapIconButton(Lucide.ChevronLeft, stringResource(R.string.recap_previous), outline = true, enabled = current > 0) { go(-1) }
                         RecapIconButton(Lucide.ChevronRight, stringResource(R.string.recap_next), outline = true, enabled = current < last) { go(1) }
                     }

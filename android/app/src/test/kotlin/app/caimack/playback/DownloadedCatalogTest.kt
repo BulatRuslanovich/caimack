@@ -37,6 +37,34 @@ class DownloadedCatalogTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun `unsaved year mix retains unavailable members in order across an offline restart`() {
+        val directory = java.nio.file.Files.createTempDirectory("year-mix").toFile()
+        val account = "server|alice"
+        var owner = account
+        val songs = listOf(track("first"), track("local"), track("last"))
+        var downloads = listOf(songs[1])
+        fun catalog() = DownloadedCatalog(directory, json, { "http://downloads/" }, { downloads }, { null }, { owner })
+        val recap = YearRecap(playlists = listOf(YearPlaylist(2026, "year", songs.size, true)))
+        try {
+            val first = catalog()
+            first.remember(recap, account)
+            first.remember(PlaylistDetail("year", "2026", ownerId = "alice", tracks = songs), account)
+            repeat(2) {
+                val restored = catalog()
+                assertEquals(recap, restored.yearRecap())
+                val data = LibraryCache.merge(restored.localSnapshot(), emptyMap())
+                val mix = json.decodeFromJsonElement<PlaylistDetail>(read("playlists/year", data))
+                assertEquals(songs.map { it.id }, mix.tracks.map { it.id })
+                assertTrue(data.getValue("savedLibrary").jsonArray.isEmpty())
+                downloads = emptyList()
+            }
+            owner = "server|bob"
+            first.remember(recap, account)
+            assertNull(first.yearRecap())
+            assertNull(first.playlist("year"))
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun `downloaded artist discography contains only local albums and their tracks in order`() {
         val data = DownloadedCatalog.snapshot(json, listOf(track("second", number = 2), track("first"), track("third", "other")), emptyList())
         val artist = json.decodeFromJsonElement<ArtistDetail>(read("artists/artist", data))

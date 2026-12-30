@@ -2,7 +2,7 @@
 
 "use client";
 
-import { isDesktop, useDesktopUnavailable } from "@/desktop/api";
+import { canPlayLocally, isDesktop, useDesktopUnavailable } from "@/desktop/api";
 import { DownloadBadge } from "@/desktop/offline";
 
 import { useT } from "@/contexts/I18nContext";
@@ -67,6 +67,7 @@ interface TrackTableSort {
 
 interface TrackListProps {
   tracks: Track[];
+  playbackDisabled?: boolean;
   collection?: PlaybackCollection;
   showCover?: boolean;
   showAlbum?: boolean;
@@ -133,6 +134,7 @@ function rowGridFor(
 
 export function TrackList({
   tracks,
+  playbackDisabled = false,
   collection,
   showCover = true,
   showAlbum = true,
@@ -232,7 +234,7 @@ export function TrackList({
   const play = useCallback(
     (index: number) => {
       const track = tracks[index];
-      if (!track) return;
+      if (!track || playbackDisabled || !canPlayLocally(track.id)) return;
 
       if (currentTrackIdRef.current === track.id) {
         actions.toggle();
@@ -241,7 +243,7 @@ export function TrackList({
       if (collection) actions.playQueue(tracks, index, { collection });
       else actions.playQueue(tracks, index);
     },
-    [actions, collection, tracks],
+    [actions, collection, playbackDisabled, tracks],
   );
 
   const focusRow = (index: number) => {
@@ -346,6 +348,7 @@ export function TrackList({
       <TrackRow
         key={keys[index]}
         entryId={keys[index]}
+        playbackDisabled={playbackDisabled}
         track={track}
         index={index}
         focused={index === Math.min(focused, tracks.length - 1)}
@@ -540,6 +543,7 @@ function TrackColumnHeader({
 
 interface TrackRowProps {
   entryId: string;
+  playbackDisabled: boolean;
   track: Track;
   index: number;
   grid: string;
@@ -582,6 +586,7 @@ function SortableTrackRow(props: TrackRowProps) {
 
 const TrackRowContent = memo(function TrackRowContent({
   track,
+  playbackDisabled,
   index,
   grid,
   sortable,
@@ -615,7 +620,7 @@ const TrackRowContent = memo(function TrackRowContent({
 }: TrackRowProps & { drag?: ReturnType<typeof useSortable> }) {
   const t = useT();
   const format = useFormat();
-  const unavailable = useDesktopUnavailable(track.id);
+  const unavailable = useDesktopUnavailable(track.id) || playbackDisabled;
   const play = () => {
     if (!unavailable) onPlay(index);
   };

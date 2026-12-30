@@ -155,6 +155,7 @@
     grid-area: 1 / 2;
   }
 
+  .home-listening-stage > .year-banner,
   .home-recent {
     grid-column: 1 / -1;
   }

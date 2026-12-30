@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 let shellCachePromise: Promise<void> | null = null;
-const audiobookShells = new Map<string, Promise<void>>();
+const pageShells = new Map<string, Promise<void>>();
 
 export async function clearStreamCache(): Promise<void> {
   shellCachePromise = null;
-  audiobookShells.clear();
+  pageShells.clear();
   if ("caches" in window) {
     await Promise.all([
       caches.delete("caimack-shell-v1"),
@@ -51,12 +51,17 @@ export function cacheAppShell(): Promise<void> {
   return shellCachePromise;
 }
 
-export function cacheAudiobookShell(path: string): Promise<void> {
-  if (process.env.NEXT_PUBLIC_CAIMACK_DESKTOP === "1" || !("serviceWorker" in navigator)) {
+export function cachePageShell(path: string): Promise<void> {
+  if (
+    process.env.NEXT_PUBLIC_CAIMACK_DESKTOP === "1" ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !navigator.onLine
+  ) {
     return Promise.resolve();
   }
 
-  const existing = audiobookShells.get(path);
+  const existing = pageShells.get(path);
   if (existing) return existing;
   const shell = (async () => {
     const request = new Request(path, {
@@ -69,7 +74,7 @@ export function cacheAudiobookShell(path: string): Promise<void> {
       response.redirected ||
       !response.headers.get("Content-Type")?.includes("text/html")
     ) {
-      throw new Error("Audiobook page unavailable");
+      throw new Error("Page unavailable");
     }
     const html = new DOMParser().parseFromString(await response.clone().text(), "text/html");
     const assets = [...html.querySelectorAll("script[src], link[rel=stylesheet], link[as=script]")]
@@ -81,10 +86,10 @@ export function cacheAudiobookShell(path: string): Promise<void> {
     const cache = await caches.open("caimack-shell-v1");
     await cache.put(request, response);
   })().catch(() => {
-    audiobookShells.delete(path);
+    pageShells.delete(path);
   });
 
-  audiobookShells.set(path, shell);
+  pageShells.set(path, shell);
   return shell;
 }
 

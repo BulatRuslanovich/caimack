@@ -29,7 +29,7 @@ import {
   type Audiobook,
   type AudiobookProgress,
 } from "@/lib/audiobooks";
-import { cacheAudiobookShell } from "@/lib/serviceWorker";
+import { cachePageShell } from "@/lib/serviceWorker";
 import { useAudiobookCatalog } from "@/lib/useAudiobookCatalog";
 import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
@@ -879,8 +879,8 @@ export const AudiobookProvider = memo(function AudiobookProvider({
       await import("@/components/audiobooks/AudiobookPlayer");
       abort.signal.throwIfAborted();
       await Promise.all([
-        cacheAudiobookShell(audiobookCatalogHref),
-        cacheAudiobookShell(audiobookHref(book.id)),
+        cachePageShell(audiobookCatalogHref),
+        cachePageShell(audiobookHref(book.id)),
         downloadAudiobook(scope, book, abort.signal, (percent) => {
           if (percent === displayedPercent) return;
           displayedPercent = percent;

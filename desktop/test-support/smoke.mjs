@@ -464,6 +464,32 @@ try {
       "offline pause from " + selector,
     );
   }
+  await until(
+    () => evaluate("!!document.querySelector('.year-banner .year-archive a')"),
+    "unsaved annual playlist after an offline restart",
+  );
+  await evaluate("document.querySelector('.year-archive a').click()");
+  await until(
+    () =>
+      evaluate(`(() => {
+      const rows = document.querySelectorAll("main [data-row]");
+      return rows.length === 2 &&
+        rows[0].textContent.includes("Catalog track 2") &&
+        rows[0].classList.contains("opacity-55") && !!rows[0].querySelector("button:disabled") &&
+        rows[1].textContent.includes("Offline Track") && !rows[1].classList.contains("opacity-55");
+    })()`),
+    "both annual playlist rows in order with only the missing track disabled",
+  );
+  const toggleMix = () =>
+    evaluate("document.querySelector('.playlist-toolbar button').click()");
+  await toggleMix();
+  await until(playing, "playing a year mix with an unavailable first track");
+  await toggleMix();
+  await until(
+    () =>
+      evaluate("[...document.querySelectorAll('audio')].every(a => a.paused)"),
+    "pausing the offline year mix",
+  );
   await evaluate("document.querySelector('a[href=\"/downloads\"]').click()");
   await until(
     () =>

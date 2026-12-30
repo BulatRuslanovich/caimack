@@ -41,14 +41,15 @@ import kotlinx.coroutines.withContext
 internal fun RecapPosterActions(
     title: String,
     year: Int,
-    month: Int,
+    month: Int?,
     facts: List<Pair<String, String>>,
+    period: String? = null,
     playButton: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf(false) }
-    val fileName = "caimack-%04d-%02d.png".format(Locale.ROOT, year, month)
+    val fileName = if (month == null) "caimack-$year.png" else "caimack-%04d-%02d.png".format(Locale.ROOT, year, month)
 
     fun export(share: Boolean) {
         if (exporting) return
@@ -56,7 +57,7 @@ internal fun RecapPosterActions(
         scope.launch {
             try {
                 val intent = withContext(Dispatchers.IO) {
-                    val bitmap = renderRecapPoster(context, title, year, facts)
+                    val bitmap = renderRecapPoster(context, title, year, facts, period)
                     try {
                         if (share) {
                             val root = File(context.cacheDir, "share/recap").apply { mkdirs() }
@@ -91,12 +92,12 @@ internal fun RecapPosterActions(
     }
 }
 
-internal fun renderRecapPoster(context: Context, title: String, year: Int, facts: List<Pair<String, String>>): Bitmap {
+internal fun renderRecapPoster(context: Context, title: String, year: Int, facts: List<Pair<String, String>>, period: String? = null): Bitmap {
     val width = ShareFormat.Story.width
     val height = ShareFormat.Story.height
     val bitmap = createBitmap(width, height)
     val canvas = Canvas(bitmap)
-    val colors = RecapScene.Summary.colors
+    val colors = if (period == null) RecapScene.Summary.colors else RecapScene.Year.colors
     val ink = colors.ink.toArgb()
     canvas.drawColor(colors.paper.toArgb())
     val groove = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -117,7 +118,11 @@ internal fun renderRecapPoster(context: Context, title: String, year: Int, facts
     canvas.drawText(year.toString(), width - inset - header.measureText(year.toString()), 130f, header)
 
     fun text(value: String, y: Float, size: Float, font: Typeface, lines: Int): Float {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; typeface = font; textSize = size }
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (period != null && font == display) YearArt.LILAC else ink
+            typeface = font
+            textSize = size
+        }
         val layout = StaticLayout.Builder.obtain(value, 0, value.length, paint, textWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setMaxLines(lines)
             .setEllipsize(TextUtils.TruncateAt.END).build()
@@ -125,6 +130,12 @@ internal fun renderRecapPoster(context: Context, title: String, year: Int, facts
         return layout.height.toFloat()
     }
 
+    if (period != null) {
+        YearArt().rings(canvas, width * .38f, height + 675f, width * 1.51f, -6f, .52f)
+        header.color = YearArt.LILAC
+        header.textSize = 46f
+        canvas.drawText(period, inset.toFloat(), height - 275f, header)
+    }
     var y = 250f + text(title, 250f, 90f, display, 3) + 60f
     facts.forEach { (label, value) ->
         canvas.drawLine(inset.toFloat(), y, (width - inset).toFloat(), y, line)

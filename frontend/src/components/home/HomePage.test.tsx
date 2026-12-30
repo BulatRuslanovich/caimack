@@ -45,7 +45,8 @@ vi.mock("@/components/PageHeader", () => ({
     </section>
   ),
 }));
-vi.mock("./RadioHero", () => ({ RadioHero: () => null }));
+vi.mock("./RadioHero", () => ({ RadioHero: () => <section className="radio-hero" /> }));
+vi.mock("./YearBanner", () => ({ YearBanner: () => <section className="year-banner" /> }));
 vi.mock("./RecapBanner", () => ({ RecapBanner: () => null }));
 
 function book(id: string, updatedAtMs?: number, completed = false): Audiobook {
@@ -127,6 +128,13 @@ function render(blocks: HomeBlock[], books: Audiobook[]) {
     </QueryClientProvider>,
   );
 }
+
+it("places the annual recap and playlist directly under radio, with an empty-feed fallback", () => {
+  const html = render([block("newArrivals")], []);
+  expect(html).toContain('class="radio-hero"></section><section class="year-banner"');
+  expect(html.match(/year-banner/g)).toHaveLength(1);
+  expect(render([], []).match(/year-banner/g)).toHaveLength(1);
+});
 
 it("shows only the most recent unfinished audiobook immediately after fresh arrivals", () => {
   const newAlbums: HomeBlock = {

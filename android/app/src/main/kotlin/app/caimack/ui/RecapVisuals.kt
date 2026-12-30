@@ -36,6 +36,10 @@ import kotlin.math.max
 internal data class RecapColors(val paper: Color, val ink: Color, val accent: Color)
 
 internal enum class RecapScene(paper: Long, ink: Long, accent: Long, val groovesX: Float = 1f, val groovesY: Float = 0.9f) {
+    Year(0xFF121019, 0xFFFCFAFF, 0xFFB9AFFF),
+    Galaxy(0xFF121019, 0xFFFCFAFF, 0xFFB9AFFF),
+    Lavender(0xFFBCB2FF, 0xFF17121F, 0xFF423265),
+    Mint(0xFFB7F4D0, 0xFF17121F, 0xFF124936),
     Intro(0xFFDBC9F5, 0xFF302043, 0xFF693B83),
     Time(0xFFDCF4C2, 0xFF293D25, 0xFF35592E, groovesY = 0.36f),
     Artist(0xFFFFCABB, 0xFF4A222D, 0xFF912D4F, 0.08f, 0.32f),

@@ -18,10 +18,12 @@ class CaimackApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         container.scope.launch { container.restore() }
         container.connect.start()
+        container.years.start()
         app.caimack.widget.observeWidgetPlayback(this, container)
         getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : android.net.ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: android.net.Network) {
+                    container.years.refresh()
                     container.libraryCache.networkChanged()
                     container.refreshDownloadMetadata()
                     container.refreshLibraryConnection()
