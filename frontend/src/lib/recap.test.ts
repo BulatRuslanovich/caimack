@@ -72,6 +72,7 @@ describe("recap", () => {
         p.first,
         p.minutes,
         p.scale,
+        p.question,
         p.hit,
         p.ranking,
         p.race,
@@ -80,28 +81,42 @@ describe("recap", () => {
         p.era,
         p.calendar,
         p.galaxy,
+        p.finale,
       ].filter((track): track is Track => !!track);
     const plan = yearPreviews(story, [copy, ...tracks], "0");
     const played = clips(plan);
-    expect(played).toHaveLength(13);
-    expect(new Set(played.map((t) => t.id)).size).toBe(13);
+    expect(played).toHaveLength(14);
+    expect(new Set(played.map((t) => t.id)).size).toBe(14);
     expect(played).not.toContain(copy);
     expect(plan.first).toBe(tracks[1]);
     expect(plan.hit).toBe(tracks[0]);
     expect(plan.records.map((t) => t?.albumId)).toEqual(["0", "1"]);
     expect(yearPreviews(story, []).opening).toBe(plan.opening);
-    const offline = yearPreviews(
-      { ...story, firstTrack: tracks[0] },
-      tracks,
-      "0",
-      (id) => id === "0" || id === "2",
+    const asking = yearPreviews(story, tracks);
+    expect(clips(asking)).toHaveLength(14);
+    expect(played).not.toContain(asking.question);
+    expect(asking.quiz.choices.map(({ track }) => track)).not.toContain(asking.question);
+    expect(clips(asking).slice(5)).toEqual(played.slice(5));
+
+    // Even when the first play was also the hit, use only safe downloads until the reveal.
+    const partial = { ...story, firstTrack: tracks[0] };
+    const available = (id: string) => id === "0" || id === "2";
+    expect(clips(yearPreviews(partial, tracks, undefined, available))).toEqual(
+      Array(14).fill(tracks[2]),
     );
-    expect(offline.first).toBeUndefined();
-    expect(
-      clips(offline)
-        .map((t) => t.id)
-        .sort(),
-    ).toEqual(["0", "2"]);
+    const offline = yearPreviews(partial, tracks, "0", available);
+    expect(clips(offline)).toHaveLength(14);
+    expect(clips(offline).every((track) => available(track.id))).toBe(true);
+    expect(offline.hit).toBe(tracks[0]);
+    expect(clips(yearPreviews(story, tracks, "0", () => false))).toEqual([]);
+    const single = yearPreviews(
+      { ...partial, topTracks: story.topTracks.slice(0, 1) },
+      [],
+      undefined,
+      (id) => id === "0",
+    );
+    expect(single.opening).toBe(tracks[0]);
+    expect(single.finale).toBe(tracks[0]);
 
     const tied = { ...story, topTracks: story.topTracks.map((song) => ({ ...song, plays: 10 })) };
     expect(yearPreviews(tied, tracks).hit).toBeUndefined();

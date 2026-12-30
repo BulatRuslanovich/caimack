@@ -12,8 +12,7 @@ export function yearQuiz(songs: YearSong[], answer?: string) {
   return { winners, hit, choices, playable: choices.length >= 4 };
 }
 
-// Keep the first play and quiz answer exclusive to their own slides. Allocate all
-// the records at once so flipping a sleeve never changes another slide's music.
+// Prefer distinct songs across the whole story, including every sleeve in the stack.
 export function yearPreviews(
   story: YearStory,
   playlist: Track[],
@@ -37,14 +36,14 @@ export function yearPreviews(
   };
   const winner = quiz.hit.track;
   reserve(winner);
-  const hit = (!quiz.playable || answer) && playable(winner.id) ? winner : undefined;
+  const asking = quiz.playable && !answer;
   const tied = quiz.playable
     ? quiz.winners
         .map(({ track }) => track)
         .filter(reserve)
         .filter(({ id }) => playable(id))
     : [];
-  const first = playable(firstTrack.id) && reserve(firstTrack) ? firstTrack : undefined;
+  const firstPlay = playable(firstTrack.id) && reserve(firstTrack) ? firstTrack : undefined;
 
   // The mix may arrive mid-story. Append it after the tracks already in the recap.
   const pool = [
@@ -53,18 +52,28 @@ export function yearPreviews(
     ...topAlbums.map(({ track }) => track),
     ...playlist,
   ].filter((track) => playable(track.id) && reserve(track));
+  // Cycle through a short history or partial download without giving away the quiz.
+  const safe = firstPlay ? [...pool, firstPlay] : [...pool];
+  const rotation = [...safe];
+  if (!asking) {
+    if (playable(winner.id)) rotation.push(winner);
+    rotation.push(...tied);
+  }
+  let repeats = quiz.playable && safe.length ? safe : rotation;
+  let cursor = 0;
   function take(matches: (track: Track) => boolean = () => true) {
     const index = pool.findIndex(matches);
     return index < 0 ? undefined : pool.splice(index, 1)[0];
   }
-  const afterQuiz = () => take() ?? (answer ? tied.shift() : undefined);
-  const record = (i: number) => {
-    const item = topAlbums[i];
-    return item && take((track) => track.albumId === item.album.id || track.id === item.track.id);
-  };
-  const leadRecord = record(0);
+  const background = () =>
+    take() ?? (repeats.length ? repeats[cursor++ % repeats.length] : undefined);
+
+  const opening = background();
+  const sleeves = topAlbums.map((item) =>
+    take((track) => track.albumId === item.album.id || track.id === item.track.id),
+  );
   const artist = topArtists[0];
-  const performer =
+  const artistSong =
     artist &&
     take(
       (track) =>
@@ -72,20 +81,31 @@ export function yearPreviews(
         track.id === artist.topTrack.id ||
         !!track.artists?.some(({ id }) => id === artist.artist.id),
     );
-  const opening = take();
-  const ranking = topTracks.length > 1 ? afterQuiz() : undefined;
+  const first = firstPlay ?? background();
+  const minutes = background();
+  const scale = background();
+  if (!asking) pool.push(...tied);
+  const hit = asking ? undefined : playable(winner.id) ? winner : background();
+  repeats = rotation;
+  cursor = 0;
+  const ranking = topTracks.length > 1 ? background() : undefined;
   const race =
     topArtists.length > 1
-      ? (take(({ id }) => id === topArtists[1].topTrack.id) ?? afterQuiz())
+      ? (take(({ id }) => id === topArtists[1].topTrack.id) ?? background())
       : undefined;
-  const records = topAlbums.map((_, i) => (i === 0 ? leadRecord : record(i)));
-  const minutes = take();
-  const scale = take();
-  const era = story.decade || story.topGenres.length ? afterQuiz() : undefined;
-  const calendar = afterQuiz();
-  const galaxy = story.galaxy.length ? afterQuiz() : undefined;
+  const performer = artist ? (artistSong ?? background()) : undefined;
+  const records = sleeves.map((song) => song ?? background());
+  const era = story.decade || story.topGenres.length ? background() : undefined;
+  const calendar = background();
+  const galaxy = story.galaxy.length ? background() : undefined;
+  const finale = background();
+  // Allocate last so answering the question doesn't reshuffle later slides.
+  const question = asking
+    ? (take(({ id }) => !quiz.choices.some(({ track }) => track.id === id)) ?? background())
+    : undefined;
   return {
     quiz,
+    question,
     hit,
     first,
     records,
@@ -98,6 +118,7 @@ export function yearPreviews(
     era,
     calendar,
     galaxy,
+    finale,
   };
 }
 

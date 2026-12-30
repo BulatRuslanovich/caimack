@@ -16,12 +16,10 @@ export function YearSound({
   scene,
   track,
   seconds,
-  onHeard,
 }: {
   scene: string;
   track?: Track;
   seconds: number;
-  onHeard: (id: string) => void;
 }) {
   const { isPlaying, muted, volume } = usePlayerState();
   const player = usePlayerActions();
@@ -31,16 +29,6 @@ export function YearSound({
   const silent = quiet || isPlaying || volume === 0;
   const audio = useRef<AudioContext | null>(null);
   const preview = useRef<HTMLAudioElement | null>(null);
-  const started = useRef(false);
-  const rememberClip = useEffectEvent(onHeard);
-  // Commit only on departure. Pausing, buffering and toggling sound stay in the same visit.
-  useEffect(() => {
-    const id = track?.id;
-    return () => {
-      if (id && started.current) rememberClip(id);
-      started.current = false;
-    };
-  }, [scene, track?.id]);
   const unavailable = useDesktopUnavailable(track?.id ?? "");
   const browserOffline = useBrowserOffline();
   const src =
@@ -79,7 +67,6 @@ export function YearSound({
       fade.gain.value = 0;
     };
     clip.onplaying = () => {
-      started.current = true;
       const duration = Number.isFinite(clip.duration)
         ? Math.min(seconds, clip.duration - start)
         : seconds;
@@ -112,7 +99,8 @@ export function YearSound({
     if (clip.currentTime >= start + seconds || clip.ended) return;
     if (audio.current?.state === "suspended") void audio.current.resume().catch(() => {});
     void clip.play().catch((error) => {
-      if (preview.current === clip && error.name !== "AbortError") setQuiet(true);
+      // Only a browser autoplay restriction should mute the following slides.
+      if (preview.current === clip && error.name === "NotAllowedError") setQuiet(true);
     });
   }, [scene, src, start, playing, silent, volume, seconds]);
 

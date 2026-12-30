@@ -87,6 +87,7 @@ internal class RecapSlide(
     val durationMs: Int = 9000,
     val preview: Track? = null,
     val waitForAnswer: Boolean = false,
+    val record: Int = 0,
     val content: @Composable () -> Unit,
 )
 
@@ -172,7 +173,6 @@ internal fun StoryPlayer(slides: List<RecapSlide>, onClose: () -> Unit, annual: 
     val last = slides.lastIndex
     val current = index.coerceAtMost(last)
     val slide = slides[current]
-    val heard = remember { mutableSetOf<String>() }
     val progress = remember(current) { mutableFloatStateOf(0f) }
     val go: (Int) -> Unit = { step -> index = (index.coerceAtMost(last) + step).coerceIn(0, last) }
     val latestGo by rememberUpdatedState(go)
@@ -232,10 +232,7 @@ internal fun StoryPlayer(slides: List<RecapSlide>, onClose: () -> Unit, annual: 
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(if (annual) R.string.year_title else R.string.recap_title), style = Type.heading, modifier = Modifier.weight(1f))
                         if (annual) {
-                            val preview = remember(current, slide.preview?.id) {
-                                slide.preview?.takeUnless { it.id in heard }
-                            }
-                            YearSound(current, preview, playing, slide.durationMs, heard)
+                            YearSound(current, slide, playing)
                         }
                         RecapIconButton(
                             if (paused) Lucide.Play else Lucide.Pause,
@@ -307,7 +304,6 @@ internal fun StoryPlayer(slides: List<RecapSlide>, onClose: () -> Unit, annual: 
                             },
                         )
                         if (current == last) RecapIconButton(Lucide.History, stringResource(R.string.recap_again), outline = true) {
-                            heard.clear()
                             onReplay()
                             index = 0
                         }

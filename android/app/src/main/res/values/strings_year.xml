@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <resources>
     <string name="year_title">Year in music</string>
-    <string name="year_intro">Your %1$s in music</string>
+    <string name="year_intro">Your %1$d in music</string>
     <string name="year_start">Play my year</string>
     <string name="year_first">The first note</string>
     <string name="year_time">Time in music</string>
@@ -23,13 +23,13 @@
     <string name="year_records">Albums of the year</string>
     <string name="year_flip">Show next album</string>
     <string name="year_style">Your sound</string>
-    <string name="year_era">The %1$ss</string>
+    <string name="year_era">The %1$ds</string>
     <string name="year_age">Listening age</string>
     <string name="year_days_title">Listening calendar</string>
     <string name="year_streak">Longest streak</string>
     <string name="year_galaxy">Your music galaxy</string>
     <string name="year_sum">Your year in numbers</string>
-    <string name="year_playlist">My Top Songs %1$s</string>
+    <string name="year_playlist">My Top Songs %1$d</string>
     <string name="year_open">Open playlist</string>
     <string name="year_archive">Yearly playlists</string>
     <string name="year_sound">Play song clips</string>

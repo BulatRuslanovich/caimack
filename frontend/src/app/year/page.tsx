@@ -74,7 +74,6 @@ function YearDeck({ story, mix, onClose }: { story: YearStory; mix?: Mix; onClos
   const format = useFormat();
   const [answer, setAnswer] = useState<string>();
   const [record, setRecord] = useState(0);
-  const [heard, setHeard] = useState<string[]>([]);
   const {
     year,
     topTracks,
@@ -196,7 +195,7 @@ function YearDeck({ story, mix, onClose }: { story: YearStory; mix?: Mix; onClos
       label: t("year.quiz"),
       wait: !answer,
       seconds: 8,
-      preview: music.hit,
+      preview: music.hit ?? music.question,
       body: <HitQuiz quiz={quiz} answer={answer} onAnswer={setAnswer} />,
     });
   else
@@ -361,6 +360,7 @@ function YearDeck({ story, mix, onClose }: { story: YearStory; mix?: Mix; onClos
   slides.push({
     key: "finale",
     label: t("year.sum"),
+    preview: music.finale,
     body: <Finale data={data} hit={hit.track} period={period} mix={mix} tracks={tracks} />,
   });
   return (
@@ -378,14 +378,14 @@ function YearDeck({ story, mix, onClose }: { story: YearStory; mix?: Mix; onClos
       onReplay={() => {
         setAnswer(undefined);
         setRecord(0);
-        setHeard([]);
       }}
       controls={(slide) => (
         <YearSound
-          scene={slide.key}
-          track={slide.preview && !heard.includes(slide.preview.id) ? slide.preview : undefined}
+          scene={
+            slide.wait ? "question" : slide.key === "records" ? `records-${record}` : slide.key
+          }
+          track={slide.preview}
           seconds={slide.seconds ?? 9}
-          onHeard={(id) => setHeard((previous) => [...previous, id])}
         />
       )}
       backdrop={() => <YearArt />}
