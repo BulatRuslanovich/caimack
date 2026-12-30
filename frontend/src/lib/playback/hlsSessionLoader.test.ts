@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import Hls, { Events, LoadStats } from "hls.js/light";
 import type {
   HlsConfig,
   Loader,
   LoaderCallbacks,
   LoaderConfiguration,
   LoaderContext,
-  LoaderStats,
 } from "hls.js";
 import { createSessionAwareLoader } from "@/lib/playback/hlsSessionLoader";
 
@@ -16,10 +16,11 @@ vi.mock("@/lib/http", () => ({ refreshSession }));
 
 class FakeLoader implements Loader<LoaderContext> {
   static statuses: number[] = [];
+  static data = "ok";
   static loads: string[] = [];
 
   context: LoaderContext | null = null;
-  stats = { loading: { start: 0 } } as LoaderStats;
+  stats = new LoadStats();
   private used = false;
 
   load(
@@ -35,7 +36,7 @@ class FakeLoader implements Loader<LoaderContext> {
     const status = FakeLoader.statuses.shift() ?? 200;
     if (status >= 200 && status < 300) {
       callbacks.onSuccess(
-        { url: context.url, data: "ok", code: status },
+        { url: context.url, data: FakeLoader.data, code: status },
         this.stats,
         context,
         null,
@@ -50,11 +51,11 @@ class FakeLoader implements Loader<LoaderContext> {
   destroy(): void {}
 }
 
-const context = { url: "/api/tracks/x/hls/low/segment-00001.m4s" } as LoaderContext;
+const context = { url: "/api/tracks/x/hls/" + "a".repeat(64) + "/low/media.m4s" } as LoaderContext;
 const configuration = {} as LoaderConfiguration;
 
 function run() {
-  const Loader = createSessionAwareLoader(FakeLoader as unknown as HlsConfig["loader"]);
+  const Loader = createSessionAwareLoader(FakeLoader);
   const onSuccess = vi.fn();
   const onError = vi.fn();
 
@@ -70,12 +71,13 @@ function run() {
 
 describe("session aware hls loader", () => {
   beforeEach(() => {
+    FakeLoader.data = "ok";
     FakeLoader.statuses = [];
     FakeLoader.loads = [];
     refreshSession.mockReset();
   });
 
-  it("renews the session and replays the request once on 401", async () => {
+  it("renews the session and replays the segment request once on 401", async () => {
     FakeLoader.statuses = [401, 200];
     refreshSession.mockResolvedValue(true);
 
@@ -85,6 +87,40 @@ describe("session aware hls loader", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(refreshSession).toHaveBeenCalledOnce();
     expect(FakeLoader.loads).toEqual([context.url, context.url]);
+  });
+
+  it("parses both AAC qualities after renewing an expired session", async () => {
+    const url = "https://music.example/api/tracks/x/hls/master.m3u8";
+    FakeLoader.statuses = [401, 200];
+    FakeLoader.data = [
+      "#EXTM3U",
+      '#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS="mp4a.40.2"',
+      "low/index.m3u8",
+      '#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"',
+      "normal/index.m3u8",
+    ].join("\n");
+    refreshSession.mockResolvedValue(true);
+    vi.stubGlobal("self", {
+      location: { href: url },
+      MediaSource: { isTypeSupported: () => true },
+    });
+
+    const hls = new Hls({ autoStartLoad: false, loader: createSessionAwareLoader(FakeLoader) });
+    try {
+      const parsed = Promise.withResolvers<number[]>();
+      hls.on(Events.MANIFEST_PARSED, (_, data) =>
+        parsed.resolve(data.levels.map((level) => level.bitrate)),
+      );
+      hls.on(Events.ERROR, (_, data) => parsed.reject(data.error));
+      hls.loadSource(url);
+
+      await expect(parsed.promise).resolves.toEqual([64000, 128000]);
+      expect(refreshSession).toHaveBeenCalledOnce();
+      expect(FakeLoader.loads).toEqual([url, url]);
+    } finally {
+      hls.destroy();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("surrenders when the session cannot be renewed", async () => {

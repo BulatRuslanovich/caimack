@@ -1,0 +1,14 @@
+<resources>
+    <string name="favorite_limit">Лимит автозагрузки избранного</string>
+    <string name="favorite_limit_all">Все</string>
+    <string name="favorite_limit_hint">Сначала скачиваются последние добавленные треки. Лимит не распространяется на „Плейлист дня“.</string>
+    <string name="favorite_limit_space">Всё избранное может занять много места на устройстве.</string>
+    <string name="favorite_managed">Загрузками управляет полная синхронизация</string>
+    <string name="favorite_download_all">Скачать всё</string>
+    <string name="favorite_downloaded">Скачано</string>
+    <string name="favorite_collecting">Собираем список…</string>
+    <string name="favorite_progress">%1$d из %2$d скачано</string>
+    <string name="favorite_list_error">Не удалось получить избранное. Проверьте подключение.</string>
+    <string name="favorite_errors">Не удалось скачать треков — %1$d. Проверьте место и сеть.</string>
+    <string name="favorite_retry">Повторить</string>
+</resources>

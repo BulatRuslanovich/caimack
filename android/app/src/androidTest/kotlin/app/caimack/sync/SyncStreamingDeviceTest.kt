@@ -24,11 +24,12 @@ class SyncStreamingDeviceTest {
         val requests = AtomicInteger()
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
-                "/api/sync/snapshot" -> MockResponse.Builder().body(manifest {
+                "/api/sync/status" -> statusResponse()
+                "/api/sync/snapshot" -> snapshotResponse {
                     put("vectorVersion", "v1")
                     put("tracks", JsonArray(emptyList()))
                     put("files", JsonArray(emptyList()))
-                }.toString()).build()
+                }
                 "/api/sync/vectors" -> {
                     requests.incrementAndGet()
                     if (request.url.queryParameter("version") == "v1") response.get()()
@@ -50,15 +51,17 @@ class SyncStreamingDeviceTest {
                 MockResponse.Builder().body("missing version").build(),
             )) {
                 response.set { reply }
-                sync.run(includeVectors = true)
-                assertNotEquals(store.status.value.message, 0L, store.status.value.lastSync)
+                sync.run(includeVectors = true, manual = true)
+                assertNotEquals(store.status.value.message, 0L, store.status.value.lastCheck)
+                assertEquals(0L, store.status.value.lastSync)
+                assertTrue(store.status.value.unfinished > 0)
                 assertEquals("", store.index.vectorVersion)
                 assertFalse(store.vectorFile.baseFile.isFile)
             }
             response.set(valid)
-            sync.run(includeVectors = true)
+            sync.run(includeVectors = true, manual = true)
             assertEquals("v1", store.index.vectorVersion)
-            assertEquals(4, requests.get())
+            assertEquals(5, requests.get())
         }
     }
 

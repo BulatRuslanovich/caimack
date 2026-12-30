@@ -6,4 +6,3 @@ Dockerfile
 .dockerignore
 npm-debug.log*
 .env*
-src/integrations/generated.ts

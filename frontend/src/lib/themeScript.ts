@@ -39,6 +39,8 @@ export const COLORWAYS = [
   "plum",
   "studio",
   "dodo",
+  "lagoon",
+  "iris",
   "cover",
   NEW_YEAR_COLORWAY,
 ] as const;
@@ -47,15 +49,17 @@ export type Colorway = (typeof COLORWAYS)[number];
 
 export const DEFAULT_COLORWAY: Colorway = "coffee";
 
-const COFFEE_COLORS = { dark: "#1d1916", light: "#f3e9dc" };
+const COFFEE_COLORS = { dark: "#161515", light: "#f7f5f1" };
 
 export const THEME_COLORS: Record<Colorway, Record<Palette, string>> = {
   coffee: COFFEE_COLORS,
   graphite: { dark: "#000000", light: "#eeeeee" },
-  midnight: { dark: "#151e2c", light: "#e8eff8" },
+  midnight: { dark: "#0f1726", light: "#e7eef9" },
   plum: { dark: "#241a2f", light: "#f2e9f3" },
-  studio: { dark: "#172219", light: "#ebeee3" },
-  dodo: { dark: "#201813", light: "#fff0e2" },
+  studio: { dark: "#121b17", light: "#eff2ea" },
+  dodo: { dark: "#191817", light: "#f8f5f2" },
+  lagoon: { dark: "#101c20", light: "#eef5f4" },
+  iris: { dark: "#141521", light: "#f3f3fb" },
   cover: COFFEE_COLORS,
   [NEW_YEAR_COLORWAY]: { dark: "#10251f", light: "#eaf2ed" },
 };

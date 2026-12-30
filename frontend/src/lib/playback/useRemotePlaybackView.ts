@@ -2,6 +2,7 @@
 
 "use client";
 
+import { usePageVisible } from "@/lib/useMotionVisibility";
 import { remotePosition, type RemoteView } from "./connectQueue";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { remoteActions, type SendCommand } from "./connect";
@@ -16,7 +17,6 @@ export function useRemotePlaybackView({
   localProgress,
   send,
   beginPlaylistRadio,
-  continueHere,
   patchTrack,
 }: {
   selectedId: string | null;
@@ -27,13 +27,13 @@ export function useRemotePlaybackView({
   localProgress: PlayerProgress;
   send: SendCommand;
   beginPlaylistRadio: () => () => boolean;
-  continueHere: () => Promise<boolean>;
   patchTrack: PlayerActions["patchTrack"];
 }) {
   const state = selectedId && remote ? remote.state : local;
   const [now, tick] = useState(0);
+  const visible = usePageVisible();
   const moving = Boolean(
-    selectedId && available && remote?.active.isPlaying && !remote.active.buffering,
+    visible && selectedId && available && remote?.active.isPlaying && !remote.active.buffering,
   );
   useEffect(() => {
     if (!moving) return;
@@ -67,10 +67,9 @@ export function useRemotePlaybackView({
         ? remoteActions(
             state,
             // eslint-disable-next-line react-hooks/refs
-            { position: 0, duration, buffered: 0, getPosition },
+            { duration, getPosition },
             revision,
             send,
-            continueHere,
             patchTrack,
             beginPlaylistRadio,
           )
@@ -83,7 +82,6 @@ export function useRemotePlaybackView({
       revision,
       send,
       beginPlaylistRadio,
-      continueHere,
       patchTrack,
       localActions,
     ],

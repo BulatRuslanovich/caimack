@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import { DEFAULTS } from "./settingsWrites";
 import { ApiError } from "./http";
 import { WAVEFORM_VERSION } from "./waveform";
 import { invalidateScopes, navigationPrefetch, prefetchRouteData, queries } from "./queries";
@@ -64,6 +65,45 @@ it("keeps the annual mix list per account after the cached story expires", async
 });
 
 describe("library navigation cache", () => {
+  it("counts two characters in the same way as the catalog", () => {
+    expect(queries.search("Ёж").enabled).toBe(true);
+    expect(queries.search("🎵").enabled).toBe(false);
+  });
+
+  it("keeps a page while paging but drops it when the search changes", () => {
+    const client = new QueryClient();
+    const current = queries.tracks({ q: "echo", page: 1 });
+    const page = { items: [], total: 3, totalPages: 3, pageSize: 1, page: 1 };
+    client.setQueryData(current.queryKey, page);
+    const observer = new QueryObserver(client, { ...current, enabled: false });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      observer.setOptions({ ...queries.tracks({ q: "echo", page: 2 }), enabled: false });
+      expect(observer.getCurrentResult().data).toEqual(page);
+      observer.setOptions({ ...queries.tracks({ q: "nova", page: 1 }), enabled: false });
+      expect(observer.getCurrentResult().data).toBeUndefined();
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+
+  it("cancels the previous search when typing moves the observer to another term", () => {
+    const client = new QueryClient();
+    const request = vi.spyOn(api, "search").mockImplementation(() => new Promise(() => {}));
+    const observer = new QueryObserver(client, queries.search("echo"));
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      observer.setOptions(queries.search("echo remix"));
+      expect(request.mock.calls[0][2]?.aborted).toBe(true);
+      expect(request.mock.calls[1][2]?.aborted).toBe(false);
+    } finally {
+      unsubscribe();
+      client.clear();
+      request.mockRestore();
+    }
+  });
+
   it("warms only bounded full details and forwards cancellation", async () => {
     const client = new QueryClient();
     const request = vi.spyOn(api, "playlist").mockImplementation(() => new Promise(() => {}));
@@ -239,13 +279,54 @@ describe("waveform analysis upgrades", () => {
   );
 });
 
+describe("track metadata refresh", () => {
+  it("stops automatic retries for missing lyrics and detects new lyrics on refresh", async () => {
+    const client = new QueryClient();
+    const options = queries.lyrics("track");
+    const observer = new QueryObserver(client, options);
+    const interval = options.refetchInterval;
+    if (typeof interval !== "function") throw new Error("Missing lyrics refresh policy");
+    const request = vi.spyOn(api, "lyrics").mockResolvedValue(null);
+    try {
+      for (const expected of [15000, 15000, 15000, false]) {
+        await observer.refetch();
+        expect(interval(observer.getCurrentQuery())).toBe(expected);
+      }
+      const manual = { trackId: "track", source: "Manual" as const, lines: [], plain: "New text" };
+      request.mockResolvedValueOnce(manual);
+      expect((await observer.refetch()).data).toEqual(manual);
+      expect(interval(observer.getCurrentQuery())).toBe(false);
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+});
+
 describe("library map refresh", () => {
+  it("does not start a map build on navigation intent", async () => {
+    const client = new QueryClient();
+    const request = vi.spyOn(api, "libraryMap").mockResolvedValue({ points: [], totalTracks: 0 });
+    try {
+      await prefetchRouteData(client, "/map");
+      expect(request).not.toHaveBeenCalled();
+      await client.fetchQuery(queries.libraryMap());
+      await client.fetchQuery(queries.libraryMap());
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      request.mockRestore();
+      client.clear();
+    }
+  });
+
   it("keeps the default map and 3D projection in separate caches", () => {
     expect(queries.libraryMap().queryKey).toEqual(["libraryMap"]);
     expect(queries.libraryMap("3d").queryKey).toEqual(["libraryMap", "3d"]);
   });
 
   it.each([
+    { count: 0, total: 0, updating: false, interval: false },
+    { count: 0, total: 0, updating: true, interval: 2_000 },
     { count: 0, total: 40, updating: false, interval: 15_000 },
     { count: 0, total: 40, updating: true, interval: 2_000 },
     { count: 0, total: 10000, updating: false, deferred: true, interval: false },
@@ -321,7 +402,7 @@ describe("favorite cache invalidation", () => {
       queries.libraryOverview().queryKey,
     ];
     for (const key of keys) client.setQueryData(key, {});
-    client.setQueryData(queries.settings().queryKey, { quality: "Normal", timeZone: "UTC" });
+    client.setQueryData(queries.settings().queryKey, DEFAULTS);
 
     await invalidateScopes(client, ["favorites"]);
 

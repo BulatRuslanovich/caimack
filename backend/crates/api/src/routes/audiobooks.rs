@@ -57,6 +57,9 @@ async fn require_experiment(State(state): State<AppState>, request: Request, nex
     if !state.audiobooks.enabled() {
         return Err(AppError::forbidden("Audiobooks are disabled.").into());
     }
+    if !state.audiobooks.catalog_ready().await {
+        return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    }
     Ok(next.run(request).await)
 }
 
@@ -70,6 +73,9 @@ async fn set_experiment(
     Json(value): Json<Experiment>,
 ) -> ApiResult<Response> {
     state.audiobooks.set_experiment(&state.db, value.enabled).await?;
+    if !value.enabled {
+        state.playback.clear_books()?;
+    }
     Ok(timed_json(value))
 }
 

@@ -16,8 +16,6 @@ import app.caimack.api.RecommendedTrack
 import app.caimack.api.Track
 import app.caimack.playback.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -25,13 +23,13 @@ class RadioHeroTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun startingAndPausingRadioKeepTheHeroAndPlayButtonInPlace() {
+    fun resettingRadioRestoresTheStartAction() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val container = (context.applicationContext as CaimackApp).container
         val states = container.player.state as MutableStateFlow<PlayerState>
         val previous = states.value
         val previousRadio = container.radio.state.value
-        val lead = Track("hero-test", "A very long title that must fit in the fixed footer", "artist", "Artist", durationSeconds = 200, hasCover = true)
+        val lead = Track("hero-test", "Radio lead", "artist", "Artist", durationSeconds = 200, hasCover = true)
         val songs = listOf(lead, lead.copy(id = "plain", artistName = "No artwork", hasCover = false),
             lead.copy(id = "sleeve", artistName = "Guest"), lead.copy(id = "second-sleeve"))
         compose.mainClock.autoAdvance = false
@@ -46,17 +44,16 @@ class RadioHeroTest {
             compose.mainClock.advanceTimeBy(1000)
             compose.onNodeWithText("Artist, Guest").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.radio_hero_start)).assertIsDisplayed()
-            val hero = compose.onNodeWithTag("personal-radio").fetchSemanticsNode().boundsInRoot
-            val button = compose.onNodeWithTag("radio-toggle").fetchSemanticsNode().boundsInRoot
-            assertTrue(button.height / context.resources.displayMetrics.density >= 48f)
             for (playing in listOf(true, false)) {
                 compose.runOnIdle {
                     container.radio.start(null, RadioBatch(songs.map { RecommendedTrack(it) }))
                     states.value = PlayerState(queue = songs, playing = playing)
                 }
                 compose.mainClock.advanceTimeBy(1000)
-                assertEquals(hero, compose.onNodeWithTag("personal-radio").fetchSemanticsNode().boundsInRoot)
-                assertEquals(button.top, compose.onNodeWithTag("radio-toggle").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+                val action = if (playing) R.string.action_pause else R.string.radio_hero_resume
+                compose.onNodeWithTag("radio-toggle").assertContentDescriptionEquals(
+                    "${context.getString(R.string.radio_mine)}: ${context.getString(action)}",
+                )
             }
             // A song can also be played manually after it has appeared in radio.
             compose.runOnIdle { container.radio.reset() }

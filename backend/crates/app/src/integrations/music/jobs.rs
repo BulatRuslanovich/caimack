@@ -19,6 +19,7 @@ use crate::{AppError, AppResult};
 const ACTIVE_PER_USER: i64 = 20;
 const ACTIVE_TOTAL: i64 = 40;
 pub(super) const MAX_PLAYLIST_ITEMS: usize = 10_000;
+pub(super) const MAX_PLAYLIST_URL_BYTES: usize = 1000;
 
 #[derive(sqlx::FromRow)]
 struct Claim {
@@ -139,7 +140,7 @@ impl Music {
                 }
             }
             ImportRequest::Playlist { url, sources, .. } => {
-                if url.len() > 1000 || sources.len() > self.sources().len() || sources.is_empty() {
+                if url.len() > MAX_PLAYLIST_URL_BYTES || sources.len() > self.sources().len() || sources.is_empty() {
                     return Err(AppError::validation("Select music sources for this import."));
                 }
                 self.playlist_link(url)?;
@@ -168,21 +169,30 @@ impl Music {
             record_snapshot(&mut tx, id, None, preview).await?;
         }
         tx.commit().await?;
+        self.wake.notify_one();
         Ok(id)
     }
 
     pub async fn imports(&self, user: Uuid) -> AppResult<Vec<ImportSummary>> {
+        let browsers: Vec<_> = self.providers.iter().filter(|p| p.uses_browser()).map(|p| p.id()).collect();
         Ok(sqlx::query_as(
             "SELECT j.id,j.title,j.state,j.error,j.playlist_id,j.partial,j.omitted,
                 count(i.position) AS total, count(i.position) FILTER (WHERE i.state<>'queued') AS done,
-                count(i.position) FILTER (WHERE i.state IN ('failed','review')) AS failed
-             FROM (SELECT * FROM music_imports WHERE user_id=$1
+                count(i.position) FILTER (WHERE i.state IN ('failed','review')) AS failed,
+                j.browser_source OR coalesce(bool_or(i.state='queued'
+                    AND i.selection#>>'{candidate,source}'=ANY($2)),false) AS uses_browser
+             FROM (SELECT *, CASE WHEN request->>'kind'='track' AND request->>'automatic'='false'
+                        THEN request#>>'{candidate,source}'=ANY($2)
+                        ELSE coalesce(request->'sources' ?| $2::text[],false)
+                    END AS browser_source
+                   FROM music_imports WHERE user_id=$1
                    ORDER BY state IN ('queued','running','waiting') DESC, created_at DESC LIMIT 40) j
              LEFT JOIN music_import_items i ON i.job_id=j.id
-             GROUP BY j.id,j.title,j.state,j.error,j.playlist_id,j.partial,j.omitted,j.created_at
+             GROUP BY j.id,j.title,j.state,j.error,j.playlist_id,j.partial,j.omitted,j.created_at,j.browser_source
              ORDER BY j.state IN ('queued','running','waiting') DESC, j.created_at DESC",
         )
         .bind(user)
+        .bind(browsers)
         .fetch_all(&self.uploads.db)
         .await?)
     }
@@ -207,7 +217,7 @@ impl Music {
     }
 
     pub async fn cancel(&self, user: Uuid, job: Uuid) -> AppResult<()> {
-        sqlx::query("UPDATE music_imports SET state='cancelled',lease=NULL,locked_until=NULL WHERE id=$1 AND user_id=$2 AND state IN ('queued','waiting','running')")
+        sqlx::query("UPDATE music_imports SET state='cancelled',runnable_at=now(),lease=NULL,locked_until=NULL WHERE id=$1 AND user_id=$2 AND state IN ('queued','waiting','running')")
             .bind(job).bind(user).execute(&self.uploads.db).await?;
         Ok(())
     }
@@ -226,6 +236,7 @@ impl Music {
         .await?;
         if resumed.rows_affected() == 1 {
             tx.commit().await?;
+            self.wake.notify_one();
             return Ok(());
         }
         let changed = sqlx::query(
@@ -241,13 +252,14 @@ impl Music {
         }
         check_admission(&mut tx, user, job).await?;
         sqlx::query(
-            "UPDATE music_import_items SET state='queued',error=NULL
+            "UPDATE music_import_items SET state='queued',error=NULL,attempts='[]'
              WHERE job_id=$1 AND (state IN ('failed','review') OR track_id IS NULL)",
         )
         .bind(job)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.wake.notify_one();
         Ok(())
     }
 
@@ -271,7 +283,7 @@ impl Music {
         }
         check_admission(&mut tx, user, job).await?;
         sqlx::query(
-            "UPDATE music_import_items SET state='queued',error=NULL,selection=$3 WHERE job_id=$1 AND position=$2",
+            "UPDATE music_import_items SET state='queued',error=NULL,attempts='[]',selection=$3 WHERE job_id=$1 AND position=$2",
         )
         .bind(job)
         .bind(position)
@@ -279,6 +291,7 @@ impl Music {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.wake.notify_one();
         Ok(())
     }
 
@@ -341,19 +354,52 @@ impl Music {
         Ok(())
     }
 
+    async fn prune_history(&self) -> sqlx::Result<u64> {
+        // Terminal rows use runnable_at as the time they left the queue. Keep work
+        // requiring a retry, manual match or upgrade, even outside the last 40 jobs.
+        let result = sqlx::query(
+            "DELETE FROM music_imports WHERE id IN (
+                SELECT j.id FROM music_imports j
+                WHERE j.runnable_at < now() - interval '30 days'
+                  AND (j.state = 'cancelled' OR (
+                    j.state = 'finished' AND j.error IS NULL AND NOT j.partial AND j.omitted=0
+                    AND NOT EXISTS (
+                        SELECT 1 FROM music_import_items i WHERE i.job_id=j.id
+                        AND (i.state NOT IN ('added','reused') OR i.track_id IS NULL OR i.upgrade IS NOT NULL)
+                    )
+                  ))
+                ORDER BY j.runnable_at LIMIT 40 FOR UPDATE SKIP LOCKED
+            )",
+        )
+        .execute(&self.uploads.db)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     pub fn spawn(self, shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            loop {
-                let claim = tokio::select! {
-                    () = shutdown.cancelled() => break,
-                    claim = self.claim() => claim,
-                };
+            let mut cleanup_at = tokio::time::Instant::now();
+            while !shutdown.is_cancelled() {
+                if tokio::time::Instant::now() >= cleanup_at {
+                    self.previews
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .retain(|_, preview| preview.read_at.elapsed() < super::providers::PREVIEW_TTL);
+                    if let Err(error) = self.prune_history().await {
+                        tracing::warn!(%error, "Could not prune music import history");
+                    }
+                    cleanup_at = tokio::time::Instant::now() + Duration::from_secs(3600);
+                }
+                let claim = self.claim().await;
                 let delay = match claim {
                     Ok(Some(claim)) => {
                         self.run_claim(&claim, &shutdown).await;
                         continue;
                     }
-                    Ok(None) => 1,
+                    Ok(None) => self.next_claim_delay().await.unwrap_or_else(|error| {
+                        tracing::warn!(%error, "Could not read the next music import deadline");
+                        5
+                    }),
                     Err(error) => {
                         tracing::warn!(%error, "Could not claim a music import");
                         5
@@ -361,10 +407,24 @@ impl Music {
                 };
                 tokio::select! {
                     () = shutdown.cancelled() => break,
+                    () = self.wake.notified() => (),
                     () = tokio::time::sleep(Duration::from_secs(delay)) => (),
+                    () = tokio::time::sleep_until(cleanup_at) => (),
                 }
             }
         })
+    }
+
+    // Enqueue and retry notify this worker after commit. Only delayed imports
+    // and expired leases need a timer. Keep a fallback for missed notifications.
+    async fn next_claim_delay(&self) -> sqlx::Result<u64> {
+        let seconds: Option<i64> = sqlx::query_scalar(
+            "SELECT ceil(extract(epoch FROM min(greatest(runnable_at, locked_until)) - now()))::bigint
+             FROM music_imports WHERE state IN ('queued','running','waiting')",
+        )
+        .fetch_one(&self.uploads.db)
+        .await?;
+        Ok(seconds.unwrap_or(300).clamp(1, 300) as u64)
     }
 
     async fn claim(&self) -> AppResult<Option<Claim>> {
@@ -427,18 +487,21 @@ impl Music {
     }
 
     fn needs_connection(&self, job: &Claim, item: &Item) -> bool {
-        let required = match &job.request.0 {
-            ImportRequest::Track { candidate, automatic: false, .. } => Some(candidate.source.as_str()),
-            ImportRequest::Track { sources, .. } | ImportRequest::Playlist { sources, .. } => {
-                if let [source] = sources.as_slice() { Some(source.as_str()) } else { None }
-            }
+        let sources = match (&item.selection, &job.request.0) {
+            (Some(selection), _) => std::slice::from_ref(&selection.candidate.source),
+            (_, ImportRequest::Track { candidate, automatic: false, .. }) => std::slice::from_ref(&candidate.source),
+            (_, ImportRequest::Track { sources, .. } | ImportRequest::Playlist { sources, .. }) => sources.as_slice(),
         };
-        item.selection
-            .as_ref()
-            .map(|selection| selection.candidate.source.as_str())
-            .or(required)
-            .and_then(|id| self.provider(id))
-            .is_some_and(|provider| provider.status(job.user_id).needs_connection())
+        // One usable alternative is enough. Never turn a disconnected set of
+        // providers into a permanent "no match" for every remaining track.
+        let mut disconnected = false;
+        for provider in sources.iter().filter_map(|id| self.provider(id)).filter(|p| p.capabilities().audio) {
+            match provider.audio_status(job.user_id) {
+                super::providers::SourceStatus::Ready => return false,
+                status => disconnected |= status.needs_connection(),
+            }
+        }
+        disconnected
     }
 
     async fn step(&self, job: &Claim) -> AppResult<()> {
@@ -453,10 +516,12 @@ impl Music {
         .fetch_optional(&self.uploads.db)
         .await?;
         if let Some(item) = item {
-            if self.needs_connection(job, &item) && self.local(&item.recording.track).await?.is_none() {
+            let target = item.selection.as_ref().map_or(&item.recording.0, |selection| &selection.candidate);
+            let local = self.local(&target.track).await?;
+            if local.is_none() && self.needs_connection(job, &item) {
                 return self.release(job, "waiting", Some("Connect the music source to continue.")).await;
             }
-            self.acquire(job, &item).await?;
+            self.acquire(job, &item, target, local).await?;
             return self.release(job, "queued", None).await;
         }
         self.finish(job).await
@@ -497,6 +562,7 @@ impl Music {
     async fn candidates(
         &self,
         job: &Claim,
+        position: i32,
         target: &Candidate,
         search_query: &str,
         sources: &[String],
@@ -507,8 +573,8 @@ impl Music {
             .iter()
             .filter(|provider| {
                 provider.capabilities().audio
-                    && provider.audio_status(job.user_id) == super::providers::SourceStatus::Ready
                     && sources.iter().any(|source| source == provider.id())
+                    && provider.audio_status(job.user_id) == super::providers::SourceStatus::Ready
             })
             .map(|provider| provider.id())
             .collect();
@@ -516,23 +582,10 @@ impl Music {
         if configured.contains(&target.source.as_str()) && !target.restricted {
             candidates.push(target.clone());
         }
-        let mut searches = FuturesUnordered::new();
-        for source in configured {
-            searches.push(
-                async move {
-                    let result = tokio::time::timeout(
-                        Duration::from_secs(48),
-                        self.search(job.user_id, source, search_query, false),
-                    )
-                    .await;
-                    (source, result)
-                }
-                .boxed(),
-            );
-        }
+        let mut searches = self.search(job.user_id, configured, search_query.to_owned(), false);
         while let Some((source, result)) = searches.next().await {
             match result {
-                Ok(Ok(found)) => {
+                Ok(found) => {
                     let mut matches: Vec<_> = found
                         .tracks
                         .into_iter()
@@ -543,8 +596,7 @@ impl Music {
                     });
                     candidates.extend(matches.into_iter().take(2));
                 }
-                Ok(Err(error)) => self.note(job, target, source, "search-failed", Some(reason(&error))).await?,
-                Err(_) => self.note(job, target, source, "search-failed", Some("Search timed out.".into())).await?,
+                Err(error) => self.note(job, position, source, "search-failed", Some(reason(&error))).await?,
             }
         }
 
@@ -567,8 +619,7 @@ impl Music {
         Ok(candidates)
     }
 
-    async fn acquire(&self, job: &Claim, item: &Item) -> AppResult<()> {
-        let target = item.selection.as_ref().map_or(&item.recording.0, |selection| &selection.candidate);
+    async fn acquire(&self, job: &Claim, item: &Item, target: &Candidate, local: Option<LocalTrack>) -> AppResult<()> {
         let (sources, automatic, custom_query, playlist) = match &job.request.0 {
             ImportRequest::Track { sources, automatic, search_query, .. } => {
                 (sources, *automatic, search_query.as_deref(), None)
@@ -581,7 +632,6 @@ impl Music {
             .map_or((automatic, custom_query, playlist), |selection| (false, Some(selection.query.as_str()), None));
         let generated = query(&target.track);
         let search_query = custom_query.filter(|value| value.chars().count() >= 2).unwrap_or(&generated);
-        let local = self.local(&target.track).await?;
         if local.as_ref().is_some_and(|track| track.codec.as_deref() == Some("flac")) {
             return self
                 .save_item(job, item.position, "reused", local.as_ref().map(|track| track.id), None, None)
@@ -589,7 +639,7 @@ impl Music {
         }
 
         let candidates = if automatic {
-            self.candidates(job, target, &generated, sources, playlist.is_some()).await?
+            self.candidates(job, item.position, target, &generated, sources, playlist.is_some()).await?
         } else {
             vec![target.clone()]
         };
@@ -612,7 +662,7 @@ impl Music {
             match result {
                 Ok((audio, metadata)) => {
                     let quality = rank(metadata.codec, audio.original_bitrate.or(metadata.bitrate_kbps));
-                    self.note(job, target, &candidate.source, "checked", None).await?;
+                    self.note(job, item.position, &candidate.source, "checked", None).await?;
                     if best.as_ref().is_none_or(|(current, _, _, score)| {
                         (quality, candidate.source == target.source, &candidate.source, &candidate.id)
                             > (*score, current.source == target.source, &current.source, &current.id)
@@ -621,7 +671,7 @@ impl Music {
                     }
                 }
                 Err(error) => {
-                    self.note(job, target, &candidate.source, "download-failed", Some(reason(&error))).await?
+                    self.note(job, item.position, &candidate.source, "download-failed", Some(reason(&error))).await?
                 }
             }
         }
@@ -670,7 +720,7 @@ impl Music {
         let outcome = self.publish(job.user_id, target, &candidate, &audio, metadata, UploadMode::KeepExisting).await;
         match outcome {
             Ok(track_id) => {
-                self.note(job, target, &candidate.source, "selected", None).await?;
+                self.note(job, item.position, &candidate.source, "selected", None).await?;
                 self.save_item(job, item.position, "added", Some(track_id), None, None).await
             }
             Err(error) => {
@@ -762,17 +812,22 @@ impl Music {
     async fn note(
         &self,
         job: &Claim,
-        target: &Candidate,
+        position: i32,
         source: &str,
         state: &str,
         error: Option<String>,
     ) -> AppResult<()> {
         sqlx::query(
-            "UPDATE music_import_items i SET attempts=i.attempts || $3::jsonb
-             WHERE i.job_id=$1 AND i.position=(SELECT min(position) FROM music_import_items WHERE job_id=$1 AND state='queued')
+            "UPDATE music_import_items SET attempts=attempts || $4::jsonb
+             WHERE job_id=$1 AND position=$3 AND state='queued'
                AND EXISTS (SELECT 1 FROM music_imports WHERE id=$1 AND lease=$2)",
-        ).bind(job.id).bind(job.lease).bind(json!([{ "source": source, "state": state, "error": error, "title": target.track.title }]))
-            .execute(&self.uploads.db).await?;
+        )
+        .bind(job.id)
+        .bind(job.lease)
+        .bind(position)
+        .bind(json!([{ "source": source, "state": state, "error": error }]))
+        .execute(&self.uploads.db)
+        .await?;
         Ok(())
     }
 
@@ -822,7 +877,7 @@ impl Music {
         };
         let playlist_id = if publish { publish_playlist(&mut tx, job).await? } else { None };
         sqlx::query(
-            "UPDATE music_imports SET state='finished',lease=NULL,locked_until=NULL,playlist_id=$2 WHERE id=$1",
+            "UPDATE music_imports SET state='finished',runnable_at=now(),lease=NULL,locked_until=NULL,playlist_id=$2 WHERE id=$1",
         )
         .bind(job.id)
         .bind(playlist_id)

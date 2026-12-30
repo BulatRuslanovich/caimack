@@ -1,0 +1,44 @@
+Caimack · Карта медиатеки / Library map
+
+В демо четыре коротких исполнения для фортепиано. Записи подготовлены для
+Caimack. Положение звёзд задано для примера. На сервере за расположение
+треков отвечает анализ музыки из твоей коллекции.
+
+These four piano excerpts were rendered for Caimack. The stars in this demo
+have fixed positions. On your server the map uses analysis of your own tracks.
+
+Бетховен · Лунная соната / Beethoven · Moonlight Sonata
+../moonlight.mp3 · 0:44
+Авторство и лицензия записи / Source and recording licence (CC BY-SA 2.5)
+../moonlight.txt
+
+Шопен · Ноктюрн ми-бемоль мажор / Chopin · Nocturne in E-flat major
+chopin.mp3 · 0:21
+Op. 9 No. 2, opening four bars with pickup. Leipzig, Fr. Kistner,
+first German edition (1832–33), plate 995, p. 6. IMSLP #86550.
+https://imslp.org/wiki/Special:ImagefromIndex/86550
+
+Дебюсси · Лунный свет / Debussy · Clair de lune
+debussy.mp3 · 0:32
+Suite bergamasque, III. Opening to the downbeat of bar 9. Paris,
+E. Fromont, 1905, reprinted by Jean Jobert, 1927, p. 2. IMSLP #27826.
+https://imslp.org/wiki/Special:ImagefromIndex/27826
+
+Сати · Гимнопедия № 1 / Satie · Gymnopédie No. 1
+satie.mp3 · 0:32
+Opening twelve bars. Paris, Erik Satie, second edition deposited in 1895.
+Bibliothèque nationale de France, btv1b520000770. IMSLP #965445.
+https://imslp.org/wiki/Special:ImagefromIndex/965445
+
+Для трёх новых фрагментов использованы старые печатные ноты и сэмплы
+фортепиано. Готовые записи и MIDI-файлы других исполнителей не использованы.
+
+The Chopin, Debussy and Satie excerpts were performed from the printed scores
+above using custom timing, dynamics and pedalling with FluidSynth. These
+three new renders and the cover illustrations use the project licence.
+https://github.com/BulatRuslanovich/caimack/blob/master/LICENSE
+
+Фортепиано / Instrument
+FreePats Upright Piano KW (2022-02-21), Gonzalo and Roberto.
+https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW
+CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/

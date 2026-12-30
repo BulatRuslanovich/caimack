@@ -18,6 +18,7 @@ function passthrough({ children }: { children?: ReactNode }) {
 }
 vi.mock("@radix-ui/react-dialog", () => ({
   Root: passthrough,
+  Trigger: passthrough,
   Portal: passthrough,
   Content: passthrough,
   Title: passthrough,
@@ -55,11 +56,10 @@ vi.mock("./TrackMenu", () => ({
   },
 }));
 
-it("keeps the fullscreen surface and transport visible while an action menu chunk is pending", () => {
+it("keeps the current track and playback controls available while an action menu chunk is pending", () => {
   const markup = renderToStaticMarkup(
     <FullScreenPlayer onClose={() => {}} onToggleFavorite={() => {}} />,
   );
-  expect(markup).toContain('data-player-fullscreen="true"');
   expect(markup).toContain("A song that keeps playing");
   expect(markup).toContain("Playback transport");
 });

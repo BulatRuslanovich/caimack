@@ -32,21 +32,21 @@ class FakeModel:
         self.entered = entered
         self.release = release
 
-    def embed(self, windows, *, per_window=False):
+    def embed(self, windows):
         if windows[0][0] == -1:
             raise RuntimeError("GPU unavailable")
         if windows[0][0] == -2:
             os._exit(1)
         if windows[0][0] == -3:
-            return [0.0]
+            return [[0.0]]
         if windows[0][0] == -4:
-            return [float("nan")] * service.DIMENSION
+            return [[float("nan")] * service.DIMENSION]
         if self.entered is not None:
             self.entered.set()
             if not self.release.wait(10):
                 raise TimeoutError("test did not release inference")
         vector = [1.0] + [0.0] * (service.DIMENSION - 1)
-        return [vector] * len(windows) if per_window else vector
+        return [vector] * len(windows)
 
 
 class FailingModel:
@@ -96,7 +96,7 @@ class SupervisorTests(unittest.TestCase):
         self.wake(supervisor)
         process = supervisor._process
         self.clock.now = 10
-        self.assertEqual(len(supervisor.embed([[0.5]])), service.DIMENSION)
+        self.assertEqual(len(supervisor.embed([[0.5]])[0]), service.DIMENSION)
         self.clock.now = 309
         supervisor.maintain()
         self.assertEqual(supervisor.status()["state"], "ready")
@@ -185,7 +185,7 @@ class SupervisorTests(unittest.TestCase):
                 self.assertFalse(process.is_alive())
                 self.clock.now += 30
                 self.wake(supervisor)
-                self.assertEqual(len(supervisor.embed([[0.5]])), service.DIMENSION)
+                self.assertEqual(len(supervisor.embed([[0.5]])[0]), service.DIMENSION)
 
     def test_busy_worker_is_not_unloaded_and_health_remains_responsive(self):
         context = multiprocessing.get_context("spawn")
@@ -344,14 +344,14 @@ class ProtocolTests(unittest.TestCase):
         try:
             with urllib.request.urlopen(base + "/health", timeout=2) as response:
                 self.assertEqual(
-                    json.load(response), {**service.identity(), "state": "sleeping", "fullTrackStrategy": service.FULL_TRACK_STRATEGY}
+                    json.load(response), {**service.identity(), "state": "sleeping"}
                 )
             self.assertIsNone(model._process)
 
-            def request(body, path="/embed"):
+            def request(body):
                 return urllib.request.urlopen(
                     urllib.request.Request(
-                        base + path,
+                        base + service.WINDOWS_PATH,
                         data=body,
                         headers={"Content-Type": "application/octet-stream"},
                     ),
@@ -374,13 +374,11 @@ class ProtocolTests(unittest.TestCase):
             with request(packet([0.5])) as response:
                 result = json.load(response)
                 self.assertEqual(result["revision"], service.REVISION)
-                self.assertEqual(len(result["vector"]), service.DIMENSION)
-            with request(packet([0.5], [0.25]), service.WINDOWS_PATH) as response:
-                windows = json.load(response)
-                self.assertEqual(windows["strategy"], service.FULL_TRACK_STRATEGY)
-                self.assertEqual(windows["vectors"], [result["vector"], result["vector"]])
-            with request(packet([0.25]), service.WINDOWS_PATH) as response:
-                self.assertEqual(json.load(response)["vectors"], [result["vector"]])
+                self.assertEqual(result["strategy"], service.STRATEGY)
+                self.assertEqual(len(result["vectors"]), 1)
+                self.assertEqual(len(result["vectors"][0]), service.DIMENSION)
+            with request(packet([0.5], [0.25])) as response:
+                self.assertEqual(json.load(response)["vectors"], result["vectors"] * 2)
             with self.assertLogs(level="WARNING"):
                 with self.assertRaises(urllib.error.HTTPError) as unavailable:
                     request(packet([-1.0]))

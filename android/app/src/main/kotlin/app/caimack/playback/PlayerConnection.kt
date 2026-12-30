@@ -60,6 +60,7 @@ class PlayerConnection(
     private val radio: RadioSession,
     private val signals: Signals,
 ) {
+    internal val requests = PlaybackRequests()
     private val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
     private var controller: ListenableFuture<MediaController>? = null
     private val current = MutableStateFlow(PlayerState())
@@ -162,7 +163,11 @@ class PlayerConnection(
         enqueue(it, listOf(track), next)
     }
 
-    fun enqueueAll(tracks: List<Track>) = withController { enqueue(it, tracks, next = false) }
+    fun enqueueAll(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        requests.invalidate()
+        withController { enqueue(it, tracks, next = false) }
+    }
 
     private fun enqueue(player: MediaController, tracks: List<Track>, next: Boolean) {
         if (tracks.isEmpty()) return
@@ -185,10 +190,13 @@ class PlayerConnection(
         }
     }
 
-    fun playFromSearch(query: String) = withController {
-        it.setMediaItem(MediaItem.Builder().setRequestMetadata(RequestMetadata.Builder().setSearchQuery(query).build()).build())
-        it.prepare()
-        it.play()
+    fun playFromSearch(query: String) {
+        requests.invalidate()
+        withController {
+            it.setMediaItem(MediaItem.Builder().setRequestMetadata(RequestMetadata.Builder().setSearchQuery(query).build()).build())
+            it.prepare()
+            it.play()
+        }
     }
 
     fun toggle() = withController(ConnectCommand.SetPlaying(!state.value.playing)) {
@@ -322,7 +330,10 @@ class PlayerConnection(
     private fun connected(): MediaController? = controller?.takeIf { it.isDone }?.let { runCatching { it.get() }.getOrNull() }
 
     private fun withController(command: ConnectCommand? = null, action: (MediaController) -> Unit) {
-        if (command != null && remoteRoute?.invoke(command) == true) return
+        if (command != null) {
+            requests.onCommand(command)
+            if (remoteRoute?.invoke(command) == true) return
+        }
         val future = controller ?: MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(controller: MediaController) {

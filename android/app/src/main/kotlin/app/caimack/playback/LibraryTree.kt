@@ -55,6 +55,7 @@ class LibraryTree(
 ) : MediaLibrarySession.Callback {
     private val lifetime = kotlinx.coroutines.SupervisorJob(container.scope.coroutineContext[kotlinx.coroutines.Job])
     private val commands = java.util.concurrent.atomic.AtomicLong()
+    private val appPackage = context.packageName
 
     fun release() { lifetime.cancel() }
 
@@ -94,8 +95,18 @@ class LibraryTree(
             controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
             !session.player.playWhenReady &&
             !session.isAutomotiveController(controller) && !session.isAutoCompanionController(controller)) {
-            val book = container.audiobookPlayback.state.value
+            val book = container.activeBookPlayer?.state?.value
             if (book != null && (book.playing || book.buffering)) return SessionError.ERROR_INVALID_STATE
+        }
+        // App commands are counted at the tap, before the controller posts them to the session.
+        if (controller.packageName != appPackage || session.isMediaNotificationController(controller)) {
+            when (playerCommand) {
+                Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP, Player.COMMAND_SET_MEDIA_ITEM,
+                Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD -> container.player.requests.invalidate()
+            }
         }
         if (playerCommand == Player.COMMAND_SEEK_TO_NEXT || playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
             onExplicitNext()
@@ -141,10 +152,7 @@ class LibraryTree(
     ): ListenableFuture<LibraryResult<MediaItem>> {
         browserScope.launch {
             if (!signedIn()) return@launch
-            val owner = container.accountKey
-            val settings = runCatching { container.api.settings() }.getOrNull() ?: return@launch
-            coroutineContext.ensureActive()
-            if (owner == container.accountKey) container.settings.value = settings
+            runCatching { container.accountSettings.sync { container.api.settings() } }
         }
         val limit = params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, ROOT_TAB_COUNT)
             ?: ROOT_TAB_COUNT
@@ -437,7 +445,7 @@ class LibraryTree(
             }
             parentId == FAVORITES -> container.api.favorites(1, LIMIT).items
             parentId == RECENT -> container.api.recentlyPlayed(1, LIMIT).items
-            parentId == DOWNLOADS -> (container.synchronizedTracks() + container.downloads.tracks()).distinctBy { it.id }
+            parentId == DOWNLOADS -> container.localTracks()
             parentId.startsWith(PLAYLIST) -> container.api.playlist(parentId.removePrefix(PLAYLIST)).tracks
             parentId.startsWith(ALBUM) -> container.api.album(parentId.removePrefix(ALBUM)).tracks
             else -> emptyList()

@@ -409,7 +409,7 @@ const QueueRow = memo(function QueueRow({
             )}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="line-clamp-2 text-sm leading-5 font-semibold wrap-anywhere">
+            <span className="queue-title line-clamp-2 text-sm leading-5 font-semibold wrap-anywhere">
               {track.title}
             </span>
             <span className="library-secondary truncate text-[0.8125rem] leading-5">

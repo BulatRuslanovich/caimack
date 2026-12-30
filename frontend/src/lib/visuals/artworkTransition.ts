@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { BackdropTone } from "@/lib/coverTone";
+import type { PlayerTone } from "./playerBackdrop";
 import type { ArtworkDirection } from "@/lib/playback/useArtworkNavigation";
 
 export interface ArtworkRequest<T> {
   key: string;
   item: T;
   src: string | null;
-  tone: BackdropTone | null | undefined;
+  tone: PlayerTone | null | undefined;
   direction: ArtworkDirection;
 }
 
-export type ArtworkFrame<T> = Omit<ArtworkRequest<T>, "tone" | "direction"> & {
-  tone: BackdropTone | null;
+type ArtworkFrame<T> = Omit<ArtworkRequest<T>, "tone" | "direction"> & {
+  tone: PlayerTone | null;
 };
 
-export interface ArtworkTransition<T> {
+interface ArtworkTransition<T> {
   current: ArtworkFrame<T>;
   previous: ArtworkFrame<T> | null;
   pending: (ArtworkFrame<T> & { direction: ArtworkDirection }) | null;

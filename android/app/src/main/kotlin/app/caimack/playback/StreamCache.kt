@@ -15,7 +15,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
@@ -38,12 +37,6 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @OptIn(UnstableApi::class)
-internal fun AppContainer.localAudioSources() = ResolvingDataSource.Factory(downloads.playback) { spec ->
-    val id = spec.key?.takeIf { it.startsWith("sync:") }?.removePrefix("sync:")
-    id?.let { syncStore.audio(it) }?.let(spec::withUri) ?: spec
-}
-
-@OptIn(UnstableApi::class)
 internal fun AppContainer.localRecording(item: MediaItem, version: String?): MediaItem? {
     val localVersion = version.takeUnless { libraryCache.offline.value }
     downloads.entry(item.mediaId)?.takeIf {
@@ -56,10 +49,6 @@ internal fun AppContainer.localRecording(item: MediaItem, version: String?): Med
             .setStreamKeys(request.streamKeys)
             .setTag(request.id)
             .build()
-    }
-    syncStore.audio(item.mediaId, localVersion)?.let { uri ->
-        return item.buildUpon().setUri(uri).setMimeType(null).setCustomCacheKey("sync:${item.mediaId}")
-            .setStreamKeys(emptyList()).setTag(null).build()
     }
     return null
 }

@@ -18,10 +18,9 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "../ui/dropdown-menu";
-import { Sheet, SheetContent, SheetTitle } from "../ui/sheet";
+import { SheetContent, SheetTitle } from "../ui/sheet";
 
 export const SheetMenu = createContext<{
-  open: boolean;
   onOpenChange: (open: boolean) => void;
 } | null>(null);
 
@@ -44,7 +43,7 @@ export function MenuContent({
   if (!sheet)
     return (
       <DropdownMenuContent
-        className="w-72"
+        className="w-80 overscroll-contain"
         onFocusCapture={(event) => {
           if (!keyboardFocus.current || event.target !== event.currentTarget) return;
           keyboardFocus.current = false;
@@ -57,10 +56,17 @@ export function MenuContent({
         }}
       >
         <DropdownMenuLabel className="flex items-center gap-3 p-3">
-          <TrackCover track={track} size={40} />
+          <TrackCover track={track} size={44} />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="truncate text-sm font-semibold text-foreground">{track.title}</span>
-            <span className="truncate text-xs font-normal">{formatArtists(track)}</span>
+            <span
+              className="line-clamp-2 text-sm leading-snug font-semibold wrap-anywhere text-foreground"
+              title={track.title}
+            >
+              {track.title}
+            </span>
+            <span className="truncate text-xs font-normal" title={formatArtists(track)}>
+              {formatArtists(track)}
+            </span>
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -69,24 +75,25 @@ export function MenuContent({
     );
 
   return (
-    <Sheet open={sheet.open} onOpenChange={sheet.onOpenChange}>
-      <SheetContent
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          (event.currentTarget as HTMLElement).focus();
-        }}
-      >
-        <div className="flex items-center gap-3 px-3 pt-1 pb-4">
-          <TrackCover track={track} size={52} />
-          <span className="flex min-w-0 flex-col">
-            <SheetTitle className="truncate text-base font-semibold">{track.title}</SheetTitle>
-            <span className="truncate text-sm text-muted-foreground">{formatArtists(track)}</span>
-          </span>
-        </div>
-        <MenuSeparator />
-        {children}
-      </SheetContent>
-    </Sheet>
+    <SheetContent
+      className="overscroll-contain"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        (event.currentTarget as HTMLElement).focus();
+      }}
+    >
+      <div className="flex shrink-0 items-center gap-3 px-3 pt-1 pb-3">
+        <TrackCover track={track} size={52} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <SheetTitle className="line-clamp-2 text-base leading-snug font-semibold wrap-anywhere">
+            {track.title}
+          </SheetTitle>
+          <span className="truncate text-sm text-muted-foreground">{formatArtists(track)}</span>
+        </span>
+      </div>
+      <MenuSeparator />
+      {children}
+    </SheetContent>
   );
 }
 

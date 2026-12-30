@@ -236,6 +236,7 @@ internal fun TrackPage(
     play: (List<Track>, Int) -> Unit,
     toolbar: (@Composable () -> Unit)? = null,
     showAlbum: Boolean = false,
+    favorites: Boolean = false,
     load: suspend (Int) -> Paged<Track>,
 ) {
     val pager = rememberPager(key, load)
@@ -245,7 +246,8 @@ internal fun TrackPage(
     val failure = stringResource(R.string.error_load)
     var preparing by remember(key) { mutableStateOf(false) }
     // Only the collection key and a compact identity survive Activity recreation.
-    val player by LocalContainer.current.player.state.collectAsStateWithLifecycle()
+    val container = LocalContainer.current
+    val player by container.player.state.collectAsStateWithLifecycle()
     var preparedKey by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var preparedRevision by rememberSaveable(key) { mutableStateOf<String?>(null) }
     var preparedIds by remember(key) { mutableStateOf<List<String>?>(null) }
@@ -259,10 +261,16 @@ internal fun TrackPage(
     val prepare: () -> Unit = {
         if (!preparing) {
             preparing = true
+            val current = container.beginPlaybackRequest()
             preparation = scope.launch {
                 try {
-                    val tracks = collectionTracks { withNetworkRetries { load(it) } }
-                    if (tracks.isNotEmpty()) {
+                    val tracks = collectionTracks { page ->
+                        withNetworkRetries {
+                            if (!current()) throw CancellationException("Playback selection changed")
+                            load(page)
+                        }
+                    }
+                    if (current() && tracks.isNotEmpty()) {
                         val ids = tracks.map { it.id }
                         preparedIds = ids
                         preparedKey = key
@@ -270,7 +278,7 @@ internal fun TrackPage(
                         play(tracks, 0)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { snackbar.showSnackbar(failure) }
+                catch (_: Exception) { if (current()) snackbar.showSnackbar(failure) }
                 finally { preparing = false }
             }
         }
@@ -285,7 +293,11 @@ internal fun TrackPage(
         toolbar?.let { item { it() } }
         if (total != null && total > 0) item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                PlayActions(enabled = !preparing, trackIds = preparedIds ?: restoredIds ?: pager.items.map { it.id }, onPlay = prepare)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PlayActions(Modifier.weight(1f), enabled = !preparing, trackIds = preparedIds ?: restoredIds ?: pager.items.map { it.id }, onPlay = prepare)
+                    if (favorites) FavoriteDownloadAction(total)
+                }
+                if (favorites) FavoriteDownloadMessage()
                 if (preparing) Text(stringResource(R.string.tracks_preparing), style = Type.small, color = LocalPalette.current.muted)
             }
         }
@@ -345,6 +357,7 @@ fun FavoritesScreen(play: (List<Track>, Int) -> Unit) {
         stringResource(R.string.favorites_empty_title),
         null,
         play,
+        favorites = true,
     ) { api.favorites(it, TRACK_PAGE_SIZE) }
 }
 

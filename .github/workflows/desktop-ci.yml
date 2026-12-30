@@ -1,0 +1,61 @@
+name: Desktop CI
+
+on:
+  workflow_call:
+    inputs:
+      stage_renderer:
+        type: boolean
+        default: false
+      source_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install desktop runtime dependencies
+        run: npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund
+
+      - name: Test desktop
+        run: npm test
+
+      - name: Install shared renderer dependencies
+        working-directory: frontend
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Build desktop renderer
+        env:
+          CAIMACK_SOURCE_URL: https://github.com/${{ github.repository }}/tree/${{ inputs.source_sha }}
+        run: |
+          npm run build
+          test -s renderer/desktop.html
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.stage_renderer
+        with:
+          name: renderer-${{ inputs.source_sha }}
+          path: desktop/renderer
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

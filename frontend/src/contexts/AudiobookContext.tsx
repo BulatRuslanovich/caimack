@@ -5,7 +5,7 @@
 import { deviceId } from "@/lib/events";
 import { api } from "@/lib/api";
 import { randomUuid } from "@/lib/randomUuid";
-import { useConnect } from "@/lib/playback/useConnectPlayback";
+import { ConnectContext } from "@/lib/playback/useConnectPlayback";
 import type { AudiobookHandoff } from "@/lib/playback/connect";
 import {
   useSleepTimer,
@@ -35,6 +35,7 @@ import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useToast } from "@/lib/useToast";
 import {
   createContext,
+  use,
   useContext,
   memo,
   useCallback,
@@ -167,6 +168,8 @@ export function useAudiobookClock() {
   return useSyncExternalStore(clock.subscribe, clock.getSnapshot, () => initialClock);
 }
 
+const noNetworkSubscription = () => () => {};
+
 function subscribeToNetwork(listener: () => void) {
   window.addEventListener("online", listener);
   window.addEventListener("offline", listener);
@@ -198,11 +201,11 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   children,
 }: AudiobookProviderProps) {
   const networkOnline = useSyncExternalStore(
-    subscribeToNetwork,
+    enabled ? subscribeToNetwork : noNetworkSubscription,
     () => navigator.onLine,
     () => true,
   );
-  const online = networkOnline && serverOnline;
+  const online = enabled && networkOnline && serverOnline;
 
   const catalog = useAudiobookCatalog(scope, online, enabled);
   const downloaded = useMemo(
@@ -240,10 +243,11 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     ],
   );
   const { notify, notifyError } = useToast();
-  const { audiobookReceiverRef, activeBook, devices, connected } = useConnect();
-  const ownDevice = typeof window === "undefined" ? null : deviceId();
-  const connectionId = devices.find((device) => device.id === ownDevice)?.connectionId;
-  const bookOwner = devices.find((device) => device.id === activeBook?.deviceId);
+  const connect = enabled ? use(ConnectContext) : null;
+  const { audiobookReceiverRef, activeBook, devices, connected } = connect ?? {};
+  const ownDevice = enabled && typeof window !== "undefined" ? deviceId() : null;
+  const connectionId = devices?.find((device) => device.id === ownDevice)?.connectionId;
+  const bookOwner = devices?.find((device) => device.id === activeBook?.deviceId);
   const [remoteClock] = useState(createClock);
   const t = useT();
 
@@ -313,12 +317,12 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     return task;
   }, [connected, connectionId, ownDevice]);
   useEffect(() => {
-    if (pending) return;
+    if (!enabled || pending) return;
     void reportLocal().catch(() => {});
-    if (!active) return;
+    if (!active || !playing || !connected) return;
     const timer = window.setInterval(() => void reportLocal().catch(() => {}), 1000);
     return () => window.clearInterval(timer);
-  }, [active, playing, pending, reportLocal]);
+  }, [enabled, active, playing, pending, connected, reportLocal]);
   const abortDownload = () => controller.current?.abort();
 
   useEffect(() => {
@@ -385,6 +389,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   }, [enabled, musicPlaying, close]);
 
   useEffect(() => {
+    if (!enabled || !playing) return;
     const recordOnBackground = () => {
       if (document.visibilityState === "hidden" && !audioRef.current?.paused) checkpoint();
     };
@@ -401,7 +406,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
       window.removeEventListener("pagehide", recordOnExit);
       document.removeEventListener("visibilitychange", recordOnBackground);
     };
-  }, [checkpoint]);
+  }, [enabled, playing, checkpoint]);
 
   useEffect(
     () => () => {
@@ -581,6 +586,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   };
   const receiveEvent = useEffectEvent(receiveBook);
   useEffect(() => {
+    if (!audiobookReceiverRef) return;
     audiobookReceiverRef.current = receiveEvent;
     return () => {
       audiobookReceiverRef.current = null;
@@ -628,8 +634,13 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     positionMs: Math.round(positionMs),
     playing,
   });
+  const sendBook = (id: string, command: AudiobookHandoff) => {
+    const target = connected && devices?.find((device) => device.id === id);
+    if (!target) throw new Error(t("connect.offline"));
+    return api.connectCommand(randomUuid(), target, command);
+  };
   const remoteAction = async (command: AudiobookHandoff, device = remoteTarget) => {
-    if (device) await api.connectCommand(randomUuid(), device, command);
+    if (device) await sendBook(device, command);
     else if (online) await receiveBook(command, AbortSignal.timeout(12_000));
     else if (remoteBook) await start(remoteBook, command.chapterId, false, command);
   };
@@ -663,7 +674,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
       : clock.getSnapshot().positionMs;
     audio.pause();
     try {
-      await api.connectCommand(randomUuid(), device, {
+      await sendBook(device, {
         type: "playAudiobook",
         bookId: session.book.id,
         chapterId: session.book.chapters[session.chapterIndex].id,
@@ -770,6 +781,7 @@ export const AudiobookProvider = memo(function AudiobookProvider({
     if (audio.readyState && Number.isFinite(audio.duration)) audio.currentTime = positionMs / 1000;
     clock.update({ positionMs });
     checkpoint(false, positionMs);
+    if (audio.paused) void reportLocal().catch(() => {});
   };
 
   const skip = (ms: number) => seek(clock.getSnapshot().positionMs + ms);
@@ -857,22 +869,25 @@ export const AudiobookProvider = memo(function AudiobookProvider({
   };
 
   const download = async (book: Audiobook) => {
-    if (!scope || controller.current) return;
+    if (!enabled || !scope || controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
     setTransfer({ bookId: book.id, percent: 0 });
     let displayedPercent = 0;
     try {
-      const shell = Promise.all([
+      // Cache the lazy player before a downloaded book is opened offline for the first time.
+      await import("@/components/audiobooks/AudiobookPlayer");
+      abort.signal.throwIfAborted();
+      await Promise.all([
         cachePageShell(audiobookCatalogHref),
         cachePageShell(audiobookHref(book.id)),
+        downloadAudiobook(scope, book, abort.signal, (percent) => {
+          if (percent === displayedPercent) return;
+          displayedPercent = percent;
+          setTransfer({ bookId: book.id, percent });
+        }),
       ]);
-      await downloadAudiobook(scope, book, abort.signal, (percent) => {
-        if (percent === displayedPercent) return;
-        displayedPercent = percent;
-        setTransfer({ bookId: book.id, percent });
-      });
-      await shell;
+      abort.signal.throwIfAborted();
       await catalog.downloads.refetch();
       notify(t("audiobooks.downloadedLabel"), "success");
     } catch {
@@ -1010,37 +1025,39 @@ export const AudiobookProvider = memo(function AudiobookProvider({
           }}
         >
           {children}
-          <audio
-            ref={audioRef}
-            preload="metadata"
-            onLoadedMetadata={(event) => {
-              const duration = event.currentTarget.duration;
-              if (Number.isFinite(duration))
-                clock.update({ durationMs: Math.round(duration * 1000) });
-            }}
-            onTimeUpdate={(event) => {
-              if (event.currentTarget.readyState) {
-                clock.update({ positionMs: Math.round(event.currentTarget.currentTime * 1000) });
-              }
-            }}
-            onPlaying={(event) => {
-              const session = current.current;
-              if (!session || event.currentTarget.paused || selecting.current) return;
-              setPlaying(true);
-              setPending(false);
-              if (session.publishStart) {
-                session.publishStart = false;
-                checkpoint(true);
-              }
-            }}
-            onPause={(event) => {
-              if (!event.currentTarget.paused) return;
-              setPlaying(false);
-              if (!current.current?.publishStart) checkpoint();
-            }}
-            onEnded={onEnded}
-          />
-          <SyncBookVolume audioRef={audioRef} gain={sleepGain} />
+          {(enabled || active) && (
+            <audio
+              ref={audioRef}
+              preload="metadata"
+              onLoadedMetadata={(event) => {
+                const duration = event.currentTarget.duration;
+                if (Number.isFinite(duration))
+                  clock.update({ durationMs: Math.round(duration * 1000) });
+              }}
+              onTimeUpdate={(event) => {
+                if (event.currentTarget.readyState) {
+                  clock.update({ positionMs: Math.round(event.currentTarget.currentTime * 1000) });
+                }
+              }}
+              onPlaying={(event) => {
+                const session = current.current;
+                if (!session || event.currentTarget.paused || selecting.current) return;
+                setPlaying(true);
+                setPending(false);
+                if (session.publishStart) {
+                  session.publishStart = false;
+                  checkpoint(true);
+                }
+              }}
+              onPause={(event) => {
+                if (!event.currentTarget.paused) return;
+                setPlaying(false);
+                if (!current.current?.publishStart) checkpoint();
+              }}
+              onEnded={onEnded}
+            />
+          )}
+          {enabled && <SyncBookVolume audioRef={audioRef} gain={sleepGain} />}
         </AudiobookContext.Provider>
       </ActiveBookContext.Provider>
     </LibraryContext.Provider>

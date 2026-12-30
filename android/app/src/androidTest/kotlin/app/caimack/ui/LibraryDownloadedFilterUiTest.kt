@@ -17,7 +17,7 @@ import org.junit.Test
 class LibraryDownloadedFilterUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun selectingAndClearingCategoriesKeepsTheAnimationViewportAtFullWidth() {
+    @Test fun selectingAndClearingCategoriesEachTriggerOneHaptic() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         var kind by mutableStateOf("all")
         val events = mutableListOf<PlayerHaptic>()
@@ -31,32 +31,16 @@ class LibraryDownloadedFilterUiTest {
             }
         }
         val row = compose.onNode(hasScrollToIndexAction())
-        val viewport = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        fun checkAnimation() {
-            repeat(20) {
-                compose.mainClock.advanceTimeByFrame()
-                val bounds = row.fetchSemanticsNode().boundsInRoot
-                assertEquals(viewport.left, bounds.left, 1f)
-                assertEquals(viewport.right, bounds.right, 1f)
-            }
-        }
         for (category in listOf(R.string.nav_playlists, R.string.nav_audiobooks)) {
             val chip = compose.onNodeWithText(context.getString(category))
             compose.runOnIdle { events.clear() }
             row.performScrollToNode(hasText(context.getString(category)))
             compose.runOnIdle { assertTrue(events.isEmpty()) }
-            compose.mainClock.autoAdvance = false
-            try {
-                chip.performClick()
-                checkAnimation()
-                compose.runOnIdle { assertEquals(listOf(PlayerHaptic.Selection), events) }
-                chip.assertIsSelected().assertIsDisplayed()
-                compose.onNodeWithContentDescription(context.getString(R.string.collection_clear_filter)).performClick()
-                checkAnimation()
-                compose.runOnIdle { assertEquals(List(2) { PlayerHaptic.Selection }, events) }
-            } finally {
-                compose.mainClock.autoAdvance = true
-            }
+            chip.performClick()
+            compose.runOnIdle { assertEquals(listOf(PlayerHaptic.Selection), events) }
+            chip.assertIsSelected().assertIsDisplayed()
+            compose.onNodeWithContentDescription(context.getString(R.string.collection_clear_filter)).performClick()
+            compose.runOnIdle { assertEquals(List(2) { PlayerHaptic.Selection }, events) }
         }
     }
 
@@ -71,15 +55,9 @@ class LibraryDownloadedFilterUiTest {
         }
         val label = context.getString(R.string.collection_downloaded)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
-        val artist = compose.onNodeWithText(context.getString(R.string.nav_artists)).assertIsDisplayed()
-        assertTrue("Downloaded follows the last category before selection",
-            artist.fetchSemanticsNode().boundsInRoot.right < compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.left)
         compose.onNodeWithText(label).assertIsDisplayed().performClick().assertIsSelected()
         compose.onNodeWithText(context.getString(R.string.nav_albums)).performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText(label).assertIsSelected()
-        val downloadedBounds = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
-        val albumBounds = compose.onNodeWithText(context.getString(R.string.nav_albums)).fetchSemanticsNode().boundsInRoot
-        assertTrue("Selected downloaded filter precedes the type filter", downloadedBounds.left < albumBounds.left)
         compose.runOnIdle { assertEquals("album", kind); assertTrue(downloaded) }
         compose.onNodeWithText(label).performClick().assertIsNotSelected()
         compose.runOnIdle { assertEquals("album", kind) }

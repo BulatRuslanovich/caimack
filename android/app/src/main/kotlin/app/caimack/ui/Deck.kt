@@ -268,7 +268,7 @@ private fun TrackDeck(state: PlayerState, onScrub: (Long?) -> Unit, modifier: Mo
 private fun BeatGlow(track: Track, playing: Boolean, modifier: Modifier) {
     val player = LocalContainer.current.player
     val palette = LocalPalette.current
-    val tone = LocalNowPlayingTone.current
+    val tone = LocalNowPlayingTone.current.value
     val light = if (tone.alpha > 0f) tone.copy(alpha = 1f) else palette.primary
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bpm = track.cues?.bpm

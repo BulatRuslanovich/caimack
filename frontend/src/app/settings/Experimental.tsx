@@ -52,7 +52,7 @@ function AutoTransferSetting() {
   return (
     <label className="flex cursor-pointer items-center gap-3">
       <Switch
-        checked={settings.disableAutoTransfer ?? false}
+        checked={settings.disableAutoTransfer}
         onCheckedChange={(disableAutoTransfer) => settings.update({ disableAutoTransfer })}
       />
       <span className="font-medium">{t("settings.disableAutoTransfer")}</span>

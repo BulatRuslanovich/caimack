@@ -170,6 +170,4 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_done">Done</string>
-    <string name="view_grid">Grid</string>
-    <string name="view_crate">Crate</string>
 </resources>

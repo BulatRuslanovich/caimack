@@ -3,21 +3,8 @@
 package app.caimack.ui
 
 import androidx.compose.foundation.shape.CircleShape
-import kotlin.math.abs
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
@@ -26,16 +13,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.Canvas
-import kotlin.math.roundToInt
 import app.caimack.playback.EqualizerState
-import androidx.compose.ui.text.style.TextAlign
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
 import app.caimack.playback.RadioTile
-import app.caimack.api.SettingsChanges
+import android.widget.Toast
+import app.caimack.api.UserSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private data class Option(
@@ -147,10 +130,17 @@ fun SettingsScreen(category: SettingsCategory? = null) {
         dismissButton = { TextButton(onClick = { permissionExplanation = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 
-    val update = { changes: SettingsChanges ->
-        container.settings.value = settings.copy(quality = changes.quality ?: settings.quality)
-        scope.launch { runCatching { container.api.updateSettings(changes) }.onSuccess { container.settings.value = it } }
-        Unit
+    fun updateQuality(quality: String) {
+        val context = sourceContext.applicationContext
+        container.scope.launch(Dispatchers.Main.immediate) {
+            try {
+                container.accountSettings.sync { container.api.updateSettings(UserSettings(quality)) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.settings_quality_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -179,7 +169,7 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                                 Option("Normal", stringResource(R.string.settings_quality_normal), stringResource(R.string.settings_quality_bitrate, 128)),
                                 Option("Original", stringResource(R.string.settings_quality_original), stringResource(R.string.settings_quality_as_uploaded)),
                             ),
-                        ) { update(SettingsChanges(quality = it)) }
+                        ) { updateQuality(it) }
                     }
 
                     if (SettingKey.Transitions in visible) {
@@ -226,40 +216,55 @@ fun SettingsScreen(category: SettingsCategory? = null) {
 
             if (SettingKey.Downloads in visible) {
                 Panel(stringResource(R.string.settings_downloads)) {
-                    if (SettingKey.Downloads in visible) {
-                        val autoDownloads by container.playbackPrefs.autoDownloads.collectAsStateWithLifecycle()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_auto_downloads),
-                                style = Type.body.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            )
-                            Toggle(autoDownloads) { container.playbackPrefs.setAutoDownloads(it) }
-                        }
+                    val autoDownloads by container.playbackPrefs.autoDownloads.collectAsStateWithLifecycle()
+                    val limit by container.playbackPrefs.favoritesLimit.collectAsStateWithLifecycle()
+                    val syncStatus by container.syncStore.status.collectAsStateWithLifecycle()
+                    val managed = syncStatus.enabled && container.syncStore.active
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !managed) { container.playbackPrefs.setAutoDownloads(!autoDownloads) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_auto_downloads),
+                            style = Type.body.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                        Toggle(autoDownloads, enabled = !managed) { container.playbackPrefs.setAutoDownloads(it) }
+                    }
+                    val label = stringResource(R.string.favorite_limit)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, style = Type.body.copy(fontWeight = FontWeight.Medium))
+                        OptionSelector(label, limit.toString(),
+                            app.caimack.playback.favoriteLimits.map { value ->
+                                value.toString() to when (value) {
+                                    0 -> stringResource(R.string.favorite_limit_all)
+                                    1000 -> "1 000"
+                                    else -> value.toString()
+                                }
+                            }, Modifier.fillMaxWidth(), enabled = autoDownloads && !managed,
+                        ) { container.playbackPrefs.setFavoritesLimit(it.toInt()) }
+                        Text(stringResource(if (managed) R.string.favorite_managed else R.string.favorite_limit_hint),
+                            style = Type.small, color = palette.muted)
+                        if (limit == 0 && !managed) Text(stringResource(R.string.favorite_limit_space),
+                            style = Type.small, color = palette.muted)
                     }
                     app.caimack.sync.SyncSettings()
                 }
             }
             if (SettingKey.Reminder in visible) {
                 Panel(stringResource(R.string.nav_account)) {
-                    if (SettingKey.Reminder in visible) {
-                        val recapReminder by container.playbackPrefs.recapReminder.collectAsStateWithLifecycle()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { reminderChange(!(recapReminder && notificationsAllowed)) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_recap_reminder),
-                                style = Type.body.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            )
-                            Toggle(recapReminder && notificationsAllowed, onCheckedChange = reminderChange)
-                        }
+                    val recapReminder by container.playbackPrefs.recapReminder.collectAsStateWithLifecycle()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { reminderChange(!(recapReminder && notificationsAllowed)) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.settings_recap_reminder),
+                            style = Type.body.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        )
+                        Toggle(recapReminder && notificationsAllowed, onCheckedChange = reminderChange)
                     }
-
                 }
             }
 
@@ -284,29 +289,17 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                         ) { if (it != "custom") container.equalizer.applyPreset(it) }
 
                         val locale = LocalConfiguration.current.locales[0]
-                        val frequencies = EqualizerState.BANDS_HZ.map { hz ->
-                            if (hz < 1000) stringResource(R.string.settings_equalizer_hz, hz)
-                            else stringResource(R.string.settings_equalizer_khz, String.format(locale, "%.1f", hz / 1000.0).trimEnd('0').trimEnd('.', ','))
-                        }
-                        val decibels = equalizer.gains.map { stringResource(R.string.settings_equalizer_db, if (it > 0) "+$it" else "$it") }
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val curveWidth = maxOf(maxWidth, 600.dp)
-                            Box(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                                Column(Modifier.width(curveWidth)) {
-                                    EqualizerCurve(equalizer.gains, frequencies, decibels) { band, gain -> container.equalizer.setGain(band, gain) }
-                                }
-                            }
-                        }
+                        EqualizerGraph(equalizer, connect.selectedId == null)
                         val preampLabel = stringResource(R.string.settings_equalizer_preamp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(preampLabel, style = Type.body)
-                            Text(stringResource(R.string.settings_equalizer_db, signedGain(equalizer.preampDb)), color = palette.primary, style = Type.body)
+                            Text(stringResource(R.string.settings_equalizer_db, signedGain(locale, equalizer.preampDb)), color = palette.primary, style = Type.body)
                         }
                         Slider(
-                            value = equalizer.preampDb.toFloat(),
-                            onValueChange = { container.equalizer.setPreamp(it.roundToInt()) },
+                            value = equalizer.preampDb,
+                            onValueChange = container.equalizer::setPreamp,
                             valueRange = -EqualizerState.LIMIT_DB.toFloat()..EqualizerState.LIMIT_DB.toFloat(),
-                            steps = EqualizerState.LIMIT_DB * 2 - 1,
+                            steps = EqualizerState.STEPS,
                             modifier = Modifier.semantics { contentDescription = preampLabel },
                             colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary, inactiveTrackColor = palette.controlBorder),
                         )
@@ -317,7 +310,24 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                             }
                             Toggle(equalizer.autoHeadroom) { container.equalizer.setAutoHeadroom(it) }
                         }
-                        Text(stringResource(R.string.settings_equalizer_output, signedGain(equalizer.effectivePreampDb)), style = Type.small, color = palette.muted)
+                        if (equalizer.autoHeadroom) {
+                            val label = stringResource(R.string.settings_equalizer_reserve)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(label, style = Type.body, modifier = Modifier.weight(1f))
+                                Text(stringResource(R.string.settings_equalizer_db, signedGain(locale, equalizer.reserveDb).removePrefix("+")), style = Type.body)
+                            }
+                            Slider(
+                                value = equalizer.reserveDb,
+                                onValueChange = container.equalizer::setReserve,
+                                valueRange = 0f..EqualizerState.RESERVE_MAX_DB.toFloat(),
+                                steps = EqualizerState.RESERVE_MAX_DB * 2 - 1,
+                                modifier = Modifier.semantics { contentDescription = label },
+                                colors = SliderDefaults.colors(thumbColor = palette.primary, activeTrackColor = palette.primary, inactiveTrackColor = palette.controlBorder),
+                            )
+                        }
+                        Text(stringResource(R.string.settings_equalizer_peak, signedGain(locale, equalizer.peakDb)), style = Type.small, color = palette.muted)
+                        Text(stringResource(R.string.settings_equalizer_output, signedGain(locale, equalizer.effectivePreampDb)), style = Type.small, color = palette.muted)
+                        if (equalizer.overloadRisk) Text(stringResource(R.string.settings_equalizer_risk), color = palette.warning, style = Type.small)
                         TextButton(onClick = { container.equalizer.reset() }) {
                             Text(stringResource(R.string.settings_equalizer_reset), color = palette.primary)
                         }
@@ -464,7 +474,7 @@ private fun Choice(legend: String, hint: String?, value: String, options: List<O
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (hint != null) SettingLabel(legend, hint, Type.body.copy(fontWeight = FontWeight.Medium), Modifier.fillMaxWidth())
             else Text(legend, style = Type.body.copy(fontWeight = FontWeight.Medium))
-            OptionSelector(legend, value, options.map { it.value to listOfNotNull(it.label, it.hint).joinToString(" · ") }, Modifier.fillMaxWidth(), onChange)
+            OptionSelector(legend, value, options.map { it.value to listOfNotNull(it.label, it.hint).joinToString(" · ") }, Modifier.fillMaxWidth(), onChange = onChange)
         }
         return
     }
@@ -514,6 +524,8 @@ private fun colorwayName(colorway: Colorway) = when (colorway) {
     Colorway.Plum -> R.string.settings_colorway_plum
     Colorway.Studio -> R.string.settings_colorway_studio
     Colorway.Dodo -> R.string.settings_colorway_dodo
+    Colorway.Lagoon -> R.string.settings_colorway_lagoon
+    Colorway.Iris -> R.string.settings_colorway_iris
     Colorway.Cover -> R.string.settings_colorway_cover
     Colorway.NewYear -> R.string.settings_colorway_new_year
 }
@@ -536,108 +548,6 @@ private fun ColorwaySwatch(palette: Palette) {
         }
         Box(Modifier.width(16.dp).height(16.dp).background(palette.action, CircleShape), contentAlignment = Alignment.Center) {
             Box(Modifier.width(5.dp).height(5.dp).background(palette.onAction, CircleShape))
-        }
-    }
-}
-
-private fun signedGain(value: Int): String = if (value > 0) "+$value" else "$value"
-
-@Composable
-private fun EqualizerCurve(gains: List<Int>, frequencies: List<String>, decibels: List<String>, onChange: (Int, Int) -> Unit) {
-    val palette = LocalPalette.current
-    val limit = EqualizerState.LIMIT_DB
-    val update by rememberUpdatedState(onChange)
-    val current by rememberUpdatedState(gains)
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            decibels.forEach { Text(it, style = Type.micro, color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f)) }
-        }
-
-        Box(Modifier.fillMaxWidth().height(200.dp)) {
-            Canvas(Modifier.matchParentSize()) {
-                val n = gains.size
-                fun x(band: Int) = (band + 0.5f) / n * size.width
-                fun y(gain: Int) = (limit - gain) / (2f * limit) * size.height
-
-                listOf(limit, limit / 2, 0, -limit / 2, -limit).forEach { tick ->
-                    drawLine(
-                        palette.border,
-                        Offset(0f, y(tick)),
-                        Offset(size.width, y(tick)),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = if (tick == 0) null else PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
-                    )
-                }
-                for (band in 0 until n) drawLine(palette.border, Offset(x(band), 0f), Offset(x(band), size.height), strokeWidth = 1.dp.toPx())
-
-                val points = listOf(Offset(0f, y(gains.first()))) + gains.mapIndexed { band, gain -> Offset(x(band), y(gain)) } +
-                    Offset(size.width, y(gains.last()))
-                val line = Path().apply {
-                    moveTo(points[0].x, points[0].y)
-                    for (i in 1 until points.size) {
-                        val before = points[(i - 2).coerceAtLeast(0)]
-                        val from = points[i - 1]
-                        val to = points[i]
-                        val after = points[(i + 1).coerceAtMost(points.size - 1)]
-                        cubicTo(
-                            from.x + (to.x - before.x) / 6, from.y + (to.y - before.y) / 6,
-                            to.x - (after.x - from.x) / 6, to.y - (after.y - from.y) / 6,
-                            to.x, to.y,
-                        )
-                    }
-                }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                drawPath(area, Brush.verticalGradient(listOf(palette.primary.copy(alpha = 0.35f), palette.primary.copy(alpha = 0.02f))))
-                drawPath(line, palette.primary, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-
-                gains.forEachIndexed { band, gain ->
-                    drawCircle(palette.card, radius = 9.dp.toPx(), center = Offset(x(band), y(gain)))
-                    drawCircle(palette.primary, radius = 7.dp.toPx(), center = Offset(x(band), y(gain)))
-                }
-            }
-
-            Row(Modifier.matchParentSize()) {
-                gains.forEachIndexed { band, gain ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .semantics {
-                                contentDescription = frequencies[band]
-                                stateDescription = decibels[band]
-                                progressBarRangeInfo = ProgressBarRangeInfo(gain.toFloat(), -limit.toFloat()..limit.toFloat(), limit * 2 - 1)
-                                setProgress { value ->
-                                    update(band, value.roundToInt().coerceIn(-limit, limit))
-                                    true
-                                }
-                            }
-                            .pointerInput(band) {
-                                fun gainAt(y: Float) = (limit - y / size.height * 2 * limit).roundToInt().coerceIn(-limit, limit)
-                                awaitEachGesture {
-                                    val down = awaitFirstDown()
-                                    val knob = (limit - current[band]) / (2f * limit) * size.height
-                                    if (abs(down.position.y - knob) > 28.dp.toPx()) return@awaitEachGesture
-                                    down.consume()
-                                    update(band, gainAt(down.position.y))
-                                    drag(down.id) { change ->
-                                        change.consume()
-                                        update(band, gainAt(change.position.y))
-                                    }
-                                }
-                            },
-                    )
-                }
-            }
-        }
-
-        Row(Modifier.fillMaxWidth()) {
-            frequencies.forEach { Text(it, style = Type.micro, color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f)) }
         }
     }
 }

@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.track_id AS \"track_id!\", e.type AS kind, e.occurred_at,\n           CASE WHEN e.type IN (3,4) AND i.measured THEN i.listened_seconds ELSE e.listened_seconds END AS \"listened_seconds!\",\n           e.duration_seconds, e.source, i.explore AS \"discovery?\"\n    FROM playback_events e\n    LEFT JOIN recommendation_impressions i ON i.id=e.impression_id AND i.user_id=e.user_id AND i.attempt_id=e.attempt_id\n    WHERE e.user_id = $1 AND e.track_id IS NOT NULL\n      AND e.occurred_at >= now() - interval '45 minutes'\n      AND e.session_id = COALESCE($2, (\n          SELECT session_id FROM playback_events WHERE user_id = $1\n          ORDER BY occurred_at DESC, id DESC LIMIT 1))\n      AND e.type IN (1, 2, 3, 4, 7, 8, 11)\n    ORDER BY e.occurred_at DESC, e.id DESC LIMIT 200",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "listened_seconds!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "duration_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "duration_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "playback_events",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "discovery?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "recommendation_impressions",
+            "name": "explore"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      null,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "c1ea403e8b420fd66d417cdc19635803ea961702afca3862f527a49ebb263e42"
+}

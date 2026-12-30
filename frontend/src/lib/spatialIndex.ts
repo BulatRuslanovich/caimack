@@ -18,7 +18,7 @@ interface Node {
   left?: Node;
   right?: Node;
 }
-export interface Neighbour {
+interface Neighbour {
   index: number;
   distanceSquared: number;
 }

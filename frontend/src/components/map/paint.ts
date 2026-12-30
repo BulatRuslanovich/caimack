@@ -81,7 +81,7 @@ export interface Scene {
   points: MapPoint[];
   starfield: Starfield;
   landmarks: MapPoint[];
-  labels: MapLabel[];
+  genreLabel: MapLabel | null;
   highlightGenre: string | null;
   nowPlayingId: string | null;
   selectedIds: ReadonlySet<string> | null;
@@ -113,7 +113,7 @@ export function paintMap(
 ): void {
   const {
     points,
-    labels,
+    genreLabel,
     highlightGenre,
     nowPlayingId,
     selectedIds,
@@ -507,54 +507,17 @@ export function paintMap(
   }
   context.globalAlpha = clamp01((intro - 0.35) / 0.4);
 
-  const placed: { left: number; right: number; top: number; bottom: number }[] = [];
-
-  for (const label of [...labels].sort(
-    (a, b) => Number(b.strong ?? false) - Number(a.strong ?? false),
-  )) {
-    const spot = screen(label);
-    const size = label.strong ? 14 : 12;
-    context.font = `${label.strong ? 700 : 600} ${size}px ${palette.font}`;
-
-    const plate = context.measureText(label.text).width + 20;
-    const height = size + 12;
-    let y = spot.y;
-
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const box = {
-        left: spot.x - plate / 2 - 4,
-        right: spot.x + plate / 2 + 4,
-        top: y - height / 2 - 2,
-        bottom: y + height / 2 + 2,
-      };
-      const hit = placed.find(
-        (other) =>
-          box.left < other.right &&
-          box.right > other.left &&
-          box.top < other.bottom &&
-          box.bottom > other.top,
-      );
-      if (!hit) {
-        placed.push(box);
-        break;
-      }
-      y = hit.bottom + height / 2 + 2;
-    }
-
-    const left = spot.x - plate / 2;
+  if (genreLabel) {
+    const { x, y } = screen(genreLabel);
+    context.font = `700 14px ${palette.font}`;
+    const plate = context.measureText(genreLabel.text).width + 20;
+    const left = x - plate / 2;
     context.beginPath();
-    context.roundRect(left, y - height / 2, plate, height, height / 2);
-    context.fillStyle = label.strong ? rgba(palette.primary, 1) : rgba(palette.card, 0.86);
+    context.roundRect(left, y - 13, plate, 26, 13);
+    context.fillStyle = rgba(palette.primary, 1);
     context.fill();
-
-    if (!label.strong) {
-      context.lineWidth = 1;
-      context.strokeStyle = rgba(palette.ink, 0.16);
-      context.stroke();
-    }
-
-    context.fillStyle = label.strong ? rgba(palette.onPrimary, 1) : rgba(palette.ink, 1);
-    context.fillText(label.text, left + 10, y + 0.5);
+    context.fillStyle = rgba(palette.onPrimary, 1);
+    context.fillText(genreLabel.text, left + 10, y + 0.5);
   }
 
   context.globalAlpha = 1;

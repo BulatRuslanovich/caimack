@@ -41,6 +41,7 @@ pub struct Music {
     providers: Arc<[Arc<dyn providers::MusicProvider>]>,
     browser: Arc<browser::Browser>,
     previews: Arc<Mutex<HashMap<Uuid, Preview>>>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl Music {
@@ -54,6 +55,7 @@ impl Music {
             providers,
             browser,
             previews: Arc::default(),
+            wake: Arc::default(),
             #[cfg(all(test, feature = "integration-tests"))]
             transport: context.transport,
         })

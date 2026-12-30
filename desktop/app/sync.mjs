@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { JSONParser } from "@streamparser/json";
+import {
+  verifyOwner,
+  validateState,
+  mergeState,
+  stateFields,
+} from "./revisions.mjs";
+import {
+  syncAgent,
+  interruptedTransfer,
+  retryableTransfer,
+} from "./server.mjs";
+import { JSONParser, TokenType } from "@streamparser/json";
 import { randomUUID } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import {
   copyFile,
+  statfs,
   link,
   lstat,
   mkdir,
@@ -25,6 +37,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   checkedBody,
+  receiveExport,
   download,
   fileHash,
   fileInfo,
@@ -50,6 +63,7 @@ const syncFields = [
   "genres",
   "playlists",
   "playlistTracks",
+  "playlistTrackAddedAt",
   "recent",
   "assets",
   "vectorVersion",
@@ -233,23 +247,28 @@ export class Mirror {
 
   audioIndex() {
     if (!this.audio) {
-      const ids = new Set();
+      const files = new Map();
       let size = 0;
-      for (const [key, item] of this.db.entries(this.prefix + "file:audio:")) {
-        ids.add(key.slice((this.prefix + "file:audio:").length));
-        size += item.size;
+      const prefix = this.prefix + "file:audio:";
+      for (const [key, { hash, size: bytes }] of this.db.entries(prefix)) {
+        files.set(key.slice(prefix.length), { hash, size: bytes });
+        size += bytes;
       }
-      this.audio = { ids, size, revision: randomUUID() };
+      this.audio = { files, size, revision: randomUUID() };
     }
     return this.audio;
   }
 
-  updateAudio(index, previous, record) {
+  updateAudio(index, record) {
     if (!this.audio || !index.startsWith("audio:")) return;
+    const id = index.slice(6);
+    const previous = this.audio.files.get(id);
+    if (previous?.hash === record?.hash && previous?.size === record?.size)
+      return;
     this.audio.size += (record?.size ?? 0) - (previous?.size ?? 0);
-    if (!!previous === !!record) return;
-    if (record) this.audio.ids.add(index.slice(6));
-    else this.audio.ids.delete(index.slice(6));
+    if (record)
+      this.audio.files.set(id, { hash: record.hash, size: record.size });
+    else this.audio.files.delete(id);
     this.audio.revision = randomUUID();
   }
 
@@ -271,9 +290,14 @@ export class Mirror {
       oldFile?.stat.size === metadata.size &&
       (await fileHash(oldFile.path, signal)) === hash
     ) {
-      const record = { ...previous, ...metadata, hash };
+      const record = {
+        ...previous,
+        ...metadata,
+        hash,
+        mtimeMs: oldFile.stat.mtimeMs,
+      };
       this.db.set(this.prefix + "file:" + index, record);
-      this.updateAudio(index, previous, record);
+      this.updateAudio(index, record);
       await rm(partial, { force: true });
       return record;
     }
@@ -295,6 +319,7 @@ export class Mirror {
     this.db.set(journal, { record, index, previous });
     if (previousOwns) await rename(partial, target);
     else await copyExclusive(partial, target);
+    record.mtimeMs = (await fileInfo(target)).mtimeMs;
     this.commit(journal, index, record, previous);
     await rm(partial, { force: true });
     return record;
@@ -306,7 +331,7 @@ export class Mirror {
       this.db.delete(journal);
       if (previous && previous.path !== record.path) this.queueDelete(previous);
     });
-    this.updateAudio(index, previous, record);
+    this.updateAudio(index, record);
   }
 
   queueDelete(record) {
@@ -320,7 +345,7 @@ export class Mirror {
       this.db.delete(this.prefix + "file:" + index);
       this.queueDelete(record);
     });
-    this.updateAudio(index, record, null);
+    this.updateAudio(index, null);
   }
 
   async clean(signal) {
@@ -338,7 +363,17 @@ export class Mirror {
     }
   }
 
-  async text(index, name, text, signal) {
+  async text(index, name, text, signal, repair) {
+    const previous = this.item(index);
+    const existing = await this.existing(previous);
+    if (
+      previous?.desired === name &&
+      previous.hash === digest(text) &&
+      existing?.stat.size === previous.size &&
+      ((!repair && existing.stat.mtimeMs === previous.mtimeMs) ||
+        (await fileHash(existing.path, signal)) === previous.hash)
+    )
+      return previous;
     const partial = await this.partial(index);
     await writeFile(partial, text, { mode: 0o600 });
     return this.publish(
@@ -375,16 +410,20 @@ function validate(snapshot, user, binding) {
     );
   }
   const seen = new Set();
-  const trackIds = new Set(tracks.filter(isTrack).map((track) => track.id));
+  const versions = new Map(
+    tracks.filter(isTrack).map((track) => [track.id, track.mediaVersion]),
+  );
   if (
-    trackIds.size !== tracks.length ||
+    versions.size !== tracks.length ||
     files.length !== tracks.length ||
     files.some((file) => {
       if (
         !file ||
         seen.has(file.id) ||
-        !trackIds.has(file.id) ||
+        !versions.has(file.id) ||
         !hash.test(file.fileHash ?? "") ||
+        (versions.get(file.id) != null &&
+          versions.get(file.id) !== file.fileHash) ||
         !/^(?:opaque:)?[a-f0-9]{64}$/.test(file.audioVersion ?? "") ||
         !Number.isSafeInteger(file.size) ||
         file.size < 1 ||
@@ -399,19 +438,54 @@ function validate(snapshot, user, binding) {
   return snapshot;
 }
 
-export async function parseSnapshot(path, catalog, user, signal) {
+export async function parseSnapshot(
+  path,
+  catalog,
+  user,
+  signal,
+  stateOnly = false,
+) {
   const revision = randomUUID();
   const prefix = catalog.detailPrefix(revision);
-  const snapshot = { detailsRevision: revision };
+  const fields = stateOnly ? stateFields : syncFields;
+  const snapshot = stateOnly ? {} : { detailsRevision: revision };
   const parser = new JSONParser({
     paths: [
-      ...syncFields.map((key) => "$." + key),
-      "$.lyrics.*",
-      "$.waveforms.*",
+      ...fields.map((key) => "$." + key),
+      ...(stateOnly ? [] : ["$.lyrics.*", "$.waveforms.*"]),
     ],
     keepStack: false,
     stringBufferSize: 65536,
   });
+  let depth = 0,
+    key,
+    expectingKey = false;
+  const sections = new Set();
+  parser.onToken = ({ token, value }) => {
+    if (depth === 1 && expectingKey && token === TokenType.STRING) {
+      key = value;
+      if (sections.has(key)) throw new Error("Duplicate export section.");
+      sections.add(key);
+      expectingKey = false;
+    } else if (depth === 1 && token === TokenType.COMMA) {
+      expectingKey = true;
+      key = null;
+    } else if (
+      depth === 1 &&
+      Object.hasOwn(detailFields, key) &&
+      token !== TokenType.COLON &&
+      token !== TokenType.LEFT_BRACE &&
+      token !== TokenType.RIGHT_BRACE
+    )
+      throw new Error("Invalid detail section.");
+    if (token === TokenType.LEFT_BRACE || token === TokenType.LEFT_BRACKET) {
+      if (depth === 0) expectingKey = true;
+      depth++;
+    }
+    if (token === TokenType.RIGHT_BRACE || token === TokenType.RIGHT_BRACKET)
+      depth--;
+  };
+  const references = new Map();
   let details = [];
   const flush = () => {
     if (!details.length) return;
@@ -421,14 +495,26 @@ export async function parseSnapshot(path, catalog, user, signal) {
     details = [];
   };
   parser.onValue = ({ key, value, stack }) => {
-    if (stack.length === 1 && syncFields.includes(key)) {
+    if (stack.length === 1 && fields.includes(key)) {
       if (Object.hasOwn(snapshot, key))
         throw new Error("Duplicate library snapshot field.");
       snapshot[key] = value;
     }
-    const category = stack.length === 2 && detailFields[stack[1].key];
-    if (category && uuid.test(key)) {
-      details.push([prefix + category + ":" + key, value]);
+    const category =
+      !stateOnly && stack.length === 2 && detailFields[stack[1].key];
+    if (category) {
+      const field = category + ":" + key;
+      if (
+        !uuid.test(key) ||
+        references.has(field) ||
+        !value ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        (value.trackId != null && value.trackId !== key)
+      )
+        throw new Error("Invalid or duplicate track detail.");
+      references.set(field, key);
+      details.push([prefix + field, value]);
       if (details.length >= 16) flush();
     }
   };
@@ -437,7 +523,15 @@ export async function parseSnapshot(path, catalog, user, signal) {
       parser.write(chunk);
     if (!parser.isEnded) parser.end();
     flush();
-    return validate(snapshot, user, catalog.snapshot?.serverId);
+    if (stateOnly) return snapshot;
+    if (!sections.has("lyrics") || !sections.has("waveforms"))
+      throw new Error("Incomplete detail sections.");
+    validate(snapshot, user, catalog.binding);
+    const ids = new Set(snapshot.tracks.map((track) => track.id));
+    if ([...references.values()].some((id) => !ids.has(id)))
+      throw new Error("Track details refer to an unknown track.");
+    snapshot.detailCount = references.size;
+    return snapshot;
   } catch (reason) {
     catalog.db.deletePrefix(prefix);
     throw reason;
@@ -454,7 +548,9 @@ export class LibrarySync {
     catalog,
     assets,
     coverToJpeg,
+    downloads,
   ) {
+    this.downloads = downloads;
     this.db = db;
     this.scope = scope;
     this.directory = directory;
@@ -463,12 +559,22 @@ export class LibrarySync {
     this.catalog = catalog;
     this.assets = assets;
     this.coverToJpeg = coverToJpeg;
-    this.config = db.get(scope + ":sync", {
-      folder: null,
-      enabled: false,
-      paused: false,
-      lastAt: null,
-    });
+    const retry = db.get(scope + ":sync-retry", {});
+    this.failures = retry.failures ?? 0;
+    this.retryAt = retry.retryAt ?? 0;
+    this.config = {
+      remote: false,
+      manual: false,
+      confirmed: false,
+      checkedAt: null,
+      unfinished: 0,
+      ...db.get(scope + ":sync", {
+        folder: null,
+        enabled: false,
+        paused: false,
+        lastAt: null,
+      }),
+    };
     this.progress = {
       completed: 0,
       total: 0,
@@ -509,6 +615,23 @@ export class LibrarySync {
     }
     if (changes.enabled && !this.config.folder)
       throw new Error("Choose a music folder first.");
+    if (changes.remote && !this.server.settings.server.startsWith("https://"))
+      throw new Error("Configure an HTTPS server first.");
+    if (Object.hasOwn(changes, "folder")) {
+      changes.confirmed = false;
+      changes.lastAt = null;
+      this.sweptAt = 0;
+    }
+    if (
+      ["remote", "manual", "enabled", "folder"].some(
+        (key) => key in changes && changes[key] !== this.config[key],
+      ) ||
+      changes.paused
+    ) {
+      clearTimeout(this.actionTimer);
+      this.actionTimer = null;
+      this.controller?.abort();
+    }
     Object.assign(this.config, changes);
     this.db.set(this.scope + ":sync", this.config);
     if (Object.hasOwn(changes, "folder"))
@@ -516,10 +639,19 @@ export class LibrarySync {
     if (!this.config.enabled || this.config.paused) this.controller?.abort();
   }
 
+  save() {
+    this.db.set(this.scope + ":sync", this.config);
+  }
+
   status() {
     return {
       ...this.config,
       ...this.progress,
+      phase: this.progress.confirmation
+        ? "confirm"
+        : this.config.paused
+          ? "paused"
+          : (this.progress.phase ?? (this.config.lastAt ? "ready" : "waiting")),
       running: !!this.work,
       size: this.mirror?.audioIndex().size ?? 0,
       pending: this.catalog.pendingCount,
@@ -527,56 +659,129 @@ export class LibrarySync {
     };
   }
 
+  async localAudio(id, version) {
+    const mirror = this.mirror;
+    const entry = mirror?.audioIndex().files.get(id);
+    if (!entry || (version && entry.hash !== version)) return null;
+    const index = "audio:" + id;
+    const record = mirror.item(index);
+    const file = await mirror.existing(record).catch(() => null);
+    const intact =
+      file &&
+      file.stat.size === record.size &&
+      (file.stat.mtimeMs === record.mtimeMs ||
+        (await fileHash(file.path).catch(() => null)) === record.hash);
+    if (mirror !== this.mirror || mirror.audioIndex().files.get(id) !== entry)
+      return null;
+    if (intact) return { path: file.path, record };
+    // Preserve ownership metadata for repair and safe cleanup of edited files.
+    mirror.updateAudio(index, null);
+    this.sweptAt = 0;
+    return null;
+  }
+
   async serve(request, path, version) {
     const id = /^\/api\/tracks\/([a-f0-9-]+)\/stream$/i.exec(path)?.[1];
-    if (!id || !this.mirror) return null;
-    const record = this.mirror.item("audio:" + id);
-    if (version && record?.hash !== version) return null;
-    const file = await this.mirror.existing(record).catch(() => null);
+    if (!id) return null;
+    const file = await this.localAudio(id, version);
+    if (!file) return null;
+    const { contentType, hash, size } = file.record;
+    return serveFile(request, file.path, contentType, '"' + hash + '"', size);
+  }
+
+  automatic() {
     return (
-      file &&
-      serveFile(request, file.path, record.contentType, `"${record.hash}"`)
+      this.config.enabled &&
+      !this.config.paused &&
+      !(this.config.remote && this.config.manual)
     );
   }
 
   schedule(delay = 1500) {
-    if (this.config.enabled && !this.config.paused && !this.actionTimer) {
-      this.actionTimer = setTimeout(() => {
+    if (!this.automatic() || this.actionTimer || this.work) return;
+    this.actionTimer = setTimeout(
+      () => {
         this.actionTimer = null;
-        this.start();
-      }, delay);
-      this.actionTimer.unref();
-    }
+        if (this.retryAt > Date.now()) this.schedule(0);
+        else if (this.automatic()) this.start(false, true);
+      },
+      Math.min(2_147_483_647, Math.max(delay, this.retryAt - Date.now())),
+    );
+    this.actionTimer.unref();
   }
 
-  start() {
+  start(repair = false, automatic = false) {
     if (
+      (automatic && (!this.automatic() || this.retryAt > Date.now())) ||
       !this.config.enabled ||
       this.config.paused ||
       !this.config.folder ||
       this.work
     )
       return;
+    clearTimeout(this.actionTimer);
+    this.actionTimer = null;
     this.controller = new AbortController();
     const signal = this.controller.signal;
+    this.policy = Object.freeze({
+      server: this.server.settings.server,
+      generation: this.server.generation,
+      agent: syncAgent(this.server.settings.server),
+      userId: this.user.id,
+      remote: !!this.config.remote,
+    });
     this.progress = {
+      phase: "checking",
       completed: 0,
       total: 0,
       bytes: 0,
       trackBytes: 0,
       error: null,
+      wire: 0,
+      decoded: 0,
+      confirmation: null,
     };
     this.lastAttempt = Date.now();
-    this.work = this.run(signal)
+    let next;
+    this.work = this.run(signal, repair, automatic)
       .then(() => {
-        if (this.catalog.pendingCount) this.schedule();
+        if (signal.aborted) return;
+        if (this.retryAt) {
+          this.db.delete(this.scope + ":sync-retry");
+          this.failures = this.retryAt = 0;
+        }
+        if (this.catalog.pendingCount) next = 1500;
       })
       .catch((reason) => {
-        if (!signal.aborted) this.progress.error = reason.message;
+        if (signal.aborted) return;
+        const status = reason.status;
+        this.progress.error = reason.message;
+        this.progress.phase = [401, 403].includes(status)
+          ? "login"
+          : interruptedTransfer(reason)
+            ? "waiting"
+            : "error";
+        if (retryableTransfer(reason)) {
+          const backoff = Math.min(
+            900000,
+            5000 * 2 ** Math.min(this.failures++, 8),
+          );
+          next = Math.max(
+            reason.retryMs ?? 0,
+            backoff * (0.75 + Math.random() / 2),
+          );
+          this.retryAt = Date.now() + next;
+          this.db.set(this.scope + ":sync-retry", {
+            failures: this.failures,
+            retryAt: this.retryAt,
+          });
+        }
       })
       .finally(() => {
+        this.policy.agent.destroy();
         this.controller = null;
         this.work = null;
+        if (next !== undefined) this.schedule(next);
       });
   }
 
@@ -587,120 +792,425 @@ export class LibrarySync {
     await this.work;
   }
 
-  async uploadActions(signal) {
-    if (!this.catalog.snapshot) return [];
-    const pending = this.catalog.outbox();
-    const acknowledged = [];
+  async statusCheck(signal) {
+    const options = { signal, sync: this.policy };
+    const response = await this.server.request("/api/sync/status", options);
+    await checkedBody(response);
+    return verifyOwner(await response.json(), this.user, this.catalog.binding);
+  }
+
+  async uploadActions(pending, owner, signal) {
     for (let index = 0; index < pending.length; index += 100) {
       signal.throwIfAborted();
       const group = pending.slice(index, index + 100);
       const { results } = await this.server.json("/api/sync/actions", {
         method: "POST",
-        lan: true,
+        sync: this.policy,
         signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          serverId: this.catalog.snapshot.serverId,
+          serverId: owner.serverId,
           userId: this.user.id,
           actions: group,
         }),
       });
+      signal.throwIfAborted();
       const ids = new Set(group.map((item) => item.id));
-      if (!Array.isArray(results) || results.length !== ids.size)
+      if (
+        !Array.isArray(results) ||
+        results.length !== ids.size ||
+        results.some(
+          (item) =>
+            !ids.delete(item?.id) ||
+            !["applied", "rejected"].includes(item.status),
+        )
+      )
         throw new Error("Invalid synchronization receipts.");
-      for (const result of results) {
-        if (!ids.delete(result.id))
-          throw new Error("Invalid action receipt identifier.");
-        if (result.status === "applied") acknowledged.push(result.id);
-        else if (result.status === "rejected") this.catalog.reject(result);
-        else throw new Error("Unknown synchronization receipt.");
-      }
+      this.catalog.acknowledge(
+        results.filter((r) => r.status === "applied").map((r) => r.id),
+      );
+      for (const result of results)
+        if (result.status === "rejected") this.catalog.reject(result);
     }
-    return acknowledged;
   }
 
-  async run(signal) {
-    const acknowledged = await this.uploadActions(signal);
-    const stage = join(this.directory, "snapshot.part");
+  async run(signal, repair, automatic) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const response = await this.server.request("/api/sync/snapshot", {
-      signal,
-      lan: true,
-    });
-    await transfer(response, stage, { signal });
-    const snapshot = await parseSnapshot(
-      stage,
-      this.catalog,
-      this.user,
-      signal,
-    );
+    const pending = this.catalog.outbox();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        this.progress.phase = "checking";
+        let status = await this.statusCheck(signal);
+        const confirmed = new Set(this.catalog.acknowledged());
+        const remaining = new Set(this.catalog.outbox().map((item) => item.id));
+        const sending = pending.filter(
+          (item) => remaining.has(item.id) && !confirmed.has(item.id),
+        );
+        if (sending.length) {
+          if (!this.catalog.binding)
+            throw new Error(
+              "Verify the library binding before uploading changes.",
+            );
+          this.progress.phase = "sending";
+          await this.uploadActions(sending, status, signal);
+          const after = await this.statusCheck(signal);
+          if (after.serverId !== status.serverId)
+            throw new Error("The server changed.");
+          status = after;
+        }
+        await this.update(status, signal, repair, automatic);
+        return;
+      } catch (reason) {
+        if (attempt || ![409, 412].includes(reason.status)) throw reason;
+      }
+    }
+  }
+
+  async update(status, signal, repair, automatic) {
+    const old = this.catalog.snapshot;
+    const acknowledged = this.catalog.acknowledged();
+    let full =
+      repair ||
+      !old?.catalogRevision ||
+      !old?.stateRevision ||
+      old.catalogRevision !== status.catalogRevision;
+    if (!full) {
+      try {
+        validate(old, this.user, status.serverId);
+        validateState(old, old);
+        if (
+          !old.detailsRevision ||
+          old.detailCount !==
+            this.db.count(this.catalog.detailPrefix(old.detailsRevision))
+        )
+          full = true;
+      } catch {
+        full = true;
+      }
+    }
+    const change =
+      full ||
+      acknowledged.length > 0 ||
+      old.stateRevision !== status.stateRevision;
+    let snapshot = old;
+    const stage = join(this.directory, "snapshot.part");
+    let staged;
     try {
+      if (change) {
+        const path = full
+          ? "/api/sync/snapshot"
+          : "/api/sync/state?catalogRevision=" +
+            encodeURIComponent(old.catalogRevision);
+        const response = await this.server.request(path, {
+          signal,
+          sync: this.policy,
+        });
+        const traffic = await receiveExport(response, stage, signal);
+        this.progress.wire += traffic.wire;
+        this.progress.decoded += traffic.decoded;
+        staged = await parseSnapshot(
+          stage,
+          this.catalog,
+          this.user,
+          signal,
+          !full,
+        );
+        if (full) {
+          snapshot = staged;
+          if (snapshot.serverId !== status.serverId)
+            throw new Error("The library owner changed.");
+          snapshot.catalogRevision = response.headers.get(
+            "x-caimack-catalog-revision",
+          );
+          snapshot.stateRevision = response.headers.get(
+            "x-caimack-state-revision",
+          );
+          verifyOwner(
+            { ...snapshot, statusVersion: 1, userId: snapshot.user.id },
+            this.user,
+            status.serverId,
+          );
+          validateState(snapshot, snapshot);
+        } else snapshot = mergeState(old, staged, this.user);
+      }
       signal.throwIfAborted();
       const mirror = this.mirrorFor(snapshot);
       await mirror.begin();
+      this.progress.total = snapshot.files.length;
+      this.progress.trackBytes = snapshot.files.reduce((n, f) => n + f.size, 0);
+      if (this.policy.remote && !this.config.confirmed) {
+        const estimate = await this.estimate(mirror, snapshot, signal);
+        if (estimate.count && !(await this.confirm(estimate, signal))) return;
+      }
+      signal.throwIfAborted();
       this.mirror = mirror;
-      const exported = await mirror.partial("catalog");
-      await copyFile(stage, exported);
-      await mirror.publish(
-        "catalog",
-        ".caimack/library.json",
-        exported,
-        {
-          size: (await fileInfo(exported)).size,
-        },
-        signal,
-      );
-      this.catalog.accept(snapshot, acknowledged);
-    } finally {
-      if (this.catalog.snapshot?.detailsRevision !== snapshot.detailsRevision) {
-        this.db.deletePrefix(
-          this.catalog.detailPrefix(snapshot.detailsRevision),
+      if (change) {
+        // The SQLite snapshot is authoritative. The managed JSON is a
+        // recoverable derived file, including for a state-only update.
+        this.catalog.accept(
+          snapshot,
+          acknowledged,
+          full ? mirror.prefix + "prune" : null,
+        );
+        this.config.accepted = JSON.stringify([
+          snapshot.detailsRevision,
+          snapshot.stateRevision,
+        ]);
+        this.config.unfinished =
+          snapshot.files.length + snapshot.assets.length + 1;
+        this.save();
+      }
+      const previous = mirror.item("catalog");
+      const version = JSON.stringify([
+        snapshot.detailsRevision,
+        snapshot.stateRevision,
+      ]);
+      const exported = await mirror.existing(previous);
+      const rewrite =
+        change ||
+        previous?.version !== version ||
+        !exported ||
+        exported.stat.size !== previous.size ||
+        (repair && (await fileHash(exported.path, signal)) !== previous.hash);
+      if (rewrite) {
+        const target = await mirror.partial("catalog");
+        if (full) await copyFile(stage, target);
+        else await this.writeCatalog(snapshot, target, signal);
+        await mirror.publish(
+          "catalog",
+          ".caimack/library.json",
+          target,
+          { version, size: (await fileInfo(target)).size },
+          signal,
         );
       }
+      this.config.checkedAt = new Date().toISOString();
+      this.save();
+      const sweep =
+        rewrite ||
+        !automatic ||
+        !this.config.lastAt ||
+        this.config.unfinished ||
+        !this.sweptAt ||
+        Date.now() - this.sweptAt >= 3600000;
+      if (sweep) {
+        await this.reconcile(mirror, snapshot, signal, repair, full);
+        this.sweptAt = Date.now();
+      }
+      if (!this.config.unfinished) {
+        this.progress.completed = this.progress.total;
+        this.progress.bytes = this.progress.trackBytes;
+      }
+      this.progress.phase = this.config.unfinished ? "waiting" : "ready";
+    } finally {
+      if (
+        full &&
+        staged?.detailsRevision &&
+        this.catalog.snapshot?.detailsRevision !== staged.detailsRevision
+      )
+        this.db.deletePrefix(this.catalog.detailPrefix(staged.detailsRevision));
       await rm(stage, { force: true });
     }
+  }
 
-    const mirror = this.mirror;
-    this.progress.total = snapshot.files.length;
-    await this.vectors(mirror, snapshot.vectorVersion, signal);
+  async writeCatalog(snapshot, target, signal) {
+    const catalog = this.catalog;
+    async function* parts() {
+      yield "{";
+      for (const field of syncFields) {
+        if (snapshot[field] === undefined) continue;
+        yield JSON.stringify(field) +
+          ":" +
+          JSON.stringify(snapshot[field]) +
+          ",";
+      }
+      for (const [field, category] of Object.entries(detailFields)) {
+        yield JSON.stringify(field) + ":{";
+        let first = true;
+        for (const track of snapshot.tracks) {
+          signal.throwIfAborted();
+          const item = catalog.detail(
+            snapshot.detailsRevision,
+            category,
+            track.id,
+          );
+          if (!item) continue;
+          yield (first ? "" : ",") +
+            JSON.stringify(track.id) +
+            ":" +
+            JSON.stringify(item);
+          first = false;
+        }
+        yield field === "lyrics" ? "}," : "}";
+      }
+      yield "}";
+    }
+    await pipeline(
+      Readable.from(parts()),
+      createWriteStream(target, { mode: 0o600 }),
+      { signal },
+    );
+  }
+
+  async estimate(mirror, snapshot, signal) {
+    let count = 0,
+      bytes = 0;
+    for (const file of snapshot.files) {
+      signal.throwIfAborted();
+      const index = "audio:" + file.id;
+      const item = mirror.item(index);
+      const saved = await mirror.existing(item);
+      if (
+        saved &&
+        item.hash === file.fileHash &&
+        saved.stat.size === file.size &&
+        (saved.stat.mtimeMs === item.mtimeMs ||
+          (await fileHash(saved.path, signal)) === file.fileHash)
+      )
+        continue;
+      const path = await mirror.partial(index + ":" + file.fileHash);
+      const partial = await fileInfo(path);
+      if (
+        partial?.size === file.size &&
+        (await fileHash(path, signal)) === file.fileHash
+      )
+        continue;
+      if (await this.downloads?.original(file, signal)) continue;
+      count++;
+      bytes +=
+        file.size -
+        ((partial?.size ?? 0) < file.size ? (partial?.size ?? 0) : 0);
+    }
+    const space = await statfs(mirror.folder);
+    return { count, bytes, free: space.bavail * space.bsize };
+  }
+
+  confirm(estimate, signal) {
+    signal.throwIfAborted();
+    this.progress.phase = "confirm";
+    this.progress.confirmation = estimate;
+    // A restart while this prompt is open must not grant permission.
+    this.config.paused = true;
+    this.save();
+    return new Promise((resolve) => {
+      const cancel = () => finish(false);
+      const finish = (accepted) => {
+        signal.removeEventListener("abort", cancel);
+        this.answer = null;
+        this.progress.confirmation = null;
+        if (accepted) {
+          this.config.confirmed = true;
+          this.config.paused = false;
+          this.save();
+        }
+        resolve(accepted);
+      };
+      this.answer = finish;
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
+  async reconcile(mirror, snapshot, signal, repair, full) {
+    this.progress.phase = "files";
+    this.progress.bytes = this.progress.completed = 0;
+    this.config.unfinished = snapshot.files.length + snapshot.assets.length + 1;
+    this.save();
+    const previous = mirror.item("vectors");
+    const present = await mirror.existing(previous);
+    let changed = full;
+    if (
+      previous?.version !== snapshot.vectorVersion ||
+      !present ||
+      present.stat.size !== previous.size ||
+      (repair && (await fileHash(present.path, signal)) !== previous.hash)
+    ) {
+      await this.vectors(mirror, snapshot.vectorVersion, signal);
+      changed = true;
+    }
+    this.config.unfinished--;
+    const versions = new Map();
     for (const asset of snapshot.assets) {
       signal.throwIfAborted();
-      if (typeof asset.path !== "string" || typeof asset.version !== "string")
-        continue;
-      await this.assets
-        .save("/" + asset.path, { version: asset.version, signal, lan: true })
-        .catch(() => {});
+      const path = "/" + asset.path;
+      versions.set(path, asset.version);
+      const prior = this.assets.record(path);
+      if (
+        prior?.version !== asset.version ||
+        !(await fileInfo(join(this.assets.directory, prior.file)))
+      ) {
+        await this.assets.save(path, {
+          version: asset.version,
+          signal,
+          sync: this.policy,
+        });
+        if (this.assets.record(path)?.version !== asset.version)
+          throw new Error("Artwork was not saved.");
+        changed = true;
+      }
+      this.config.unfinished--;
     }
     const tracks = new Map(snapshot.tracks.map((track) => [track.id, track]));
-    const wanted = new Set(snapshot.files.map((file) => file.id));
     for (const file of snapshot.files) {
       signal.throwIfAborted();
       const track = tracks.get(file.id);
-      const record = await this.audio(mirror, file, track, signal);
-      await this.companions(mirror, snapshot, track, record, signal);
+      const before = mirror.item("audio:" + file.id);
+      const done = this.progress.bytes;
+      const record = await this.audio(
+        mirror,
+        file,
+        track,
+        signal,
+        repair,
+        before,
+      );
+      this.progress.bytes = done + file.size;
+      if (record !== before) changed = true;
+      await this.companions(
+        mirror,
+        snapshot,
+        track,
+        record,
+        signal,
+        versions,
+        repair,
+      );
       this.progress.completed++;
+      this.config.unfinished--;
     }
-    await this.playlists(mirror, snapshot, signal);
-    for (const [key] of mirror.items()) {
-      if (key.startsWith("audio:") && !wanted.has(key.slice(6)))
-        mirror.retire(key);
-      if (/^(?:lyrics|cover):/.test(key) && !wanted.has(key.split(":")[1]))
-        mirror.retire(key);
+    await this.playlists(mirror, snapshot, signal, repair);
+    // Only the accepted full manifest authorizes pruning. Persist this
+    // permission across a crash while fetching replacement files.
+    if (this.db.get(mirror.prefix + "prune") === snapshot.detailsRevision) {
+      for (const [key] of mirror.items()) {
+        signal.throwIfAborted();
+        if (
+          /^(?:audio|lyrics|cover):/.test(key) &&
+          !tracks.has(key.split(":")[1])
+        )
+          mirror.retire(key);
+      }
+      this.db.delete(mirror.prefix + "prune");
     }
     await mirror.clean(signal);
-    this.config.lastAt = new Date().toISOString();
-    this.db.set(this.scope + ":sync", this.config);
+    signal.throwIfAborted();
+    this.config.unfinished = 0;
+    if (
+      changed ||
+      !this.config.lastAt ||
+      this.config.applied !== this.config.accepted
+    ) {
+      this.config.lastAt = new Date().toISOString();
+      this.config.applied = this.config.accepted;
+    }
+    this.save();
   }
 
   async vectors(mirror, version, signal) {
-    const previous = mirror.item("vectors");
-    if (previous?.version === version && (await mirror.existing(previous)))
-      return;
     const response = await this.server.request(
       "/api/sync/vectors?version=" + version,
       {
         signal,
-        lan: true,
+        sync: this.policy,
       },
     );
     // Leave the previous file intact and retry with the next snapshot.
@@ -711,7 +1221,10 @@ export class LibrarySync {
           response.headers.get("etag") !== `"${version}"`))
     ) {
       await response.body?.cancel();
-      return;
+      throw Object.assign(
+        new Error("Vector revision changed. Retry synchronization."),
+        { status: 412 },
+      );
     }
     const partial = await mirror.partial("vectors");
     const size = await transfer(response, partial, { signal });
@@ -724,7 +1237,7 @@ export class LibrarySync {
     );
   }
 
-  async audio(mirror, file, track, signal) {
+  async audio(mirror, file, track, signal, repair, previous) {
     const { id, size, fileHash: expected, audioVersion, extension } = file;
     const index = "audio:" + id;
     const desired = join(
@@ -732,15 +1245,16 @@ export class LibrarySync {
       safeName(track.albumTitle || "Singles"),
       safeName(track.title) + " [" + id.slice(0, 8) + "]." + extension,
     );
-    const previous = mirror.item(index);
     const existing = await mirror.existing(previous);
     if (
       existing &&
       previous.hash === expected &&
       previous.desired === desired &&
       existing.stat.size === size &&
-      existing.stat.mtimeMs === previous.mtimeMs
+      existing.stat.mtimeMs === previous.mtimeMs &&
+      (!repair || (await fileHash(existing.path, signal)) === expected)
     ) {
+      mirror.updateAudio(index, previous);
       return previous;
     }
     const partKey = index + ":" + expected;
@@ -753,8 +1267,7 @@ export class LibrarySync {
     this.db.set(pending, partKey);
     const target = await mirror.partial(partKey);
     const root = "/api/sync/tracks/" + id;
-    this.progress.bytes = 0;
-    this.progress.trackBytes = size;
+    const done = this.progress.bytes;
     let tags = null;
     let patched = false;
     let contentType =
@@ -766,7 +1279,8 @@ export class LibrarySync {
       (await fileHash(existing.path, signal)) === expected
     ) {
       await copyFile(existing.path, target);
-      patched = true;
+      patched = (await fileHash(target, signal)) === expected;
+      if (!patched) await rm(target, { force: true });
     } else if (
       existing &&
       previous.audioVersion === audioVersion &&
@@ -796,11 +1310,21 @@ export class LibrarySync {
       }
     }
     if (!patched) {
-      await download(
+      const original = await this.downloads?.original(file, signal);
+      if (original) {
+        // Exports are editable. A hard link would let edits corrupt the private download.
+        await copyFile(original.path, target, constants.COPYFILE_FICLONE);
+        patched = (await fileHash(target, signal)) === expected;
+        if (patched) contentType = original.contentType ?? contentType;
+        else await rm(target, { force: true });
+      }
+    }
+    for (let attempt = 0; !patched; attempt++) {
+      const result = await download(
         (headers) =>
           this.server.request(root + "/audio?version=" + expected, {
             signal,
-            lan: true,
+            sync: this.policy,
             headers,
           }),
         target,
@@ -814,14 +1338,15 @@ export class LibrarySync {
               contentType = type;
           },
           onProgress: (bytes) => {
-            this.progress.bytes = bytes;
+            this.progress.bytes = done + bytes;
           },
         },
       );
-    }
-    if ((await fileHash(target, signal)) !== expected) {
+      if ((await fileHash(target, signal)) === expected) break;
       await rm(target, { force: true });
-      throw new Error("Checksum failed for " + track.title);
+      // Only a damaged prefix warrants one clean transfer.
+      if (!result.resumed || attempt > 0)
+        throw new Error("Checksum failed for " + track.title);
     }
     tags ??= await this.tags(root, expected, audioVersion, size, signal);
     const record = await mirror.publish(
@@ -838,15 +1363,13 @@ export class LibrarySync {
       },
       signal,
     );
-    record.mtimeMs = (await mirror.existing(record)).stat.mtimeMs;
-    this.db.set(mirror.prefix + "file:" + index, record);
     this.db.delete(pending);
     return record;
   }
 
   async tags(path, expected, audioVersion, size, signal) {
     const result = await this.server.json(path + "/tags?version=" + expected, {
-      lan: true,
+      sync: this.policy,
       signal,
     });
     const head = Buffer.from(result.prefix, "base64");
@@ -865,7 +1388,7 @@ export class LibrarySync {
     return { head, tail, payloadSize: result.payloadSize };
   }
 
-  async companions(mirror, snapshot, track, record, signal) {
+  async companions(mirror, snapshot, track, record, signal, versions, repair) {
     const key = track.id;
     const base = record.path.replace(/\.[^.]+$/, "");
     const lyrics = this.catalog.detail(snapshot.detailsRevision, "lyrics", key);
@@ -876,6 +1399,7 @@ export class LibrarySync {
         base + (timed ? ".lrc" : ".txt"),
         timed ? lrc(lyrics) : lyrics.plain,
         signal,
+        repair,
       );
     } else mirror.retire("lyrics:" + key);
     if (!track.hasCover) {
@@ -885,23 +1409,33 @@ export class LibrarySync {
     const asset = track.albumId
       ? "/api/albums/" + track.albumId + "/cover"
       : "/api/tracks/" + key + "/cover";
-    await this.assets.save(asset, { signal, lan: true }).catch(() => {});
+    const version = versions.get(asset) ?? track.mediaVersion ?? record.hash;
+    const prior = mirror.item("cover:" + key);
+    const local = await mirror.existing(prior);
+    if (
+      prior?.version === version &&
+      prior.desired === base + ".jpg" &&
+      local?.stat.size === prior.size &&
+      (!repair || (await fileHash(local.path, signal)) === prior.hash)
+    )
+      return;
+    await this.assets.save(asset, { version, signal, sync: this.policy });
     const art = this.assets.record(asset);
-    if (!art) return;
+    if (!art) throw new Error("Missing artwork.");
     const image = await this.coverToJpeg(join(this.assets.directory, art.file));
-    if (!image?.length) return;
+    if (!image?.length) throw new Error("Invalid cover image.");
     const partial = await mirror.partial("cover:" + key);
     await writeFile(partial, image, { mode: 0o600 });
     await mirror.publish(
       "cover:" + key,
       base + ".jpg",
       partial,
-      { size: image.length },
+      { size: image.length, version },
       signal,
     );
   }
 
-  async playlists(mirror, snapshot, signal) {
+  async playlists(mirror, snapshot, signal, repair) {
     const keep = new Set();
     const write = async (key, name, ids) => {
       keep.add(key);
@@ -914,6 +1448,7 @@ export class LibrarySync {
         name + ".m3u8",
         "#EXTM3U\n" + rows.join("\n") + "\n",
         signal,
+        repair,
       );
     };
     for (const list of snapshot.playlists) {

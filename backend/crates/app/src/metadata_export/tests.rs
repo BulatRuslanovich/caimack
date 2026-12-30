@@ -90,7 +90,7 @@ async fn seed(db: &PgPool, storage: &Storage, audio: &Path) -> anyhow::Result<(U
         .bind(album).bind(album.to_string()).bind(artist).execute(db).await?;
     sqlx::query("INSERT INTO tracks(id,title,normalized_title,artist_id,album_id,duration_seconds,file_path,original_file_name,mime_type,file_size,content_hash,codec,bitrate_kbps,created_at,file_name_verified) VALUES($1,'Song','song',$2,$3,2,$4,$5,'audio/mpeg',$6,$7,'mp3',128,now(),true)")
         .bind(id).bind(artist).bind(album).bind(&relative).bind(leaf).bind(size).bind(&hash).execute(db).await?;
-    sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at) VALUES($1,$2,now(),$3,$4,1,now())")
+    sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status) VALUES($1,$2,now(),$3,$4,1)")
         .bind(leaf).bind(size).bind(&hash).bind(id).execute(db).await?;
     sqlx::query(
         "INSERT INTO track_lyrics(track_id,plain,synced,source,updated_at) VALUES($1,'First\nNext',$2,2,now())",
@@ -166,7 +166,7 @@ async fn artwork_lrc_and_cache_survive_without_reencoding_or_reanalysing(db: PgP
             id,
             AudioQuality::Low,
             media::ffmpeg::HLS_MEDIA,
-            None,
+            &old_hash,
         )
         .await?;
         let mut received = Vec::new();
@@ -195,7 +195,7 @@ async fn missing_hls_asset_invalidates_a_ready_variant(db: PgPool) -> anyhow::Re
         let bytes = tokio::fs::read(&path).await?;
         tokio::fs::remove_file(&path).await?;
         assert!(matches!(
-            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, None).await,
+            streaming::hls_asset(&db, &storage, &hashes, id, quality, name, &hash).await,
             Err(crate::AppError::NotFound(_))
         ));
         let (queue, _receiver) = TranscodeQueue::new();

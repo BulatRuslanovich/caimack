@@ -188,7 +188,8 @@ internal class AudiobookStore(
             val known = state.value.books.firstOrNull { it.id == id }?.progress
             if (known != null && known.updatedAtMs > basedOn) return@withLock
             persist(account, cache.copy(pendingProgress = cache.pendingProgress + (id to progress)))
-            requests.trySend(Unit)
+            // A final checkpoint can arrive after the account collector unloaded the catalog.
+            if (enabled()) requests.trySend(Unit) else load(null)
         }
     }
 

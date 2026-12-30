@@ -1,0 +1,8 @@
+{% extends "main.html" %}
+{% set static_path = static_path | default('search.html') %}
+{% block title %}{{ search }}{% endblock %}
+{% block content %}
+  <h1 id="search">{{ search }}</h1>
+  {{ search_form() }}
+  <noscript>{{ 'Для поиска включи JavaScript или выбери руководство в меню.' if ru else 'Enable JavaScript for search or choose a guide from the menu.' }}</noscript>
+{% endblock %}

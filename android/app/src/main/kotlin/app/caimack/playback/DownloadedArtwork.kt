@@ -19,7 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** Persistent artwork, separate from the evictable image loader cache. */
-class DownloadedArtwork(private val directory: File, private val legacyDirectory: File? = null) {
+class DownloadedArtwork(private val directory: File) {
     private val changed = MutableStateFlow(0L)
     val revision: StateFlow<Long> = changed
     private val refreshLock = Any()
@@ -53,23 +53,7 @@ class DownloadedArtwork(private val directory: File, private val legacyDirectory
     fun asset(server: String, path: String, account: String = server): String? {
         val record = record(server, path, account)
         val cached = entry(record)?.let { File(directory, it.file) }?.takeIf { it.isFile && it.length() > 0 }
-        if (cached != null) return cached.toURI().toString()
-        // The local fork used an account-bound flat cache. Import it without a
-        // network request so upgrades keep previously downloaded artwork offline.
-        val legacy = legacyDirectory?.let { File(it, sha256(account + path)) }
-            ?.takeIf { it.isFile && it.length() > 0 } ?: return null
-        try {
-            directory.mkdirs()
-            stage(record, legacy::inputStream) { temporary, target ->
-                temporary.publishAs(target)
-                save(record, Entry(target.name))
-                legacy.delete()
-                return target.toURI().toString()
-            }
-        } catch (_: IOException) {
-            // The old copy is still readable if the migration could not be committed.
-        }
-        return legacy.toURI().toString()
+        return cached?.toURI()?.toString()
     }
 
     @Synchronized

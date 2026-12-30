@@ -16,8 +16,12 @@ const visibilitySnapshot = () => document.visibilityState === "visible";
 const serverMotion = () => true;
 const serverVisibility = () => false;
 
+export function usePageVisible() {
+  return useSyncExternalStore(subscribeVisibility, visibilitySnapshot, serverVisibility);
+}
+
 export function useMotionVisibility() {
   const reduced = useSyncExternalStore(subscribeMotion, motionSnapshot, serverMotion);
-  const visible = useSyncExternalStore(subscribeVisibility, visibilitySnapshot, serverVisibility);
+  const visible = usePageVisible();
   return { reduced, visible };
 }

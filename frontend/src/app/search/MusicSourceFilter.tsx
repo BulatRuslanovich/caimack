@@ -25,6 +25,7 @@ export function MusicSourceFilter({
   loading,
   failed,
   onToggle,
+  onOpenChange,
 }: {
   sources: MusicSource[];
   vkStatus?: VkMusicConnection;
@@ -33,11 +34,12 @@ export function MusicSourceFilter({
   loading: boolean;
   failed: boolean;
   onToggle: (id: string) => void;
+  onOpenChange: (open: boolean) => void;
 }) {
   const t = useT();
 
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button className="min-h-11 max-md:px-3">
           <SlidersHorizontalIcon size={16} aria-hidden />

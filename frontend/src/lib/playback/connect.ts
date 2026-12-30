@@ -101,6 +101,11 @@ export type ConnectCommand =
   | { type: "setSmartTransitions" | "setNormalizeVolume" | "setAutoplay"; enabled: boolean }
   | { type: "setSleepTimer"; minutes: number | null; trackEnd: boolean };
 
+export type LoadConnectQueue = (
+  tracks: Track[],
+  command: Extract<ConnectCommand, { type: "play" }>,
+) => void;
+
 export interface ConnectEnvelope {
   id: string;
   connectionId: string;
@@ -139,10 +144,9 @@ export function remoteState(active: ConnectPlayback, tracks: Track[]): PlayerSta
 /** Route the existing player's controls without ever invoking the local audio engine. */
 export function remoteActions(
   state: PlayerState,
-  progress: PlayerProgress,
+  progress: Pick<PlayerProgress, "getPosition" | "duration">,
   queueRevision: number,
   send: SendCommand,
-  continueHere: () => Promise<boolean>,
   patchTrack: PlayerActions["patchTrack"],
   beginPlaylistRadio: () => () => boolean = () => () => true,
 ): PlayerActions {
@@ -277,7 +281,6 @@ export function remoteActions(
       return "started";
     },
     setRadioFocus: (focus) => sendNow({ type: "setRadioFocus", focus }),
-    continueHere,
   };
 }
 

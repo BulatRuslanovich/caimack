@@ -23,6 +23,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.session.legacy.MediaBrowserCompat as LegacyBrowser
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
+import app.caimack.api.ConnectCommand
 import app.caimack.api.Paged
 import app.caimack.api.RadioBatch
 import app.caimack.api.RecommendedTrack
@@ -40,6 +41,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -66,54 +69,59 @@ class CarMediaSessionDeviceTest {
         AudiobookChapter("chapter", "Test chapter", 30_000, 0, "/api/audiobooks/car-book/chapter/stream"),
     ))
 
-    @Test fun coldStartRestoresPausedQueueAndLegacyHostCanReconnectAndPlay() = fixture(saved = true) {
-        val first = legacyBrowser()
-        try {
-            val controller = legacyController(first)
-            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED && controller.queue?.size == songs.size }
-            val metadata = requireNotNull(controller.metadata)
-            val queue = requireNotNull(controller.queue)
-            val state = requireNotNull(controller.playbackState)
-            assertEquals(songs[1].id, metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
-            assertEquals(songs[1].title, metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
-            assertEquals(songs[1].artistName, metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
-            assertEquals(songs.map { it.id }, queue.map { it.description.mediaId })
-            assertEquals(queue[1].queueId, state.activeQueueItemId)
-            assertEquals(1_375L, state.position)
-            val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or
-                PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-            assertEquals(actions, state.actions and actions)
-            val root = children(first, first.root)
-            assertEquals(4, root.size)
-            assertTrue(root.all { it.isBrowsable && !it.isPlayable })
-
-            val smaller = legacyBrowser(rootLimit = 2)
+    @Test fun coldStartRestoresPausedQueueAndLegacyHostCanReconnectAndPlay() {
+        val originalRequested = AtomicBoolean()
+        fixture(saved = true, musicRequest = { originalRequested.set(true) }) {
+            val first = legacyBrowser()
             try {
-                val tabs = children(smaller, smaller.root)
-                assertEquals(2, tabs.size)
-                assertTrue(tabs.all { it.isBrowsable && !it.isPlayable })
-                val forYou = children(smaller, requireNotNull(tabs.first().mediaId))
-                assertEquals(listOf("radio", "library", "downloads"), forYou.take(3).map { it.mediaId })
-                assertTrue(forYou.first().isPlayable)
-                assertEquals(PlaybackState.STATE_PAUSED, legacyController(smaller).playbackState?.state)
-            } finally {
-                onMain { smaller.disconnect() }
-            }
+                val controller = legacyController(first)
+                // Wait for the original after the missing HLS manifest, past the initial buffering state.
+                await { originalRequested.get() && controller.playbackState?.state == PlaybackState.STATE_PAUSED &&
+                    controller.queue?.size == songs.size }
+                val metadata = requireNotNull(controller.metadata)
+                val queue = requireNotNull(controller.queue)
+                val state = requireNotNull(controller.playbackState)
+                assertEquals(songs[1].id, metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
+                assertEquals(songs[1].title, metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
+                assertEquals(songs[1].artistName, metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
+                assertEquals(songs.map { it.id }, queue.map { it.description.mediaId })
+                assertEquals(queue[1].queueId, state.activeQueueItemId)
+                assertEquals(1_375L, state.position)
+                val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or
+                    PlaybackState.ACTION_PLAY_FROM_SEARCH or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                assertEquals(actions, state.actions and actions)
+                val root = children(first, first.root)
+                assertEquals(4, root.size)
+                assertTrue(root.all { it.isBrowsable && !it.isPlayable })
 
-            controller.transportControls.play()
-            await { controller.playbackState?.state == PlaybackState.STATE_PLAYING }
-            assertTrue(requireNotNull(controller.playbackState).actions and PlaybackState.ACTION_PAUSE != 0L)
-            await { container.player.state.value.current?.id == songs[1].id && container.player.state.value.playing }
-            val notifications = context.getSystemService(NotificationManager::class.java)
-            await { notifications.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TITLE) == songs[1].title } }
-            controller.transportControls.skipToNext()
-            await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[2].id }
-            controller.transportControls.skipToPrevious()
-            await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id }
-            controller.transportControls.pause()
-            await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
-        } finally {
-            onMain { first.disconnect() }
+                val smaller = legacyBrowser(rootLimit = 2)
+                try {
+                    val tabs = children(smaller, smaller.root)
+                    assertEquals(2, tabs.size)
+                    assertTrue(tabs.all { it.isBrowsable && !it.isPlayable })
+                    val forYou = children(smaller, requireNotNull(tabs.first().mediaId))
+                    assertEquals(listOf("radio", "library", "downloads"), forYou.take(3).map { it.mediaId })
+                    assertTrue(forYou.first().isPlayable)
+                    assertEquals(PlaybackState.STATE_PAUSED, legacyController(smaller).playbackState?.state)
+                } finally {
+                    onMain { smaller.disconnect() }
+                }
+
+                controller.transportControls.play()
+                await { controller.playbackState?.state == PlaybackState.STATE_PLAYING }
+                assertTrue(requireNotNull(controller.playbackState).actions and PlaybackState.ACTION_PAUSE != 0L)
+                await { container.player.state.value.current?.id == songs[1].id && container.player.state.value.playing }
+                val notifications = context.getSystemService(NotificationManager::class.java)
+                await { notifications.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TITLE) == songs[1].title } }
+                controller.transportControls.skipToNext()
+                await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[2].id }
+                controller.transportControls.skipToPrevious()
+                await { controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) == songs[1].id }
+                controller.transportControls.pause()
+                await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
+            } finally {
+                onMain { first.disconnect() }
+            }
         }
     }
 
@@ -248,7 +256,7 @@ class CarMediaSessionDeviceTest {
                 controller.transportControls.pause()
                 await { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
                 val next = songs[1]
-                runBlocking { container.downloads.addInBackground(listOf(next), UserSettings()) }
+                runBlocking { container.downloads.addInBackground(listOf(next), UserSettings("Original")) }
                 await { container.locallyAvailable(next.id) }
                 instrumentation.waitForIdleSync()
                 online.set(false)
@@ -261,7 +269,7 @@ class CarMediaSessionDeviceTest {
                 online.set(true)
                 onMain {
                     browser.disconnect()
-                    container.downloads.removeInBackground(listOf(songs[1].id))
+                    container.downloads.remove(listOf(songs[1].id))
                 }
             }
         }
@@ -271,7 +279,7 @@ class CarMediaSessionDeviceTest {
         val online = AtomicBoolean(true)
         fixture(online = online) {
             try {
-                runBlocking { container.downloads.addInBackground(listOf(songs[1]), UserSettings()) }
+                runBlocking { container.downloads.addInBackground(listOf(songs[1]), UserSettings("Original")) }
                 await { container.locallyAvailable(songs[1].id) }
                 online.set(false)
                 val browser = legacyBrowser()
@@ -289,7 +297,7 @@ class CarMediaSessionDeviceTest {
                 }
             } finally {
                 online.set(true)
-                onMain { container.downloads.removeInBackground(listOf(songs[1].id)) }
+                onMain { container.downloads.remove(listOf(songs[1].id)) }
             }
         }
     }
@@ -345,18 +353,111 @@ class CarMediaSessionDeviceTest {
         }
     }
 
+    @Test fun disablingDuringPlaybackKeepsTheOfflinePositionAndReleasesMusic() {
+        val online = AtomicBoolean(true)
+        fixture(online = online, audiobookRequest = {}) {
+            await { container.audiobooksEnabled.value && container.audiobookStore.state.value.books.any { it.id == book.id } }
+            val owner = checkNotNull(container.audiobookAccount())
+            onMain { container.audiobookPlayback.play(book) }
+            await { container.audiobookPlayback.state.value?.playing == true }
+            online.set(false)
+            onMain { container.audiobookPlayback.seek(7_000) }
+            await { container.audiobookPlayback.state.value?.let { it.playing && it.positionMs >= 7_000 } == true }
+            onMain { container.receiveAudiobookExperiment(owner, false) }
+            await { container.audiobookPlayback.state.value == null && !container.audiobookStore.state.value.ready }
+            online.set(true)
+            onMain { container.player.play(songs, 1) }
+            await { container.player.state.value.let { it.playing && it.current?.id == songs[1].id } }
+            onMain { container.receiveAudiobookExperiment(owner, true) }
+            await {
+                val catalog = container.audiobookStore.state.value
+                catalog.online && catalog.books.any { it.id == book.id && (it.progress?.positionMs ?: 0L) >= 7_000 }
+            }
+            assertTrue(container.player.state.value.playing)
+            assertNull(container.audiobookPlayback.state.value)
+        }
+    }
+
+    @Test fun delayedTrackRadioCannotOverrideANewerAlbumOrPause() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture(radioRequest = {
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }) {
+            val player = container.player
+            val original = player.remoteRoute
+            val commands = mutableListOf<ConnectCommand>()
+            onMain { player.remoteRoute = { commands.add(it) } }
+            try {
+                runBlocking {
+                    val radio = async(Dispatchers.Main) {
+                        container.startRadioIfCurrent(container.beginPlaybackRequest(), songs.first()) {
+                            fail("A superseded radio request reported an error")
+                        }
+                    }
+                    try {
+                        assertTrue(started.await(10, TimeUnit.SECONDS))
+                        onMain {
+                            player.play(voice, 1)
+                            player.pause()
+                        }
+                    } finally {
+                        release.countDown()
+                    }
+                    radio.await()
+                    assertEquals(2, commands.size)
+                    assertEquals(voice.map { it.id }, (commands.first() as ConnectCommand.Play).trackIds)
+                    assertEquals(ConnectCommand.SetPlaying(false), commands.last())
+
+                    withContext(Dispatchers.Main) {
+                        container.startRadioIfCurrent(container.beginPlaybackRequest(), songs.first())
+                    }
+                    assertEquals(ConnectCommand.StartRadio(songs.first().id), commands.last())
+                }
+            } finally {
+                onMain { player.remoteRoute = original }
+            }
+        }
+    }
+
+    @Test fun replayingTheSameSeedInANewQueueStillPrefetchesAutoplay() {
+        val requests = AtomicInteger()
+        fixture(radioRequest = { requests.incrementAndGet() }) {
+            val player = container.player
+            val previous = container.radio.autoplay.value
+            try {
+                runBlocking { container.serverConfig.refresh() }
+                container.radio.setAutoplay(true)
+                repeat(2) {
+                    val before = requests.get()
+                    onMain { player.play(songs.take(1), 0) }
+                    await {
+                        requests.get() > before && player.state.value.queue.map { it.id } == songs.map { it.id } &&
+                            player.state.value.playing
+                    }
+                }
+            } finally {
+                container.radio.setAutoplay(previous)
+                onMain { player.stop() }
+            }
+        }
+    }
+
     private fun fixture(
         saved: Boolean = false,
         search: (RecordedRequest) -> List<Track> = { voice },
         online: AtomicBoolean = AtomicBoolean(true),
         audiobookRequest: (() -> Unit)? = null,
         musicRequest: () -> Unit = {},
+        radioRequest: () -> Unit = {},
         offlineStream: () -> Unit = {},
         test: () -> Unit,
     ) {
         check(context.packageName.endsWith(".uitest"))
         val oldHttp = container.connectionPreferences.allowLocalHttp.value
         val audio = silentWav()
+        val settings = UserSettings(if (saved) "Normal" else "Original")
         MockWebServer().use { web ->
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -367,13 +468,18 @@ class CarMediaSessionDeviceTest {
                     return when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> json(User("car-fixture", "Car fixture"))
                         "/api/config" -> MockResponse.Builder().body("""{"recommendationsEnabled":true}""").build()
-                        "/api/me/settings" -> json(UserSettings())
+                        "/api/me/settings" -> json(settings)
                         "/api/favorites" -> json(Paged(songs, songs.size, 1, 200))
                         "/api/search" -> json(SearchResults(tracks = search(request)))
-                        "/api/recommendations/radio" -> json(RadioBatch(tracks = songs.map(::RecommendedTrack)))
+                        "/api/recommendations/radio" -> {
+                            radioRequest()
+                            json(RadioBatch(tracks = songs.map(::RecommendedTrack)))
+                        }
                         "/api/experiments/audiobooks" -> MockResponse.Builder()
                             .body("""{"enabled":${audiobookRequest != null}}""").build()
                         "/api/audiobooks" -> json(listOf(book))
+                        "/api/audiobooks/${book.id}/progress" -> MockResponse.Builder()
+                            .addHeader("Content-Type", "application/json").body(request.body?.utf8().orEmpty()).build()
                         "/api/audiobooks/${book.id}" -> {
                             audiobookRequest?.invoke()
                             json(book)
@@ -401,9 +507,12 @@ class CarMediaSessionDeviceTest {
                         if (saved) container.queue.writeText(container.json.encodeToString(SavedQueue(songs, 1, 1_375L)))
                     }
                     assertNull(container.session.login(web.url("/").toString(), "car-fixture", "fixture"))
+                    container.settings.value = settings
                 }
                 test()
             } finally {
+                onMain { container.player.stop() }
+                await { container.player.localState.queue.isEmpty() }
                 onMain { context.stopService(android.content.Intent().setComponent(service)) }
                 runBlocking { container.session.logout() }
                 container.connectionPreferences.setAllowLocalHttp(oldHttp)

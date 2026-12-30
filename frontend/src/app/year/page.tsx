@@ -31,7 +31,7 @@ import { useI18n, useT } from "@/contexts/I18nContext";
 import { canPlayLocally, usePlayableTracks } from "@/desktop/api";
 import { useBrowserOffline } from "@/lib/useBrowserOffline";
 import { formatArtists, genreName } from "@/lib/format";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useCollectionPlayback } from "@/lib/playback/usePlayback";
 import { queries } from "@/lib/queries";
 import { intensity, yearPreviews, type yearQuiz } from "@/lib/recap";
 import type { Track, YearRecap, YearSong, YearStory } from "@/lib/types";
@@ -583,8 +583,10 @@ function Finale({
   const format = useFormat();
   const duration = format.totalDuration(data.listenedSeconds);
   const title = t("year.intro", { year: String(data.year) });
-  const { playSet, setIsOnAir, isPlaying } = usePlayback(mix && { kind: "playlist", id: mix.id });
-  const playing = isPlaying && setIsOnAir(tracks);
+  const { playSet, isCurrentCollection, isPlaying } = useCollectionPlayback(
+    mix && { kind: "playlist", id: mix.id },
+  );
+  const playing = isPlaying && isCurrentCollection(tracks);
   const facts = useMemo(
     () =>
       [

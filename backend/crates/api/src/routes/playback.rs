@@ -4,15 +4,15 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+use app::playback;
 use app::playback::registry::{Holder, PlaybackRegistry};
 use app::playback::signals::{self, RecordEventsRequest};
-use app::playback::{self, PlaybackStateReport};
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::response::sse::{Event, Sse};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -26,21 +26,7 @@ use crate::state::AppState;
 const HEARTBEAT: Duration = Duration::from_secs(20);
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/api/playback/state", put(report_state))
-        .route("/api/playback/now", get(playing_elsewhere))
-        .route("/api/playback/handoff", post(handoff))
-        .route("/api/playback/session", get(session))
-        .route("/api/playback/signals", post(record_signals))
-}
-
-async fn report_state(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Json(report): Json<PlaybackStateReport>,
-) -> ApiResult<StatusCode> {
-    playback::report(&state.playback, user.user_id, report)?;
-    Ok(StatusCode::NO_CONTENT)
+    Router::new().route("/api/playback/session", get(session)).route("/api/playback/signals", post(record_signals))
 }
 
 #[derive(Deserialize)]
@@ -48,31 +34,6 @@ async fn report_state(
 struct DeviceQuery {
     device_id: Option<String>,
     device_name: Option<String>,
-}
-
-async fn playing_elsewhere(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Query(query): Query<DeviceQuery>,
-) -> ApiResult<Response> {
-    Ok(match playback::elsewhere(&state.db, &state.playback, user.user_id, query.device_id.as_deref()).await? {
-        Some(elsewhere) => Json(elsewhere).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HandoffRequest {
-    device_id: Option<String>,
-}
-
-async fn handoff(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Json(request): Json<HandoffRequest>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(playback::handoff(&state.db, &state.playback, user.user_id, request.device_id.as_deref()).await?))
 }
 
 async fn record_signals(

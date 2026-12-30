@@ -163,3 +163,39 @@ async fn invalid_password_changes_leave_the_password_and_sessions_intact(db: PgP
     assert!(common::login(&auth, "alice").await.is_ok());
     Ok(())
 }
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn maintenance_prunes_inactive_accounts_without_ending_live_sessions(db: PgPool) -> anyhow::Result<()> {
+    let user = common::user(&db, "inactive", false).await?;
+    let auth = common::auth(&db);
+    common::login(&auth, "inactive").await?;
+    let active = common::user(&db, "current", true).await?;
+    let session = common::login(&auth, "current").await?;
+    sqlx::query("UPDATE refresh_tokens SET expires_at=now()-interval '2 days' WHERE user_id=$1")
+        .bind(user)
+        .execute(&db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO invitations(id,token_hash,is_admin,created_at,expires_at,used_at)
+        SELECT gen_random_uuid(),label,false,now()-interval '60 days',expires,used FROM (VALUES
+            ('open',now()+interval '1 day',NULL),
+            ('expired',now()-interval '1 day',NULL),
+            ('recent',now()-interval '1 day',now()-interval '2 days'),
+            ('old',now()-interval '1 day',now()-interval '31 days')) AS v(label,expires,used)",
+    )
+    .execute(&db)
+    .await?;
+    app::auth::journal::prune(&db, 90).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, uuid::Uuid>("SELECT user_id FROM refresh_tokens").fetch_all(&db).await?,
+        [active]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT token_hash FROM invitations ORDER BY token_hash")
+            .fetch_all(&db)
+            .await?,
+        ["open", "recent"]
+    );
+    auth.refresh(Some(&session.refresh_token), &Client::default()).await?;
+    Ok(())
+}

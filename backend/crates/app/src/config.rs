@@ -417,11 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_warmup_is_ignored_and_hls_reserve_is_in_mib() -> anyhow::Result<()> {
+    fn hls_reserve_is_in_mib_and_rejects_overflow() -> anyhow::Result<()> {
         let mut vars = vec![("DATABASE_URL", "postgres://localhost/music"), ("JWT_SIGNING_KEY", KEY)];
         let defaults = env(&vars)?.hls;
         assert_eq!(defaults.min_free_bytes, 1 << 30);
-        vars.extend([("HLS_WARMUP", "true"), ("HLS_MIN_FREE_MIB", "128")]);
+        vars.push(("HLS_MIN_FREE_MIB", "128"));
         let config = env(&vars)?.hls;
         assert_eq!(config.min_free_bytes, 128 << 20);
         vars.pop();

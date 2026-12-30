@@ -5,14 +5,12 @@
 import { CROSSFADE_CHOICES } from "@/lib/playback/crossfade";
 import type { PlaybackCollection, RadioSessionState, RepeatMode } from "@/lib/playback/playerTypes";
 import { validRadioSession } from "@/lib/playback/radioSession";
-import { readStored, readStoredJson, writeStored } from "@/lib/storage";
+import { readStoredJson } from "@/lib/storage";
 import type { Track } from "@/lib/types";
 import { randomUuid } from "@/lib/randomUuid";
 import { useEffect, useRef } from "react";
 import { loadSession, replaceQueue, updateSession, type Cursor } from "./playerDatabase";
 import { isPlaybackTrack } from "./playbackTracks";
-import { queueRanks } from "./playerQueue";
-import { queueEntries } from "./queueEntries";
 import { radioEntry, type RadioEntry } from "./radioEntries";
 
 const STORAGE_KEY = "music-streaming.player";
@@ -36,25 +34,8 @@ export interface PersistedPlayer {
   collection?: PlaybackCollection | null;
 }
 
-function readLegacy(userId: string): PersistedPlayer | null {
-  // The old shared queue has no owner and cannot safely be assigned to a signed-in user.
-  writeStored(STORAGE_KEY, null);
-
-  const stored = readStoredJson(`${STORAGE_KEY}:${userId}`);
-  if (stored === null || typeof stored !== "object") return null;
-
-  const saved = stored as Partial<PersistedPlayer> & Partial<Version>;
-  const checkpoint = readStoredJson(positionKey(userId)) as (Version & { position: number }) | null;
-  const position =
-    saved.owner && checkpoint?.owner === saved.owner && checkpoint.revision === saved.revision
-      ? checkpoint.position
-      : saved.position;
-  return normalizeSnapshot({ ...saved, position }, true);
-}
-
-function normalizeSnapshot(saved: Partial<PersistedPlayer>, legacy = false): PersistedPlayer {
-  const { collection, position } = saved;
-  const index = legacy && saved.index === undefined ? 0 : saved.index;
+function normalizeSnapshot(saved: Partial<PersistedPlayer>): PersistedPlayer {
+  const { collection, position, index } = saved;
   const valid =
     Array.isArray(saved.queue) &&
     typeof index === "number" &&
@@ -62,17 +43,11 @@ function normalizeSnapshot(saved: Partial<PersistedPlayer>, legacy = false): Per
     index >= 0 &&
     index < saved.queue.length &&
     saved.queue.every(isPlaybackTrack);
-  const queue = valid ? (legacy ? queueEntries(saved.queue!) : saved.queue!) : [];
+  const queue = valid ? saved.queue! : [];
 
   return {
     queue,
-    // Legacy snapshots only know the visible order.
-    originalRanks:
-      valid && saved.shuffle === true
-        ? legacy
-          ? queueRanks(queue)
-          : saved.originalRanks
-        : undefined,
+    originalRanks: valid && saved.shuffle ? saved.originalRanks : undefined,
     index: valid ? index : -1,
     position:
       valid && typeof position === "number" && Number.isFinite(position) && position >= 0
@@ -127,7 +102,6 @@ interface Checkpoint extends Version {
 }
 
 export function createSessionWriter(userId: string, onFailure: () => void = () => {}) {
-  const key = `${STORAGE_KEY}:${userId}`;
   const owner = randomUuid();
   let committed: { cursor: Cursor; snapshot: PersistedPlayer } | undefined;
   let warned = false;
@@ -138,7 +112,6 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
 
   function publish(cursor: Cursor, snapshot: PersistedPlayer) {
     committed = { cursor, snapshot };
-    writeStored(key, null);
     writePosition(cursor, snapshot.position);
   }
 
@@ -159,19 +132,16 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
 
   async function save(
     snapshot: PersistedPlayer,
-    mode: "claim" | "update" | "migrate",
+    mode: "claim" | "update",
     changed: PreferenceKey[] = [],
   ) {
     try {
       const cursor = await updateSession(userId, async (tx, previous) => {
-        if (mode === "migrate" && previous) return;
         const sessions = tx.objectStore("sessions");
         const { queue, originalRanks, radioSession, ...settings } = snapshot;
         const owns = previous?.owner === owner && previous.revision === committed?.cursor.revision;
         if (mode === "update" && !owns) {
           if (changed.length) {
-            // A settings-only record would hide the last good snapshot after a failed migration.
-            if (!previous && readStored(key) !== null) return;
             const preferences = Object.fromEntries(changed.map((key) => [key, snapshot[key]]));
             const initial = previous ?? {
               ...settings,
@@ -237,11 +207,8 @@ export function createSessionWriter(userId: string, onFailure: () => void = () =
       }
     } catch {
       failed();
-      return readLegacy(userId);
     }
-    const legacy = readLegacy(userId);
-    if (legacy) await save(legacy, "migrate");
-    return legacy;
+    return null;
   }
 
   function checkpoint(position: number, snapshot?: PersistedPlayer) {

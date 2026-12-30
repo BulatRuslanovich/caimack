@@ -10,7 +10,7 @@ import { PrefetchLink as Link } from "@/components/PrefetchLink";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { artistImageUrl, coverUrl, trackCoverUrl } from "@/lib/media";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import { queries } from "@/lib/queries";
 import type { SearchTopResult, Track } from "@/lib/types";
 import { useTone } from "@/lib/useCoverTone";
@@ -102,7 +102,7 @@ export function TopResult({
 
 function TrackPlayButton({ track }: { track: Track }) {
   const t = useT();
-  const { playTrack, soundingNow } = usePlayback();
+  const { playTrack, soundingNow } = useTrackPlayback();
   const playing = soundingNow(track.id);
 
   return (

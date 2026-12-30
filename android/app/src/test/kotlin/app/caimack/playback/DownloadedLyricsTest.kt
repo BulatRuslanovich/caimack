@@ -124,7 +124,7 @@ class DownloadedLyricsTest {
         val offline = cache().load("song", offline = true)
         assertEquals(rich, offline)
         val word = offline.lines.single().words.first()
-        assertEquals(0.5f, app.caimack.ui.lyricWordProgress(word, 250), 0.001f)
+        assertEquals(0.5f, app.caimack.ui.lyricProgress(word.at, word.end, 250), 0.001f)
         assertEquals(2, fetches)
     }
 

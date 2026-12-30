@@ -7,7 +7,7 @@ import { useShelfImpression } from "@/lib/useShelfImpression";
 import { formatArtists } from "@/lib/format";
 import { trackCoverUrl } from "@/lib/media";
 import type { HomeBlock, Track } from "@/lib/types";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import { useT } from "@/contexts/I18nContext";
 import { Shelf } from "../Shelf";
 import { TrackCover } from "../Cover";
@@ -42,7 +42,7 @@ export function QuickTiles({ blocks }: { blocks: HomeBlock[] }) {
 }
 
 function TrackTile({ track, context }: { track: Track; context: Track[] }) {
-  const { currentTrackId, playTrack, soundingNow } = usePlayback();
+  const { currentTrackId, playTrack, soundingNow } = useTrackPlayback();
   const current = currentTrackId === track.id;
   const playing = soundingNow(track.id);
   const t = useT();

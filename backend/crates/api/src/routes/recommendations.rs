@@ -15,11 +15,10 @@ use uuid::Uuid;
 
 use crate::auth::{Admin, CurrentUser};
 use crate::extract::{Json, Query, RoutePath, optional};
-use crate::problem::{ApiResult, validation_problem};
+use crate::problem::{ApiError, ApiResult};
 use crate::state::AppState;
 
 const DEFAULT_SECTION_SIZE: i64 = 12;
-const DEFAULT_STATS_DAYS: i32 = 30;
 
 pub fn router(enabled: bool) -> Router<AppState> {
     let base = Router::new()
@@ -33,7 +32,6 @@ pub fn router(enabled: bool) -> Router<AppState> {
     base.route("/api/home/mixes/{kind}", get(mix))
         .route("/api/recommendations/radio", post(radio))
         .route("/api/playlists/{id}/suggestions", get(playlist_suggestions))
-        .route("/api/recommendations/stats", get(stats))
         .route("/api/recommendations/rules", get(rules).post(add_rule))
         .route("/api/recommendations/rules/{id}", delete(remove_rule))
         .route("/api/recap", get(recap))
@@ -60,11 +58,9 @@ async fn mix(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     RoutePath(kind): RoutePath<String>,
-) -> ApiResult<Response> {
-    let Some(kind) = MixKind::parse(&kind) else {
-        return Ok(validation_problem("kind", format!("The value '{kind}' is not valid.")));
-    };
-    Ok(Json(state.recommendations.mix(user.user_id, kind).await?).into_response())
+) -> ApiResult<impl IntoResponse> {
+    let kind = MixKind::parse(&kind).ok_or_else(|| ApiError::invalid_value("kind", &kind))?;
+    Ok(Json(state.recommendations.mix(user.user_id, kind).await?))
 }
 
 async fn radio(
@@ -102,21 +98,6 @@ async fn remove_rule(
 ) -> ApiResult<StatusCode> {
     state.recommendations.remove_rule(user.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-struct StatsQuery {
-    #[serde(default, deserialize_with = "optional")]
-    days: Option<i32>,
-}
-
-async fn stats(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Query(query): Query<StatsQuery>,
-) -> ApiResult<impl IntoResponse> {
-    let days = query.days.unwrap_or(DEFAULT_STATS_DAYS);
-    Ok(Json(state.recommendations.stats(user.user_id, days).await?))
 }
 
 async fn recap(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Response> {

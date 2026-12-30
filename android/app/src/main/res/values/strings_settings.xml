@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_quality_failed">Couldn’t save audio quality. Try again.</string>
     <string name="settings_experimental">Experimental</string>
     <string name="settings_colorway_new_year">New Year</string>
     <string name="settings_new_year">New Year mode</string>
@@ -25,12 +26,14 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_colorway">Palette</string>
     <string name="settings_cover_tone">Artwork glow</string>
-    <string name="settings_colorway_coffee">Coffee</string>
+    <string name="settings_colorway_coffee">Espresso</string>
     <string name="settings_colorway_graphite">OLED Black</string>
     <string name="settings_colorway_midnight">Midnight Blue</string>
     <string name="settings_colorway_plum">Plum Violet</string>
     <string name="settings_colorway_studio">Studio: Pine &amp; Lime</string>
     <string name="settings_colorway_dodo">Rising Orange</string>
+    <string name="settings_colorway_lagoon">Lagoon</string>
+    <string name="settings_colorway_iris">Iris</string>
     <string name="settings_colorway_cover">From track artwork</string>
     <string name="settings_language">Language</string>
     <string name="language_english" translatable="false">English</string>
@@ -51,6 +54,17 @@
     <string name="settings_equalizer_headroom">Automatic headroom</string>
     <string name="settings_equalizer_headroom_hint">Lowers the preamp when bands are boosted to reduce distortion. The sound may become quieter.</string>
     <string name="settings_equalizer_output">Effective preamp: %1$s dB</string>
+    <string name="settings_equalizer_spectrum">Spectrum</string>
+    <string name="settings_equalizer_before">Before</string>
+    <string name="settings_equalizer_after">After</string>
+    <string name="settings_equalizer_off">Off</string>
+    <string name="settings_equalizer_less">Lower by 0.5 dB</string>
+    <string name="settings_equalizer_more">Raise by 0.5 dB</string>
+    <string name="settings_equalizer_zero">Reset band</string>
+    <string name="settings_equalizer_reserve">Extra headroom</string>
+    <string name="settings_equalizer_peak">Peak EQ gain: %1$s dB</string>
+    <string name="settings_equalizer_risk">Clipping possible. Reduce the preamp or enable automatic headroom.</string>
+    <string name="settings_equalizer_estimate">The output spectrum is estimated from the input and EQ settings.</string>
     <string name="settings_equalizer_reset">Reset equalizer</string>
     <string name="settings_equalizer_hz">%1$d Hz</string>
     <string name="settings_equalizer_khz">%1$s kHz</string>
@@ -67,7 +81,7 @@
     <string name="settings_help_normalizeVolume">Reduce loudness differences between tracks.</string>
     <string name="settings_help_equalizer">Ten bands from 31 Hz to 16 kHz. Drag the points to adjust the sound. Scroll sideways to see all bands.</string>
     <string name="settings_help_theme">Use light, dark or your system appearance.</string>
-    <string name="settings_help_colorway">Change the colours of backgrounds, surfaces and accents. From track artwork uses the current cover for surfaces and buttons. It falls back to Coffee without a usable colour.</string>
+    <string name="settings_help_colorway">Change the colours of backgrounds, surfaces and accents. From track artwork uses the current cover for surfaces and buttons. It falls back to Espresso without a usable colour.</string>
     <string name="settings_help_language">Change the interface language.</string>
     <string name="settings_help_coverTone">Add soft artwork tints to cards, collection headers and the mini-player. The palette and full-screen player have their own colours.</string>
     <string name="settings_library_density">Library density</string>

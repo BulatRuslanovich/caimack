@@ -12,9 +12,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::auth::{Admin, CurrentUser};
-use crate::extract::{Json, Query, RoutePath};
+use crate::extract::{Json, Query, RoutePath, parse_optional};
 use crate::files::FileReply;
-use crate::problem::{ApiError, ApiResult, validation_problem};
+use crate::problem::ApiResult;
 use crate::state::AppState;
 
 const IMAGE_CACHE: &str = "private, max-age=2592000, stale-while-revalidate=31536000";
@@ -24,28 +24,22 @@ pub(super) struct SizeQuery {
     size: Option<String>,
 }
 
-fn cover_size(query: &SizeQuery) -> Result<CoverSize, Box<Response>> {
-    match query.size.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None => Ok(CoverSize::Full),
-        Some(text) => CoverSize::parse(text)
-            .ok_or_else(|| Box::new(validation_problem("size", format!("The value '{text}' is not valid.")))),
+impl SizeQuery {
+    fn parse(&self) -> ApiResult<CoverSize> {
+        Ok(parse_optional("size", self.size.as_deref().map(str::trim), CoverSize::parse)?.unwrap_or(CoverSize::Full))
     }
 }
 
-async fn image_reply(image: AppResult<ImageFile>, headers: &HeaderMap) -> Response {
-    match image {
-        Ok(image) => {
-            let reply = FileReply {
-                source: image.source,
-                content_type: image.content_type.to_owned(),
-                etag: image.etag,
-                cache_control: IMAGE_CACHE,
-                ranges: false,
-            };
-            reply.send(headers).await
-        }
-        Err(error) => ApiError::from(error).into_response(),
+async fn image_reply(image: ImageFile, headers: &HeaderMap) -> Response {
+    FileReply {
+        source: image.source,
+        content_type: image.content_type.to_owned(),
+        etag: image.etag,
+        cache_control: IMAGE_CACHE,
+        ranges: false,
     }
+    .send(headers)
+    .await
 }
 
 pub(super) async fn track_cover(
@@ -53,11 +47,9 @@ pub(super) async fn track_cover(
     RoutePath(id): RoutePath<Uuid>,
     Query(query): Query<SizeQuery>,
     headers: HeaderMap,
-) -> Response {
-    match cover_size(&query) {
-        Ok(size) => image_reply(streaming::track_cover(&state.db, &state.storage, id, size).await, &headers).await,
-        Err(rejection) => *rejection,
-    }
+) -> ApiResult<Response> {
+    let image = streaming::track_cover(&state.db, &state.storage, id, query.parse()?).await?;
+    Ok(image_reply(image, &headers).await)
 }
 
 pub(super) async fn album_cover(
@@ -65,11 +57,9 @@ pub(super) async fn album_cover(
     RoutePath(id): RoutePath<Uuid>,
     Query(query): Query<SizeQuery>,
     headers: HeaderMap,
-) -> Response {
-    match cover_size(&query) {
-        Ok(size) => image_reply(streaming::album_cover(&state.db, &state.storage, id, size).await, &headers).await,
-        Err(rejection) => *rejection,
-    }
+) -> ApiResult<Response> {
+    let image = streaming::album_cover(&state.db, &state.storage, id, query.parse()?).await?;
+    Ok(image_reply(image, &headers).await)
 }
 
 pub(super) async fn artist_image(
@@ -77,11 +67,9 @@ pub(super) async fn artist_image(
     RoutePath(id): RoutePath<Uuid>,
     Query(query): Query<SizeQuery>,
     headers: HeaderMap,
-) -> Response {
-    match cover_size(&query) {
-        Ok(size) => image_reply(streaming::artist_image(&state.db, &state.storage, id, size).await, &headers).await,
-        Err(rejection) => *rejection,
-    }
+) -> ApiResult<Response> {
+    let image = streaming::artist_image(&state.db, &state.storage, id, query.parse()?).await?;
+    Ok(image_reply(image, &headers).await)
 }
 
 pub(super) async fn playlist_cover(
@@ -90,14 +78,9 @@ pub(super) async fn playlist_cover(
     RoutePath(id): RoutePath<Uuid>,
     Query(query): Query<SizeQuery>,
     headers: HeaderMap,
-) -> Response {
-    match cover_size(&query) {
-        Ok(size) => {
-            image_reply(streaming::playlist_cover(&state.db, &state.storage, user.user_id, id, size).await, &headers)
-                .await
-        }
-        Err(rejection) => *rejection,
-    }
+) -> ApiResult<Response> {
+    let image = streaming::playlist_cover(&state.db, &state.storage, user.user_id, id, query.parse()?).await?;
+    Ok(image_reply(image, &headers).await)
 }
 
 fn image_size_error() -> AppError {

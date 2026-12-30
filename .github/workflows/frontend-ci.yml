@@ -1,22 +1,14 @@
 name: Frontend CI
 
 on:
-  push:
-    branches: [master]
-    paths: &client-paths
-      - "frontend/**"
-      - "desktop/**"
-      - ".github/workflows/frontend-ci.yml"
-  pull_request:
-    branches: [master]
-    paths: *client-paths
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -25,40 +17,49 @@ defaults:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: |
-            frontend/package-lock.json
-            desktop/package-lock.json
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Cache lint and formatting results
+        uses: actions/cache@v5
+        env:
+          CACHE_PREFIX: web-checks-${{ runner.os }}-node24-${{ hashFiles('frontend/package-lock.json', 'frontend/eslint.config.*', 'frontend/.prettier*', 'frontend/tsconfig.json', '.github/workflows/frontend-ci.yml') }}
+        with:
+          path: |
+            frontend/.next/cache/eslint
+            frontend/.next/cache/prettier
+          key: ${{ env.CACHE_PREFIX }}-${{ inputs.source_sha }}
+          restore-keys: ${{ env.CACHE_PREFIX }}-
+
       - name: Lint
-        run: npm run lint
+        run: npm run lint -- --cache --cache-strategy content --cache-location .next/cache/eslint
 
       - name: Check formatting
-        run: npm run format:check
+        run: npm run format:check -- --cache --cache-strategy content --cache-location .next/cache/prettier
 
+      # next.config.ts skips type checking during the production build.
       - name: Typecheck
         run: npm run typecheck
 
       - name: Test
         run: npm test
 
-      - name: Build
-        run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-
-      - name: Test desktop catalog and build the shared renderer
-        working-directory: desktop
+      - name: Build standalone web server
         run: |
-          npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund
-          npm test
           npm run build
+          test -s .next/standalone/server.js

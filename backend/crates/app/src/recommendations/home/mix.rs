@@ -106,15 +106,27 @@ impl Recommendations {
     }
 
     async fn stored_daily_mix(&self, user: Uuid, day: i32) -> AppResult<Option<Vec<Uuid>>> {
+        // Keep the day's order, but honour new blocks and cooldowns even
+        // when the index is still empty or the rule arrived via offline sync.
         let stored = sqlx::query_scalar!(
-            r#"SELECT track_ids AS "track_ids: sqlx::types::Json<Vec<Uuid>>" FROM daily_mixes
-               WHERE user_id = $1 AND local_date = DATE '2000-01-01' + $2::int"#,
+            r#"SELECT ARRAY(
+                 SELECT t.id FROM jsonb_array_elements_text(d.track_ids) WITH ORDINALITY AS item(id, pos)
+                 JOIN tracks t ON t.id=item.id::uuid
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM taste_rules r WHERE r.user_id=d.user_id AND r.action IN (1,3)
+                       AND (r.until IS NULL OR r.until>now())
+                       AND (r.target_id IN (t.id,t.artist_id,t.album_id,t.genre_id)
+                            OR EXISTS (SELECT 1 FROM track_artists a
+                                       WHERE a.track_id=t.id AND a.artist_id=r.target_id))
+                 ) ORDER BY item.pos
+               ) AS "ids!" FROM daily_mixes d
+               WHERE d.user_id = $1 AND d.local_date = DATE '2000-01-01' + $2::int"#,
             user,
             day
         )
         .fetch_optional(&self.db)
         .await?;
-        Ok(stored.map(|ids| ids.0))
+        Ok(stored)
     }
 
     async fn build_daily_mix(&self, user: Uuid, listener: &Arc<Listener>) -> AppResult<Vec<Uuid>> {
@@ -138,7 +150,12 @@ impl Recommendations {
             .fetch_all(&self.db)
             .await?;
             let mut seen: HashSet<Uuid> = pool.iter().map(|(id, _)| *id).collect();
-            pool.extend(fallback.into_iter().filter(|id| seen.insert(*id)).map(|id| (id, FALLBACK_WEIGHT)));
+            pool.extend(
+                fallback
+                    .into_iter()
+                    .filter(|id| seen.insert(*id) && !listener.tracks.get(id).is_some_and(|s| s.rejected()))
+                    .map(|id| (id, FALLBACK_WEIGHT)),
+            );
         }
         let seed = reco::random::seed(user, "dailyMix", listener.day);
         self.compute.run(move || reco::random::weighted_sample(&pool, DAILY_MIX_SIZE, seed)).await

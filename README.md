@@ -1,37 +1,28 @@
+<h1 align="center">
+  <img src="docs/assets/readme/cover.svg" width="100%" alt="Caimack">
+</h1>
+
 <p align="center">
-  <img src="frontend/public/logo.svg" alt="Caimack logo" width="80">
+  <strong>Self-hosted music server</strong><br>
+  Web · Android · Windows · Linux
 </p>
 
-# Caimack
+<p align="center">
+  <a href="https://bulatruslanovich.github.io/caimack/en/"><img src="docs/assets/readme/website.svg" alt="Website"></a>
+  <a href="https://github.com/BulatRuslanovich/caimack/releases"><img src="docs/assets/readme/releases.svg" alt="Releases"></a>
+  <a href="docs/README.md"><img src="docs/assets/readme/docs-en.svg" alt="Documentation in English"></a>
+  <a href="docs/ru/README.md"><img src="docs/assets/readme/docs-ru.svg" alt="Документация на русском"></a>
+</p>
 
-Caimack streams your own music collection from a self-hosted server. Mount an
-existing MP3 or FLAC library, browse it by artist or album, and give each listener
-an account with their own playlists, favourites and history.
+<p align="center">
+  <a href="docs/screenshots/readme/player.webp"><img src="docs/screenshots/readme/player.webp" width="76%" alt="Beethoven’s Moonlight Sonata in the desktop web player"></a>
+  <a href="docs/screenshots/readme/mobile.webp"><img src="docs/screenshots/readme/mobile.webp" width="22%" alt="Satie’s Gymnopédie No. 1 in the mobile web player"></a>
+</p>
 
-![Caimack home screen with recommendations enabled](docs/screenshots/landing/home.webp)
+## <img src="docs/assets/readme/terminal.svg" width="24" alt=""> Quick start
 
-- Play albums gaplessly, seek on the waveform and follow synchronized lyrics
-  when available.
-- Use the web app, [Android app](docs/android-downloads.md) (Android 13+, ARM64),
-  or [desktop app](docs/desktop.md) (Windows and Linux). The native Android and
-  Electron clients support downloads and offline library synchronization.
-- Keep audiobook progress across devices and control another signed-in player
-  from the web or Android.
-- Optionally analyse your library with [MERT](docs/mert.md) to seed radio from
-  similar-sounding tracks, build personal mixes and browse a map of audio
-  similarities. The standard deployment needs no GPU.
-
-[Player](docs/screenshots/landing/player.webp) ·
-[Album](docs/screenshots/landing/album.webp) ·
-[Mobile web player](docs/screenshots/landing/mobile-player.webp) ·
-[Android player](docs/screenshots/landing/android-player.webp) ·
-[Client downloads](https://github.com/BulatRuslanovich/caimack/releases) ·
-[Website](https://bulatruslanovich.github.io/caimack/)
-
-## Quick start
-
-Use a Linux x86-64 Docker host with Bash and Docker Compose. Point a hostname
-at the host and make TCP ports 80 and 443 reachable for Caddy HTTPS.
+You'll need a Linux x86-64 server with Bash, Git, Docker and Docker Compose.
+Point a domain at the server and open TCP ports 80 and 443 for Caddy to set up HTTPS.
 
 ```bash
 git clone https://github.com/BulatRuslanovich/caimack.git
@@ -39,15 +30,46 @@ cd caimack
 ./caimack.sh
 ```
 
-Enter the hostname, music directory and owner username when prompted. Open the
-HTTPS address and sign in with the credentials shown by the installer. The
-server scans the mounted library on startup. To add listeners, create an invite
-under **Users**.
+Enter your domain without `https://`, the full path to your music folder
+and an admin username. Caimack mounts the folder **read-only by default**
+and scans it for MP3 and FLAC files on startup.
 
-See [server setup](docs/server-manager.md) for a pinned install, manual Compose,
-updates and backups. The [documentation index](docs/README.md) links to the
-library, client and diagnostics guides. Start with [development](docs/development.md)
-and [contributing](CONTRIBUTING.md) to work on the code.
+Use the HTTPS address and credentials printed by the installer to sign in.
+To share the library, open **Users → Invite a user**. Each listener has
+separate playlists, favourites and listening history.
+
+[Manual setup](docs/server-manager.md#configure-compose-by-hand) ·
+[Updates](docs/server-manager.md#updates-and-lifecycle) ·
+[Backup and recovery](docs/operations.md)
+
+## <img src="docs/assets/readme/wave.svg" width="24" alt=""> Playback
+
+- **Web** — play albums gaplessly, seek on the waveform, adjust the equalizer
+  and follow [synced lyrics](docs/lyrics.md).
+- **[Android](docs/android-downloads.md)** (13+, ARM64) — download tracks and
+  playlists or [sync the entire library](docs/android-library-sync.md).
+- **[Windows and Linux](docs/desktop.md)** — play from the system tray or
+  [sync your collection to a local folder](docs/desktop.md#library-synchronization).
+
+The web and Android apps can control playback on another device signed in
+to the same account. [Audiobooks](docs/audiobooks.md) sync your place in
+each book separately from the music queue.
+
+## <img src="docs/assets/readme/constellation.svg" width="24" alt=""> Library map
+
+Each star on the [map](docs/library-map.md) represents a track in your library.
+Tracks that sound similar appear close together. Select a star and choose
+**Radio** to play similar tracks from your collection.
+
+![The web app’s 3D library map with tracks grouped by sound](docs/screenshots/readme/map.webp)
+
+The map, radio and personal mixes require [MERT](docs/mert.md) and a
+supported NVIDIA or AMD GPU. The default installation runs without a GPU.
+
+## <img src="docs/assets/readme/code.svg" width="24" alt=""> Development
+
+[Local setup and tests](docs/development.md) · [Architecture](docs/architecture.md) ·
+[Contributing](CONTRIBUTING.md)
 
 Caimack is licensed under [AGPL-3.0-only](LICENSE). The optional MERT weights
 have [separate terms](docs/mert.md#weights-and-gpu-setup).

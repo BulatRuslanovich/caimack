@@ -1,8 +1,12 @@
 # Client API conventions
 
-The [Axum router](../backend/crates/api/src/routes/mod.rs) and its request
-and response types define the API. The repository has no generated OpenAPI
-specification. Use the handler and existing client code when changing a contract.
+To play a track in a client, [sign in](#authentication-and-errors),
+[search the catalog](#catalog-search) and [request the stream](#audio-and-uploads)
+using the track's ID and media version.
+
+The [Axum router](../backend/crates/api/src/routes/mod.rs) and its request and
+response types define the API. The repository has no generated OpenAPI
+specification. Use the handler and existing clients when changing a contract.
 
 ## Authentication and errors
 
@@ -24,6 +28,24 @@ Catalog endpoints that use [`PageRequest`](../backend/crates/app/src/paging.rs)
 take `page` and `pageSize`, with defaults of 1 and 50 and a maximum page size
 of 200. Follow the envelope's `items`, `total`, `page`, `pageSize` and
 `totalPages`. Collection-specific endpoints may use a different contract.
+
+## Catalog search
+
+`GET /api/search?q=...` requires at least two characters after trimming.
+The preview and the category pages under `/api/search/` prefer exact names,
+then prefixes, word starts and substrings. Search treats `ё` and `е` as
+equivalent and recognizes `ft.`, `feat.` and `featuring`. Brackets and dashes
+separate words, so `echo remix` can match `Echo (Remix)`. A single word of
+5–32 letters or digits can also match a whole field with one insertion,
+deletion, substitution or adjacent swap.
+
+Track search includes the main artist, guest credits, album and genre.
+Each track ID appears once in its category. Different recordings can share
+a title. The optional `top` item also belongs to its category, so clients
+displaying a separate top card should omit that ID from the preview list.
+Catalog filters preserve the requested sort order. Offline search uses the
+local snapshot and breaks ties by name and ID where server play counts
+are unavailable.
 
 ## Looking up a playback queue
 
@@ -49,11 +71,10 @@ Resolve HLS links relative to the containing playlist. A master can link to
 `{version}/low/index.m3u8`, whose `media.m4s` and initialization ranges share
 that versioned directory. The server can retain this rendition across tag edits.
 Keep the path intact and reload the master if the rendition disappears.
-Legacy unversioned assets require revalidation. Preserve range and cache
-headers when proxying.
+Preserve range and cache headers when proxying.
 
 A master request can return an empty, non-cacheable `202` response. Check
-the optional `X-Caimack-HLS-Status` header before retrying.
+the `X-Caimack-HLS-Status` header before retrying.
 
 | Value | Meaning | Client action |
 | --- | --- | --- |
@@ -63,7 +84,7 @@ the optional `X-Caimack-HLS-Status` header before retrying.
 
 Only the two temporary states include `Retry-After: 2`. Clients retry them up
 to twice, then fall back to the original for automatic playback. A fixed
-quality request skips the bitrate check. Older servers can omit the header.
+quality request skips the bitrate check.
 
 Music upload is an admin action. `POST /api/tracks/upload` takes one raw file
 body and a percent-encoded filename in `X-File-Name`. The upload handler
@@ -122,6 +143,21 @@ Playback sessions and device Connect use server-sent events. Keep
 proxy. The Connect router also handles state reporting, heartbeat, commands
 and acknowledgements. Devices must be signed in to the same account.
 
+Opening `/api/playback/session` claims playback. The Connect event stream
+assigns each device a fresh `connectionId`. Send a heartbeat about every
+10 seconds to renew the 40-second lease. The output publishes its queue
+and position through `PUT /api/playback/connect/state`. Accept snapshots
+from the current connection in increasing or equal version order within
+the same server epoch. Only a new event stream can establish a new binding.
+
+Send `POST /api/playback/connect/commands` with a unique `id`, the target's
+`deviceId` and `connectionId`, and the `command`. Removing, moving or jumping to an entry
+also requires the current `queueRevision`. The output acknowledges through
+`POST /api/playback/connect/commands/{id}/ack` within 10 seconds. While the
+server retains a receipt, retrying the identical request returns that result
+without another dispatch. A timeout can leave the outcome unknown. Refresh
+the snapshot before issuing another command after a reconnect.
+
 When the selected output disappears, Android waits 30 seconds for it to
 return. After that, the phone restores the queue **paused**. If the server
 is unreachable, only downloaded tracks are available. When the current
@@ -137,7 +173,29 @@ stable action UUIDs
 and server/account identity. Submit up to 100 per batch and use the
 per-action receipts to decide which changes can be cleared or retried.
 
-Each server process builds one snapshot or vector export at a time. It
+Apply migration 0029 before updating clients. All sync routes require the
+same session and return private, non-cacheable responses. Start each pass
+with `GET /api/sync/status`. The response contains `statusVersion: 1`, `serverId`,
+`userId`, `catalogRevision` and `stateRevision`. Compare opaque revisions only
+within that binding. This indexed read uses no export slot. Check the owner
+before submitting actions and read status again after acknowledgements.
+
+Fetch `GET /api/sync/snapshot` on first use, catalog change or repair. The
+protocol 1 body is unchanged. Persist the `X-Caimack-Catalog-Revision` and
+`X-Caimack-State-Revision` response headers with the body. For a state-only
+change use `GET /api/sync/state?catalogRevision=<accepted value>`. It returns
+the status fields plus a complete replacement for user, settings, favoriteIds,
+recent, savedLibrary, libraryFolders, libraryOrder, playlists, playlistTracks,
+playlistTrackAddedAt, playlistAssets, recommendationsEnabled, mixes, radio and
+feed. Empty collections clear old values. Playlist artwork replaces only
+playlist assets. Both endpoints negotiate gzip. Preserve encoding and revision
+headers at the proxy. Use identity for original audio and validate byte ranges.
+
+A stale catalog precondition returns 412. A second concurrent change during
+export returns 409. Recheck status once, then defer. All network modes require a
+valid status response before downloading or uploading library changes.
+
+Each server process builds one snapshot, state or vector export at a time. It
 accepts up to two requests including ongoing downloads. Further requests
 receive `429` with `Retry-After: 5`. Each export uses up to 1 GiB in the
 system temporary directory and fails with `413` if it exceeds that limit.

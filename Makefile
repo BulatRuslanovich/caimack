@@ -67,7 +67,12 @@ db:
 migrate: db
 	cd backend && cargo run --locked -- migrate
 
-DEV_COMPOSE = docker compose --project-directory . -f deploy/compose.dev.yml
+DEV_COMPOSE = PUID=$$(id -u) PGID=$$(id -g) docker compose --project-directory . -f deploy/compose.dev.yml
+
+mert model: backend/storage/models/mert
+
+backend/storage/models/mert:
+	mkdir -p $@
 
 mert:
 	$(DEV_COMPOSE) up -d mert

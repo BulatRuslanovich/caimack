@@ -1,12 +1,12 @@
 # MERT for a backend running directly on the host (make backend).
-# Requires Docker Desktop with NVIDIA GPU support.
+# Requires Docker with NVIDIA GPU support.
+name: caimack-dev
 services:
   mert:
-    image: music-streaming-mert:latest
     build:
       context: ./mert
       target: runtime
-    container_name: caimack-rust-dev-mert
+    user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
     entrypoint: ["python", "serve_mert.py"]
     gpus: all
@@ -14,11 +14,10 @@ services:
       - "127.0.0.1:8090:8090"
     environment:
       HF_HOME: /models
-      MERT_IDLE_TIMEOUT_SECONDS: "300"
     volumes:
-      - ./storage/models/mert:/models
+      - ./backend/storage/models/mert:/models
       - ./mert/serve_mert.py:/app/serve_mert.py:ro
-      - ./mert/benchmark_mert.py:/app/benchmark_mert.py:ro
+      - ./mert/mert_model.py:/app/mert_model.py:ro
     healthcheck:
       test:
         [

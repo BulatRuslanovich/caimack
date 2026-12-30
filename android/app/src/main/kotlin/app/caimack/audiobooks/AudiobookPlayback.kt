@@ -47,6 +47,7 @@ internal class AudiobookPlayback(
     private val account: () -> AudiobookAccount?,
     private val stopMusic: suspend () -> Unit,
     private val routeBook: (ConnectCommand.PlayAudiobook) -> Boolean,
+    private val cancelPendingMusic: () -> Unit,
 ) {
     private var connection: ListenableFuture<MediaController>? = null
     private var start: Job? = null
@@ -73,12 +74,14 @@ internal class AudiobookPlayback(
 
     fun toggle(book: Audiobook) {
         val active = state.value
+        if (active?.bookId == book.id) cancelPendingMusic()
         if (active?.bookId == book.id && route(active, playing = !active.playing, keepPosition = true)) return
         if (active?.bookId == book.id && (active.playing || active.buffering)) controller()?.pause()
         else play(book)
     }
 
     fun play(book: Audiobook, chapterId: String? = null) {
+        cancelPendingMusic()
         val visible = remote
         if (visible != null && localState == null) {
             val target = chapterId ?: book.progress?.takeUnless { it.completed }?.chapterId ?: book.chapters.firstOrNull()?.id ?: return
@@ -123,6 +126,7 @@ internal class AudiobookPlayback(
     }
 
     suspend fun receiveHandoff(command: ConnectCommand.PlayAudiobook) {
+        cancelPendingMusic()
         val owner = checkNotNull(account())
         start?.cancel()
         val player = connect()
@@ -209,6 +213,16 @@ internal class AudiobookPlayback(
         }
     }
 
+    fun disconnect() {
+        pauseForMusic()
+        sleepTimer.cancel()
+        openFromNotification.value = false
+        remote = null
+        publish(null)
+        connection?.let { MediaController.releaseFuture(it) }
+        connection = null
+    }
+
     fun publish(playback: AudiobookPlaybackState?) {
         localState = playback
         current.value = playback ?: remote
@@ -229,7 +243,9 @@ internal class AudiobookPlayback(
         val pending = connection?.takeUnless { it.isCancelled || (it.isDone && controller() == null) }
             ?: MediaController.Builder(context, SessionToken(context, ComponentName(context, AudiobookService::class.java)))
                 .setListener(object : MediaController.Listener {
-                    override fun onDisconnected(controller: MediaController) { connection = null }
+                    override fun onDisconnected(controller: MediaController) {
+                        if (controller === controller()) connection = null
+                    }
                 })
                 .buildAsync().also { connection = it }
         pending.addListener({

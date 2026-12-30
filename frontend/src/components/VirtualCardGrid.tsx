@@ -2,8 +2,9 @@
 "use client";
 
 import { cn } from "@/lib/cn";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { usePinnedRange } from "@/lib/usePinnedRange";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export function VirtualCardGrid({
   items,
@@ -23,11 +24,10 @@ export function VirtualCardGrid({
     measured: false,
   });
   const [focused, setFocused] = useState<number | null>(null);
-  const pinnedKey = pinned
-    .filter((index) => index >= 0)
-    .map((index) => Math.floor(index / layout.columns))
-    .join(",");
-
+  const rangeExtractor = usePinnedRange([
+    ...pinned.map((index) => Math.floor(index / layout.columns)),
+    focused,
+  ]);
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtual = useVirtualizer({
     count: Math.ceil(items.length / layout.columns),
@@ -39,17 +39,7 @@ export function VirtualCardGrid({
     scrollMargin: layout.margin,
     overscan: 3,
     initialRect: { width: 1000, height: 800 },
-    rangeExtractor: useCallback(
-      (range) => {
-        const indices = defaultRangeExtractor(range);
-        if (focused !== null && focused < range.count && !indices.includes(focused))
-          indices.push(focused);
-        for (const index of pinnedKey.split(",").filter(Boolean).map(Number))
-          if (index < range.count && !indices.includes(index)) indices.push(index);
-        return indices.sort((a, b) => a - b);
-      },
-      [focused, pinnedKey],
-    ),
+    rangeExtractor,
   });
 
   virtual.shouldAdjustScrollPositionOnItemSizeChange = layout.measured ? undefined : () => false;

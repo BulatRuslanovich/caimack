@@ -196,6 +196,9 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
     };
     let service = make_service()?;
     assert_eq!(service.playlist_link(SPOTIFY)?.provider.id(), "spotify");
+    let at_limit = format!("{SPOTIFY:1000}");
+    assert!(service.playlist_link(&at_limit).is_ok());
+    assert!(service.playlist_link(&(at_limit + " ")).is_err());
     assert_eq!(service.playlist_link("https://vk.ru/music/playlist/-1_2")?.provider.id(), "vk");
     assert_eq!(service.playlist_link("https://music.yandex.ru/users/owner/playlists/1")?.provider.id(), "yandex");
     assert!(service.playlist_link("https://open.spotify.com.example.org/playlist/0123456789012345678901").is_err());
@@ -255,6 +258,13 @@ async fn playlist_recovers_expired_lease_and_retries_in_original_order(db: PgPoo
         vec![first, rows[1].track_id.unwrap(), third]
     );
     assert_eq!(playlist.tracks[1].codec.as_deref(), Some("mp3"));
+    sqlx::query("UPDATE music_imports SET runnable_at=now()-interval '31 days' WHERE id=$1")
+        .bind(job_id)
+        .execute(&db)
+        .await?;
+    assert_eq!(recovered.prune_history().await?, 1);
+    assert!(recovered.items(user, job_id, 0).await?.is_empty());
+    assert_eq!(crate::library::playlists::detail(&db, user, job_id).await?.tracks.len(), 3);
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     server.abort();
     Ok(())
@@ -392,9 +402,12 @@ async fn cancellation_invalidates_the_lease_and_history_keeps_active_imports(db:
     let scratch = Scratch::new().await?;
     let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
     let user = admin(&db).await?;
+    assert_eq!(music.next_claim_delay().await?, 300);
     let job = music.enqueue(user, yandex("album/1")).await?;
     let claim = music.claim().await?.unwrap();
+    assert!((1..=45).contains(&music.next_claim_delay().await?));
     music.cancel(user, job).await?;
+    assert_eq!(music.next_claim_delay().await?, 300);
     music.finish(&claim).await?;
     assert_eq!(music.imports(user).await?[0].state, "cancelled");
     music.retry(user, job).await?;
@@ -455,5 +468,111 @@ async fn yandex_likes_wait_for_reconnection_and_resume_from_the_snapshot(db: PgP
         .await?;
     assert!(!stored.contains("-connection"));
     server.abort();
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn history_preserves_pending_work_and_recent_cancellations(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
+    let user = admin(&db).await?;
+    for (index, state) in
+        ["queued", "running", "waiting", "cancelled", "finished", "finished", "finished"].iter().enumerate()
+    {
+        let id = music.enqueue(user, yandex(&format!("album/{index}"))).await?;
+        sqlx::query(
+            "UPDATE music_imports SET state=$2,runnable_at=now()-interval '31 days',partial=$3,error=$4 WHERE id=$1",
+        )
+        .bind(id)
+        .bind(state)
+        .bind(index == 4)
+        .bind((index == 5).then_some("retry"))
+        .execute(&db)
+        .await?;
+        if index == 6 {
+            sqlx::query("INSERT INTO music_import_items(job_id,position,recording,state) VALUES($1,0,'{}','review')")
+                .bind(id)
+                .execute(&db)
+                .await?;
+        }
+    }
+    let recent = music.enqueue(user, yandex("album/99")).await?;
+    music.cancel(user, recent).await?;
+    assert_eq!(music.prune_history().await?, 1);
+    assert_eq!(music.prune_history().await?, 0);
+    let history = music.imports(user).await?;
+    assert_eq!(history.len(), 7);
+    assert!(history.iter().any(|entry| entry.id == recent));
+    assert!(!history.iter().any(|entry| entry.uses_browser));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn rejected_token_does_not_hide_another_sources_results(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let user = admin(&db).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = reqwest::Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+    let server = tokio::spawn(fake_sources(listener, Arc::new(AtomicBool::new(true)), Arc::default(), vec![], vec![]));
+    let music = service(db, Storage::open(&scratch.file("storage"))?, url.to_string())?;
+    music.transport.use_test_endpoint(url);
+    music.register_token(user, Some("rejected-connection"));
+    let requested = vec!["yandex".into(), "zvu4no".into(), "unknown".into(), "zvu4no".into()];
+    let sources = music.search_sources(user, &requested, super::super::SearchKind::Tracks);
+    let mut results =
+        music.search(user, sources, "Artist Second".into(), false).collect::<std::collections::HashMap<_, _>>().await;
+    assert_eq!(results.len(), 2);
+    assert!(results["yandex"].is_err());
+    assert_eq!(results.remove("zvu4no").unwrap()?.tracks[0].id, "mp3");
+    assert_eq!(music.search_sources(user, &requested, super::super::SearchKind::Tracks), ["zvu4no"]);
+    assert!(music.search_sources(user, &[], super::super::SearchKind::All).is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../../../db/migrations")]
+async fn partial_preview_requires_consent_and_waits_for_any_connected_source(db: PgPool) -> anyhow::Result<()> {
+    let scratch = Scratch::new().await?;
+    let music = service(db.clone(), Storage::open(&scratch.file("storage"))?, "http://127.0.0.1:1".into())?;
+    let user = admin(&db).await?;
+    let preview = Uuid::now_v7();
+    music.previews.lock().unwrap().insert(
+        user,
+        super::super::Preview {
+            id: preview,
+            read_at: std::time::Instant::now(),
+            url: SPOTIFY.into(),
+            snapshot: PlaylistSnapshot {
+                name: "Partial".into(),
+                partial: true,
+                omitted: 1,
+                tracks: vec![serde_json::from_value(candidate("s", "Song", "spotify", "Artist"))?],
+            },
+        },
+    );
+    let request = |allow_partial| ImportRequest::Playlist {
+        url: SPOTIFY.into(),
+        sources: vec!["vk".into(), "yandex".into()],
+        allow_partial,
+        preview_id: Some(preview),
+    };
+    assert!(music.enqueue(user, request(false)).await.is_err());
+    assert!(music.imports(user).await?.is_empty());
+    let id = music.enqueue(user, request(true)).await?;
+    assert!(music.enqueue(user, request(true)).await.is_err());
+    let job = music.claim().await?.unwrap();
+    music.step(&job).await?;
+    let waiting = music.imports(user).await?.remove(0);
+    assert_eq!((waiting.state.as_str(), waiting.total, waiting.done, waiting.omitted), ("waiting", 1, 0, 1));
+    assert!(waiting.uses_browser && waiting.partial);
+    assert!((1..=12).contains(&music.next_claim_delay().await?));
+    music.register_token(user, Some("restored"));
+    music.retry(user, id).await?;
+    let resumed = music.claim().await?.unwrap();
+    let item: Item = sqlx::query_as(
+        "SELECT position,recording,state,track_id,error,attempts,upgrade,selection FROM music_import_items WHERE job_id=$1",
+    ).bind(id).fetch_one(&db).await?;
+    assert!(!music.needs_connection(&resumed, &item));
+    assert_eq!(music.items(user, id, 0).await?.len(), 1);
     Ok(())
 }

@@ -61,12 +61,27 @@ async fn parent(db: &mut PgConnection, user: Uuid, id: Uuid) -> AppResult<Option
 }
 
 async fn destination(db: &mut PgConnection, user: Uuid, folder: Option<Uuid>, moving: Option<Uuid>) -> AppResult<()> {
-    let mut cursor = folder;
-    while let Some(id) = cursor {
-        if Some(id) == moving {
-            return Err(AppError::validation("A folder cannot be moved inside itself or its descendants."));
-        }
-        cursor = parent(db, user, id).await?;
+    let Some(folder) = folder else { return Ok(()) };
+    // Only moves need the ancestor chain. UNION also bounds traversal if a
+    // previously damaged tree contains a cycle.
+    let (exists, cycle): (bool, bool) = sqlx::query_as(
+        "WITH RECURSIVE ancestors AS (
+            SELECT id,parent_id FROM library_folders WHERE user_id=$1 AND id=$2
+            UNION
+            SELECT f.id,f.parent_id FROM library_folders f JOIN ancestors a ON f.id=a.parent_id
+            WHERE f.user_id=$1 AND $3::uuid IS NOT NULL
+         ) SELECT EXISTS(SELECT FROM ancestors), EXISTS(SELECT FROM ancestors WHERE id=$3)",
+    )
+    .bind(user)
+    .bind(folder)
+    .bind(moving)
+    .fetch_one(db)
+    .await?;
+    if !exists {
+        return Err(AppError::not_found("Library folder not found."));
+    }
+    if cycle {
+        return Err(AppError::validation("A folder cannot be moved inside itself or its descendants."));
     }
     Ok(())
 }

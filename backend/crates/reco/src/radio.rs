@@ -31,7 +31,7 @@ const SPECIAL_POOL: usize = 20;
 const SPECIAL_MARGIN: f32 = 0.10;
 const MONTH: i64 = 30 * 86_400;
 const LOOKAHEAD_BATCH: usize = 20;
-pub const POLICY_VERSION: i32 = 2;
+const ADJACENT_ARTIST_PENALTY: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Focus {
@@ -69,6 +69,11 @@ pub struct Features {
     pub sameness: f32,
     pub weight: f32,
     pub session: f32,
+    pub preference: f32,
+    pub fatigue: f32,
+    pub time_fit: f32,
+    pub tempo_fit: f32,
+    pub sequence: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section_rank: Option<f32>,
 }
@@ -89,17 +94,6 @@ pub enum Category {
     Resurface,
     Fresh,
     Adjacent,
-}
-
-impl Category {
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Familiar => "familiar",
-            Self::Resurface => "resurface",
-            Self::Fresh => "fresh",
-            Self::Adjacent => "adjacent",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -138,6 +132,7 @@ fn weights(taste: bool, focus: Focus) -> Weights {
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     row: usize,
+    tie: u64,
     base: f64,
     features: Features,
     category: Category,
@@ -186,7 +181,7 @@ fn rank(
     members: &[Uuid],
     playlist_seeds: &[usize],
 ) -> RadioBatch {
-    if snapshot.is_empty() {
+    if snapshot.is_empty() || request.limit == 0 {
         return RadioBatch::default();
     }
     let mut rng =
@@ -196,7 +191,16 @@ fn rank(
 
     let mut excluded: HashSet<usize> = HashSet::new();
     let rejected = listener.tracks.iter().filter(|(_, signal)| signal.rejected()).map(|(id, _)| *id);
-    for track in request.queue.iter().chain(request.recent).chain(members).copied().chain(rejected) {
+    for track in request
+        .queue
+        .iter()
+        .chain(request.recent)
+        .chain(members)
+        .copied()
+        .chain(request.seed)
+        .chain(request.transition_from)
+        .chain(rejected)
+    {
         if let Some(row) = snapshot.row_of(track) {
             excluded.extend(snapshot.clones(row));
         }
@@ -211,10 +215,13 @@ fn rank(
         heard.iter().filter(|&&id| Some(id) != request.seed).filter_map(|&id| snapshot.row_of(id)).collect();
     let tail = &tail[tail.len().saturating_sub(RECENT_ARTIST_WINDOW)..];
 
-    let seed = if session.skip_streak >= 2 && playlist_seeds.len() <= 1 { session.last_good } else { request.seed };
+    // Recover automatic continuations without replacing a newly chosen song or playlist.
+    let explicit = request.seed.is_some_and(|seed| Some(seed) != session.current);
+    let recovering = session.skip_streak >= 2 && !explicit && playlist_seeds.is_empty();
+    let seed = if recovering { session.last_good } else { request.seed };
     let seed = seed.and_then(|seed| snapshot.row_of(seed));
     let (anchor, moved) = match seed {
-        Some(seeded) if playlist_seeds.len() > 1 => (Some(seeded), false),
+        Some(seeded) if !playlist_seeds.is_empty() || (explicit && request.queue.is_empty()) => (Some(seeded), false),
         Some(seeded) => match stuck(snapshot, seeded, tail) {
             Some(seed_artists) if !taste.is_empty() => {
                 let other = other_mode(taste, snapshot.vector(seeded), &mut rng);
@@ -240,8 +247,14 @@ fn rank(
     };
     let Some(anchor) = anchor else { return RadioBatch::default() };
     excluded.extend(snapshot.clones(anchor));
+    // A computed anchor has not played. A one-song catalog (including copies)
+    // should still produce one recommendation, never the caller's own seed.
+    let only_anchor = seed.is_none() && excluded.len() == snapshot.len();
+    if only_anchor {
+        excluded.remove(&anchor);
+    }
 
-    let anchor_similarity = if playlist_seeds.len() > 1 {
+    let playlist_centre = (playlist_seeds.len() > 1).then(|| {
         let mut centre = vec![0.0; snapshot.dimension()];
         for &seed in playlist_seeds {
             for (sum, value) in centre.iter_mut().zip(snapshot.vector(seed)) {
@@ -249,17 +262,18 @@ fn rank(
             }
         }
         crate::vector::normalize(&mut centre);
-        snapshot.similarities(&centre)
-    } else {
-        snapshot.similarities(snapshot.vector(anchor))
-    };
+        centre
+    });
+    let query = playlist_centre.as_deref().unwrap_or_else(|| snapshot.vector(anchor));
+    // Keep the ranker's raw cosine input compatible with historical examples.
+    let anchor_similarity = snapshot.similarities(query);
     let similarity_ranks = {
         // Seed copies, blocked songs and rejected tracks are not competitors.
-        let candidates: Vec<f32> = anchor_similarity
-            .iter()
-            .enumerate()
-            .map(|(row, &score)| if excluded.contains(&row) { f32::NAN } else { score })
-            .collect();
+        let mut candidates = anchor_similarity.clone();
+        snapshot.adjust_affinities(query, &mut candidates);
+        for &row in &excluded {
+            candidates[row] = f32::NAN;
+        }
         calibration::relative_scores(&candidates)
     };
     let mut recent_artists: HashSet<Uuid> = tail.iter().flat_map(|&row| snapshot.meta(row).artists.clone()).collect();
@@ -268,15 +282,22 @@ fn rank(
     }
 
     let mut weights = weights(!taste.is_empty(), request.focus);
-    if session.skip_streak >= 2 {
+    if recovering {
         weights.similarity *= 0.4;
     }
     // An explicitly chosen new seed takes precedence over an earlier session.
-    let session_weight = if request.seed.is_some_and(|seed| Some(seed) != session.current) { 0.15 } else { 0.65 };
+    let session_weight = if explicit { 0.15 } else { 0.65 };
+    let previous = request.transition_from.and_then(|id| snapshot.row_of(id)).unwrap_or(anchor);
+    let sequence_bonus = |from, to| {
+        if session.skip_streak == 0 { listener.sequences.bonus(from, to) } else { 0.0 }
+    };
+    // Rotate equal personal recommendations without adding noise to the model's scores.
+    let rotation = request.seed.is_none().then(|| random::seed(listener.user, "radio-ties", listener.day));
     let mut ranked: Vec<Candidate> = (0..snapshot.len())
         .filter(|row| !excluded.contains(row))
         .map(|row| {
             let meta = snapshot.meta(row);
+            let signal = listener.tracks.get(&meta.track_id).copied().unwrap_or_default();
             let features = Features {
                 similarity: anchor_similarity[row],
                 similarity_rank: Some(similarity_ranks[row]),
@@ -288,23 +309,33 @@ fn rank(
                 #[expect(clippy::cast_possible_truncation, reason = "a weight in [0, 1]")]
                 weight: listener.rules.weight(meta).unwrap_or(0.0) as f32,
                 session: session.affinity(snapshot, row),
+                preference: signal.preference_bonus() as f32,
+                fatigue: signal.fatigue(listener.now) as f32,
+                time_fit: signal.time_bonus() as f32,
+                tempo_fit: session.tempo_fit(snapshot, row) as f32,
+                sequence: request.transition_from.map_or(0.0, |from| sequence_bonus(from, meta.track_id) as f32),
                 section_rank: None,
             };
             let mut base = weights.similarity * f64::from(features.similarity_rank.unwrap_or(features.similarity))
                 + weights.fit * f64::from(features.fit)
                 + weights.behaviour * f64::from(features.behaviour)
                 + session_weight * f64::from(features.session);
-            base -= (1.0 - recency(listener, meta.track_id)) * 0.4;
+            base += f64::from(features.preference + features.time_fit + features.sequence - features.fatigue);
+            if !explicit {
+                base += 0.05 * f64::from(features.tempo_fit);
+            }
             let rule_weight = f64::from(features.weight).max(0.01);
             base = if base >= 0.0 { base * rule_weight } else { base / rule_weight };
             if meta.artists.iter().any(|artist| recent_artists.contains(artist)) {
                 base -= base.abs() * (1.0 - RECENT_ARTIST_PENALTY);
             }
-            Candidate { row, base, features, category: category(listener, meta) }
+            let tie = rotation.map_or(row as u64, |salt| random::mix(random::hash(salt, meta.track_id.as_bytes())));
+            Candidate { row, tie, base, features, category: category(listener, meta) }
         })
         .collect();
-    ranked.sort_by(|a, b| b.base.total_cmp(&a.base).then(a.row.cmp(&b.row)));
-    if playlist_seeds.len() <= 1
+    ranked.sort_by(|a, b| b.base.total_cmp(&a.base).then(a.tie.cmp(&b.tie)));
+    if !only_anchor
+        && playlist_seeds.len() <= 1
         && !ranked.is_empty()
         && let Some(load) = request.load_sections
     {
@@ -320,7 +351,11 @@ fn rank(
         clippy::cast_precision_loss,
         reason = "a small share"
     )]
-    let explore_slots = (size as f64 * explore_ratio).round() as usize;
+    let mut explore_slots = (size as f64 * explore_ratio).round() as usize;
+    let due = !moved && discovery_due(session, listener, request);
+    if due {
+        explore_slots = explore_slots.max(1);
+    }
     let per_artist = if request.limit <= 6 { 1 } else { 2 };
 
     let mut picks: Vec<RadioPick> = Vec::with_capacity(request.limit);
@@ -334,14 +369,13 @@ fn rank(
             reference_score: 1.0,
         });
     }
-    let previous = request.transition_from.and_then(|id| snapshot.row_of(id)).unwrap_or(anchor);
     let mut sequence = Sequence::new(snapshot, per_artist);
     if moved {
         sequence.take(anchor);
     }
 
     let merit_floor = ranked.first().map_or(0.0, |candidate| candidate.base - 0.3);
-    let floors = if request.seed.is_some() && session.skip_streak < 2 {
+    let floors = if request.seed.is_some() && !recovering {
         let nearest = ranked.iter().map(Candidate::similarity).fold(-1.0_f32, f32::max);
         match request.focus {
             Focus::Closer => [nearest - 0.15, nearest - 0.25, nearest - 0.35],
@@ -362,7 +396,10 @@ fn rank(
         ranked.iter().filter(|candidate| candidate.category == Category::Resurface).take(SPECIAL_POOL).collect();
     while picks.len() < request.limit {
         let position = picks.len().saturating_sub(usize::from(moved));
-        let discover = explored < explore_slots && (2 * position + 1) * explore_slots >= (2 * explored + 1) * size;
+        let lead_discovery = position == 0 && due;
+        let discover = lead_discovery
+            || (explored < explore_slots && (2 * position + 1) * explore_slots >= (2 * explored + 1) * size);
+        let discovery_floor = if lead_discovery { merit_floor + 0.18 } else { merit_floor };
         // Exhaust each neighborhood before expanding. Even the final fallback
         // respects its sound boundary, artist caps, and duplicate exclusions.
         let pick = floors.iter().find_map(|&floor| {
@@ -379,7 +416,7 @@ fn rank(
                 )
             };
             let ordinary = discover
-                .then(|| choose(Some(true), merit_floor))
+                .then(|| choose(Some(true), discovery_floor))
                 .flatten()
                 .or_else(|| choose(Some(false), merit_floor))
                 .or_else(|| choose(None, merit_floor))
@@ -398,7 +435,7 @@ fn rank(
                         preferred
                             .iter()
                             .copied()
-                            .filter(|candidate| candidate.similarity() >= floor && candidate.base >= merit_floor),
+                            .filter(|candidate| candidate.similarity() >= floor && candidate.base >= discovery_floor),
                         &weights,
                         model,
                     )
@@ -418,16 +455,28 @@ fn rank(
     }
 
     // Transition metadata may reorder the selected set, never change its members.
-    let fixed = usize::from(moved);
-    let mut previous = if moved { anchor } else { previous };
+    // An opening discovery has cleared a stricter relevance floor. A late
+    // exploratory slot must not be swapped into that position for tempo alone.
+    let fixed = usize::from(moved || (due && picks.first().is_some_and(|pick| pick.explore)));
+    // The request's predecessor is already accounted for in the selection
+    // scores. Reward learned adjacencies inside the queue exactly once.
+    let continuation = |from: usize, to: usize| {
+        if from == previous { 0.0 } else { sequence_bonus(snapshot.meta(from).track_id, snapshot.meta(to).track_id) }
+    };
+    let mut previous = previous;
+    if fixed > 0 {
+        picks[0].features.transition =
+            transition::smoothness(snapshot.meta(previous), snapshot.meta(picks[0].row)) as f32;
+        previous = picks[0].row;
+    }
     for chunk in picks[fixed..].chunks_mut(LOOKAHEAD_BATCH) {
-        order_with_lookahead(snapshot, previous, chunk);
+        order_with_lookahead(snapshot, previous, chunk, continuation);
         if let Some(last) = chunk.last() {
             previous = last.row;
         }
     }
 
-    RadioBatch { anchor: Some(anchor), moved, picks }
+    RadioBatch { anchor: (!only_anchor).then_some(anchor), moved, picks }
 }
 
 fn rank_sections(snapshot: &Snapshot, anchor: usize, ranked: &mut [Candidate], load: &SectionLoader<'_>) {
@@ -495,15 +544,23 @@ fn category(listener: &Listener, meta: &crate::snapshot::TrackMeta) -> Category 
     }
 }
 
-fn recency(listener: &Listener, track: Uuid) -> f64 {
-    let Some(last) = listener.tracks.get(&track).and_then(|signal| signal.last_played) else { return 1.0 };
-    match listener.now.saturating_sub(last) {
-        ..1200 => 0.15,
-        1200..7200 => 0.45,
-        7200..86400 => 0.75,
-        86400..604800 => 0.95,
-        _ => 1.0,
+fn discovery_due(session: &Session, listener: &Listener, request: &RadioRequest<'_>) -> bool {
+    if session.radio_starts == 0 || session.skip_streak != 0 {
+        return false;
     }
+    // Both clients keep the next item across automatic tail refreshes. Do
+    // not schedule another discovery immediately behind an unheard one.
+    let protected = request.transition_from.filter(|id| Some(*id) != session.current);
+    if protected.is_some_and(|id| unheard(listener, id)) {
+        return false;
+    }
+    let interval = match request.focus {
+        Focus::Closer => 7,
+        Focus::Wider => 3,
+        Focus::Balanced if session.successes >= 3 => 4,
+        Focus::Balanced => 5,
+    };
+    session.familiar_run + usize::from(protected.is_some()) + 1 >= interval
 }
 
 struct Sequence<'a> {
@@ -549,7 +606,7 @@ impl<'a> Sequence<'a> {
                 let sameness = self
                     .picked
                     .iter()
-                    .map(|&row| self.snapshot.between(row, candidate.row))
+                    .map(|&row| self.snapshot.affinity(row, candidate.row))
                     .fold(0.0_f32, f32::max)
                     .max(0.0);
                 let section_bonus = candidate.features.section_rank.map_or(0.0, |rank| {
@@ -561,7 +618,8 @@ impl<'a> Sequence<'a> {
                 let features = Features { sameness, ..candidate.features };
                 (candidate.row, score, features, candidate.category, reference)
             })
-            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            // Preserve the earlier candidate on a tie, including across the pool cutoff.
+            .reduce(|best, next| if next.1.total_cmp(&best.1).is_gt() { next } else { best })
             .map(|(row, score, features, category, reference)| {
                 #[expect(clippy::cast_possible_truncation, reason = "a score")]
                 let score = score as f32;
@@ -570,12 +628,20 @@ impl<'a> Sequence<'a> {
     }
 }
 
-fn order_with_lookahead(snapshot: &Snapshot, previous: usize, picks: &mut [RadioPick]) {
+fn order_with_lookahead(
+    snapshot: &Snapshot,
+    previous: usize,
+    picks: &mut [RadioPick],
+    continuation: impl Fn(usize, usize) -> f64,
+) {
     let original = picks.to_vec();
     let count = picks.len();
     let pair = |from, to| {
+        let overlap = snapshot.meta(from).artists.iter().any(|id| snapshot.meta(to).is_by(*id));
         0.8 * transition::smoothness(snapshot.meta(from), snapshot.meta(to))
             + 0.1 * (1.0 + f64::from(snapshot.between(from, to)).clamp(-1.0, 1.0))
+            + continuation(from, to)
+            - if overlap { ADJACENT_ARTIST_PENALTY } else { 0.0 }
     };
     let mut edges = [[0.0; LOOKAHEAD_BATCH]; LOOKAHEAD_BATCH + 1];
     for (index, from) in original.iter().map(|pick| pick.row).chain([previous]).enumerate() {
@@ -602,7 +668,12 @@ fn order_with_lookahead(snapshot: &Snapshot, previous: usize, picks: &mut [Radio
                 let mut extended = path.clone();
                 extended.indices[position] = index as u8;
                 extended.used |= 1 << index;
+                // Only the first new item may survive a refresh. Preserve
+                // relevance there while optimising transitions in the tail.
                 extended.score += edges[path.last][index];
+                if position == 0 {
+                    extended.score += 1.5 * f64::from(pick.reference_score);
+                }
                 extended.last = index;
                 next.push(extended);
             }
@@ -628,7 +699,9 @@ fn taste_anchor(
     rng: &mut Rng,
     skip: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let nearest = snapshot.top_k(centre, ANCHOR_CANDIDATES, |row| skip(row) || excluded.contains(&row));
+    let nearest = crate::snapshot::top_k(&snapshot.affinities(centre), ANCHOR_CANDIDATES, |row| {
+        skip(row) || excluded.contains(&row)
+    });
     let scores: Vec<f64> = nearest.iter().map(|hit| f64::from(hit.score)).collect();
     let best = scores.iter().copied().fold(f64::MIN, f64::max);
     let weights: Vec<f64> = scores.iter().map(|score| ((score - best) / ANCHOR_TEMPERATURE).exp()).collect();
@@ -707,6 +780,7 @@ mod tests {
                 .map(|&(id, score)| (Uuid::from_u128(id), TrackSignal { score, plays: 1, ..TrackSignal::default() }))
                 .collect(),
             rules: Rules::default(),
+            sequences: Default::default(),
         }
     }
 
@@ -932,6 +1006,120 @@ mod tests {
     }
 
     #[test]
+    fn personal_radio_reaches_the_last_eligible_recording_without_repeating_a_seed() {
+        let mut copy = meta(2, 12, "copy");
+        copy.content_hash = "hash1".into();
+        let snapshot =
+            Snapshot::new(1, vec![(meta(1, 11, "a"), vec![1.0]), (copy, vec![1.0]), (meta(3, 13, "b"), vec![1.0])]);
+        let queue = [Uuid::from_u128(3)];
+        for listener in [listener(&[]), listener(&[(1, 1.0)])] {
+            let profile = taste(&snapshot, &listener);
+            let batch = next(&snapshot, &listener, &profile, &request(None, &queue, 6, Focus::Balanced));
+            assert_eq!(batch.picks.len(), 1);
+            assert_ne!(batch.picks[0].row, 2);
+            assert!(
+                next(&snapshot, &listener, &profile, &request(Some(1), &queue, 6, Focus::Balanced)).picks.is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn successive_personal_batches_exhaust_small_catalogs_without_recycling_copies() {
+        let rows = (1..=8u128)
+            .map(|id| {
+                let mut track = meta(id, 100 + id, &format!("song{id}"));
+                if id == 8 {
+                    track.content_hash = "hash1".into();
+                }
+                (track, vec![1.0])
+            })
+            .collect();
+        let snapshot = Snapshot::new(1, rows);
+        let mut listener = listener(&[(6, -1.0)]);
+        listener.rules = crate::rules::Rules::new([Uuid::from_u128(7)], []);
+        let profile = taste(&snapshot, &listener);
+        let mut excluded = Vec::new();
+        let mut recordings = HashSet::new();
+        for expected in [2, 2, 1, 0] {
+            let batch = next(
+                &snapshot,
+                &listener,
+                &profile,
+                &RadioRequest {
+                    transition_from: excluded.last().copied(),
+                    ..request(None, &excluded, 2, Focus::Balanced)
+                },
+            );
+            assert_eq!(batch.picks.len(), expected);
+            for pick in batch.picks {
+                let track = snapshot.meta(pick.row);
+                assert!(recordings.insert(&track.content_hash));
+                assert!(!matches!(track.track_id.as_u128(), 6 | 7));
+                excluded.push(track.track_id);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_station_after_skips_respects_the_new_seed_and_single_song_playlists() {
+        use crate::session::{Action, Event};
+        let snapshot = library();
+        let listener = listener(&[(1, 1.0)]);
+        let profile = taste(&snapshot, &listener);
+        let event = |id, action| Event {
+            track: Uuid::from_u128(id),
+            action,
+            at: 999,
+            listened: 5,
+            duration: 180,
+            chosen: false,
+        };
+        let session = Session::build(
+            &snapshot,
+            &[event(1, Action::Liked), event(4, Action::Skipped), event(7, Action::Started), event(7, Action::Skipped)],
+            listener.now,
+        );
+        let new_station = RadioRequest { session: Some(&session), ..request(Some(2), &[], 3, Focus::Closer) };
+        let (playlist, _) = for_playlist(&snapshot, &listener, &profile, &new_station, &[Uuid::from_u128(2)]);
+        let track = next(&snapshot, &listener, &profile, &new_station);
+        assert_eq!(track.anchor, Some(2));
+        assert_eq!(playlist.anchor, Some(2));
+        assert!(!track.picks.is_empty());
+        assert!(track.picks.iter().all(|pick| pick.row != 2 && cluster(&snapshot, pick.row) == 2));
+        let continuation = RadioRequest { seed: session.current, ..new_station };
+        let resumed = next(&snapshot, &listener, &profile, &continuation);
+        assert_eq!(resumed.anchor, Some(1));
+        assert!(resumed.picks.iter().all(|pick| pick.row != 7));
+    }
+
+    #[test]
+    fn tied_catalog_rotates_across_days_and_separates_artist_pairs() {
+        let snapshot = Snapshot::new(
+            1,
+            (0..60u128).map(|id| (meta(id + 1, 100 + id / 2, &format!("song{id}")), vec![1.0])).collect(),
+        );
+        let mut unique = HashSet::new();
+        let mut adjacent = 0;
+        let mut total = 0;
+        for day in 1..=14 {
+            let listener = Listener { day, now: day * 86_400, ..listener(&[]) };
+            let profile = taste(&snapshot, &listener);
+            let request = request(None, &[], 12, Focus::Balanced);
+            let batch = next(&snapshot, &listener, &profile, &request);
+            assert_eq!(batch, next(&snapshot, &listener, &profile, &request));
+            assert_eq!(batch.picks.len(), 12);
+            unique.extend(batch.picks.iter().map(|pick| pick.row));
+            for pair in batch.picks.windows(2) {
+                total += 1;
+                adjacent += usize::from(snapshot.meta(pair[0].row).artist() == snapshot.meta(pair[1].row).artist());
+            }
+        }
+        eprintln!("equal scores: {} of 60 tracks, {adjacent} of {total} transitions repeat an artist", unique.len());
+        assert!(unique.len() >= 45);
+        assert_eq!(adjacent, 0);
+    }
+
+    #[test]
     fn without_a_seed_the_radio_starts_from_taste_or_anywhere() {
         let snapshot = library();
         for listener in [listener(&[]), listener(&[(1, 2.0), (4, 1.0)])] {
@@ -1072,7 +1260,7 @@ mod tests {
                 > transition::smoothness(snapshot.meta(0), snapshot.meta(2))
         );
         let mut looked_ahead = picks;
-        order_with_lookahead(&snapshot, 0, &mut looked_ahead);
+        order_with_lookahead(&snapshot, 0, &mut looked_ahead, |_, _| 0.0);
         assert_eq!(looked_ahead.map(|pick| pick.row), [2, 1, 3]);
     }
 
@@ -1113,6 +1301,75 @@ mod tests {
     }
 
     #[test]
+    fn learned_pairs_order_the_tail_until_a_skip() {
+        use crate::history::{Listen, Transitions};
+        use crate::listening::{End, Grade};
+
+        let snapshot = Snapshot::new(1, (1..=4).map(|id| (meta(id, id, "song"), vec![1.0])).collect());
+        let mut listener = listener(&[(2, 1.0), (3, 1.0), (4, 1.0)]);
+        let taste = taste(&snapshot, &listener);
+        let mut request = request(Some(1), &[], 3, Focus::Balanced);
+        request.transition_from = Some(Uuid::from_u128(1));
+        let order = |listener: &Listener, request: &RadioRequest<'_>| {
+            next(&snapshot, listener, &taste, request)
+                .picks
+                .iter()
+                .map(|pick| snapshot.meta(pick.row).track_id.as_u128())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&listener, &request), [2, 3, 4]);
+        let mut pairs = Transitions::default();
+        for start in [-2_000, 0] {
+            for (id, offset) in [(4, 0), (3, 200)] {
+                let play = Listen {
+                    track: Uuid::from_u128(id),
+                    session: listener.user,
+                    at: start + offset,
+                    end: End::Completed,
+                    seconds: 200,
+                    duration: 200,
+                    browsed: true,
+                    radio: false,
+                    same_period: false,
+                };
+                pairs.observe(play, Some(Grade::NearComplete), listener.now);
+            }
+        }
+        listener.sequences = pairs.finish();
+        assert_eq!(order(&listener, &request), [2, 4, 3]);
+        let mut session = Session::default();
+        session.skip_streak = 1;
+        request.session = Some(&session);
+        assert_eq!(order(&listener, &request), [2, 3, 4]);
+    }
+
+    #[test]
+    fn ordering_avoids_a_shared_guest_with_the_previous_track() {
+        let snapshot = Snapshot::new(
+            1,
+            (0..3u128)
+                .map(|id| {
+                    let mut track = meta(id, id, &format!("song{id}"));
+                    if id < 2 {
+                        track.artists.push(Uuid::from_u128(100));
+                    }
+                    (track, vec![1.0])
+                })
+                .collect(),
+        );
+        let mut picks = [1, 2].map(|row| RadioPick {
+            row,
+            explore: false,
+            score: 1.0,
+            features: Features::default(),
+            category: Category::Familiar,
+            reference_score: 1.0,
+        });
+        order_with_lookahead(&snapshot, 0, &mut picks, |_, _| 0.0);
+        assert_eq!(picks.map(|pick| pick.row), [2, 1]);
+    }
+
+    #[test]
     fn transition_ordering_preserves_discovery_slots_and_selection_scores() {
         let snapshot = Snapshot::new(
             1,
@@ -1135,7 +1392,7 @@ mod tests {
                 reference_score: row as f32,
             })
             .collect::<Vec<_>>();
-        order_with_lookahead(&snapshot, 0, &mut picks);
+        order_with_lookahead(&snapshot, 0, &mut picks, |_, _| 0.0);
         assert_eq!(picks.iter().map(|p| p.row).collect::<Vec<_>>(), [3, 2, 1]);
         assert_eq!(picks.iter().map(|p| p.explore).collect::<Vec<_>>(), [false, true, false]);
         assert!(picks.iter().all(|p| p.score == p.row as f32));
@@ -1187,13 +1444,99 @@ mod tests {
         if let Some(signal) = listener.tracks.get_mut(&Uuid::from_u128(3)) {
             signal.last_played = Some(listener.now - 86_400);
         }
-        assert!(recency(&listener, Uuid::from_u128(3)) > 0.0);
+        assert!(listener.tracks[&Uuid::from_u128(3)].fatigue(listener.now) > 0.0);
         let taste = taste(&snapshot, &listener);
         let batch = next(&snapshot, &listener, &taste, &request(Some(0), &[], 20, Focus::Balanced));
         assert!(batch.picks.iter().any(|pick| snapshot.meta(pick.row).track_id == Uuid::from_u128(3)));
         listener.rules = Rules::new((0..12).map(Uuid::from_u128), []);
         let batch = next(&snapshot, &listener, &taste, &request(None, &[], 6, Focus::Balanced));
         assert!(batch.picks.is_empty());
+    }
+
+    #[test]
+    fn discoveries_survive_continuous_queue_refreshes() {
+        use crate::session::{Action, Event};
+        let rows = (1..=100u128).map(|id| (meta(id, id, "song"), vec![1.0, 0.0])).collect();
+        let snapshot = Snapshot::new(2, rows);
+        let mut listener = at(listener(&(1..=60).map(|id| (id, 1.0)).collect::<Vec<_>>()), 10_000);
+        let mut events = Vec::new();
+        let mut queue = Vec::new();
+        let mut discoveries = 0;
+        // Simulate the web and Android clients: keep one upcoming item,
+        // replace the rest after each reaction. No position after the first
+        // in a refreshed batch will actually play.
+        for _ in 0..28 {
+            let session = Session::build(&snapshot, &events, listener.now);
+            let ids: Vec<_> = queue.iter().map(|&(id, _)| id).collect();
+            let request = RadioRequest {
+                seed: session.current,
+                limit: 6,
+                queue: &ids,
+                session: Some(&session),
+                transition_from: ids.last().copied(),
+                recent: &session.heard,
+                ..Default::default()
+            };
+            let batch = next(&snapshot, &listener, &taste(&snapshot, &listener), &request);
+            for pick in batch.picks {
+                queue.push((snapshot.meta(pick.row).track_id, pick.explore));
+            }
+            let (track, discovery) = queue.remove(0);
+            queue.truncate(1);
+            if discovery {
+                discoveries += 1;
+                assert!(!queue[0].1, "do not stack discoveries");
+            }
+            let start = Event {
+                track,
+                action: Action::RadioStart(discovery),
+                at: listener.now,
+                listened: 0,
+                duration: 80,
+                chosen: false,
+            };
+            events.push(start);
+            listener.now += 80;
+            events.push(Event { action: Action::Completed, at: listener.now, listened: 80, ..start });
+            listener.tracks.insert(
+                track,
+                TrackSignal { last_played: Some(listener.now), plays: 1, score: 1.0, ..Default::default() },
+            );
+        }
+        assert!((5..=7).contains(&discoveries), "{discoveries} discoveries out of 28");
+    }
+
+    #[test]
+    fn cadence_counts_starts_and_respects_skips_focus_and_protected_discovery() {
+        use crate::session::{Action, Event};
+        let snapshot = library();
+        let listener = listener(&[(1, 1.0), (2, 1.0)]);
+        let start = Event {
+            track: Uuid::from_u128(1),
+            action: Action::RadioStart(false),
+            at: 990,
+            listened: 0,
+            duration: 200,
+            chosen: false,
+        };
+        let mut events = vec![start; 3];
+        let session = Session::build(&snapshot, &events, 1000);
+        let mut request = request(Some(1), &[], 6, Focus::Balanced);
+        assert!(!discovery_due(&session, &listener, &request));
+        request.transition_from = Some(Uuid::from_u128(2));
+        assert!(discovery_due(&session, &listener, &request));
+        request.focus = Focus::Closer;
+        assert!(!discovery_due(&session, &listener, &request));
+        request.focus = Focus::Wider;
+        request.transition_from = Some(Uuid::from_u128(3));
+        assert!(!discovery_due(&session, &listener, &request));
+        request.transition_from = None;
+        events.push(Event { action: Action::Skipped, listened: 4, ..start });
+        assert!(!discovery_due(&Session::build(&snapshot, &events, 1000), &listener, &request));
+        events.push(Event { action: Action::RadioStart(true), ..start });
+        let session = Session::build(&snapshot, &events, 1000);
+        assert_eq!(session.familiar_run, 0);
+        assert_eq!(session.radio_starts, 4);
     }
 
     #[test]

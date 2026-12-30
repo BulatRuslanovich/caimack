@@ -29,7 +29,6 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import app.caimack.R
 import app.caimack.api.Track
 import app.caimack.api.audioUrl
-import app.caimack.playback.localAudioSources
 import app.caimack.playback.localRecording
 
 /** Media3 counts audio frames relative to the clipped window, including after a pause. */
@@ -68,7 +67,7 @@ internal fun YearSound(scene: Int, track: Track?, playing: Boolean, durationMs: 
     val gain = remember(app) { YearPreviewGain() }
     val preview = remember(app) {
         ExoPlayer.Builder(context, YearPreviewRenderers(context, gain))
-            .setMediaSourceFactory(app.streamCache.playbackFactory(app.localAudioSources(), DefaultLoadErrorHandlingPolicy(1), app.downloads))
+            .setMediaSourceFactory(app.streamCache.playbackFactory(app.downloads.playback, DefaultLoadErrorHandlingPolicy(1), app.downloads))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

@@ -1,6 +1,6 @@
 {
   "name": "caimack-desktop",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "private": true,
   "productName": "Caimack",
   "desktopName": "caimack.desktop",
@@ -10,7 +10,7 @@
     "name": "Caimack contributors",
     "email": "noreply@github.com"
   },
-  "homepage": "https://github.com/MX-Goliath/caimack",
+  "homepage": "https://github.com/BulatRuslanovich/caimack",
   "main": "app/main.mjs",
   "type": "module",
   "scripts": {

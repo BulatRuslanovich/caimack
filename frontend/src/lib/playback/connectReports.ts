@@ -1,8 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ConnectPlayback } from "./connect";
+import type { ConnectPlayback, ConnectSnapshot } from "./connect";
 
 export const withinConnectLimit = (length: number) => length <= 10_000;
+
+// Only the event stream can establish a connection. HTTP responses can outlive it.
+export function snapshotConnection(
+  previous: ConnectSnapshot,
+  next: ConnectSnapshot,
+  own: string | null,
+  connection: string | null,
+  transport: boolean,
+) {
+  const id = next.devices.find((device) => device.id === own)?.connectionId;
+  if (!id || (!transport && !connection)) return null;
+  if (
+    connection &&
+    (id !== connection || next.epoch !== previous.epoch || next.version < previous.version)
+  )
+    return null;
+  return id;
+}
 
 export function sameQueue(
   active: ConnectPlayback | null,

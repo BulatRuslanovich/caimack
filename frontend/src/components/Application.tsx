@@ -34,9 +34,8 @@ export function Application({
             <PlayerProvider>
               <UploadProvider>
                 <PlayerUiProvider>
-                  <IntegrationRuntime>
-                    <AppShell>{children}</AppShell>
-                  </IntegrationRuntime>
+                  <IntegrationRuntime />
+                  <AppShell>{children}</AppShell>
                 </PlayerUiProvider>
               </UploadProvider>
             </PlayerProvider>

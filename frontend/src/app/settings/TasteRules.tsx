@@ -29,7 +29,7 @@ export function TasteRules() {
       : t(`rules.action.${rule.action === "downrank" ? "downrank" : "block"}`);
 
   return (
-    <section className="rec-rules" aria-labelledby="rec-rules-title">
+    <section aria-labelledby="rec-rules-title">
       <div className="rec-rules-heading">
         <SlidersHorizontalIcon size={18} aria-hidden="true" />
         <h2 id="rec-rules-title">{t("rules.title")}</h2>

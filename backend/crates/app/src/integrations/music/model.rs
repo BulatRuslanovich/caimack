@@ -273,6 +273,7 @@ pub struct ImportSummary {
     pub total: i64,
     pub done: i64,
     pub failed: i64,
+    pub uses_browser: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -349,6 +350,12 @@ pub fn same_recording(expected: &Recording, candidate: &Recording) -> bool {
 
 pub fn rank(format: Option<&str>, bitrate: Option<i32>) -> (bool, i32) {
     (format == Some("flac"), bitrate.unwrap_or_default())
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TrackSelection {
+    pub query: String,
+    pub candidate: Candidate,
 }
 
 #[cfg(test)]
@@ -505,10 +512,4 @@ mod tests {
         assert!(same_recording(&wanted, &track("Window (From \"Album\")", "The Artist", 200)));
         assert!(rank(Some("flac"), None) > rank(Some("mp3"), Some(320)));
     }
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct TrackSelection {
-    pub query: String,
-    pub candidate: Candidate,
 }

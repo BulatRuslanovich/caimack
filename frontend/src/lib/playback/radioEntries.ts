@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { recordEvent } from "@/lib/events";
 import type { RadioMode, Track } from "@/lib/types";
 import type { RadioSessionState } from "./playerTypes";
 
@@ -9,7 +8,6 @@ export interface RadioEntry {
   impressionId: string;
   sessionId?: string;
   mode: RadioMode;
-  accepted?: boolean;
   attemptId?: string;
   listenedSeconds?: number;
   finished?: boolean;
@@ -31,21 +29,6 @@ export function withRadioEntry(track: Track, entry?: RadioEntry): Track {
 
 export function radioSourceFor(mode: RadioMode): string {
   return mode === "personal" ? "radio" : `radio:${mode}`;
-}
-
-export function acceptRadioEntries(tracks: Track[]) {
-  for (const track of tracks) {
-    const entry = radioEntry(track);
-    if (!entry || entry.accepted) continue;
-    entry.accepted = true;
-    recordEvent({
-      type: "radioQueueAccepted",
-      trackId: track.id,
-      impressionId: entry.impressionId,
-      sessionId: entry.sessionId,
-      source: radioSourceFor(entry.mode),
-    });
-  }
 }
 
 export function packRadioEntries(tracks: Track[], session: RadioSessionState | null | undefined) {

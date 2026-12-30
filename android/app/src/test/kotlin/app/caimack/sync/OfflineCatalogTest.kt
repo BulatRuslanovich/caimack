@@ -9,6 +9,26 @@ import org.junit.Test
 
 class OfflineCatalogTest {
     @Test
+    fun rankedSearchMatchesPreviewAndPagesIncludingGuestsAndTypos() {
+        val data = Json.parseToJsonElement("""{
+            "tracks":[{"id":"a","title":"Alpha","artistName":"Echo"},
+                      {"id":"b","title":"Echo (Remix)","artists":[{"name":"Guest"}]},
+                      {"id":"c","title":"Echo"},{"id":"d","title":"Ёлка — Снег"},
+                      {"id":"e","title":"Satellite"},{"id":"f","title":"Orbit (feat. Nova)"}]
+        }""").jsonObject
+        for ((term, id) in mapOf("echo" to "c", "echo remix" to "b", "ЕЛКА  снег" to "d",
+            "guest" to "b", "satelilte" to "e", "orbit ft nova" to "f")) {
+            val preview = read("search", "?q=$term&limit=1", data)
+            assertEquals(id, preview.objects("tracks").single().string("id"))
+            assertEquals(id, preview.getValue("top").jsonObject.getValue("track").jsonObject.string("id"))
+            assertEquals(id, read("search/tracks", "?q=$term&pageSize=1", data).objects("items").single().string("id"))
+        }
+        assertTrue(read("search", "?q=🎵", data).objects("tracks").isEmpty())
+        assertEquals("b", read("tracks", "?q=guest", data).objects("items").single().string("id"))
+        assertEquals("e", read("tracks", "?q=satelite", data).objects("items").single().string("id"))
+    }
+
+    @Test
     fun offlineWaveformRequiresMatchingAudioVersion() {
         val data = Json.parseToJsonElement("""{
             "tracks":[{"id":"a","mediaVersion":"old"}],

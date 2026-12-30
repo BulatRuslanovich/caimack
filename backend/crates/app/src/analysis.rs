@@ -2,12 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
 use chrono::Utc;
 use media::analysis::Analysis;
 use media::cues;
-use media::key::MusicalKey;
-use media::loudness::Loudness;
 use media::mert;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -40,7 +37,9 @@ struct Progress<'a> {
 impl Progress<'_> {
     fn record(&mut self, outcome: &Outcome) {
         self.processed += 1;
-        self.failed += usize::from(outcome.cues.is_none());
+        self.failed += usize::from(
+            outcome.cpu.as_ref().is_some_and(|cpu| cpu.cues.is_none()) || matches!(outcome.vector, Some(Err(_))),
+        );
         self.embedded += usize::from(matches!(&outcome.vector, Some(Ok(_))));
         self.deferred += usize::from(outcome.embedding_unavailable);
         if self.reported.elapsed() >= PROGRESS_INTERVAL {
@@ -88,15 +87,16 @@ pub fn spawn(
     cancel: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        crate::background::periodic(&cancel, STARTUP_DELAY, POLL, || async {
-            match run_pass(&db, &storage, embedder.as_ref(), &cancel).await {
+        let mut idle = None;
+        let mut schedule = crate::background::Schedule::new(STARTUP_DELAY, POLL);
+        while schedule.wait(&cancel).await {
+            match run_pass(&db, &storage, embedder.as_ref(), &cancel, &mut idle).await {
                 Ok(analysed) if analysed > 0 => index.analysis_finished(),
                 Ok(_) => {}
                 Err(error) => tracing::error!(error = %format!("{error:#}"), retry_after_secs = POLL.as_secs(),
                     "Track analysis pass failed; retrying later"),
             }
-        })
-        .await;
+        }
     })
 }
 
@@ -105,7 +105,19 @@ async fn run_pass(
     storage: &Storage,
     embedder: Option<&MertClient>,
     cancel: &CancellationToken,
+    idle: &mut Option<(i64, Instant)>,
 ) -> anyhow::Result<usize> {
+    // Read before selecting work so a concurrent commit cannot be missed.
+    // Time-based retries and changes in file readability still need a full check.
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(changes), 0)::bigint FROM sync_revision_counters WHERE scope='catalog'",
+    )
+    .fetch_one(db)
+    .await?;
+    if idle.is_some_and(|(previous, at)| previous == revision && at.elapsed() < Duration::from_secs(300)) {
+        return Ok(0);
+    }
+    *idle = None;
     let mut embedder = embedder;
     let mut checked_service = false;
     let mut analysed = 0;
@@ -123,18 +135,19 @@ async fn run_pass(
     loop {
         let retry_before = Utc::now() - RETRY_FAILED_AFTER;
         let batch = sqlx::query!(
-            r#"SELECT t.id AS "id!", t.file_path AS "file_path!", t.content_hash AS "content_hash!",
-                    ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash
-                     OR (e.succeeded AND e.dimension <> $6)
-                     OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS "embed!"
+            r#"SELECT t.id AS "id!", t.content_hash AS "content_hash!",
+                      work.cpu AS "cpu!", work.embed AS "embed!"
              FROM readable_tracks t
              LEFT JOIN track_cues c ON c.track_id = t.id
              LEFT JOIN track_embeddings e ON e.track_id = t.id
-             WHERE c.track_id IS NULL OR c.version <> $1 OR c.source_hash <> t.content_hash
-                OR (NOT c.succeeded AND c.analyzed_at <= $4)
-                OR ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3 OR e.source_hash <> t.content_hash
-                OR (e.succeeded AND e.dimension <> $6)
-                OR (NOT e.succeeded AND e.analyzed_at <= $4)))
+             CROSS JOIN LATERAL (
+                 SELECT (c.track_id IS NULL OR c.version <> $1 OR c.source_hash <> t.content_hash
+                         OR (NOT c.succeeded AND c.analyzed_at <= $4)) AS cpu,
+                        ($7 AND (e.track_id IS NULL OR e.model_id <> $2 OR e.strategy <> $3
+                         OR e.source_hash <> t.content_hash OR (e.succeeded AND e.dimension <> $6)
+                         OR (NOT e.succeeded AND e.analyzed_at <= $4))) AS embed
+             ) work
+             WHERE work.cpu OR work.embed
              ORDER BY t.created_at DESC
              LIMIT $5"#,
             cues::VERSION,
@@ -148,6 +161,10 @@ async fn run_pass(
         .fetch_all(db)
         .await?;
         if batch.is_empty() {
+            // A CPU-only retry after a MERT outage is not an idle pass.
+            if !progress.active {
+                *idle = Some((revision, Instant::now()));
+            }
             progress.complete = true;
             return Ok(analysed);
         }
@@ -204,8 +221,9 @@ async fn run_pass(
                     continue;
                 }
             };
-            let analysis = analyze(source.reader()?, embedder, &path, track.embed, permit, cancel.clone())
-                .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %path));
+            let analysis =
+                analyze(source.reader()?, embedder.filter(|_| track.embed), &path, track.cpu, permit, cancel.clone())
+                    .instrument(tracing::error_span!("track_analysis", track_id = %track.id, file = %path));
             let outcome = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Ok(analysed),
@@ -224,10 +242,7 @@ async fn run_pass(
             tracing::debug!(
                 track_id = %track.id,
                 elapsed_ms = started.elapsed().as_millis() as u64,
-                cues = outcome.cues.is_some(),
-                loudness = outcome.loudness.is_some(),
-                key = outcome.key.is_some(),
-                fingerprint = outcome.fingerprint.is_some(),
+                cpu = outcome.cpu.is_some(),
                 embedding = match &outcome.vector {
                     Some(Ok(_)) => "succeeded",
                     Some(Err(_)) => "failed",
@@ -246,25 +261,14 @@ async fn run_pass(
 }
 
 struct Outcome {
-    cues: Option<cues::TrackCuePoints>,
-    loudness: Option<Loudness>,
-    key: Option<MusicalKey>,
-    fingerprint: Option<Vec<u32>>,
-
+    cpu: Option<Analysis>,
     vector: Option<Result<TrackEmbedding, &'static str>>,
     embedding_unavailable: bool,
 }
 
 impl Outcome {
-    fn failed(embed: bool, code: &'static str) -> Self {
-        Self {
-            cues: None,
-            loudness: None,
-            key: None,
-            fingerprint: None,
-            vector: embed.then_some(Err(code)),
-            embedding_unavailable: false,
-        }
+    fn failed(cpu: bool, embed: bool, code: &'static str) -> Self {
+        Self { cpu: cpu.then(Analysis::default), vector: embed.then_some(Err(code)), embedding_unavailable: false }
     }
 }
 
@@ -272,31 +276,36 @@ async fn analyze(
     file: Option<std::fs::File>,
     embedder: Option<&MertClient>,
     file_path: &str,
-    embed: bool,
+    cpu: bool,
     permit: tokio::sync::OwnedSemaphorePermit,
     cancel: CancellationToken,
 ) -> anyhow::Result<Outcome> {
+    let embed = embedder.is_some();
     let Some(file) = file else {
         tracing::warn!(
             retry_after_days = RETRY_FAILED_AFTER.num_days(),
             "Cannot analyse track: source file is missing; check the music folder mount"
         );
-        return Ok(Outcome::failed(embed, "source_missing"));
+        return Ok(Outcome::failed(cpu, embed, "source_missing"));
     };
     let path = std::path::PathBuf::from(file_path);
     let span = tracing::Span::current();
     let (tx, rx) = mpsc::channel(mert::windows::MAX_WINDOWS);
-    let work = tokio::task::spawn_blocking(move || -> anyhow::Result<Analysis> {
+    let work = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Analysis>> {
         let _entered = span.enter();
         let _permit = permit;
         let mut emit = |samples| tx.blocking_send(samples).is_ok();
+        if !cpu {
+            media::analysis::embedding_windows(file, &path, &mut emit, || cancel.is_cancelled())?;
+            return Ok(None);
+        }
         let sink: Option<&mut dyn FnMut(Vec<f32>) -> bool> = if embed { Some(&mut emit) } else { None };
-        media::analysis::analyze_file(file, &path, sink, || cancel.is_cancelled())
+        media::analysis::analyze_file(file, &path, sink, || cancel.is_cancelled()).map(Some)
     });
 
     let mut embedding_unavailable = false;
-    let vector = if embed {
-        match embedder.context("MERT is disabled")?.embed_track(rx).await {
+    let vector = if let Some(client) = embedder {
+        match client.embed_track(rx).await {
             Ok(Some(vector)) => Some(Ok(vector)),
             Ok(None) => Some(Err("no_audio_fragments")),
             Err(error) => {
@@ -312,22 +321,15 @@ async fn analyze(
     };
 
     match work.await {
-        Ok(Ok(analysis)) => Ok(Outcome {
-            cues: analysis.cues,
-            loudness: analysis.loudness,
-            key: analysis.key,
-            fingerprint: analysis.fingerprint,
-            vector,
-            embedding_unavailable,
-        }),
+        Ok(Ok(cpu)) => Ok(Outcome { cpu, vector, embedding_unavailable }),
         Ok(Err(error)) => {
             tracing::warn!(error = %format!("{error:#}"), retry_after_days = RETRY_FAILED_AFTER.num_days(),
                 "Cannot decode track for analysis");
-            Ok(Outcome::failed(embed, "decode_failed"))
+            Ok(Outcome::failed(cpu, embed, "decode_failed"))
         }
         Err(error) => {
             tracing::error!(%error, "Track analysis blocking task crashed");
-            Ok(Outcome::failed(embed, "decode_failed"))
+            Ok(Outcome::failed(cpu, embed, "decode_failed"))
         }
     }
 }
@@ -340,6 +342,65 @@ fn hundredths(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
 }
 
+async fn save_cpu(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    track: Uuid,
+    content_hash: &str,
+    now: chrono::DateTime<Utc>,
+    cpu: &Analysis,
+) -> anyhow::Result<()> {
+    let cues = cpu.cues.as_ref();
+    let loudness = cpu.loudness.as_ref();
+    sqlx::query!(
+        "INSERT INTO track_cues (track_id, source_hash, version, succeeded, audio_start_seconds, audio_end_seconds,
+                                 outro_start_seconds, tempo_bpm, waveform, loudness_lufs, true_peak_db,
+                                 loudness_range_lu, musical_key, analyzed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ON CONFLICT (track_id) DO UPDATE SET
+             source_hash = EXCLUDED.source_hash, version = EXCLUDED.version, succeeded = EXCLUDED.succeeded,
+             audio_start_seconds = EXCLUDED.audio_start_seconds, audio_end_seconds = EXCLUDED.audio_end_seconds,
+             outro_start_seconds = EXCLUDED.outro_start_seconds, tempo_bpm = EXCLUDED.tempo_bpm,
+             waveform = EXCLUDED.waveform, loudness_lufs = EXCLUDED.loudness_lufs,
+             true_peak_db = EXCLUDED.true_peak_db, loudness_range_lu = EXCLUDED.loudness_range_lu,
+             musical_key = EXCLUDED.musical_key,
+             analyzed_at = EXCLUDED.analyzed_at",
+        track,
+        content_hash,
+        cues::VERSION,
+        cues.is_some(),
+        cues.map(|c| milliseconds(c.audio_start_seconds)),
+        cues.map(|c| milliseconds(c.audio_end_seconds)),
+        cues.map(|c| milliseconds(c.outro_start_seconds)),
+        cues.and_then(|c| c.tempo_bpm),
+        cues.map(|c| c.waveform.clone()),
+        loudness.map(|l| hundredths(l.integrated_lufs)),
+        loudness.map(|l| hundredths(l.true_peak_db)),
+        loudness.and_then(|l| l.range_lu).map(hundredths),
+        cpu.key.map(|k| i16::from(k.index)),
+        now
+    )
+    .execute(&mut **tx)
+    .await?;
+
+    match &cpu.fingerprint {
+        Some(fingerprint) => {
+            let stored: Vec<i32> = fingerprint.iter().map(|&item| i32::from_ne_bytes(item.to_ne_bytes())).collect();
+            sqlx::query!(
+                "INSERT INTO track_fingerprints (track_id, fingerprint) VALUES ($1, $2)
+                 ON CONFLICT (track_id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint",
+                track,
+                &stored
+            )
+            .execute(&mut **tx)
+            .await?;
+        }
+        None => {
+            sqlx::query!("DELETE FROM track_fingerprints WHERE track_id = $1", track).execute(&mut **tx).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn save(
     db: &PgPool,
     track: Uuid,
@@ -348,7 +409,6 @@ async fn save(
     outcome: &Outcome,
 ) -> anyhow::Result<bool> {
     let now = Utc::now();
-    let cues = outcome.cues.as_ref();
     let mut tx = db.begin().await?;
 
     // Only the current file or its stable audio identity can reuse this result.
@@ -365,56 +425,9 @@ async fn save(
         return Ok(false);
     }
     let content_hash = current.as_str();
-    let loudness = outcome.loudness.as_ref();
-    sqlx::query!(
-        "INSERT INTO track_cues (track_id, source_hash, version, succeeded, audio_start_seconds, audio_end_seconds,
-                                 outro_start_seconds, tempo_bpm, waveform, loudness_lufs, true_peak_db,
-                                 loudness_range_lu, musical_key, key_confidence, analyzed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-         ON CONFLICT (track_id) DO UPDATE SET
-             source_hash = EXCLUDED.source_hash, version = EXCLUDED.version, succeeded = EXCLUDED.succeeded,
-             audio_start_seconds = EXCLUDED.audio_start_seconds, audio_end_seconds = EXCLUDED.audio_end_seconds,
-             outro_start_seconds = EXCLUDED.outro_start_seconds, tempo_bpm = EXCLUDED.tempo_bpm,
-             waveform = EXCLUDED.waveform, loudness_lufs = EXCLUDED.loudness_lufs,
-             true_peak_db = EXCLUDED.true_peak_db, loudness_range_lu = EXCLUDED.loudness_range_lu,
-             musical_key = EXCLUDED.musical_key, key_confidence = EXCLUDED.key_confidence,
-             analyzed_at = EXCLUDED.analyzed_at",
-        track,
-        content_hash,
-        cues::VERSION,
-        cues.is_some(),
-        cues.map(|c| milliseconds(c.audio_start_seconds)),
-        cues.map(|c| milliseconds(c.audio_end_seconds)),
-        cues.map(|c| milliseconds(c.outro_start_seconds)),
-        cues.and_then(|c| c.tempo_bpm),
-        cues.map(|c| c.waveform.clone()),
-        loudness.map(|l| hundredths(l.integrated_lufs)),
-        loudness.map(|l| hundredths(l.true_peak_db)),
-        loudness.and_then(|l| l.range_lu).map(hundredths),
-        outcome.key.map(|k| i16::from(k.index)),
-        outcome.key.map(|k| k.confidence),
-        now
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    match &outcome.fingerprint {
-        Some(fingerprint) => {
-            let stored: Vec<i32> = fingerprint.iter().map(|&item| i32::from_ne_bytes(item.to_ne_bytes())).collect();
-            sqlx::query!(
-                "INSERT INTO track_fingerprints (track_id, fingerprint) VALUES ($1, $2)
-                 ON CONFLICT (track_id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint",
-                track,
-                &stored
-            )
-            .execute(&mut *tx)
-            .await?;
-        }
-        None => {
-            sqlx::query!("DELETE FROM track_fingerprints WHERE track_id = $1", track).execute(&mut *tx).await?;
-        }
+    if let Some(cpu) = &outcome.cpu {
+        save_cpu(&mut tx, track, content_hash, now, cpu).await?;
     }
-
     let Some(vector) = &outcome.vector else {
         tx.commit().await?;
         return Ok(true);
@@ -455,6 +468,8 @@ async fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "integration-tests")]
+    use anyhow::Context;
 
     #[test]
     fn cue_seconds_keep_three_decimals() {
@@ -473,6 +488,26 @@ mod tests {
         sqlx::query("INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,original_file_name,mime_type,file_size,content_hash,created_at) VALUES ($1,'CPU','cpu',$2,1,$3,$3,'audio/flac',1,$3,$4)")
             .bind(track).bind(artist).bind(file).bind(created_at).execute(db).await?;
         Ok(track)
+    }
+
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn idle_check_expires_and_new_tracks_wake_analysis(db: PgPool) -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let storage = Storage::open(root.path())?;
+        let cancel = CancellationToken::new();
+        let mut idle = None;
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut idle).await?, 0);
+        let first = idle.unwrap();
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut idle).await?, 0);
+        assert_eq!(idle, Some(first));
+        idle = Some((first.0, first.1 - Duration::from_secs(301)));
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut idle).await?, 0);
+        assert!(idle.unwrap().1 >= first.1);
+        insert_track(&db, "missing.flac", Utc::now()).await?;
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut idle).await?, 1);
+        assert!(idle.is_none());
+        Ok(())
     }
 
     #[cfg(feature = "integration-tests")]
@@ -524,7 +559,7 @@ mod tests {
             }
             assert!(pending["waveforms"].get(id.to_string()).is_none());
 
-            assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 1);
+            assert_eq!(run_pass(&db, &storage, None, &cancel, &mut None).await?, 1);
             let dto = tracks::get(&db, user, id).await?;
             assert!(dto.cues.is_some() && dto.loudness.is_some());
             let peaks = streaming::waveform(&db, id).await?;
@@ -557,7 +592,7 @@ mod tests {
         }
         let (client, task) = server(vec![(200, health("loading"))]).await;
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 1);
         assert_eq!(task.await?, ["GET /health HTTP/1.1"]);
         let succeeded: bool = sqlx::query_scalar("SELECT succeeded FROM track_cues WHERE track_id=$1")
             .bind(pending_cpu)
@@ -600,7 +635,7 @@ mod tests {
         ])
         .await;
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 2);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 2);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -617,12 +652,21 @@ mod tests {
             .fetch_one(&db)
             .await?;
         assert_eq!(fingerprints, 1, "successful CPU analysis must survive the deferred embedding");
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 2);
+        let cpu_rows = || {
+            sqlx::query_as::<_, (Uuid, String, Option<String>)>(
+                "SELECT c.track_id, c.xmin::text, f.xmin::text FROM track_cues c
+                 LEFT JOIN track_fingerprints f USING(track_id) ORDER BY c.track_id",
+            )
+            .fetch_all(&db)
+        };
+        let before = cpu_rows().await?;
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 2);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
             .await?;
         assert_eq!(model, mert::MODEL_ID);
+        assert_eq!(cpu_rows().await?, before, "MERT recovery must not rewrite cues or fingerprints");
         assert_eq!(
             task.await?,
             [
@@ -632,14 +676,14 @@ mod tests {
                 "POST /embed/windows HTTP/1.1"
             ]
         );
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 0);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 0);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
 
     #[cfg(feature = "integration-tests")]
     #[sqlx::test(migrations = "../../../db/migrations")]
-    async fn full_track_backfill_keeps_legacy_until_every_batch_succeeds(db: PgPool) -> anyhow::Result<()> {
+    async fn full_track_vector_is_indexed_only_after_every_batch_succeeds(db: PgPool) -> anyhow::Result<()> {
         use crate::mert::tests::{health, server, window_vectors};
         use serde_json::json;
 
@@ -655,9 +699,6 @@ mod tests {
         let track = insert_track(&db, path, Utc::now()).await?;
         let mut original = vec![0.0_f32; mert::DIMENSION];
         original[0] = 1.0;
-        sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,$3,$4,$5,$6,true,now())")
-            .bind(track).bind(&original).bind(mert::DIMENSION as i32).bind(mert::MODEL_ID)
-            .bind(mert::windows::LEGACY_STRATEGY).bind(path).execute(&db).await?;
         let mut next = vec![0.0_f32; mert::DIMENSION];
         next[1] = 1.0;
         let first = window_vectors(vec![original.clone(); mert::windows::MAX_WINDOWS]);
@@ -672,13 +713,10 @@ mod tests {
         ])
         .await;
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
-        let legacy = crate::recommendations::index::load(&db).await?;
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy.vector(0), original);
-        assert!(crate::recommendations::index::radio_sections(&db, &legacy, &[track]).await?.is_empty());
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 1);
-        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel).await?, 0);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 1);
+        assert!(crate::recommendations::index::load(&db).await?.is_empty());
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 1);
+        assert_eq!(run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?, 0);
         let (global, sections): (Vec<f32>, Vec<f32>) =
             sqlx::query_as("SELECT vector, radio_sections FROM track_embeddings WHERE track_id=$1")
                 .bind(track)
@@ -743,7 +781,7 @@ mod tests {
         // same path and of the same size must not receive the old results.
         fs::remove_file(storage.resolve(renamed)?)?;
         fs::rename(storage.resolve(original)?, storage.resolve(renamed)?)?;
-        assert!(!save(&db, track, original, &source, &Outcome::failed(false, "test")).await?);
+        assert!(!save(&db, track, original, &source, &Outcome::failed(true, false, "test")).await?);
         let mut writing = db.begin().await?;
         assert!(!source.lock_current(&mut writing, track, original).await?);
         writing.rollback().await?;
@@ -770,8 +808,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("caimack-rebase-{track}"));
         let storage = Storage::open(&root)?;
         let source = AudioSource::open(&storage, "music/song.mp3", db.begin().await?).await?;
-        save(&db, track, "old-audio", &source, &Outcome::failed(false, "test")).await?;
-        save(&db, track, "old-exported", &source, &Outcome::failed(false, "test")).await?;
+        save(&db, track, "old-audio", &source, &Outcome::failed(true, false, "test")).await?;
+        save(&db, track, "old-exported", &source, &Outcome::failed(true, false, "test")).await?;
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM track_cues WHERE track_id=$1")
                 .bind(track)
@@ -779,7 +817,7 @@ mod tests {
                 .await?,
             0
         );
-        save(&db, track, "replacement", &source, &Outcome::failed(false, "test")).await?;
+        save(&db, track, "replacement", &source, &Outcome::failed(true, false, "test")).await?;
         let hash: String = sqlx::query_scalar("SELECT source_hash FROM track_cues WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -805,8 +843,8 @@ mod tests {
         sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES ($1,$2,512,'previous-model','previous-strategy','cpu-test',true,now())")
             .bind(track).bind(vec![0.0_f32;512]).execute(&db).await?;
         let cancel = CancellationToken::new();
-        assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 1);
-        assert_eq!(run_pass(&db, &storage, None, &cancel).await?, 0);
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut None).await?, 1);
+        assert_eq!(run_pass(&db, &storage, None, &cancel, &mut None).await?, 0);
         let model: String = sqlx::query_scalar("SELECT model_id FROM track_embeddings WHERE track_id=$1")
             .bind(track)
             .fetch_one(&db)
@@ -850,7 +888,7 @@ mod tests {
         // A sleeping service needs a cold start and another analysis pass.
         let snapshot = tokio::time::timeout(Duration::from_secs(32 * 60), async {
             loop {
-                run_pass(&db, &storage, Some(&client), &cancel).await?;
+                run_pass(&db, &storage, Some(&client), &cancel, &mut None).await?;
                 let snapshot = crate::recommendations::index::load(&db).await?;
                 if snapshot.len() == 3 {
                     return Ok::<_, anyhow::Error>(snapshot);
@@ -871,6 +909,7 @@ mod tests {
             day: 1,
             tracks: Default::default(),
             rules: Default::default(),
+            sequences: Default::default(),
         };
         let taste = reco::taste::taste(&snapshot, &listener);
         let radio = reco::radio::next(

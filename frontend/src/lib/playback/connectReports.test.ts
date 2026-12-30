@@ -1,8 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, expect, it, vi } from "vitest";
-import { ConnectReports, sameQueue, withinConnectLimit } from "./connectReports";
+import {
+  ConnectReports,
+  snapshotConnection,
+  sameQueue,
+  withinConnectLimit,
+} from "./connectReports";
 import type { ConnectPlayback } from "./connect";
+
+it("only the current event stream can rebind a renderer after a restart", () => {
+  const snapshot = (epoch: string, version: number, connectionId: string) => ({
+    epoch,
+    version,
+    playback: null,
+    devices: [{ id: "phone", name: "Phone", connectionId }],
+  });
+  const old = snapshot("before", 9, "first");
+  const current = snapshot("after", 1, "second");
+  expect(snapshotConnection(old, current, "phone", null, true)).toBe("second");
+  expect(snapshotConnection(old, old, "phone", null, false)).toBeNull();
+  expect(snapshotConnection(current, old, "phone", "second", false)).toBeNull();
+  expect(
+    snapshotConnection(current, snapshot("after", 2, "third"), "phone", "second", false),
+  ).toBeNull();
+  expect(
+    snapshotConnection(current, snapshot("after", 0, "second"), "phone", "second", true),
+  ).toBeNull();
+  expect(
+    snapshotConnection(current, snapshot("after", 2, "second"), "phone", "second", false),
+  ).toBe("second");
+});
 
 afterEach(() => {
   vi.useRealTimers();

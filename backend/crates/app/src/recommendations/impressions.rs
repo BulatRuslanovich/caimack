@@ -3,30 +3,22 @@
 use chrono::{DateTime, Utc};
 use reco::listening;
 use reco::radio::Features;
-use serde::Serialize;
-use sqlx::{FromRow, PgConnection, PgPool, Postgres, QueryBuilder};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-pub const FEATURES_VERSION: i32 = 7;
+pub const FEATURES_VERSION: i32 = 8;
 
 pub struct ExactShown {
     pub track: Uuid,
     pub explore: bool,
-    pub score: f32,
     pub reference_score: f32,
     pub features: Features,
-    pub category: &'static str,
     pub trainable: bool,
 }
 
 pub struct RadioContext {
     pub mode: &'static str,
-    pub client: &'static str,
-    pub source: &'static str,
     pub session_id: Option<Uuid>,
-    pub policy_version: i32,
-    pub model_version: Option<i32>,
-    pub details: serde_json::Value,
 }
 
 pub async fn record_exact(
@@ -42,67 +34,51 @@ pub async fn record_exact(
     let ids: Vec<_> = shown.iter().map(|_| Uuid::now_v7()).collect();
     let mut query = QueryBuilder::<Postgres>::new(
         "INSERT INTO recommendation_impressions
-         (id, request_id, user_id, track_id, source, position, explore, score, features, created_at,
-          radio_mode, radio_client, radio_session_id, policy_version, model_version, feature_version, context, reference_score) ",
+         (id, request_id, user_id, track_id, explore, features, created_at,
+          radio_mode, radio_session_id, feature_version, reference_score) ",
     );
     let now = Utc::now();
-    query.push_values(shown.iter().zip(&ids).enumerate(), |mut row, (position, (item, id))| {
+    query.push_values(shown.iter().zip(&ids), |mut row, (item, id)| {
         let features = serde_json::json!({
             "version": FEATURES_VERSION,
             "values": item.features,
             "rankerInputs": reco::ranker::inputs(item.features),
         });
-        let mut details = context.details.clone();
-        details["category"] = item.category.into();
         row.push_bind(*id)
             .push_bind(request)
             .push_bind(user)
             .push_bind(item.track)
-            .push_bind(context.source)
-            .push_bind(i16::try_from(position).unwrap_or(i16::MAX))
             .push_bind(item.explore)
-            .push_bind(item.score)
             .push_bind(features)
             .push_bind(now)
             .push_bind(context.mode)
-            .push_bind(context.client)
             .push_bind(context.session_id)
-            .push_bind(context.policy_version)
-            .push_bind(context.model_version)
             .push_bind(item.trainable.then_some(reco::ranker::VERSION))
-            .push_bind(details)
             .push_bind(item.reference_score);
     });
     query.build().execute(db).await?;
     Ok(ids)
 }
 
-/// A linked start claims the offer, while a terminal or queue receipt can arrive earlier.
+/// A terminal event can arrive before the corresponding start.
 /// The caller owns the transaction and has already locked the offer.
 pub async fn update_exact(
     db: &mut PgConnection,
     id: Uuid,
-    event_kind: i32,
-    attempt: Option<Uuid>,
+    started: bool,
+    attempt: Uuid,
     at: DateTime<Utc>,
 ) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE recommendation_impressions
-         SET queued_at = CASE WHEN $2 IN (1,16) THEN LEAST(queued_at,$4) ELSE queued_at END,
-             attempt_id = CASE WHEN $2 = 1 THEN COALESCE(attempt_id,$3) ELSE attempt_id END,
-             started_at = CASE WHEN $2 = 1 AND (attempt_id IS NULL OR attempt_id = $3)
-                               THEN LEAST(started_at,$4) ELSE started_at END
-         WHERE id = $1",
-    )
-    .bind(id)
-    .bind(event_kind)
-    .bind(attempt)
-    .bind(at)
-    .execute(&mut *db)
-    .await?;
-
-    if attempt.is_none() || event_kind == 16 {
-        return Ok(());
+    if started {
+        sqlx::query(
+            "UPDATE recommendation_impressions SET attempt_id=$2, started_at=LEAST(started_at,$3)
+             WHERE id=$1 AND (attempt_id IS NULL OR attempt_id=$2)",
+        )
+        .bind(id)
+        .bind(attempt)
+        .bind(at)
+        .execute(&mut *db)
+        .await?;
     }
     // Each renderer reports its own cumulative progress, even when the Connect snapshot is stale.
     sqlx::query(
@@ -134,8 +110,7 @@ pub async fn update_exact(
                  WHEN o.listened::float8 / o.duration >= $4 THEN 2
                  WHEN o.type=4 AND o.end_reason='skip' AND o.listened<$5
                      AND o.listened::float8 / o.duration < $6 THEN 3
-                 ELSE 6 END,
-             resolved_at=CASE WHEN o.end_reason IS NOT NULL THEN now() ELSE NULL END
+                 ELSE 6 END
          FROM outcome o WHERE p.id=o.id",
     )
     .bind(id)
@@ -147,40 +122,6 @@ pub async fn update_exact(
     .execute(db)
     .await?;
     Ok(())
-}
-
-#[derive(Debug, Serialize, FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct ExactStatsDto {
-    pub mode: String,
-    pub client: String,
-    pub position: i16,
-    pub policy_version: i32,
-    pub model_version: Option<i32>,
-    pub offered: i64,
-    pub queued: i64,
-    pub started: i64,
-    pub measured: i64,
-    pub finished: i64,
-    pub early_skips: i64,
-    pub pending: i64,
-    pub unplayed: i64,
-    pub listened_seconds: i64,
-}
-
-pub async fn exact_stats(db: &PgPool, user: Uuid, since: DateTime<Utc>) -> sqlx::Result<Vec<ExactStatsDto>> {
-    sqlx::query_as(
-        "SELECT radio_mode AS mode, radio_client AS client, LEAST(position + 1,3)::int2 AS position, policy_version, model_version,
-            count(*) AS offered, count(queued_at) AS queued, count(started_at) AS started,
-            count(*) FILTER (WHERE measured) AS measured, count(*) FILTER (WHERE outcome=1) AS finished,
-            count(*) FILTER (WHERE outcome=3) AS early_skips,
-            count(*) FILTER (WHERE started_at IS NULL AND created_at > now()-interval '24 hours') AS pending,
-            count(*) FILTER (WHERE started_at IS NULL AND queued_at IS NOT NULL AND created_at <= now()-interval '24 hours') AS unplayed,
-            COALESCE(sum(listened_seconds),0) AS listened_seconds
-         FROM recommendation_impressions
-         WHERE user_id=$1 AND created_at >= $2 AND radio_mode IS NOT NULL
-         GROUP BY radio_mode, radio_client, LEAST(position + 1,3)::int2, policy_version, model_version ORDER BY 1,3,2,4,5",
-    ).bind(user).bind(since).fetch_all(db).await
 }
 
 pub async fn prune(db: &PgPool, days: i32) -> sqlx::Result<()> {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Catalog, browse, yearRecapPath } from "./catalog.mjs";
-import { Assets, Downloads, assetRoute } from "./downloads.mjs";
+import { Assets, Downloads, assetRoute, isTrack } from "./downloads.mjs";
 import {
   origin,
   network,
@@ -44,16 +44,6 @@ class Account {
     const directory = join(db.directory, "libraries", digest(this.scope));
     this.catalog = new Catalog(db, this.scope, user);
     this.assets = new Assets(db, this.scope, directory, server);
-    this.sync = new LibrarySync(
-      db,
-      this.scope,
-      directory,
-      server,
-      user,
-      this.catalog,
-      this.assets,
-      coverToJpeg,
-    );
     this.downloads = new Downloads(
       db,
       this.scope,
@@ -64,10 +54,41 @@ class Account {
       () =>
         client.account === this && client.online && !this.sync.config.enabled,
     );
+    this.sync = new LibrarySync(
+      db,
+      this.scope,
+      directory,
+      server,
+      user,
+      this.catalog,
+      this.assets,
+      coverToJpeg,
+      this.downloads,
+    );
     this.autoDownloads = db.get(this.scope + ":automatic", false);
     this.enrichAt = 0;
     this.refreshing = null;
     this.controller = new AbortController();
+  }
+
+  downloadQuality(settings) {
+    const quality = settings?.quality ?? this.catalog.settings?.quality;
+    return ["Low", "Normal", "Original"].includes(quality) ? quality : "Normal";
+  }
+
+  async addDownloads(tracks, quality, automatic = false) {
+    const pending = [];
+    for (const track of tracks) {
+      if (!isTrack(track)) continue;
+      if (
+        !this.sync.mirror ||
+        !(await this.sync.localAudio(track.id, track.mediaVersion))
+      )
+        pending.push(track);
+    }
+    this.controller.signal.throwIfAborted();
+    if (pending.length && !this.sync.config.enabled)
+      this.downloads.add(pending, quality, automatic);
   }
 
   configureAuto(enabled) {
@@ -88,10 +109,18 @@ class Account {
     const downloads = this.downloads
       .entries()
       .map(({ track, status, bytes, total, error, source }) => {
-        if (status === "complete") localTracks[track.id] = source;
+        if (status === "complete")
+          localTracks[track.id] = { source, version: track.mediaVersion };
         return { track, status, bytes, total, error };
       });
-    if (mirror) for (const id of mirror.ids) localTracks[id] = "original";
+    if (mirror)
+      for (const [id, file] of mirror.files) {
+        const saved = localTracks[id];
+        const local = { source: "original", version: file.hash };
+        if (saved?.version && saved.version !== file.hash)
+          local.alternate = saved;
+        localTracks[id] = local;
+      }
     this.cached = {
       mirror: mirror?.revision,
       downloadsRevision: this.downloads.revision,
@@ -155,9 +184,9 @@ class Account {
               await this.downloads.remove(item.track.id);
           }
         }
-        this.downloads.add(
+        await this.addDownloads(
           included,
-          settings.status === "fulfilled" ? settings.value.quality : "Original",
+          this.downloadQuality(settings.value),
           true,
         );
       }
@@ -184,6 +213,7 @@ export class Client {
     this.server = new ServerSession(this.settings, cookies, db);
     this.account = null;
     this.online = false;
+    this.lastResponseAt = 0;
     this.probeWork = null;
     this.changing = false;
     this.closed = false;
@@ -260,6 +290,7 @@ export class Client {
   markOnline(value) {
     const reconnect = value && !this.online;
     this.online = value;
+    if (value) this.lastResponseAt = Date.now();
     const account = this.currentAccount();
     if (reconnect && account) {
       account.downloads.pump();
@@ -271,11 +302,14 @@ export class Client {
 
   tick() {
     if (!this.settings.server || this.closed || this.changing) return;
-    this.probeWork ??= this.probe()
-      .catch(() => {})
-      .finally(() => {
-        this.probeWork = null;
-      });
+    // A real response (including a Connect heartbeat) already proves reachability.
+    if (!this.online || Date.now() - this.lastResponseAt >= 30_000) {
+      this.probeWork ??= this.probe()
+        .catch(() => {})
+        .finally(() => {
+          this.probeWork = null;
+        });
+    }
     const account = this.currentAccount();
     if (!this.online || !account) return;
     account.downloads.pump();
@@ -375,7 +409,7 @@ export class Client {
       }
       const account = this.currentAccount();
       if (!account) return problem("Sign in to manage your downloads.", 401);
-      const { sync, downloads, catalog } = account;
+      const { sync, downloads } = account;
       if (path === "/desktop/downloads") {
         if (sync.config.enabled)
           return problem("Library synchronization is enabled.", 409);
@@ -390,21 +424,12 @@ export class Client {
             if (page >= artist.tracks.totalPages) break;
           }
         }
-        let quality = catalog.cached("/api/me/settings")?.quality ?? "Original";
-        if (this.online) {
-          const settings = await this.server
-            .json("/api/me/settings")
-            .catch(() => null);
-          if (settings?.quality) quality = settings.quality;
-        }
+        const settings = this.online
+          ? await this.server.json("/api/me/settings").catch(() => null)
+          : null;
         if (account !== this.currentAccount())
           return problem("The active account changed.", 409);
-        downloads.add(
-          tracks,
-          ["Low", "Normal", "Original"].includes(quality)
-            ? quality
-            : "Original",
-        );
+        await account.addDownloads(tracks, account.downloadQuality(settings));
       } else if (path.startsWith("/desktop/downloads/")) {
         const id = path.split("/").at(-1);
         if (!uuid.test(id)) return problem("Invalid track.", 400);
@@ -420,14 +445,21 @@ export class Client {
           sync.schedule(0);
         }
       } else if (path === "/desktop/sync/config") {
-        sync.configure({ enabled: body.enabled === true, paused: false });
+        const changes = {};
+        for (const key of ["enabled", "remote", "manual"])
+          if (typeof body[key] === "boolean") changes[key] = body[key];
+        if (changes.enabled) changes.paused = false;
+        sync.configure(changes);
+        if (sync.controller?.signal.aborted) await sync.work;
         if (sync.config.enabled) {
           downloads.pause();
           sync.schedule(0);
         } else downloads.pump();
       } else if (path === "/desktop/sync/run") {
         sync.configure({ paused: false });
-        sync.start();
+        sync.start(body.repair === true);
+      } else if (path === "/desktop/sync/confirm") {
+        sync.answer?.(body.accepted === true);
       } else if (path === "/desktop/sync/pause") {
         sync.configure({ paused: true });
       } else return problem("Unknown desktop request.", 404);
@@ -583,6 +615,7 @@ export class Client {
     if (
       journaling &&
       path !== "/api/config" &&
+      path !== "/api/me/settings" &&
       path !== "/api/search/popular" &&
       (browse.test(path) ||
         ["/api/tracks/shuffle", "/api/tracks/lookup"].includes(path))
@@ -628,6 +661,8 @@ export class Client {
         void assets
           .save(path, { force: true, signal: account.controller.signal })
           .catch(() => {});
+      } else if (path === "/api/me/settings" && response.ok) {
+        await catalog.cacheResponse(path, response.clone()).catch(() => {});
       } else if (
         method === "GET" &&
         response.status === 200 &&

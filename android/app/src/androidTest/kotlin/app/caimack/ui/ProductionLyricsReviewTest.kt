@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
-import android.graphics.Bitmap
 import android.media.AudioManager
 import android.content.Context
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +12,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -48,7 +46,7 @@ class ProductionLyricsReviewTest {
             CaimackTheme(dark = true) {
                 CompositionLocalProvider(LocalContainer provides container) {
                     val state by player.state.collectAsState()
-                    val position = rememberPosition(state)
+                    val position by positionState(state)
                     Surface(Modifier.fillMaxSize(), color = Color(0xff243c5b)) { LyricsPanel(track, position, state.playing) }
                 }
             }
@@ -67,7 +65,6 @@ class ProductionLyricsReviewTest {
                 compose.runOnUiThread { position = player.position }
                 position in at..(at + 6000)
             }
-            val samples = mutableListOf<String>()
             repeat(20) { sample ->
                 if (sample == 10) container.appearance.setPlayerEffects(false)
                 Thread.sleep(25)
@@ -75,11 +72,6 @@ class ProductionLyricsReviewTest {
                 compose.runOnUiThread { position = player.position }
                 val expected = lyrics.lines.indexOfLast { it.at <= position }
                 compose.onNodeWithTag("lyrics-line-$expected").assertIsSelected()
-                samples += "{\"positionMs\":$position,\"activeLine\":$expected}"
-            }
-            File(context.cacheDir, "polish-lyrics-clock.json").writeText("{\"server\":\"$address\",\"trackId\":\"${track.id}\",\"samples\":[${samples.joinToString()}]}")
-            File(context.cacheDir, "polish-lyrics-live.png").outputStream().use {
-                instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         } finally {
             compose.runOnUiThread { player.executeLocal { player.stop() } }

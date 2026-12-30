@@ -25,16 +25,13 @@ function artworkSources(html: string) {
   return Array.from(html.matchAll(/<img[^>]* src="([^"]+)"/g), ([, src]) => src);
 }
 
-it("uses up to four images in the folder's saved order and adds a corner icon", () => {
+it("uses up to four images in the folder's saved order", () => {
   const items = ["a", "b", "c", "d", "e"].map((id) => item(id));
   const html = renderToStaticMarkup(<FolderCover items={items} order={["album:e", "album:d"]} />);
 
   expect(artworkSources(html)).toEqual(
     ["e", "d", "a", "b"].map((id) => `/api/albums/${id}/cover?size=thumb`),
   );
-  expect(html).toContain("grid-cols-2 grid-rows-2");
-  expect(html).toContain("lucide-folder");
-  expect(html).toContain("absolute right-[5%] bottom-[5%]");
 });
 
 it("combines playlist and artist artwork and skips items without images", () => {
@@ -56,9 +53,8 @@ it("combines playlist and artist artwork and skips items without images", () => 
   ]);
 });
 
-it("keeps the folder icon when there are no images", () => {
+it("requests no artwork for an empty folder", () => {
   const html = renderToStaticMarkup(<FolderCover items={[]} />);
 
   expect(artworkSources(html)).toEqual([]);
-  expect(html).toContain("lucide-folder");
 });

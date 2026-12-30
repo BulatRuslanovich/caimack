@@ -32,15 +32,11 @@ import type {
   PageParams,
   SortDirection,
   Paged,
-  PlaybackHandoff,
-  PlaybackStateReport,
-  PlayingElsewhere,
   Playlist,
   PlaylistDetail,
   PlaylistMembership,
   PlaylistTrackChanges,
   RadioBatch,
-  RecommendationStats,
   YearRecap,
   Recap,
   SearchPopular,
@@ -65,6 +61,7 @@ import type {
 import type {
   BookPlayback,
   ConnectCommand,
+  ConnectDevice,
   ConnectPlayback,
   ConnectSnapshot,
 } from "@/lib/playback/connect";
@@ -72,7 +69,7 @@ import type {
 const SECTION_SIZE = 12;
 const EVENTS_FLUSH_WAIT_MS = 1500;
 
-export interface SearchTabResult {
+interface SearchTabResult {
   tracks: Paged<Track>;
   albums: Paged<Album>;
   artists: Paged<Artist>;
@@ -136,10 +133,15 @@ export const api = {
       body: { deviceId, connectionId, state, claim },
       signal: AbortSignal.timeout(5000),
     }),
-  connectCommand: (id: string, deviceId: string, command: ConnectCommand, queueRevision?: number) =>
+  connectCommand: (
+    id: string,
+    target: ConnectDevice,
+    command: ConnectCommand,
+    queueRevision?: number,
+  ) =>
     request<ConnectSnapshot>("/playback/connect/commands", {
       method: "POST",
-      body: { id, deviceId, command, queueRevision },
+      body: { id, deviceId: target.id, connectionId: target.connectionId, command, queueRevision },
       signal: AbortSignal.timeout(12000),
     }),
   connectAck: (id: string, deviceId: string, connectionId: string, error: string | null) =>
@@ -325,12 +327,6 @@ export const api = {
       body: { trackId, playbackPosition, listenedSeconds },
     }),
   clearHistory: () => request<void>("/history", { method: "DELETE" }),
-  reportPlayback: (report: PlaybackStateReport) =>
-    request<void>("/playback/state", { method: "PUT", body: report }),
-  playingElsewhere: (deviceId: string, signal?: AbortSignal) =>
-    request<PlayingElsewhere | undefined>(`/playback/now${qs({ deviceId })}`, { signal }),
-  handoff: (deviceId: string) =>
-    request<PlaybackHandoff>("/playback/handoff", { method: "POST", body: { deviceId } }),
   radio: async (
     body: {
       seedTrackId: string | null;
@@ -347,16 +343,10 @@ export const api = {
     await flushEvents(EVENTS_FLUSH_WAIT_MS);
     return request<RadioBatch>("/recommendations/radio", {
       method: "POST",
-      body: {
-        ...body,
-        sessionId: body.sessionId ?? deviceId(),
-        radioClient: isDesktop ? "desktop" : "web",
-      },
+      body: { ...body, sessionId: body.sessionId ?? deviceId() },
       signal,
     });
   },
-  recommendationStats: (days: number) =>
-    request<RecommendationStats>(`/recommendations/stats${qs({ days })}`),
   tasteRules: () => request<TasteRule[]>("/recommendations/rules"),
   addTasteRule: (body: {
     action: TasteRuleAction;

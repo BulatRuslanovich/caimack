@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs><linearGradient id="cm-dusk" x2="0" y2="1"><stop stop-color="#13284e"/><stop offset="1" stop-color="#79a2b3"/></linearGradient></defs>
+  <path fill="url(#cm-dusk)" d="M0 0h160v160H0z"/>
+  <text fill="#ffefd7" x="7" y="24" font-size="21" font-family="Georgia,serif" font-style="italic">Moonlight</text>
+  <text fill="#ffefd7" x="9" y="34" font-size="5" letter-spacing="2">BEETHOVEN</text>
+  <circle fill="#ffe2a9" cx="87" cy="79" r="40"/>
+  <path fill="#37637a" d="m0 65 21 9 23 19 29 16 24 3 26-18 37-29v95H0z"/>
+  <path fill="#0b3145" d="m0 77 25 14 29 20 24 6 36-8 46-31v82H0z"/>
+  <path fill="#6699a8" d="m0 104 48 10 54 4 46-16-27 21-45 12-61 25H0z"/>
+  <path fill="#ffe2ab" d="m9 113 68 2 50-6-67 13 41-1-51 9 20-7H27l59-6zM0 139l50-6-19 6-29 5z"/>
+  <path fill="none" stroke="#1b344c" d="M32 57q4-1 6 2 2-4 5-4m-2-9q3 0 5 2 2-3 5-3"/>
+  <path stroke="#fbe7ca" stroke-dasharray="1 9 1 4 1 17" d="M102 32h57M116 22h40"/>
+</svg>

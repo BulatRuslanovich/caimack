@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="438" viewBox="0 0 640 438">
+  <title>Caimack</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+      <path d="M0 0 6 3 0 6Z" fill="#fd805d"/>
+    </marker>
+    <radialGradient id="glow">
+      <stop stop-color="#ff572c" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#ff572c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="438" rx="14" fill="#1b1a19"/>
+  <ellipse cx="371" cy="210" rx="290" ry="208" fill="url(#glow)"/>
+  <g fill="#2c2a28" stroke="#675f55" stroke-width="1.5">
+    <rect x="101" y="24" width="438" height="52" rx="26"/>
+    <rect x="236" y="118" width="168" height="52" rx="13"/>
+    <rect x="31" y="222" width="159" height="56" rx="13"/>
+    <rect x="236" y="222" width="168" height="56" rx="13" fill="#ff613b" stroke="#ff613b"/>
+    <rect x="450" y="222" width="159" height="56" rx="13"/>
+    <rect x="31" y="358" width="159" height="54" rx="13"/>
+    <rect x="236" y="358" width="168" height="54" rx="13"/>
+    <rect x="450" y="358" width="159" height="54" rx="13" stroke="#fd805d" stroke-dasharray="5 6"/>
+  </g>
+  <g fill="none" stroke="#fd805d" stroke-width="2.3" stroke-linejoin="round" marker-end="url(#arrow)">
+    <path d="M320 77V111"/>
+    <path d="M235 144H125Q110 144 110 159V214"/>
+    <path d="M320 171V214"/>
+    <path d="M405 250H442"/>
+    <path d="M320 279V350"/>
+    <path d="M273 279V298Q273 310 261 310H122Q110 310 110 322V350"/>
+    <path d="M480 279V295Q480 310 465 310H372Q358 310 358 324V350"/>
+    <path d="M452 278V316Q452 330 438 330H165Q151 330 151 343V350"/>
+    <path d="M554 279V350" stroke-dasharray="5 6"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="21" font-weight="570" text-anchor="middle" fill="#f9f6f1">
+    <text x="320" y="57">Web · Android · Desktop</text>
+    <text x="320" y="151">Caddy</text>
+    <text x="110" y="257">Next.js</text>
+    <text x="320" y="257" fill="#161413" font-weight="750">Rust API</text>
+    <text x="530" y="257">Rust Jobs</text>
+    <text x="110" y="392">PostgreSQL</text>
+    <text x="320" y="392">MP3 · FLAC</text>
+    <text x="530" y="392">MERT</text>
+    <text x="365" y="103" font-size="15" fill="#e1b5a2">HTTPS</text>
+    <text x="523" y="320" font-size="15" fill="#e1b5a2">PCM</text>
+  </g>
+</svg>

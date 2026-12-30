@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use media::mert::{
     self, DIMENSION, MODEL_ID, REVISION,
-    windows::{LEGACY_STRATEGY, MAX_WINDOWS, STRATEGY},
+    windows::{MAX_WINDOWS, STRATEGY},
 };
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -18,7 +18,6 @@ pub struct MertClient {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Identity {
     model: String,
     revision: String,
@@ -27,10 +26,10 @@ struct Identity {
 }
 
 impl Identity {
-    fn validate(&self, strategy: &str) -> anyhow::Result<()> {
+    fn validate(&self) -> anyhow::Result<()> {
         if self.model != MODEL_ID
             || self.revision != REVISION
-            || self.strategy != strategy
+            || self.strategy != STRATEGY
             || self.dimension != DIMENSION
         {
             bail!("MERT service uses incompatible weights or preprocessing");
@@ -47,12 +46,10 @@ struct Embedding {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Health {
     #[serde(flatten)]
     identity: Identity,
-    state: Option<String>,
-    full_track_strategy: Option<String>,
+    state: String,
 }
 
 pub(crate) struct TrackEmbedding {
@@ -81,13 +78,10 @@ impl MertClient {
             .error_for_status()?
             .json()
             .await?;
-        health.identity.validate(LEGACY_STRATEGY)?;
-        if health.full_track_strategy.as_deref() != Some(STRATEGY) {
-            bail!("Update the MERT service to enable full-track embeddings");
-        }
-        match health.state.as_deref() {
-            None | Some("sleeping" | "ready" | "busy") => Ok(()),
-            Some(state) => bail!("MERT service is {state}; embeddings will be retried later"),
+        health.identity.validate()?;
+        match health.state.as_str() {
+            "sleeping" | "ready" | "busy" => Ok(()),
+            state => bail!("MERT service is {state}; embeddings will be retried later"),
         }
     }
 
@@ -123,7 +117,7 @@ impl MertClient {
             .error_for_status()?
             .json()
             .await?;
-        result.identity.validate(STRATEGY)?;
+        result.identity.validate()?;
         if result.vectors.len() != windows.len() {
             bail!("MERT returned the wrong number of window embeddings");
         }
@@ -237,8 +231,8 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn health(state: &str) -> Value {
-        json!({"model": MODEL_ID, "revision": REVISION, "strategy": LEGACY_STRATEGY,
-               "dimension": DIMENSION, "state": state, "fullTrackStrategy": STRATEGY})
+        json!({"model": MODEL_ID, "revision": REVISION, "strategy": STRATEGY,
+               "dimension": DIMENSION, "state": state})
     }
 
     #[cfg(feature = "integration-tests")]
@@ -306,11 +300,11 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn health_requires_full_track_protocol_and_matching_weights() {
-        let mut legacy = health("ready");
-        legacy.as_object_mut().unwrap().remove("fullTrackStrategy");
+        let mut incompatible_strategy = health("ready");
+        incompatible_strategy["strategy"] = json!("wrong");
         let mut incompatible = health("sleeping");
         incompatible["revision"] = json!("wrong");
-        let (client, task) = server(vec![(200, legacy), (200, incompatible)]).await;
+        let (client, task) = server(vec![(200, incompatible_strategy), (200, incompatible)]).await;
         assert!(client.ready().await.is_err());
         assert!(client.ready().await.is_err());
         task.await.unwrap();

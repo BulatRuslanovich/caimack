@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.4.0"
+version = "1.6.0"
 edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-only"
@@ -15,7 +15,9 @@ media = { path = "crates/media" }
 reco = { path = "crates/reco" }
 
 anyhow = "1.0.104"
-axum = { version = "0.8.9", features = ["macros", "multipart"] }
+axum = { version = "0.8.9", default-features = false, features = [
+    "http1", "json", "matched-path", "multipart", "query", "tokio", "tracing",
+] }
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 base64 = "0.23.1"
 bcrypt = "0.19.3"
@@ -40,17 +42,18 @@ rusty-chromaprint = "0.3.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "query", "rustls"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-serde_with = "3.24.0"
+serde_with = { version = "3.24.0", default-features = false, features = ["macros"] }
 sha2 = "0.11.1"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac", "id3v2"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
 tempfile = { version = "3.27.0", default-features = false }
 thiserror = "2.0.21"
 time = "0.3"
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { version = "1.54.1", features = [
+    "fs", "io-util", "macros", "net", "parking_lot", "process", "rt-multi-thread", "signal", "sync", "time",
+] }
 tokio-util = { version = "0.7.20", features = ["io", "rt"] }
-tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["catch-panic"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "compression-gzip"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "chrono", "json"] }
 uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }

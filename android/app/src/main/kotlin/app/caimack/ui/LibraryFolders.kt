@@ -119,7 +119,7 @@ internal fun LibraryFolderMenu(folder: LibraryFolder, folders: List<LibraryFolde
     var action by remember { mutableStateOf<String?>(null) }
     Box {
         IconButton(onClick = { expanded = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.menu_more), tint = LocalPalette.current.muted) }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+        if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) {
             listOf("rename" to R.string.folders_rename, "move" to R.string.folders_move, "delete" to R.string.folders_delete).forEach { (key, title) ->
                 DropdownMenuItem(text = { Text(stringResource(title)) }, onClick = { expanded = false; action = key })
             }
@@ -145,9 +145,13 @@ internal fun LibraryFolderView(
     onOpen: () -> Unit,
 ) {
     val media = LocalContainer.current.media
-    val byKey = items.associateBy { "${it.kind}:${it.id}" }
-    val images = orderedLibraryKeys(byKey.keys.toList(), order).asSequence().mapNotNull { key ->
-        val item = byKey.getValue(key)
+    val ordered = remember(items, order) {
+        if (order.isEmpty()) items.asSequence() else {
+            val byKey = items.associateBy { "${it.kind}:${it.id}" }
+            orderedLibraryKeys(byKey.keys.toList(), order).asSequence().map(byKey::getValue)
+        }
+    }
+    val images = ordered.mapNotNull { item ->
         val url = when (item.kind) {
             "album" -> media.cover(item.id, null, item.hasImage, small = true)
             "artist" -> media.artistImage(item.id, item.hasImage, small = true)

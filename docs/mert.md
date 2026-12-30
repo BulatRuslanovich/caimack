@@ -1,5 +1,3 @@
-[Documentation](README.md#run-a-server)
-
 # Optional recommendations module
 
 MERT runs audio analysis on your own GPU for radio, mixes, and the library map.
@@ -8,7 +6,8 @@ uploads, and CPU audio analysis with recommendations disabled.
 
 ## Enable or disable with the server manager
 
-Use the manager to enable the module:
+Check the [GPU and model requirements](#weights-and-gpu-setup) first.
+From your deployment directory, enable analysis.
 
 ```bash
 ./caimack.sh recommendations on
@@ -19,6 +18,9 @@ module. See [Automatic GPU selection and AMD](#automatic-gpu-selection-and-amd)
 for overrides and host requirements. Use `./caimack.sh recommendations off`
 to disable the module. Reload the web app or reopen Android after toggling
 recommendations. Cached weights and embeddings stay on disk.
+
+Open the [library map](library-map.md) to watch the track count grow.
+If the first tracks never appear, [check the worker logs](#worker-lifecycle-and-diagnosis).
 
 ## Manual Compose setup
 
@@ -37,7 +39,7 @@ Without the module, the API reports the capability as disabled and clients hide
 radio, personalised mixes, the map, recap, and taste controls.
 
 To disable an existing deployment, stop the GPU services explicitly and apply the
-ordinary configuration again:
+ordinary configuration again.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.images.yml --profile recommendations stop mert mert-init
@@ -50,9 +52,9 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
 preferring NVIDIA if both are present. Set it to `nvidia` or `amd` in `.env` to
 override, then enable again. The selected files persist in `COMPOSE_FILE` for
 subsequent lifecycle commands. The manager checks an actual GPU computation
-inside the container before loading weights; a failed check restores the previous
+inside the container before loading weights. A failed check restores the previous
 configuration. Existing weights, model identity and preprocessing are shared by
-both backends; no retraining or database migration is needed.
+both backends. You can switch without retraining or migrating the database.
 
 AMD uses a separate `caimack-mert-rocm` image with PyTorch 2.8.0 and ROCm 6.4,
 while NVIDIA continues to use `caimack-mert` with CUDA 12.6. These pinned builds
@@ -63,7 +65,7 @@ GPU supported by that ROCm version. Check the
 For a remote Docker host, explicitly select the GPU vendor and supply any AMD device group IDs from that host.
 
 For manual AMD deployment, set the host device group IDs in `.env` (the manager
-normally fills these automatically). Obtain them with:
+normally fills these automatically). Read them from the Docker host.
 
 ```sh
 stat -c '%g' /dev/kfd
@@ -73,7 +75,7 @@ stat -c '%g' /dev/dri/renderD*
 Set `MERT_KFD_GID` to the first result and `MERT_RENDER_GID` to the render node
 group ID. The container maps `/dev/kfd` and `/dev/dri` and adds these groups to its
 non-root user, following the [AMD container setup](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-6.4.1/how-to/docker.html).
-Then append the AMD override **after** the recommendation module:
+Place the AMD override **after** the recommendation module in both commands.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.images.yml -f docker-compose.recommendations.yml -f docker-compose.mert-amd.yml pull
@@ -81,8 +83,8 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml -f docker-comp
 ```
 
 For source builds, omit `docker-compose.images.yml` and use `up -d --build`.
-ROCm images become available for a release after its image workflow completes;
-older releases published before AMD support do not contain that image.
+ROCm images become available for a release after its image workflow completes.
+Older releases published before AMD support do not contain that image.
 For manual shutdown, stop `mert mert-init` with the same AMD Compose file list
 before returning to the ordinary configuration.
 
@@ -100,13 +102,16 @@ Linux Docker requires a working NVIDIA driver and NVIDIA Container Toolkit.
 Check `nvidia-smi` on the host, then configure the Docker runtime using the
 [official installation guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 An error `could not select device driver "nvidia"` means Docker GPU support has
-not been configured; it does not prevent running the ordinary CPU deployment.
+not been configured. You can still run the standard CPU deployment.
 
 ## Recommendation pipeline
 
-1. **Analysis.** The Rust worker polls for new or changed tracks. It also
-   computes waveform, loudness, cue points, tempo and fingerprint data on
-   the CPU. With MERT enabled it decodes audio to 24 kHz mono PCM, walks the
+1. **Analysis.** Rust checks CPU results and embeddings independently.
+   Audio changes invalidate both. A new CPU analysis version refreshes waveform,
+   loudness, cue points, tempo, key and fingerprint. A missing vector or a change
+   in model, strategy or dimension only requires fresh embeddings when CPU data
+   is current. Both jobs share one decode when due together. For MERT the worker
+   converts audio to 24 kHz mono PCM, walks the
    full track in consecutive five-second windows including the tail, and sends
    up to eight windows per request to `POST /embed/windows`. The model averages
    final-layer frame activations and normalizes each result. The API weights
@@ -125,28 +130,83 @@ not been configured; it does not prevent running the ordinary CPU deployment.
    candidates. The library map projects the audio-neighbour graph, so distance
    in 2D or 3D only approximates distance between embeddings. The
    [map guide](library-map.md) covers inclusion, cache and update rules.
-4. **Personalization and ranking.** Personal radio and mixes use account
-   history and favourites, alongside the audio features and catalog metadata.
-   The listener model discounts older signals. Personal radio can bring back
-   familiar songs after a break and reserve slots for fitting recent additions.
-   Radio applies artist and duplicate limits, then orders the selected tracks
-   using transitions such as tempo, key and loudness. Linked impressions and
-   playback outcomes can train a small per-account CPU ranker each week. It
-   activates only after the time-based validation gate. Android's
+4. **Personalization and ranking.** Radio and mixes combine listening history,
+   favourites, audio features and catalog metadata. Radio applies artist and
+   duplicate limits and uses tempo, key and loudness for transitions. Android's
    server-prepared offline station is refreshed by sync.
+
+### Radio policy 4
+
+The listener profile uses 180 days of account history with a 45-day half-life.
+Tracks with at least two near-complete plays or a favourite receive a bonus.
+A start followed by an immediate skip gives little evidence of interest.
+Repeated recent skips extend the time penalty, even for an old favourite.
+A near-complete play clears the recent skip streak for that song. A client
+replay notification alone adds no positive weight. A confirmed return from
+browsing can earn extra credit. Favourite membership is counted once.
+
+Only the current manual start contributes provisional interest. Starting a
+different track clears that provisional signal. Queuing a song can influence
+the session without counting as a successful play. After repeated skips,
+automatic continuations can return to the last successful track. Choosing
+a new song or playlist keeps the station anchored to that choice.
+
+Artist and genre preferences use a logarithmic scale per recording to limit
+the influence of repeated plays. Each credit counts once per track. A request
+to hear less of a track reduces its positive contribution to the profile.
+Personal radio breaks score ties by listener, day and track ID. Queue ordering
+discourages consecutive appearances by the same artist, including guests,
+while preserving the selected tracks and discovery positions.
+
+The profile gives small bonuses to music that worked in the same six-hour
+period on a weekday or weekend in the listener's time zone. It also learns
+directed pairs of near-complete plays less than 20 minutes apart on the same
+device session. A pair needs two observations at least 20 minutes apart.
+Automatic radio continuations cannot reinforce themselves. Learned pairs
+influence both the next track and the order of the rest of the queue.
+A skip streak suspends the pair bonus. Tempo follows recent successful listening.
+
+In libraries with a strong common audio direction, recommendations blend
+90% raw cosine with 10% cosine after subtracting the library mean. Small
+libraries, nearly identical vectors and weak common directions fall back to
+raw similarity. The library map and stored MERT vectors stay unchanged.
+
+Players can replace the automatic queue after progress, skips and completions.
+The server counts linked radio starts in the active session and considers
+the upcoming protected item. After a run of familiar songs it can put a
+relevant discovery first. Balanced mode aims for one in five starts, or
+one in four after several successful plays. Closer and Wider use intervals
+of seven and three respectively. These are soft targets. An early skip,
+an upcoming discovery or a poor match can defer an opening discovery.
+
+Each week the CPU ranker can try a strongly regularized model from 80 linked
+near-complete plays and early skips per account. The latest quarter is held
+out, with a one-day gap and no shared sessions. It needs both outcomes,
+at least five training sessions and two test sessions. Validation requires
+at least 3% lower log loss versus the reference-score baseline and AUC at
+least 0.55 and no worse than baseline. The loss reduction must still reach
+3% after excluding any one test session. Its score adjustment is capped at
+0.065. From 1,500 examples the full model uses the latest fifth for testing,
+a three-day gap and at least 200 training examples per class. If validation
+fails, the ordinary personalized ranking remains available.
+
+Home can show all three personal track shelves. Daily mixes keep the day's
+ordering and recheck blocks and cooldowns when read. Popularity for picks
+uses the playback time threshold from [listening stats](listening-stats.md).
 
 New tracks need successful analysis before they can join vector searches.
 A sparse library or a new account limits candidate diversity and personal
-signals. Update the API and MERT together. While reanalysis runs, radio can
-use vectors made with the previous window strategy when the model, dimension
-and audio hash still match.
-The map requires current vectors. Playback events and ranking never require
+signals. Update the API and MERT together. Both the health check and
+`POST /embed/windows` report the same full-track strategy. Migration 0034
+removes vectors computed from a partial sample of a track. The worker
+rebuilds them when recommendations are enabled. Until then, those tracks
+remain playable but are excluded from vector search in radio, the library
+map and offline exports. Playback events and ranking never require
 a fresh GPU inference on the request path.
 
 See the [analysis worker](../backend/crates/app/src/analysis.rs),
-[index loader](../backend/crates/app/src/recommendations/index.rs),
-[ranking code](../backend/crates/reco/src/radio.rs), and
-[feedback metrics](listening-stats.md#recommendation-metrics).
+[index loader](../backend/crates/app/src/recommendations/index.rs), and
+[ranking code](../backend/crates/reco/src/radio.rs).
 
 ## Worker lifecycle and diagnosis
 

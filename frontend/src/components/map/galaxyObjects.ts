@@ -14,15 +14,18 @@ import {
   LinearFilter,
   NormalBlending,
   Points,
+  PointsMaterial,
   RedFormat,
   ShaderMaterial,
   SRGBColorSpace,
+  Uint8BufferAttribute,
   Vector3,
   type Scene,
 } from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import type { GalaxyCatalog, GalaxyStar } from "./galaxyCatalog";
 import { galaxyPosition } from "./galaxyMath";
 import type { MapSurfaceProps } from "./LibraryMapCanvas";
 import type { Palette } from "./paint";
@@ -33,11 +36,6 @@ export type GalaxyContent = Pick<
   "highlightGenre" | "nowPlayingId" | "playing" | "route" | "path" | "layers" | "selectedIds"
 > & { pickedId: string | null };
 
-export interface GalaxyStar {
-  point: MapPoint;
-  position: Vector3;
-}
-
 const MAX_SOFT_LINKS = 1500;
 
 const STAR_VERTEX = /* glsl */ `
@@ -45,16 +43,20 @@ const STAR_VERTEX = /* glsl */ `
   uniform float sizeScale;
   attribute float level;
   attribute vec2 status;
+  attribute vec3 tint;
+  attribute float beacon;
+  varying vec3 colour;
   varying vec4 star;
 
   void main() {
     vec4 view = modelViewMatrix * vec4(position, 1.0);
-    float perspective = clamp(1.25 / max(-view.z, 0.01), 0.65, 2.6);
-    gl_PointSize = pixelRatio * clamp((4.2 + level * 4.0) * perspective * sizeScale
-      + min(status.y, 2.0) * 5.0, 3.0, 35.0);
+    float perspective = clamp(sqrt(1.4 / max(-view.z, 0.01)), 0.75, 2.35);
+    float sparkle = max(beacon, step(1.5, status.y));
+    float diameter = (7.0 + level * 5.0) * perspective * sizeScale;
+    gl_PointSize = pixelRatio * clamp(diameter + sparkle * 23.0 + min(status.y, 2.0) * 5.0, 4.0, 52.0);
     gl_Position = projectionMatrix * view;
-    float tone = clamp(0.48 + position.x * 0.65 + position.z * 0.55, 0.0, 1.0);
-    star = vec4(level, status, tone);
+    colour = tint;
+    star = vec4(level, status, sparkle);
   }
 `;
 
@@ -62,54 +64,55 @@ const STAR_FRAGMENT = /* glsl */ `
   uniform float time;
   uniform bool lightTheme;
   uniform vec3 pickColour;
+  varying vec3 colour;
   varying vec4 star;
 
   void main() {
     vec2 uv = gl_PointCoord * 2.0 - 1.0;
     float r = length(uv);
     float edge = 1.0 - smoothstep(0.70, 1.0, r);
-    float core = exp(-r * r * 35.0);
-    float glow = exp(-r * r * 7.0) * (0.28 + star.x * 0.22);
-    vec3 color = mix(vec3(0.49, 0.71, 1.0), vec3(0.76, 0.55, 1.0), star.w);
+    float core = exp(-r * r * mix(23.0, 65.0, star.w));
+    float rays = exp(-min(abs(uv.x),abs(uv.y)) * 29.0) * (1.0-r);
+    float glow = exp(-r * r * 6.5) * (0.23 + star.x * 0.2) + star.w * rays;
+    vec3 color = colour;
     if (star.z > 0.5) {
       color = mix(color, vec3(0.36, 1.0, 0.81), 0.86);
     }
     if (star.z > 2.5) {
       color = pickColour;
-      glow += 0.65 * (1.0 - smoothstep(0.035, 0.11, abs(r - 0.68)));
+      glow += 0.95 * (1.0 - smoothstep(0.018, 0.065, abs(r - 0.66)));
     } else if (star.z > 1.5) {
       color = vec3(0.47, 1.0, 0.84);
-      glow += 0.56 * (1.0 - smoothstep(0.025, 0.085, abs(r - 0.56 - 0.07 * sin(time))));
+      glow += 0.95 * (1.0 - smoothstep(0.018, 0.075, abs(r - 0.60 - 0.07 * sin(time))));
     }
     vec3 center = lightTheme ? vec3(0.16, 0.20, 0.36) : vec3(0.96, 0.99, 1.0);
     if (lightTheme) color *= 0.62;
     gl_FragColor = vec4(mix(color, center, core * 0.75),
-      (core + glow) * edge * (0.55 + star.x * 0.45) * star.y);
+      (core + glow) * edge * max(star.w, 0.68 + star.x * 0.32) * star.y);
   }
 `;
 
 const CLOUD_VERTEX = /* glsl */ `
   uniform float focalLength;
   uniform float maxSize;
-  attribute vec3 cloud;
-  varying vec3 plume;
+  attribute vec2 cloud;
+  attribute vec3 tint;
+  varying vec4 plume;
 
   void main() {
     vec4 view = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * view;
     gl_PointSize = clamp(cloud.x * focalLength / max(-view.z, 0.01), 1.0, maxSize);
-    plume = cloud;
-    plume.y *= smoothstep(0.025, 0.13, -view.z);
+    plume = vec4(tint, cloud.y * smoothstep(0.025, 0.2, -view.z));
   }
 `;
 
 const CLOUD_FRAGMENT = /* glsl */ `
   uniform sampler2D cloudOpacity;
-  varying vec3 plume;
+  varying vec4 plume;
 
   void main() {
-    vec3 tint = mix(vec3(0.18, 0.46, 0.86), vec3(0.57, 0.22, 0.77), plume.z);
-    gl_FragColor = vec4(tint, texture2D(cloudOpacity, gl_PointCoord).r * plume.y);
+    gl_FragColor = vec4(plume.rgb, texture2D(cloudOpacity, gl_PointCoord).r * plume.a);
   }
 `;
 
@@ -131,25 +134,42 @@ function cloudTexture() {
   return texture;
 }
 
+// A sparse, deterministic shell provides parallax. Grains have no star halo or hit target.
+function skyDust() {
+  const count = 2200;
+  const points: Vector3[] = [];
+  for (let i = 0; i < count; i++) {
+    const theta = i * Math.PI * (3 - Math.sqrt(5));
+    const phi = Math.acos(1 - (2 * (i + 0.5)) / count);
+    const radius = 1.05 + ((i * Math.SQRT2) % 1) * 2.8;
+    points.push(new Vector3().setFromSphericalCoords(radius, phi, theta));
+  }
+  return new Points(
+    new BufferGeometry().setFromPoints(points),
+    new PointsMaterial({ size: 1, sizeAttenuation: false, transparent: true, depthWrite: false }),
+  );
+}
+
 function cloudGeometry(stars: GalaxyStar[]) {
-  const cells = new Map<string, { centre: Vector3; count: number }>();
-  for (const { position } of stars) {
+  const cells = new Map<string, { centre: Vector3; count: number; tint: Rgb }>();
+  for (const { position, tint } of stars) {
     const key = position
       .toArray()
-      .map((value) => Math.floor((value + 0.5) / 0.12))
+      .map((value) => Math.floor((value + 0.5) / 0.085))
       .join(",");
     let cell = cells.get(key);
     if (!cell) {
-      cell = { centre: new Vector3(), count: 0 };
+      cell = { centre: new Vector3(), count: 0, tint: [0, 0, 0] };
       cells.set(key, cell);
     }
     cell.centre.add(position);
+    for (let i = 0; i < 3; i++) cell.tint[i] += tint[i];
     cell.count++;
   }
   const dense = [...cells.values()]
-    .filter(({ count }) => count >= 4)
+    .filter(({ count }) => count >= 2)
     .sort((a, b) => b.count - a.count)
-    .slice(0, 36);
+    .slice(0, 180);
 
   const geometry = new BufferGeometry().setFromPoints(
     dense.map((cell) => cell.centre.divideScalar(cell.count)),
@@ -157,15 +177,19 @@ function cloudGeometry(stars: GalaxyStar[]) {
   geometry.setAttribute(
     "cloud",
     new Float32BufferAttribute(
-      dense.flatMap(({ centre, count }) => {
+      dense.flatMap(({ count }) => {
         const density = Math.min(1, Math.log2(count) / 8);
-        return [
-          0.2 + density * 0.21,
-          0.09 + density * 0.21,
-          Math.max(0, Math.min(1, 0.5 + centre.x + centre.z * 0.55)),
-        ];
+        return [0.19 + density * 0.22, 0.055 + density * 0.12];
       }),
+      2,
+    ),
+  );
+  geometry.setAttribute(
+    "tint",
+    new Uint8BufferAttribute(
+      dense.flatMap((cell) => cell.tint.map((value) => Math.round(value / cell.count))),
       3,
+      true,
     ),
   );
   return geometry;
@@ -247,10 +271,11 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
       cloudOpacity: { value: cloudOpacity },
     },
     transparent: true,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const clouds = new Points(new BufferGeometry(), cloudMaterial);
+  const dust = skyDust();
   const links = softLine(1.35, 0.18);
   // Dense constellations keep the inexpensive one-pixel renderer.
   const denseLinks = new LineSegments(
@@ -260,13 +285,14 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
   const behind = softLine(1.65, 0.23);
   const ahead = softLine(2.2, 0.62);
   const selection = softLine(1.9, 0.47);
+  dust.renderOrder = -1;
   clouds.renderOrder = 0;
   links.renderOrder = denseLinks.renderOrder = 1;
   behind.renderOrder = ahead.renderOrder = selection.renderOrder = 2;
   stars.renderOrder = 3;
-  const objects = [clouds, links, denseLinks, behind, ahead, selection, stars];
+  const objects = [dust, clouds, links, denseLinks, behind, ahead, selection, stars];
   scene.add(...objects);
-  let catalog: GalaxyStar[] = [];
+  let catalog: GalaxyCatalog;
   let haveLinks = false;
   let softLinks = true;
   let haveClouds = false;
@@ -274,6 +300,7 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
 
   return {
     setPalette({ primary, ink, light }: Palette) {
+      dust.material.color.setHex(light ? 0x254171 : 0xb9d8ff);
       const linkColour = light ? ink : stellarColours(primary, light)[1];
       lineColour(links.material, linkColour);
       lineColour(denseLinks.material, linkColour);
@@ -281,7 +308,7 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
       lineColour(ahead.material, primary);
       lineColour(selection.material, primary);
       const blending = light ? NormalBlending : AdditiveBlending;
-      starMaterial.blending = cloudMaterial.blending = blending;
+      starMaterial.blending = blending;
       starMaterial.uniforms.lightTheme.value = light;
       starMaterial.uniforms.pickColour.value.set(
         primary[0] / 255,
@@ -289,12 +316,28 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
         primary[2] / 255,
       );
     },
-    setStars(next: GalaxyStar[]) {
-      catalog = next;
+    setStars(data: GalaxyCatalog) {
+      catalog = data;
+      const next = data.stars;
       haveLinks = haveClouds = false;
       last = null;
       const maxPlays = next.reduce((max, { point }) => Math.max(max, point.plays), 0);
-      const geometry = new BufferGeometry().setFromPoints(next.map(({ position }) => position));
+      const geometry = new BufferGeometry().setFromPoints(data.positions);
+      geometry.setAttribute(
+        "tint",
+        new Uint8BufferAttribute(
+          next.flatMap((star) => star.tint),
+          3,
+          true,
+        ),
+      );
+      geometry.setAttribute(
+        "beacon",
+        new Uint8BufferAttribute(
+          next.map((star) => Number(star.beacon)),
+          1,
+        ),
+      );
       geometry.setAttribute(
         "level",
         new Float32BufferAttribute(
@@ -310,17 +353,17 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
       setGeometry(stars, geometry);
     },
     configure(content: GalaxyContent) {
-      clouds.visible = content.layers.has("nebula");
+      dust.visible = clouds.visible = content.layers.has("nebula");
       if (clouds.visible && !haveClouds) {
-        setGeometry(clouds, cloudGeometry(catalog));
+        setGeometry(clouds, cloudGeometry(catalog.stars));
         haveClouds = true;
       }
       const showLinks = content.layers.has("links");
       if (showLinks && !haveLinks) {
-        const pairs = constellation(catalog.map(({ point }) => point));
+        const pairs = constellation(catalog.positions, 2, catalog.spatial);
         const segments: number[] = [];
         for (const [a, b] of pairs)
-          appendSegment(segments, catalog[a].position, catalog[b].position);
+          appendSegment(segments, catalog.positions[a], catalog.positions[b]);
         softLinks = segments.length / 6 <= MAX_SOFT_LINKS;
         setLinePositions(links, softLinks ? segments : []);
         const geometry = new BufferGeometry();
@@ -349,7 +392,7 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
         last?.pickedId !== content.pickedId
       ) {
         const status = stars.geometry.getAttribute("status");
-        catalog.forEach(({ point }, index) => {
+        catalog.stars.forEach(({ point }, index) => {
           const genre = content.highlightGenre === point.genre;
           const selected = content.selectedIds?.has(point.id);
           const bright = (!content.highlightGenre || genre) && (!content.selectedIds || selected);
@@ -369,8 +412,9 @@ export function createGalaxyObjects(scene: Scene, pixelRatio: number, maxSize: n
       cloudMaterial.uniforms.focalLength.value =
         (height * pixelRatio) / (2 * Math.tan((fov * Math.PI) / 360));
     },
-    updateTime(time: number) {
+    updateTime(time: number, flight: number) {
       starMaterial.uniforms.time.value = time;
+      dust.material.opacity = 0.16 + 0.22 * flight;
     },
     dispose() {
       scene.remove(...objects);

@@ -1,28 +1,17 @@
 name: GitHub Pages
 
 on:
-  push:
-    branches: [master]
-    paths: &site-paths
-      - "landing/**"
-      - "docs/**"
-      - "frontend/public/logo*.svg"
-      - "frontend/public/wordmark.svg"
-      - "android/app/src/main/res/font/onest_variable.ttf"
-      - "mkdocs.yml"
-      - "scripts/pages/**"
-      - ".github/workflows/pages.yml"
-  pull_request:
-    branches: [master]
-    paths: *site-paths
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      upload:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -30,6 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
@@ -41,22 +31,7 @@ jobs:
       - name: Build the landing page and documentation
         run: python scripts/pages/build.py
       - name: Upload Pages artifact
-        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        if: inputs.upload
         uses: actions/upload-pages-artifact@v5
         with:
           path: out/pages
-
-  deploy:
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5

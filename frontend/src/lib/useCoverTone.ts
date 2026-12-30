@@ -11,13 +11,12 @@ import {
   type CSSProperties,
 } from "react";
 import { createCoverToneCache, type CoverTones, type CoverToneKind } from "./coverToneCache";
-import { PLAYER_BACKDROP, playerBackdropTone } from "./visuals/playerBackdrop";
+import { PLAYER_BACKDROP, playerBackdropTone, type PlayerTone } from "./visuals/playerBackdrop";
 import {
   backdropTone,
   BACKDROP_SAMPLE_EDGE,
   coverTone,
   TONE_SAMPLE_EDGE,
-  type BackdropTone,
   type CoverTone,
 } from "./coverTone";
 
@@ -66,7 +65,7 @@ export function useCoverTone(
 export function useCoverTone(
   url: string | null | undefined,
   kind: "backdrop" | "player",
-): BackdropTone | null | undefined;
+): PlayerTone | null | undefined;
 export function useCoverTone(
   url: string | null | undefined,
   kind: keyof CoverTones = "accent",
@@ -95,7 +94,7 @@ export function useCoverTone(
   return tone;
 }
 
-export function useVividTone(urls: (string | null | undefined)[]): CoverTone | null | undefined {
+function useVividTone(urls: (string | null | undefined)[]): CoverTone | null | undefined {
   const key = JSON.stringify(urls.filter((url): url is string => Boolean(url)));
   const sources = useMemo<string[]>(() => JSON.parse(key), [key]);
   const tone = useSyncExternalStore(

@@ -7,7 +7,8 @@ import { useT } from "@/contexts/I18nContext";
 import { genreName } from "@/lib/format";
 import type { Spot } from "@/lib/libraryMap";
 import type { MapPoint } from "@/lib/types";
-import { PlayIcon, RadioIcon, XIcon } from "lucide-react";
+import { FocusIcon, PlayIcon, RadioIcon, XIcon } from "lucide-react";
+import type { Ref } from "react";
 
 export const CARD_WIDTH_PX = 290;
 export interface MapCard {
@@ -19,7 +20,7 @@ export interface MapCard {
 function TrackStats({ point }: { point: MapPoint }) {
   const t = useT();
   return (
-    <span className="block truncate text-xs text-faint">
+    <span className="map-track-stats block truncate text-xs text-faint">
       {[
         point.genre && genreName(point.genre),
         point.plays > 0 ? t("map.plays", { count: point.plays }) : t("map.neverPlayed"),
@@ -33,12 +34,14 @@ function TrackStats({ point }: { point: MapPoint }) {
 type TrackActions = {
   onPlay: (point: MapPoint) => void;
   onRadio: (point: MapPoint) => void;
+  onFocusPoint?: (point: MapPoint) => void;
   onClose: () => void;
 };
 
-export function MapTrackCard({ card }: { card: MapCard }) {
+export function MapTrackCard({ card, ref }: { card: MapCard; ref?: Ref<HTMLDivElement> }) {
   return (
     <div
+      ref={ref}
       className="map-track-card pointer-events-none absolute z-10 flex items-center gap-3 rounded-xl bg-popover/95 p-3 text-popover-foreground shadow-pop"
       style={{
         left: `clamp(1rem, ${card.at.x + (card.flip ? -CARD_WIDTH_PX : 14)}px, calc(100% - var(--map-card-width) - 1rem))`,
@@ -67,6 +70,7 @@ export function MapTrackPanel({
   raised,
   onPlay,
   onRadio,
+  onFocusPoint,
   onClose,
 }: TrackActions & { point: MapPoint; raised: boolean }) {
   const t = useT();
@@ -76,16 +80,16 @@ export function MapTrackPanel({
       data-raised={raised}
       aria-label={point.title}
     >
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
+      <div className="map-track-meta grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
         <Cover
           albumId={point.albumId}
           trackId={point.id}
           hasCover={point.hasCover}
           name={point.title}
-          size="3.5rem"
-          className="rounded-md"
+          size="var(--map-art-size, 3.5rem)"
+          className="map-track-art rounded-md"
         />
-        <div className="min-w-0 self-center">
+        <div className="map-track-details min-w-0 self-center">
           <h2 className="line-clamp-2 text-base font-semibold">{point.title}</h2>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">{point.artist}</p>
           <TrackStats point={point} />
@@ -100,24 +104,37 @@ export function MapTrackPanel({
           <XIcon size={15} />
         </Button>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="map-track-actions mt-3 flex flex-wrap gap-2">
+        {onFocusPoint && (
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label={t("map.focus")}
+            title={t("map.focus")}
+            onClick={() => onFocusPoint(point)}
+          >
+            <FocusIcon size={14} /> <span>{t("map.focus")}</span>
+          </Button>
+        )}
         <Button
           variant="primary"
           size="sm"
           onClick={() => onPlay(point)}
           aria-label={t("action.playNamed", { name: point.title })}
+          title={t("action.play")}
         >
           <PlayIcon size={14} />
-          {t("action.play")}
+          <span>{t("action.play")}</span>
         </Button>
         <Button
           variant="secondary"
           size="sm"
           onClick={() => onRadio(point)}
           aria-label={t("map.radioFrom")}
+          title={t("map.radioFrom")}
         >
           <RadioIcon size={14} />
-          {t("action.radio")}
+          <span>{t("action.radio")}</span>
         </Button>
       </div>
     </section>

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createGunzip } from "node:zlib";
+import { httpError } from "./server.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, open, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rm, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -26,7 +28,7 @@ export async function fileHash(path, signal) {
 export async function checkedBody(response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error("Transfer returned HTTP " + response.status);
+    throw httpError(response);
   }
   return response.body;
 }
@@ -70,20 +72,37 @@ export async function download(
   { etag, total, exact = false, signal, onProgress, onHeaders } = {},
 ) {
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  let offset = etag ? ((await fileInfo(target))?.size ?? 0) : 0;
+  const saved =
+    etag || total !== undefined ? ((await fileInfo(target))?.size ?? 0) : 0;
+  let offset = etag ? saved : 0;
   if (total !== undefined && offset > total) offset = 0;
   if (exact && total !== undefined && offset === total && offset > 0)
-    return { etag, size: total };
+    return { etag, size: total, resumed: true };
+  if (total !== undefined && total > saved) {
+    const space = await statfs(dirname(target));
+    if (total - saved > space.bavail * space.bsize)
+      throw Object.assign(
+        new Error("Not enough disk space to finish the download."),
+        { code: "ENOSPC" },
+      );
+  }
 
   let response = await request(
     offset ? { Range: "bytes=" + offset + "-", "If-Range": etag } : {},
   );
-  if (!exact && offset && response.status === 416) {
+  if (offset && response.status === 416) {
     await response.body?.cancel();
     offset = 0;
     response = await request({});
   }
   await checkedBody(response);
+  if (
+    ![200, 206].includes(response.status) ||
+    !["identity", null].includes(response.headers.get("content-encoding"))
+  ) {
+    await response.body.cancel();
+    throw new Error("Unexpected audio response.");
+  }
   const incomingEtag = response.headers.get("etag");
   const contentRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
     response.headers.get("content-range") ?? "",
@@ -93,41 +112,61 @@ export async function download(
     (!offset ||
       !contentRange ||
       Number(contentRange[1]) !== offset ||
+      (total !== undefined && Number(contentRange[3]) !== total) ||
       Number(contentRange[2]) + 1 !== Number(contentRange[3]) ||
+      (response.headers.has("content-length") &&
+        Number(response.headers.get("content-length")) !==
+          Number(contentRange[3]) - offset) ||
       incomingEtag !== etag)
   ) {
     await response.body.cancel();
-    await rm(target, { force: true });
+    if (!exact) await rm(target, { force: true });
     throw new Error("The server returned an invalid audio range.");
   }
   if (response.status !== 206) offset = 0;
   const length = response.headers.get("content-length");
-  const expected = contentRange
-    ? Number(contentRange[3])
-    : length === null
-      ? undefined
-      : Number(length);
+  const expected =
+    response.status === 206
+      ? Number(contentRange[3])
+      : length === null
+        ? undefined
+        : Number(length);
   if (exact && (incomingEtag !== etag || expected !== total)) {
     await response.body.cancel();
     throw new Error(
       "The audio version or size changed during synchronization.",
     );
   }
-  onHeaders?.(
-    incomingEtag,
-    expected ?? null,
-    response.headers.get("content-type"),
-  );
+  // Never persist a new validator beside bytes from the previous representation.
+  try {
+    if (!offset && etag && incomingEtag !== etag)
+      await rm(target, { force: true });
+    onHeaders?.(
+      incomingEtag,
+      expected ?? null,
+      response.headers.get("content-type"),
+    );
+  } catch (reason) {
+    await response.body.cancel();
+    throw reason;
+  }
   const size = await transfer(response, target, { offset, onProgress, signal });
   if (size === 0 || (expected !== undefined && size !== expected)) {
     throw new Error("The download is incomplete.");
   }
-  return { etag: incomingEtag, size };
+  return { etag: incomingEtag, size, resumed: offset > 0 };
 }
 
-export async function serveFile(request, path, contentType, etag) {
+export async function serveFile(
+  request,
+  path,
+  contentType,
+  etag,
+  expectedSize,
+) {
   const stat = await fileInfo(path);
-  if (!stat) return null;
+  if (!stat || (expectedSize != null && stat.size !== expectedSize))
+    return null;
   const size = stat.size;
   const headers = new Headers({
     "content-type": contentType,
@@ -169,4 +208,42 @@ export async function serveFile(request, path, contentType, etag) {
       ? Readable.toWeb(createReadStream(path, { start, end }))
       : null;
   return new Response(body, { status: wanted ? 206 : 200, headers });
+}
+
+export async function receiveExport(
+  response,
+  target,
+  signal,
+  limit = 1024 ** 3,
+) {
+  const body = await checkedBody(response);
+  const encoding = response.headers.get("content-encoding") ?? "identity";
+  if (response.status !== 200 || !["gzip", "identity"].includes(encoding)) {
+    await body.cancel();
+    throw new Error("Unexpected library response encoding.");
+  }
+  const counts = { wire: 0, decoded: 0 };
+  const counter = (key) =>
+    new Transform({
+      transform(chunk, _encoding, done) {
+        counts[key] += chunk.length;
+        if (key === "decoded" && counts.decoded > limit)
+          return done(new Error("Library export exceeds the size limit."));
+        done(null, chunk);
+      },
+    });
+  const streams = [Readable.fromWeb(body), counter("wire")];
+  if (encoding === "gzip") streams.push(createGunzip());
+  await pipeline(
+    ...streams,
+    counter("decoded"),
+    createWriteStream(target, { mode: 0o600 }),
+    { signal },
+  );
+  if (
+    response.headers.has("content-length") &&
+    Number(response.headers.get("content-length")) !== counts.wire
+  )
+    throw new Error("The library response is incomplete.");
+  return counts;
 }

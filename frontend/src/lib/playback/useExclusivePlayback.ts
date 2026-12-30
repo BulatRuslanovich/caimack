@@ -7,7 +7,7 @@ import { deviceId } from "@/lib/events";
 import { API_BASE, qs, refreshSession } from "@/lib/http";
 import { deviceName } from "@/lib/playback/deviceName";
 
-export interface PlaybackTakeover {
+interface PlaybackTakeover {
   deviceId: string;
   deviceName: string;
 }

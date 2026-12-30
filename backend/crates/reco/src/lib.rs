@@ -2,6 +2,7 @@
 
 pub mod calibration;
 pub mod duplicates;
+pub mod history;
 pub mod listening;
 pub mod map;
 pub mod radio;

@@ -7,7 +7,6 @@ pub const SAMPLE_RATE: u32 = 24_000;
 pub const WINDOW_SAMPLES: usize = SAMPLE_RATE as usize * 5;
 
 pub mod windows {
-    pub const LEGACY_STRATEGY: &str = "mert_5240c270_5s_final_mean_v1";
     // Normalize each final-layer window. Weight by decoded samples and normalize the whole track.
     pub const STRATEGY: &str = "mert_5240c270_5s_full_mean_v1";
     const _: () = assert!(STRATEGY.len() <= 32);

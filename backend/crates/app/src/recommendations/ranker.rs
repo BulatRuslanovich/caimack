@@ -8,12 +8,7 @@ use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub(super) struct Models(Cache<Uuid, Option<Arc<Published>>>);
-
-pub(super) struct Published {
-    pub revision: i32,
-    pub model: Model,
-}
+pub(super) struct Models(Cache<Uuid, Option<Arc<Model>>>);
 
 impl Default for Models {
     fn default() -> Self {
@@ -22,21 +17,21 @@ impl Default for Models {
 }
 
 impl Models {
-    pub async fn get(&self, db: &PgPool, user: Uuid) -> sqlx::Result<Option<Arc<Published>>> {
+    pub async fn get(&self, db: &PgPool, user: Uuid) -> sqlx::Result<Option<Arc<Model>>> {
         if let Some(cached) = self.0.get(&user) {
             return Ok(cached);
         }
-        let row: Option<(i32, serde_json::Value)> = sqlx::query_as(
-            "SELECT revision, artifact FROM recommendation_ranker_models
+        let row: Option<serde_json::Value> = sqlx::query_scalar(
+            "SELECT artifact FROM recommendation_ranker_models
              WHERE user_id=$1 AND feature_version=$2 AND trained_at >= now()-interval '14 days'",
         )
         .bind(user)
         .bind(ranker::VERSION)
         .fetch_optional(db)
         .await?;
-        let published = row.and_then(|(revision, artifact)| {
+        let published = row.and_then(|artifact| {
             let model = serde_json::from_value::<Model>(artifact).ok()?;
-            model.compatible().then(|| Arc::new(Published { revision, model }))
+            model.compatible().then(|| Arc::new(model))
         });
         self.0.insert(user, published.clone());
         Ok(published)
@@ -66,9 +61,10 @@ pub(super) async fn train_weekly(db: &PgPool) -> crate::AppResult<()> {
     let users: Vec<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM recommendation_impressions WHERE feature_version=$1 AND measured
          AND outcome IN (1,3) AND started_at >= now()-interval '180 days'
-         GROUP BY user_id HAVING count(*) >= 1500",
+         AND radio_mode IS NOT NULL GROUP BY user_id HAVING count(*) >= $2",
     )
     .bind(ranker::VERSION)
+    .bind(ranker::MIN_LABELS as i64)
     .fetch_all(&mut *guard)
     .await?;
     for user in users {
@@ -91,7 +87,8 @@ pub(super) async fn train_weekly(db: &PgPool) -> crate::AppResult<()> {
             )
             SELECT EXTRACT(EPOCH FROM started_at)::bigint AS at, session,
                    features->'rankerInputs' AS inputs, reference_score AS reference, outcome=1 AS positive
-            FROM grouped WHERE feature_version=$2 AND measured AND outcome IN (1,3)",
+            FROM grouped WHERE feature_version=$2 AND measured AND outcome IN (1,3)
+                AND reference_score IS NOT NULL AND features ? 'rankerInputs' ORDER BY started_at,id",
         )
         .bind(user)
         .bind(ranker::VERSION)
@@ -164,9 +161,9 @@ mod tests {
         .await?;
         sqlx::query(
             "INSERT INTO recommendation_impressions
-                (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,radio_mode,
+                (id,request_id,user_id,track_id,explore,features,created_at,radio_mode,
                  radio_session_id,feature_version,reference_score,started_at,measured,outcome)
-             SELECT gen_random_uuid(),$4,$1,$2,'radio:autoplay',0,false,0.5,
+             SELECT gen_random_uuid(),$4,$1,$2,false,
                 jsonb_build_object('rankerInputs',jsonb_build_array(0.5,0.5,n%2,0.5,0.0,0.5,0,1)),
                 event_time,'autoplay',$4,$3,0.5,event_time,true,CASE WHEN n%2=1 THEN 1 ELSE 3 END
              FROM generate_series(1,2000) n
@@ -181,12 +178,38 @@ mod tests {
         .await?;
         train_weekly(&db).await?;
         let published = Models::default().get(&db, user).await?.expect("dataset contains a learnable signal");
-        assert_eq!(published.revision, 1);
-        assert!(published.model.correction(reco::radio::Features { fit: 1.0, ..Default::default() }, 0.5) > 0.05);
+        let revision = || {
+            sqlx::query_scalar::<_, i32>("SELECT revision FROM recommendation_ranker_models WHERE user_id=$1")
+                .bind(user)
+                .fetch_one(&db)
+        };
+        assert_eq!(revision().await?, 1);
+        assert!(published.correction(reco::radio::Features { fit: 1.0, ..Default::default() }, 0.5) > 0.05);
         train_weekly(&db).await?;
-        let same = Models::default().get(&db, user).await?.expect("weekly job kept the same artifact");
-        assert_eq!(same.revision, 1);
+        assert_eq!(revision().await?, 1);
         assert!(Models::default().get(&db, Uuid::now_v7()).await?.is_none());
+        // Simulate a later weekly run with only 130 remaining labels spread
+        // over distinct episodes. The query must not enforce the old 1500 gate.
+        sqlx::query("DELETE FROM recommendation_ranker_job").execute(&db).await?;
+        sqlx::query(
+            "DELETE FROM recommendation_impressions WHERE id IN
+            (SELECT id FROM recommendation_impressions ORDER BY started_at OFFSET 130)",
+        )
+        .execute(&db)
+        .await?;
+        sqlx::query(
+            "WITH times AS (SELECT id, row_number() over(order by started_at) AS n
+                     FROM recommendation_impressions)
+                     UPDATE recommendation_impressions i SET started_at=now()-interval '40 days'
+                        + times.n*interval '4 hours' FROM times WHERE times.id=i.id",
+        )
+        .execute(&db)
+        .await?;
+        train_weekly(&db).await?;
+        let compact = Models::default().get(&db, user).await?.expect("regularized small model");
+        assert_eq!(revision().await?, 2);
+        let score = compact.correction(reco::radio::Features { fit: 1.0, ..Default::default() }, 0.5);
+        assert!(score > 0.0 && score < 0.04);
         Ok(())
     }
 }

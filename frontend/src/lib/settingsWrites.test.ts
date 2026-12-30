@@ -10,12 +10,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 const key = settingsOptions().queryKey;
-it("ignores an old GET and reconciles after the last ordered write", async () => {
+it("uses the last confirmed settings without a second GET even when an old read finishes late", async () => {
   const client = new QueryClient();
   const old = Promise.withResolvers<UserSettings>();
   const first = Promise.withResolvers<UserSettings>();
   const saved = { ...DEFAULTS, quality: "Low" as const, timeZone: "Europe/Moscow" };
-  const read = vi.spyOn(api, "settings").mockReturnValueOnce(old.promise).mockResolvedValue(saved);
+  const read = vi.spyOn(api, "settings").mockReturnValueOnce(old.promise);
   const put = vi
     .spyOn(api, "updateSettings")
     .mockReturnValueOnce(first.promise)
@@ -33,9 +33,21 @@ it("ignores an old GET and reconciles after the last ordered write", async () =>
   await quality;
   old.resolve(DEFAULTS);
   await stale;
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
   expect(client.getQueryData(key)).toEqual(saved);
 });
+it("checks the server when a write response is lost", async () => {
+  const client = new QueryClient();
+  const saved = { ...DEFAULTS, disableAutoTransfer: true };
+  vi.spyOn(api, "updateSettings").mockRejectedValueOnce(new Error("lost response"));
+  vi.spyOn(api, "settings").mockResolvedValue(saved);
+  await expect(writeSettings(client, { disableAutoTransfer: true })).rejects.toThrow(
+    "lost response",
+  );
+  await vi.waitFor(() => expect(client.getQueryData(key)).toEqual(saved));
+  client.clear();
+});
+
 it("rolls back only the failed patch and detaches writes on logout", async () => {
   const client = new QueryClient();
   const last = Promise.withResolvers<UserSettings>();

@@ -47,7 +47,8 @@ class AudiobookSleepTimerDeviceTest {
                     val body = when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> container.json.encodeToString(user)
                         "/api/auth/logout" -> return MockResponse.Builder().code(204).build()
-                        "/api/config", "/api/me/settings", "/api/search/popular" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config", "/api/search/popular" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
                         "/api/audiobooks" -> container.json.encodeToString(listOf(book))

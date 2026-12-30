@@ -191,6 +191,4 @@
     <string name="action_cancel">Отмена</string>
     <string name="action_save">Сохранить</string>
     <string name="action_done">Готово</string>
-    <string name="view_grid">Сетка</string>
-    <string name="view_crate">Ящик</string>
 </resources>

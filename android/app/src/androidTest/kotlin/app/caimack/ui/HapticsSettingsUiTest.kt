@@ -4,7 +4,6 @@ package app.caimack.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,7 +17,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.caimack.CaimackApp
 import app.caimack.R
 import app.caimack.haptics.HapticsPreferences
-import java.io.File
 import java.util.Locale
 import org.junit.Assert.*
 import org.junit.Rule
@@ -73,11 +71,6 @@ class HapticsSettingsUiTest {
                 assertFalse(preferences.musicEnabled.value)
                 compose.onNodeWithText(localized.getString(R.string.settings_music_haptics_unavailable)).assertIsDisplayed()
             }
-            compose.waitForIdle()
-            File(context.cacheDir, "haptics-settings.png").outputStream().use {
-                instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
-            File(context.cacheDir, "haptics-capabilities.json").writeText("{\"touch\":${preferences.tactileAvailable},\"audio\":${preferences.musicAvailable}}")
         } finally { preferences.setTouchEnabled(originalTouch); preferences.setMusicEnabled(originalMusic) }
     }
 }

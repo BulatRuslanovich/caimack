@@ -1,5 +1,9 @@
 # Configuration
 
+Find the file used by your deployment, then check the default and constraints
+below. Press `/` to look up a setting by name, such as `MUSIC_LIBRARY_PATH`.
+For preferences in the player, see [app settings](settings.md).
+
 ## Which settings apply?
 
 | How you start Caimack | Configuration and precedence |
@@ -58,14 +62,22 @@ Only the entries marked required need values for a base deployment. Boolean
 settings use `true` or `false`. Relative mount paths are based on the deployment
 directory.
 
+### Hostname, ports and images
+
 | Variable | Default | Meaning and constraints |
 | --- | --- | --- |
 | `PUBLIC_DOMAIN` | Required | Hostname for Caddy. Replace the example hostname. |
 | `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy ports. HTTPS also publishes UDP. |
 | `BACKEND_PORT` | `8080` | Host loopback port. The container always listens on 8080 in the base stack. |
 | `CAIMACK_VERSION` | `latest` | GHCR image tag for image deployments, e.g. `1.3.0`. Use a matching release checkout to keep deployment files in sync. |
+| `COMPOSE_PROJECT_NAME` | `music-streaming` | Compose project for the deployment. Changing it selects different containers and named volumes. |
 | `COMPOSE_FILE` | Manager uses base + image override | Colon-separated file list for the manager. It saves the selected build and MERT overrides here. |
 | `CAIMACK_SOURCE_URL` | Upstream repository | HTTP(S) source URL embedded in a locally built web image. |
+
+### Database and sign-in
+
+| Variable | Default | Meaning and constraints |
+| --- | --- | --- |
 | `POSTGRES_USER`, `POSTGRES_DB` | `music`, `music` | Initial database role and database. |
 | `POSTGRES_PASSWORD` | Required | Initial database password. Use a URL-safe secret such as hex because Compose interpolates it into `DATABASE_URL`. |
 | `OWNER_USERNAME` | `admin` | Bootstrap owner. The manager accepts 5–20 lowercase letters, digits, dots, underscores or hyphens, starting with a letter or digit. |
@@ -73,6 +85,14 @@ directory.
 | `OWNER_RESET_PASSWORD` | `false` | Set the configured owner's password and revoke sessions at startup. See [password recovery](server-manager.md#owner-and-password-recovery). |
 | `JWT_SIGNING_KEY` | Required | Secret of at least 32 bytes. Keep it stable to preserve access token validation across restarts. |
 | `JWT_ACCESS_TOKEN_MINUTES`, `JWT_REFRESH_TOKEN_DAYS` | `10`, `30` | Positive integer token lifetimes. |
+
+PostgreSQL initialization values apply to an empty volume. Editing them in
+`.env` does not change existing roles, passwords or database names.
+
+### Music and storage
+
+| Variable | Default | Meaning and constraints |
+| --- | --- | --- |
 | `MUSIC_LIBRARY_PATH` | `./library` | Existing music mounted at `/storage/library`. |
 | `MUSIC_LIBRARY_ACCESS` | `ro` | Use `rw` for mutating source files. |
 | `MUSIC_STORAGE_PATH` | `./storage` | Writable application storage mounted at `/storage`. |
@@ -81,6 +101,11 @@ directory.
 | `LIBRARY_SCAN_INTERVAL_MINUTES` | `60` | Nonnegative integer. `0` keeps startup and manual scans and disables recurring scans. |
 | `RENAME_MUSIC_FILES`, `EXPORT_MUSIC_METADATA` | `false` | Independently enable [changes to music files](library-files.md). |
 | `MAX_UPLOAD_BODY_BYTES` | `268435456` | Caddy request size limit in bytes. Audiobook upload routes use a separate fixed 2 GiB proxy limit. |
+
+### Processing and logs
+
+| Variable | Default | Meaning and constraints |
+| --- | --- | --- |
 | `DATABASE_MAX_CONNECTIONS` | `40` | Positive integer limit for the API's SQLx pool. |
 | `HLS_MIN_FREE_MIB` | `1024` | Free space to preserve on the filesystem containing `STORAGE_ROOT/hls`. Use a nonnegative integer in MiB. |
 | `BACKGROUND_HEAVY_JOBS` | Half available CPU threads, bounded to 1–4 | Shared analysis/FFmpeg concurrency. Explicit integers are clamped to 1–16. |
@@ -100,8 +125,7 @@ Cleanup skips open files, temporary directories and variants used in the last
 seconds. If space is still insufficient, HLS creation waits for a new request.
 Original streams and existing renditions remain available.
 
-PostgreSQL initialization values apply to an empty volume. Editing them in
-`.env` does not change existing roles, passwords or database names.
+### Memory and PostgreSQL limits
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

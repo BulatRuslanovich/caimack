@@ -9,7 +9,7 @@ import { memo, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { queries } from "@/lib/queries";
 import type { Album, Artist, LibraryItem, Playlist, Track } from "@/lib/types";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useCollectionPlayback } from "@/lib/playback/usePlayback";
 import type { PlaybackCollection } from "@/lib/playback/playerTypes";
 import { useNowPlaying } from "@/contexts/PlayerContext";
 import { useFormat } from "@/lib/useFormat";
@@ -325,7 +325,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   );
 });
 
-export function CardPlayButton({
+function CardPlayButton({
   name,
   tracks,
   load,
@@ -341,10 +341,10 @@ export function CardPlayButton({
   className?: string;
 }) {
   const t = useT();
-  const { playSet, setIsOnAir, isPlaying } = usePlayback(sourceCollection);
+  const { playSet, isCurrentCollection, isPlaying } = useCollectionPlayback(sourceCollection);
   const play = useMutation({ mutationFn: load, onSuccess: (tracks) => playSet(tracks) });
   const collection = tracks ?? play.data;
-  const active = collection !== undefined && setIsOnAir(collection);
+  const active = collection !== undefined && isCurrentCollection(collection);
   const playing = active && isPlaying;
 
   return (

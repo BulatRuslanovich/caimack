@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import okhttp3.Request
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -33,11 +34,21 @@ class OfflineAccountDeviceTest {
         val container = (context.applicationContext as CaimackApp).container
         val session =
             withTimeout(20_000) { container.session.state.first { it !is SessionState.Restoring } }
+        // The general isolated suite starts signed out. A dedicated invocation
+        // must still fail loudly if the real test account was not prepared.
+        val requested = InstrumentationRegistry.getArguments().getString("class").orEmpty()
+        if (!requested.contains(OfflineAccountDeviceTest::class.java.name))
+            assumeTrue("Requires the signed-in test server fixture", session is SessionState.SignedIn)
         assertTrue(session is SessionState.SignedIn)
         val user = (session as SessionState.SignedIn).user
         val store = container.syncStore
         store.session(user)
-        assertTrue(store.active && container.synchronizedTracks().size >= 2 && container.sync.network.available())
+        assertTrue(store.active && container.sync.network.available())
+        val ready = withTimeout(20_000) {
+            container.localLibrary.first {
+                it.account == container.accountKey && it.syncedTracks.size >= 2
+            }.syncedTracks.take(2)
+        }
         val wasPaused = store.paused
         val initialIds = store.pending().map { it.id }.toSet()
         var controller: MediaController? = null
@@ -56,7 +67,6 @@ class OfflineAccountDeviceTest {
             assertEquals(store.snapshot!!.objects("tracks").size, tracks.total)
             assertTrue(container.api.homeFeed().blocks.isNotEmpty())
             container.api.publicPlaylists()
-            val ready = container.synchronizedTracks().take(2)
             val p =
                 container.api.createPlaylist(
                     PlaylistChanges("Offline device test ${UUID.randomUUID()}")
@@ -78,7 +88,10 @@ class OfflineAccountDeviceTest {
             assertTrue(container.locallyAvailable(ready.first().id))
             val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
             assertTrue(batch.offline)
-            assertTrue(batch.tracks.isNotEmpty() && batch.tracks.size <= 100)
+            assertTrue(batch.tracks.size in 2..100)
+            val idsInRadio = batch.tracks.map { it.track.id }
+            assertEquals(idsInRadio.distinct(), idsInRadio)
+            assertTrue(idsInRadio.all(container::locallyAvailable))
 
             val player =
                 MediaController.Builder(

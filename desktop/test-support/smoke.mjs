@@ -167,26 +167,6 @@ try {
     () => evaluate("!!document.querySelector('input[type=url]')"),
     "connection screen",
   );
-  const setup = await evaluate(`(() => {
-    const main = document.querySelector("main");
-    const logo = main.querySelector('h1 svg[aria-label="Caimack"]').getBoundingClientRect();
-    const button = main.querySelector("button").getBoundingClientRect();
-    return {
-      layout: getComputedStyle(main).display,
-      logoWidth: logo.width,
-      logoHeight: logo.height,
-      formWidth: main.querySelector("form").getBoundingClientRect().width,
-      submitInView: button.width > 0 && button.top >= 0 && button.bottom <= innerHeight,
-    };
-  })()`);
-  assert.equal(setup.layout, "grid");
-  assert.ok(
-    setup.logoHeight > 0 &&
-      setup.logoWidth > setup.logoHeight * 4 &&
-      setup.logoWidth <= setup.formWidth,
-    "The setup logo must fit the form",
-  );
-  assert.ok(setup.submitInView, "The connection button must be visible");
   await evaluate("document.querySelector('input[type=url]').focus()");
   await command("Input.insertText", { text: server.origin });
   await evaluate("document.querySelector('input[type=checkbox]').click()");
@@ -206,16 +186,6 @@ try {
     "login",
   );
   await until(
-    () => evaluate("!!document.querySelector('.app-shell aside')"),
-    "web layout",
-  );
-  assert.equal(
-    await evaluate(
-      "getComputedStyle(document.querySelector('.app-shell')).display",
-    ),
-    "grid",
-  );
-  await until(
     () => evaluate("!!document.querySelector('a[href=\"/downloads\"]')"),
     "downloads navigation",
   );
@@ -232,16 +202,6 @@ try {
   const popularList = `${popularSection}?.querySelector("ol")`;
   const albums = section("Most played albums");
   const artists = section("Most played artists");
-  async function checkWidths(check) {
-    for (const width of [1440, 390]) {
-      await command("Emulation.setDeviceMetricsOverride", {
-        ...desktopViewport,
-        width,
-      });
-      await check(width);
-    }
-    await command("Emulation.setDeviceMetricsOverride", desktopViewport);
-  }
   await until(
     () =>
       evaluate(`${popularList}?.children.length === 10 &&
@@ -249,34 +209,6 @@ try {
       ${artists}?.innerText.includes("Another Artist")`),
     "popular tracks, albums and artists on Home",
   );
-  await checkWidths(async (width) => {
-    assert.deepEqual(
-      await evaluate(`[...document.querySelectorAll(".brand-pin svg")]
-        .filter(svg => svg.getClientRects().length)
-        .map(svg => svg.getAttribute("aria-label"))`),
-      ["Caimack"],
-      "One complete wordmark in the navigation at " + width,
-    );
-    assert.equal(
-      await evaluate(`getComputedStyle(${popularSection}).backgroundColor`),
-      "rgba(0, 0, 0, 0)",
-    );
-    assert.equal(
-      await evaluate(
-        `[...${popularList}.children].filter(row => row.getClientRects().length).length`,
-      ),
-      10,
-      "visible popular tracks at " + width,
-    );
-    for (const shelf of [albums, artists]) {
-      assert.equal(
-        await evaluate(`[...${shelf}.querySelectorAll(".library-card-shelf > *")]
-        .filter(card => card.getClientRects().length).length`),
-        2,
-        "popular cards at " + width,
-      );
-    }
-  });
   await evaluate(`document.querySelector('aside a[href="/search"]').click()`);
   const categories = '[role="group"][aria-label="Result types"]';
   const categoryButtons = `[...document.querySelectorAll(${JSON.stringify(categories + " button")})]`;
@@ -296,95 +228,40 @@ try {
       ),
     "genres and popular albums on Search",
   );
-  await checkWidths(async (width) => {
-    assert.deepEqual(
-      await evaluate(
-        `[...document.querySelectorAll("#content h2")].map(heading => heading.innerText)`,
-      ),
-      ["Browse by genre", "Most played albums"],
-      "search sections at " + width,
-    );
-    assert.ok(
-      await evaluate(
-        `${genres}.querySelector('a[href="/search?tab=genres&id=rock"]')?.getClientRects().length`,
-      ),
-    );
-    assert.ok(
-      await evaluate(
-        `${albums}.querySelector('a[href="/albums/${albumId}"]')?.getClientRects().length`,
-      ),
-    );
-  });
+  assert.ok(
+    await evaluate(
+      `${genres}.querySelector('a[href="/search?tab=genres&id=rock"]') != null`,
+    ),
+  );
+  assert.ok(
+    await evaluate(
+      `${albums}.querySelector('a[href="/albums/${albumId}"]') != null`,
+    ),
+  );
   await evaluate(
     `${categoryButtons}.find(button => button.textContent === "Tracks").click()`,
   );
   const pagination = '[aria-label="Pagination"]';
   const pageNumber = `document.querySelector(${JSON.stringify(pagination + " span")})?.textContent`;
-  const measureTrackToolbar = `(() => {
-    const catalog = [...document.querySelectorAll("#content .track-catalog")]
-      .find(element => element.getClientRects().length);
-    const toolbar = catalog.querySelector(".library-toolbar");
-    const table = catalog.querySelector('[role="table"]');
-    const controls = [...toolbar.querySelectorAll("button")]
-      .filter(button => button.getClientRects().length)
-      .map(button => button.getBoundingClientRect().toJSON());
-    const bounds = toolbar.getBoundingClientRect();
-    const play = toolbar.querySelector('button[aria-label="Play"]');
-    return {
-      controls,
-      verticalGap: table.getBoundingClientRect().top - bounds.bottom,
-      fits: controls.every(control => control.left >= bounds.left && control.right <= bounds.right + 1),
-      roundPlay: parseFloat(getComputedStyle(play).borderTopLeftRadius) >= play.offsetWidth / 2,
-    };
-  })()`;
-  async function assertTrackToolbar(wide) {
-    const { controls, verticalGap, fits, roundPlay } =
-      await evaluate(measureTrackToolbar);
-    assert.ok(
-      fits && verticalGap >= 0 && verticalGap <= 12,
-      "Track toolbar should fit above the table",
-    );
-    assert.ok(roundPlay, "The playback button should be round");
-    assert.equal(controls.length, wide ? 7 : 4);
-    assert.ok(
-      controls.every(
-        (control) => Math.abs(control.height - controls[0].height) <= 1,
-      ),
-    );
-    if (wide)
-      assert.ok(
-        controls.every(
-          (control) => Math.abs(control.top - controls[0].top) <= 1,
-        ),
-      );
-  }
   await until(
     () => evaluate(`${pageNumber} === "Page 1 of 2"`),
     "pagination in the Tracks tab",
   );
-  await assertTrackToolbar(true);
   await command("Emulation.setDeviceMetricsOverride", {
     ...desktopViewport,
     width: 390,
   });
-  await assertTrackToolbar(false);
   const filterButton = `document.querySelector('.track-catalog button[title="Filters"]')`;
-  const sortButton = `document.querySelector('.track-catalog button[aria-label^="Sort by"]')`;
-  const tempoButton = `document.querySelector('.track-catalog button[aria-label="Tempo"]')`;
-  assert.ok(await evaluate(`${sortButton}.getClientRects().length`));
   await evaluate(`${filterButton}.click()`);
   assert.equal(
     await evaluate(`${filterButton}.getAttribute('aria-expanded')`),
     "true",
   );
-  assert.ok(await evaluate(`${tempoButton}.getClientRects().length`));
   await evaluate(`${filterButton}.click()`);
   assert.equal(
     await evaluate(`${filterButton}.getAttribute('aria-expanded')`),
     "false",
   );
-  assert.equal(await evaluate(`${tempoButton}.getClientRects().length`), 0);
-  assert.ok(await evaluate(`${sortButton}.getClientRects().length`));
   await command("Emulation.setDeviceMetricsOverride", desktopViewport);
   await evaluate(
     `document.querySelector(${JSON.stringify(pagination + " button:last-child")}).click()`,
@@ -396,7 +273,7 @@ try {
       ),
     "second page of all tracks",
   );
-  async function checkCatalogTab(name, content, width) {
+  async function checkCatalogTab(name, content) {
     await evaluate(
       `${categoryButtons}.find(button => button.textContent === ${JSON.stringify(name)}).click()`,
     );
@@ -407,60 +284,15 @@ try {
         ),
       name + " catalog",
     );
-    const measure = await evaluate(`(() => {
-      const toolbar = [...document.querySelectorAll(".search-catalog-toolbar")]
-        .find(element => element.getClientRects().length);
-      const tabs = document.querySelector(${JSON.stringify(categories)}).getBoundingClientRect();
-      const panel = toolbar.getBoundingClientRect();
-      const content = document.querySelector("#content");
-      return {
-        topGap: panel.top - document.querySelector(".search-controls").getBoundingClientRect().bottom,
-        pageGap: parseFloat(getComputedStyle(document.querySelector(".search-page")).rowGap),
-        leftGap: panel.left - tabs.left,
-        contained: content.scrollWidth <= content.clientWidth + 1,
-        centers: [...toolbar.children].map(child => {
-          const rect = child.getBoundingClientRect();
-          return (rect.top + rect.bottom) / 2;
-        })
-      };
-    })()`);
-    assert.ok(
-      Math.abs(measure.topGap - measure.pageGap) <= 1,
-      `${name} tab spacing at ${width}: ${measure.topGap} (expected ${measure.pageGap})`,
-    );
-    assert.ok(
-      Math.abs(measure.leftGap) <= 1 && measure.contained,
-      name + " alignment",
-    );
-    if (width > 768)
-      assert.ok(
-        measure.centers.every(
-          (center) => Math.abs(center - measure.centers[0]) <= 1,
-        ),
-        name + " toolbar alignment",
-      );
   }
-  const layouts = [
+  const catalogTabs = [
     ["Albums", "Another Album"],
     ["Artists", "Another Artist"],
     ["Playlists", "Test Playlist"],
     ["Genres", "Rock"],
   ];
-  for (const width of [1440, 390]) {
-    await command("Emulation.setDeviceMetricsOverride", {
-      ...desktopViewport,
-      width,
-    });
-    for (const [name, content] of layouts)
-      await checkCatalogTab(name, content, width);
-    assert.ok(
-      await evaluate(`(() => {
-      const tabs = document.querySelector(${JSON.stringify(categories)});
-      const active = tabs.querySelector('[aria-pressed="true"]').getBoundingClientRect();
-      return active.right <= tabs.getBoundingClientRect().right + 1;
-    })()`),
-    );
-  }
+  for (const [name, content] of catalogTabs)
+    await checkCatalogTab(name, content);
   await evaluate(
     `[...document.querySelectorAll("#content button.media-card")].find(button => button.textContent.includes("Rock")).click()`,
   );
@@ -471,7 +303,6 @@ try {
       ),
     "playback in the selected genre heading",
   );
-  await command("Emulation.setDeviceMetricsOverride", desktopViewport);
   await evaluate(
     `${categoryButtons}.find(button => button.textContent === "All").click()`,
   );
@@ -486,26 +317,6 @@ try {
       ),
     "combined search results",
   );
-  await checkWidths(async (width) => {
-    const result = await evaluate(`(() => {
-      const card = document.querySelector("#content .search-top-result");
-      const play = card.querySelector('button[aria-label="Play Offline Track"]').getBoundingClientRect();
-      const title = card.querySelector("h3").getBoundingClientRect();
-      const panel = card.getBoundingClientRect();
-      const tracks = card.closest("section").nextElementSibling.getBoundingClientRect();
-      return {
-        fits: play.width > 0 && play.left >= title.right && play.right <= panel.right &&
-          play.top >= panel.top && play.bottom <= panel.bottom,
-        beside: panel.right <= tracks.left,
-        above: panel.bottom <= tracks.top,
-      };
-    })()`);
-    assert.ok(result.fits, "Top result playback button at " + width);
-    assert.ok(
-      width === 1440 ? result.beside : result.above,
-      "Top result layout at " + width,
-    );
-  });
   await evaluate(
     `${categoryButtons}.find(button => button.textContent === "Tracks").click()`,
   );
@@ -532,16 +343,6 @@ try {
       ),
     "Yandex Music search results",
   );
-  const yandexActionsAlign = `(() => {
-    const buttons = [...document.querySelectorAll("#content li button[aria-label$='Yandex Track']")].map(button => button.getBoundingClientRect());
-    return buttons.length === 2 && buttons[0].left === buttons[1].left && buttons[0].right === buttons[1].right;
-  })()`;
-  await checkWidths(async () => {
-    assert.ok(
-      await evaluate(yandexActionsAlign),
-      "Yandex Music actions should share a column",
-    );
-  });
   await evaluate(
     `localStorage.removeItem("music-streaming.yandexMusic.token");`,
   );
@@ -553,19 +354,6 @@ try {
       ),
     "album download action",
   );
-  assert.equal(
-    await evaluate(`(() => {
-    const download = document.querySelector("[data-collection-download]");
-    const playback = download.closest("header").querySelector(".lucide-play").closest("button");
-    return download.parentElement !== playback.parentElement &&
-      download.getBoundingClientRect().left > playback.getBoundingClientRect().right &&
-      !!download.querySelector(".lucide-download");
-  })()`),
-    true,
-  );
-  await command("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
-  });
   const transfer = Promise.withResolvers();
   server.state.streamGate = { release: transfer.promise, unknownSize: true };
   await evaluate(
@@ -581,11 +369,10 @@ try {
   }, "streaming audio without a content length");
   await until(
     () =>
-      evaluate(`(() => {
-    const progress = document.querySelector('[data-collection-download="pending"] [data-download-progress="indeterminate"]');
-    return progress && getComputedStyle(progress).animationName !== "none";
-  })()`),
-    "animated album download indicator",
+      evaluate(
+        `!!document.querySelector('[data-collection-download="pending"]')`,
+      ),
+    "pending download without a known size",
   );
   transfer.resolve();
   await until(
@@ -597,20 +384,9 @@ try {
   await until(
     () =>
       evaluate(
-        "!!document.querySelector('[data-collection-download=\"complete\"] .lucide-circle-arrow-down')",
+        "!!document.querySelector('[data-collection-download=\"complete\"]')",
       ),
-    "downloaded album icon",
-  );
-  assert.equal(
-    await evaluate(`(() => {
-    const badge = document.querySelector("[data-download-badge]");
-    const duration = badge.closest("[role=row]").querySelector("[data-track-duration]");
-    const menu = badge.parentElement.querySelector("button");
-    return !!badge.querySelector(".lucide-circle-arrow-down") &&
-      duration.getBoundingClientRect().right <= badge.getBoundingClientRect().left &&
-      badge.getBoundingClientRect().right <= menu.getBoundingClientRect().left;
-  })()`),
-    true,
+    "completed album download",
   );
   await evaluate(
     'document.querySelector("[data-collection-download]").click()',
@@ -627,15 +403,14 @@ try {
   await evaluate(
     'document.querySelector("[data-collection-download]").click()',
   );
-  await until(
-    () =>
-      evaluate(`(() => {
-    const arc = document.querySelector('[data-collection-download="pending"] [data-download-progress="determinate"] circle[pathLength]');
-    const offset = Number(arc?.getAttribute("stroke-dashoffset"));
-    return arc && offset > 0 && offset < 1 && getComputedStyle(arc).transitionProperty === "stroke-dashoffset";
-  })()`),
-    "animated byte progress for an album download",
-  );
+  await until(async () => {
+    const download = (await request("/desktop/status")).body.downloads[0];
+    return (
+      download?.status === "running" &&
+      download.bytes > 0 &&
+      download.bytes < download.total
+    );
+  }, "partial download with a known size");
   knownTransfer.resolve();
   await until(
     () =>

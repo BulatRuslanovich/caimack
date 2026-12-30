@@ -40,8 +40,16 @@ async fn track(db: &PgPool, storage: &Storage, name: &str, title: &str) -> anyho
     sqlx::query("INSERT INTO tracks(id,title,normalized_title,artist_id,duration_seconds,file_path,original_file_name,mime_type,file_size,content_hash,created_at,file_name_verified) VALUES($1,$2,$2,$3,180,$4,$5,'audio/mpeg',$6,$7,now(),true)")
         .bind(id).bind(title).bind(artist).bind(&path).bind(name).bind(size).bind(&hash).execute(db).await?;
     let modified = chrono::DateTime::<chrono::Utc>::from(fs::metadata(storage.resolve(&path)?)?.modified()?);
-    sqlx::query("INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at) VALUES($1,$2,$3,$4,$5,1,now())")
-        .bind(name).bind(size).bind(modified).bind(&hash).bind(id).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status) VALUES($1,$2,$3,$4,$5,1)",
+    )
+    .bind(name)
+    .bind(size)
+    .bind(modified)
+    .bind(&hash)
+    .bind(id)
+    .execute(db)
+    .await?;
     sqlx::query("INSERT INTO track_embeddings(track_id,vector,dimension,model_id,strategy,source_hash,succeeded,analyzed_at) VALUES($1,ARRAY[1.0]::real[],1,'test','test',$2,true,now())")
         .bind(id).bind(&hash).execute(db).await?;
     sqlx::query(
@@ -62,6 +70,19 @@ async fn track(db: &PgPool, storage: &Storage, name: &str, title: &str) -> anyho
 
 async fn path(db: &PgPool, id: Uuid) -> sqlx::Result<String> {
     sqlx::query_scalar("SELECT file_path FROM tracks WHERE id=$1").bind(id).fetch_one(db).await
+}
+
+#[tokio::test]
+async fn releasing_the_library_lock_does_not_wait_for_duplicate_handles() -> anyhow::Result<()> {
+    let (_folder, storage) = folder()?;
+    let guard = lock(&storage).await?.context("initial lock")?;
+    let duplicate = guard.0.try_clone()?;
+    assert!(lock(&storage).await?.is_none());
+    drop(guard);
+    let _next = lock(&storage).await?.context("lock immediately after release")?;
+    drop(duplicate);
+    assert!(lock(&storage).await?.is_none());
+    Ok(())
 }
 
 #[tokio::test]

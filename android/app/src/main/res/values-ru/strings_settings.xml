@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_quality_failed">Не удалось сохранить качество звука. Попробуйте ещё раз.</string>
     <string name="settings_experimental">Эксперименты</string>
     <string name="settings_colorway_new_year">Новый год</string>
     <string name="settings_new_year">Новогодний режим</string>
@@ -25,12 +26,14 @@
     <string name="settings_theme_light">Светлая</string>
     <string name="settings_colorway">Палитра</string>
     <string name="settings_cover_tone">Подсветка от обложек</string>
-    <string name="settings_colorway_coffee">Кофе</string>
+    <string name="settings_colorway_coffee">Эспрессо</string>
     <string name="settings_colorway_graphite">OLED чёрный</string>
     <string name="settings_colorway_midnight">Полночь</string>
     <string name="settings_colorway_plum">Слива и персик</string>
     <string name="settings_colorway_studio">Хвоя и лайм</string>
     <string name="settings_colorway_dodo">Восходящий апельсин</string>
+    <string name="settings_colorway_lagoon">Лагуна</string>
+    <string name="settings_colorway_iris">Ирис</string>
     <string name="settings_colorway_cover">По обложке трека</string>
     <string name="settings_language">Язык</string>
     <string name="settings_tile">Плитка в шторке</string>
@@ -49,6 +52,17 @@
     <string name="settings_equalizer_headroom">Автоматический запас громкости</string>
     <string name="settings_equalizer_headroom_hint">Снижает предусиление при подъёме частот, чтобы уменьшить искажения. Звук может стать тише.</string>
     <string name="settings_equalizer_output">Итоговое предусиление: %1$s дБ</string>
+    <string name="settings_equalizer_spectrum">Спектр</string>
+    <string name="settings_equalizer_before">До</string>
+    <string name="settings_equalizer_after">После</string>
+    <string name="settings_equalizer_off">Выкл.</string>
+    <string name="settings_equalizer_less">Убавить на 0,5 дБ</string>
+    <string name="settings_equalizer_more">Добавить 0,5 дБ</string>
+    <string name="settings_equalizer_zero">Сбросить полосу</string>
+    <string name="settings_equalizer_reserve">Дополнительный запас</string>
+    <string name="settings_equalizer_peak">Максимум полос: %1$s дБ</string>
+    <string name="settings_equalizer_risk">Возможна перегрузка. Уменьшите предусиление или включите автозапас.</string>
+    <string name="settings_equalizer_estimate">Спектр после обработки рассчитан по входному сигналу и настройкам эквалайзера.</string>
     <string name="settings_equalizer_reset">Сбросить эквалайзер</string>
     <string name="settings_equalizer_hz">%1$d Гц</string>
     <string name="settings_equalizer_khz">%1$s кГц</string>
@@ -63,7 +77,7 @@
     <string name="settings_help_coverTone">Добавляет мягкие оттенки обложек карточкам, шапкам коллекций и мини-плееру. У палитры и полноэкранного плеера свои цвета.</string>
     <string name="settings_help_quality">Предпочитаемое качество. При медленном соединении оригинал может временно смениться на AAC. Фактическое качество видно в плеере; скачанные треки играют с устройства.</string>
     <string name="settings_help_smartTransitions">Подбирает переход между треками с учётом их звучания.</string>
-    <string name="settings_help_colorway">Меняет цвета фона, поверхностей и акцентов. Палитра от обложки подбирает цвета панелей и кнопок по текущему треку. Если подходящего оттенка нет, используется Coffee.</string>
+    <string name="settings_help_colorway">Меняет цвета фона, поверхностей и акцентов. Палитра от обложки подбирает цвета панелей и кнопок по текущему треку. Если подходящего оттенка нет, используется «Эспрессо».</string>
     <string name="settings_help_theme">Светлый, тёмный режим или автоматический выбор по системе.</string>
     <string name="settings_help_language">Меняет язык интерфейса.</string>
     <string name="settings_help_normalizeVolume">Уменьшает разницу громкости между треками.</string>

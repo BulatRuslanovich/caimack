@@ -2,28 +2,18 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { readStored, writeStored } from "@/lib/storage";
+import { storedSetting } from "@/lib/storage";
 
-const KEY = "music-streaming.auto-quality";
-const listeners = new Set<() => void>();
+const quality = storedSetting("music-streaming.auto-quality");
+
 export function autoQualityEnabled(): boolean {
-  return readStored(KEY) !== "off";
+  return quality.read() !== "off";
 }
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === KEY || event.key === null) listener();
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
+
 export function setAutoQuality(enabled: boolean): void {
-  writeStored(KEY, enabled ? "on" : "off");
-  for (const listener of listeners) listener();
+  quality.write(enabled ? "on" : "off");
 }
+
 export function useAutoQuality(): boolean {
-  return useSyncExternalStore(subscribe, autoQualityEnabled, () => true);
+  return useSyncExternalStore(quality.subscribe, autoQualityEnabled, () => true);
 }

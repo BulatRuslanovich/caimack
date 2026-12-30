@@ -60,6 +60,7 @@ import app.caimack.api.SearchResults
 import app.caimack.playback.LocalLibrary
 import app.caimack.api.Track
 import app.caimack.audiobooks.AudiobookCatalog
+import app.caimack.playback.PlayerState
 import app.caimack.playback.matchesCollection
 import java.io.IOException
 import kotlinx.coroutines.async
@@ -81,7 +82,6 @@ internal fun HomeScreen(
 ) {
     val container = LocalContainer.current
     val enabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
-    val catalog = browsingAudiobooks()
     val selected = if (category == "audiobooks" && !enabled) "all" else category
     fun select(category: String) {
         onFilterChange(if (category == selected) "all" else category, false)
@@ -126,7 +126,7 @@ internal fun HomeScreen(
     when {
         selected == "audiobooks" -> AudiobookBrowse(downloads, filters)
         selected == "music" && downloads -> DownloadedMusicHome(filters)
-        else -> MusicHome(nav, catalog.takeIf { enabled && selected == "all" }, filters)
+        else -> MusicHome(nav, if (enabled && selected == "all") browsingAudiobooks() else null, filters)
     }
 }
 
@@ -443,14 +443,24 @@ private fun Collage(collage: List<Track>, lead: Track, modifier: Modifier) {
 }
 
 @Composable
+internal fun rememberCollectionActive(collection: List<String>, state: PlayerState, automatic: Set<String>): Boolean {
+    val current = state.current?.id
+    return remember(collection, state.queue, current, automatic) {
+        current != null && (automatic.isNotEmpty() || collection.size == state.queue.size) &&
+            matchesCollection(collection, state.queue.map { it.id }, current, automatic)
+    }
+}
+
+@Composable
 internal fun CollectionPlayButton(trackIds: List<String>, enabled: Boolean = true, size: Dp = 52.dp, iconSize: Dp = 22.dp, downloadedOnly: Boolean = false, onPlay: () -> Unit) {
     val player = LocalContainer.current.player
     val state by player.state.collectAsStateWithLifecycle()
-    val available = LocalAvailableTracks.current
-    val collection = if (LocalOfflineLibrary.current) trackIds.filter { it in available } else trackIds
+    val collection = if (LocalOfflineLibrary.current) {
+        val available = LocalAvailableTracks.current
+        remember(trackIds, available) { trackIds.filter { it in available } }
+    } else trackIds
     val radio = displayedRadio()
-    val active = downloadedOnly == radio.downloadedOnly &&
-        matchesCollection(collection, state.queue.map { it.id }, state.current?.id, radio.notes.keys)
+    val active = downloadedOnly == radio.downloadedOnly && rememberCollectionActive(collection, state, radio.notes.keys)
     CollectionTransportButton(active && state.playing, enabled, size, iconSize) {
         if (active) player.toggle() else onPlay()
     }

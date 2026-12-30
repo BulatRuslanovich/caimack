@@ -98,6 +98,8 @@ async fn the_3d_cache_keeps_unchanged_anchors_and_is_separate_from_2d(db: PgPool
     let first = build(&db, &pool, Arc::clone(&original), MapProjection::ThreeD).await?;
     assert!(flat.z.is_empty());
     assert_eq!(first.z.len(), 40);
+    sqlx::query("INSERT INTO library_map_cache(cache_key,payload) VALUES ('old-model','{}')").execute(&db).await?;
+    super::prune(&db).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM library_map_cache").fetch_one(&db).await?;
     assert_eq!(count, 2);
 

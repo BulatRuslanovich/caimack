@@ -59,6 +59,15 @@ describe("query loading and retained content", () => {
   it("uses the caller's loading geometry while waiting for the first result", () => {
     expect(render({ data: undefined, isPending: true }).markup).toContain("Loading cards");
   });
+  it("announces default loading rows once and respects library density and reduced motion", () => {
+    const result = { isPending: true } as UseQueryResult<string[]>;
+    const markup = renderToStaticMarkup(<Query result={result}>{() => null}</Query>);
+    expect(markup.match(/role="status"/g)).toHaveLength(1);
+    expect(markup).toContain('aria-label="common.loading"');
+    expect(markup).toContain("motion-safe:animate-pulse");
+    expect(markup).toContain("--library-row-padding");
+    expect(markup).toContain("--library-cover-size");
+  });
   it("keeps an empty cached collection distinguishable from a failed refresh", () => {
     const { markup } = render({ data: [], error: new Error("Offline") });
     expect(markup).toContain("Saved music is empty");

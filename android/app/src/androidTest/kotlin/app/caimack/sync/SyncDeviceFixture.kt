@@ -15,12 +15,8 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.UUID
 import kotlinx.coroutines.*
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.Assume.assumeNotNull
@@ -47,17 +43,50 @@ internal class SyncDeviceFixture(
         content()
     }
 
+    var revision = "c1"
+
+    fun statusResponse() = MockResponse.Builder().body(buildJsonObject {
+        put("statusVersion", 1)
+        put("serverId", "sync-server")
+        put("userId", user.id)
+        put("catalogRevision", revision)
+        put("stateRevision", "s1")
+    }.toString()).build()
+
+    fun snapshotResponse(content: JsonObjectBuilder.() -> Unit) = MockResponse.Builder()
+        .addHeader("X-Caimack-Catalog-Revision", revision)
+        .addHeader("X-Caimack-State-Revision", "s1")
+        .body(manifest {
+            put("generatedAt", "2026-01-02T00:00:00Z")
+            put("vectorVersion", "v1")
+            put("recommendationsEnabled", false)
+            for (field in listOf("recent", "savedLibrary", "libraryFolders", "playlists", "artists", "albums", "assets", "genres"))
+                putJsonArray(field) {}
+            for (field in listOf("settings", "libraryOrder", "playlistTracks", "playlistTrackAddedAt", "mixes", "lyrics", "waveforms"))
+                putJsonObject(field) {}
+            putJsonObject("radio") { putJsonArray("tracks") {} }
+            putJsonObject("feed") { putJsonArray("blocks") {} }
+            content()
+        }.toString()).build()
+
     suspend fun restartDownloads() = withContext(Dispatchers.Main) {
         downloads.release()
         downloads = newDownloads()
     }
 }
 
-internal suspend fun withLibrarySync(test: suspend SyncDeviceFixture.() -> Unit) {
+internal enum class SyncRestart { PREPARE, RESTORE }
+
+internal suspend fun withLibrarySync(
+    grantLocal: Boolean = true,
+    restart: SyncRestart? = null,
+    usableSpace: (() -> Long)? = null,
+    test: suspend SyncDeviceFixture.() -> Unit,
+) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val target = instrumentation.targetContext
     check(target.packageName.endsWith(".uitest"))
-    if (Build.VERSION.SDK_INT >= 37) instrumentation.uiAutomation.grantRuntimePermission(target.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
+    if (grantLocal && Build.VERSION.SDK_INT >= 37) instrumentation.uiAutomation.grantRuntimePermission(target.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
     val connectivity = target.getSystemService(ConnectivityManager::class.java)
     @Suppress("DEPRECATION")
     val network = connectivity.allNetworks.firstOrNull { network ->
@@ -68,10 +97,20 @@ internal suspend fun withLibrarySync(test: suspend SyncDeviceFixture.() -> Unit)
     }
     val address = network?.let { connectivity.getLinkProperties(it)?.linkAddresses }
         ?.firstOrNull { it.address is Inet4Address && LocalNetwork.isLocal(it.address) }?.address?.hostAddress
-    assumeNotNull(address)
+    val restoring = restart == SyncRestart.RESTORE
+    if (!restoring) assumeNotNull(address)
 
-    val name = "sync-${UUID.randomUUID()}"
-    val directory = File(target.cacheDir, name).apply { mkdirs() }
+    val name = if (restart != null) "sync-playback-restart" else "sync-${UUID.randomUUID()}"
+    val directory = object : File(target.cacheDir, name) {
+        override fun getUsableSpace() = usableSpace?.invoke() ?: super.getUsableSpace()
+    }
+    fun cleanup() {
+        target.deleteSharedPreferences("$name-library-sync")
+        directory.deleteRecursively()
+    }
+    if (restart == SyncRestart.PREPARE) cleanup()
+    if (restoring) check(directory.isDirectory) { "Run the transfer test with offlinePlayback first" }
+    else check(directory.mkdirs())
     val isolated = object : ContextWrapper(target) {
         override fun getFilesDir() = directory
         override fun getDatabasePath(name: String) = File(directory, name)
@@ -80,19 +119,29 @@ internal suspend fun withLibrarySync(test: suspend SyncDeviceFixture.() -> Unit)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(directory, "server.preferences_pb") }
     val server = Server(prefs)
-    val web = MockWebServer().apply { start(InetAddress.getByName("0.0.0.0"), 0) }
-    server.remember(web.url("/").newBuilder().host(checkNotNull(address)).build().toString())
+    val web = MockWebServer()
+    if (restoring) {
+        server.restore()
+    } else {
+        web.start(InetAddress.getByName("0.0.0.0"), 0)
+        server.remember(web.url("/").newBuilder().host(checkNotNull(address)).build().toString())
+    }
     val fixture = withContext(Dispatchers.Main) { SyncDeviceFixture(isolated, server, web) }
+    var keep = false
     try {
-        fixture.store.configure(fixture.user)
-        fixture.store.enable(true)
+        if (restoring) {
+            fixture.store.session(checkNotNull(fixture.store.offlineUser()))
+        } else {
+            fixture.store.configure(fixture.user)
+            fixture.store.enable(true)
+        }
         fixture.test()
+        keep = restart == SyncRestart.PREPARE
     } finally {
-        fixture.sync.pause()
+        if (!keep) fixture.sync.pause()
         withContext(Dispatchers.Main) { fixture.downloads.release() }
-        web.close()
+        if (!restoring) web.close()
         scope.coroutineContext.job.cancelAndJoin()
-        target.deleteSharedPreferences("$name-library-sync")
-        directory.deleteRecursively()
+        if (!keep) cleanup()
     }
 }

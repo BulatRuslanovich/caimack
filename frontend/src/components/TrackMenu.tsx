@@ -9,6 +9,7 @@ import { EllipsisVerticalIcon } from "lucide-react";
 import { type ReactElement, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Sheet, SheetTrigger } from "./ui/sheet";
 
 import { PlaylistMembershipDialog } from "./PlaylistMembershipDialog";
 import type { ReturnFocus } from "./PlaylistActionDialog";
@@ -111,12 +112,18 @@ export function TrackMenu({
   if (compact) {
     return (
       <>
-        <SheetMenu.Provider value={{ open, onOpenChange }}>
-          <Slot onClick={() => onOpenChange(true)}>{button}</Slot>
+        <Sheet open={open} onOpenChange={onOpenChange}>
+          <SheetTrigger asChild>{button}</SheetTrigger>
           {everOpened && (
-            <TrackMenuBody {...rest} onOpenChange={onOpenChange} openMembership={openMembership} />
+            <SheetMenu.Provider value={{ onOpenChange }}>
+              <TrackMenuBody
+                {...rest}
+                onOpenChange={onOpenChange}
+                openMembership={openMembership}
+              />
+            </SheetMenu.Provider>
           )}
-        </SheetMenu.Provider>
+        </Sheet>
         {membership}
       </>
     );

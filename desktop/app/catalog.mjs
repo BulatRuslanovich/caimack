@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { digest, uuid } from "./storage.mjs";
 import { isTrack } from "./downloads.mjs";
+import { filterCatalog, searchCatalog } from "./catalog-search.mjs";
 
 export const yearRecapPath = "/api/me/year-recap";
 
@@ -16,10 +17,6 @@ const lower = (value) =>
   String(value ?? "")
     .normalize("NFKC")
     .toLocaleLowerCase();
-const includes = (q, ...texts) =>
-  !q || texts.some((text) => lower(text).includes(q));
-const trackMatch = (track, q) =>
-  includes(q, track.title, track.artistName, track.albumTitle, track.genreName);
 const byName = (field) => (a, b) =>
   String(a[field] ?? "").localeCompare(String(b[field] ?? ""));
 const latest = (a, b) =>
@@ -126,7 +123,13 @@ export class Catalog {
     this.db = db;
     this.scope = scope + ":catalog:";
     this.user = user;
-    this.snapshot = db.get(this.scope + "snapshot");
+    try {
+      this.snapshot = db.get(this.scope + "snapshot");
+    } catch (reason) {
+      if (!(reason instanceof SyntaxError)) throw reason;
+      this.snapshot = null;
+    }
+    this.binding = db.get(this.scope + "binding", this.snapshot?.serverId);
     this.projected = null;
   }
 
@@ -139,6 +142,10 @@ export class Catalog {
 
   cached(path) {
     return this.db.get(this.scope + "cache:" + this.cacheKey(path), undefined);
+  }
+
+  get settings() {
+    return this.cached("/api/me/settings") ?? this.snapshot?.settings;
   }
 
   rememberTrack(track) {
@@ -154,8 +161,10 @@ export class Catalog {
       return;
     }
     if (!browse.test(path.split("?")[0])) return;
+    const key = this.scope + "cache:" + this.cacheKey(path);
+    if (path === "/api/me/settings") return this.db.set(key, value);
     this.db.transaction(() => {
-      this.db.set(this.scope + "cache:" + this.cacheKey(path), value);
+      this.db.set(key, value);
       const collect = (part) => {
         if (isTrack(part)) this.rememberTrack(part);
         else if (part && typeof part === "object")
@@ -176,15 +185,20 @@ export class Catalog {
     this.cache(path, await response.json());
   }
 
-  accept(snapshot, acknowledged) {
+  accept(snapshot, acknowledged, pruneKey = null) {
     const oldRevision = this.snapshot?.detailsRevision;
     this.db.transaction(() => {
       this.db.set(this.scope + "snapshot", snapshot);
+      if (snapshot.serverId)
+        this.db.set(this.scope + "binding", snapshot.serverId);
+      if (pruneKey) this.db.set(pruneKey, snapshot.detailsRevision);
+      this.db.deletePrefix(this.scope + "ack:");
       if (oldRevision && oldRevision !== snapshot.detailsRevision)
         this.db.deletePrefix(this.detailPrefix(oldRevision));
       for (const id of acknowledged)
         this.db.delete(this.scope + "outbox:" + id);
     });
+    this.binding = snapshot.serverId ?? this.binding;
     this.snapshot = snapshot;
     this.projected = null;
   }
@@ -205,13 +219,28 @@ export class Catalog {
     return this.db.entries(this.scope + "outbox:").map(([, value]) => value);
   }
 
+  acknowledged() {
+    return this.db.entries(this.scope + "ack:").map(([, id]) => id);
+  }
+
+  acknowledge(ids) {
+    // Keep acknowledged edits projected over the old snapshot until the
+    // authoritative replacement and receipt removal commit together.
+    this.db.transaction(() => {
+      for (const id of ids) this.db.set(this.scope + "ack:" + id, id);
+    });
+  }
+
   rejections() {
     return this.db.entries(this.scope + "rejected:").map(([, value]) => value);
   }
 
   reject(result) {
     this.db.transaction(() => {
-      this.db.set(this.scope + "rejected:" + result.id, result);
+      this.db.set(this.scope + "rejected:" + result.id, {
+        ...result,
+        action: this.db.get(this.scope + "outbox:" + result.id),
+      });
       this.db.delete(this.scope + "outbox:" + result.id);
     });
     this.projected = null;
@@ -790,6 +819,8 @@ export class Catalog {
   }
 
   read(path, params, method, body, ready) {
+    if (path === "/api/me/settings")
+      return method === "GET" ? this.settings : undefined;
     if (method === "POST" && path === yearRecapPath)
       return this.cached(path) ?? { story: null, playlists: [] };
     const view = this.view();
@@ -830,7 +861,6 @@ export class Catalog {
         return details ?? (version ? exact : undefined) ?? { peaks: [] };
       }
     }
-    if (path === "/api/me/settings") return this.snapshot?.settings ?? exact;
     if (path === "/api/config")
       return (
         exact ?? {
@@ -856,20 +886,14 @@ export class Catalog {
     if (path === "/api/search/popular") return exact ?? popularSearch(view);
     if (path === "/api/recommendations/rules") return view.rules;
     if (path === "/api/tracks")
-      return page(
-        trackSort(
-          tracks.filter((track) => trackMatch(track, q)),
-          params,
-        ),
-        params,
-      );
+      return page(trackSort(filterCatalog(view, q, "tracks"), params), params);
     if (path === "/api/tracks/shuffle") {
       const limit = Math.max(
         1,
         Math.min(500, Number(params.get("limit")) || 100),
       );
       const available = trackSort(
-        tracks.filter((track) => ready(track.id) && trackMatch(track, q)),
+        filterCatalog(view, q, "tracks").filter((track) => ready(track.id)),
         params,
       );
       return shuffle(available).slice(0, limit);
@@ -877,12 +901,8 @@ export class Catalog {
     if (path === "/api/albums") {
       const albumArtist = params.get("artistId");
       return page(
-        albums
-          .filter(
-            (album) =>
-              (!albumArtist || album.artistId === albumArtist) &&
-              includes(q, album.title, album.artistName),
-          )
+        filterCatalog(view, q, "albums")
+          .filter((album) => !albumArtist || album.artistId === albumArtist)
           .sort(
             params.get("recentFirst") === "true" ? latest : byName("title"),
           ),
@@ -899,9 +919,7 @@ export class Catalog {
     }
     if (path === "/api/artists")
       return page(
-        artists
-          .filter((artist) => includes(q, artist.name))
-          .sort(byName("name")),
+        filterCatalog(view, q, "artists").sort(byName("name")),
         params,
       );
     if (resource === "artists" && byArtist.has(id)) {
@@ -948,29 +966,12 @@ export class Catalog {
         : (exact ?? { ...playlist, tracks: [] });
     }
     if (resource === "search") {
-      const search = {
-        tracks: () =>
-          tracks.filter((item) => trackMatch(item, q)).sort(byName("title")),
-        artists: () =>
-          artists.filter((item) => includes(q, item.name)).sort(byName("name")),
-        albums: () =>
-          albums
-            .filter((item) => includes(q, item.title, item.artistName))
-            .sort(byName("title")),
-        genres: () =>
-          genres.filter((item) => includes(q, item.name)).sort(byName("name")),
-      };
-      if (own(search, id)) return page(search[id](), params);
       const limit = Math.min(
-        100,
+        50,
         Math.max(1, Number(params.get("limit")) || 12),
       );
-      return Object.fromEntries(
-        Object.entries(search).map(([kind, find]) => [
-          kind,
-          find().slice(0, limit),
-        ]),
-      );
+      const found = searchCatalog(view, q, id, limit);
+      return Array.isArray(found) ? page(found, params) : found;
     }
     if (path === "/api/home/feed")
       return (

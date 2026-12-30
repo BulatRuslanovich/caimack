@@ -330,6 +330,7 @@ impl LibraryScanner {
             tracing::debug!("Music folder scan skipped: another process holds the library lock");
             return Ok(());
         };
+        crate::sync::scan_images(&self.db, &self.storage).await?;
         let exported = crate::metadata_export::recover(&self.db, &self.storage).await?;
         self.update(|p| p.status.exported += exported.exported);
         anyhow::ensure!(exported.problems.is_empty(), "Pending metadata exports must be recovered before scanning");
@@ -660,12 +661,12 @@ impl LibraryScanner {
     ) -> anyhow::Result<()> {
         sqlx::query!(
             "INSERT INTO library_files (path, size_bytes, modified_at, content_hash, track_id, status, problem,
-                                        missing_since, scanned_at, next_attempt_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9)
+                                        missing_since, next_attempt_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8)
              ON CONFLICT (path) DO UPDATE SET
                  size_bytes = EXCLUDED.size_bytes, modified_at = EXCLUDED.modified_at,
                  content_hash = EXCLUDED.content_hash, track_id = EXCLUDED.track_id, status = EXCLUDED.status,
-                 problem = EXCLUDED.problem, missing_since = NULL, scanned_at = EXCLUDED.scanned_at,
+                 problem = EXCLUDED.problem, missing_since = NULL,
                  next_attempt_at = EXCLUDED.next_attempt_at",
             file.path,
             file.size,
@@ -674,7 +675,6 @@ impl LibraryScanner {
             track,
             status as i16,
             problem.map(|reason| reason.to_string().chars().take(300).collect::<String>()),
-            Utc::now(),
             matches!(status, Status::Failed | Status::RetryChange).then(|| Utc::now() + RETRY_DELAY)
         )
         .execute(db)
@@ -1071,9 +1071,15 @@ mod tests {
         let track: Uuid = sqlx::query_scalar("SELECT id FROM tracks").fetch_one(&db).await?;
         sqlx::query("DELETE FROM library_files").execute(&db).await?;
         scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
+        let recovered: Uuid =
+            sqlx::query_scalar("SELECT track_id FROM library_files WHERE path='song.flac'").fetch_one(&db).await?;
+        assert_eq!(recovered, track);
         std::fs::rename(original, library.join("renamed.flac"))?;
-        for _ in 0..2 {
+        for expected_checked in [3, 4] {
             scanner.run(&library, &cancel, ScanTrigger::Automatic).await?;
+            let status = scanner.status(Lang::En).await;
+            assert_eq!(status.checked, expected_checked, "the scan must inspect the renamed file");
+            assert_eq!(status.moved, 1, "the move must be applied exactly once");
             let files: Vec<(Uuid, String, String)> =
                 sqlx::query_as("SELECT t.id,t.file_path,f.path FROM tracks t JOIN library_files f ON f.track_id=t.id")
                     .fetch_all(&db)

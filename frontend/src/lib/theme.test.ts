@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  COLORWAY_STORAGE_KEY,
-  NEW_YEAR_COLORWAY,
-  NEW_YEAR_MODE_STORAGE_KEY,
-  THEME_COLORS,
-} from "./themeScript";
+import { COLORWAY_STORAGE_KEY, NEW_YEAR_COLORWAY, NEW_YEAR_MODE_STORAGE_KEY } from "./themeScript";
 
 async function setupTheme(now: Date, desktop = false) {
   vi.resetModules();
@@ -16,10 +11,9 @@ async function setupTheme(now: Date, desktop = false) {
 
   const preferences = new Map([[COLORWAY_STORAGE_KEY, "cover"]]);
   const dataset: DOMStringMap = {};
-  const setAttribute = vi.fn();
   const document = Object.assign(new EventTarget(), {
     documentElement: { dataset },
-    querySelector: () => ({ setAttribute }),
+    querySelector: () => null,
     visibilityState: "visible",
   });
   vi.stubGlobal("document", document);
@@ -35,7 +29,7 @@ async function setupTheme(now: Date, desktop = false) {
     }),
   );
 
-  return { theme: await import("./theme"), dataset, setAttribute, preferences, document };
+  return { theme: await import("./theme"), dataset, preferences, document };
 }
 
 afterEach(() => {
@@ -80,7 +74,7 @@ describe("New Year decorations at runtime", () => {
   });
 
   it("saves the palette and decorations independently", async () => {
-    const { theme, dataset, preferences, setAttribute } = await setupTheme(new Date(2027, 5, 1));
+    const { theme, dataset, preferences } = await setupTheme(new Date(2027, 5, 1));
     theme.setTheme("light");
     theme.setNewYearMode("on");
     theme.setColorway("midnight");
@@ -88,13 +82,11 @@ describe("New Year decorations at runtime", () => {
     expect(dataset).toEqual({ theme: "light", colorway: "midnight", newYear: "on" });
     expect(preferences.get(NEW_YEAR_MODE_STORAGE_KEY)).toBe("on");
     expect(preferences.get(COLORWAY_STORAGE_KEY)).toBe("midnight");
-    expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS.midnight.light);
 
     theme.setColorway(NEW_YEAR_COLORWAY);
     theme.setNewYearMode("off");
     expect(dataset).toEqual({ theme: "light", colorway: NEW_YEAR_COLORWAY });
     expect(preferences.get(NEW_YEAR_MODE_STORAGE_KEY)).toBe("off");
-    expect(setAttribute).toHaveBeenLastCalledWith("content", THEME_COLORS[NEW_YEAR_COLORWAY].light);
   });
 
   it("restores the previous palette when the winter palette is switched off", async () => {

@@ -22,39 +22,13 @@ const track = (id: string) => ({
   artistId: "artist",
   artistName: "Name",
   durationSeconds: 30,
+  originalFileName: id + ".mp3",
+  isFavorite: false,
+  hasCover: false,
+  hasLyrics: false,
+  createdAt: "2026-01-01T00:00:00Z",
 });
 const read = () => createSessionWriter("alice").restore();
-
-it.each([
-  { queue: [null], index: 0 },
-  { queue: [track("a")], index: 0.5 },
-  { queue: [track("a")], index: 1 },
-  { queue: [{ id: "a" }], index: 0 },
-  { queue: [track("a"), { ...track("b"), artists: [null] }], index: 0 },
-])("drops malformed legacy queues but retains independent preferences %#", async (invalid) => {
-  const data = JSON.stringify({
-    ...invalid,
-    volume: 0.4,
-    muted: true,
-    position: 23,
-    repeat: "all",
-  });
-  vi.stubGlobal("window", {
-    localStorage: {
-      getItem: (key: string) => (key.endsWith(":alice") ? data : null),
-      removeItem: vi.fn(),
-      setItem: vi.fn(),
-    },
-  });
-  expect(await read()).toMatchObject({
-    queue: [],
-    index: -1,
-    position: 0,
-    volume: 0.4,
-    muted: true,
-    repeat: "all",
-  });
-});
 
 it("validates stored chunks, time and gain independently", async () => {
   await sharedStorage();
@@ -77,30 +51,14 @@ it("rejects malformed entries before API lists reach playback", () => {
   expect(() => checkedTracks([{ ...track("a"), durationSeconds: NaN } as never])).toThrow();
 });
 
-it("does not restore another user's queue or the legacy shared queue", async () => {
-  const privateQueue = JSON.stringify({ queue: [track("private-alice-track")], index: 0 });
-  const data = new Map([
-    ["music-streaming.player", privateQueue],
-    ["music-streaming.player:alice", privateQueue],
-  ]);
-  vi.stubGlobal("window", {
-    localStorage: {
-      getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => data.set(key, value),
-      removeItem: (key: string) => data.delete(key),
-    },
-  });
-
+it("keeps playback queues separate by account", async () => {
+  await sharedStorage();
   expect(await createSessionWriter("bob").restore()).toBeNull();
-  expect((await read())?.queue[0].id).toBe("private-alice-track");
-  expect(data.has("music-streaming.player")).toBe(false);
-  expect(data.has("music-streaming.player:alice")).toBe(false);
-  expect((await read())?.queue[0].id).toBe("private-alice-track");
-  expect(await createSessionWriter("bob").restore()).toBeNull();
+  expect((await read())?.queue[0].id).toBe("a");
 });
 
 async function sharedStorage() {
-  const data = new Map([["music-streaming.player:alice", JSON.stringify({ queue: [track("a")] })]]);
+  const data = new Map<string, string>();
   vi.stubGlobal("window", {
     localStorage: {
       getItem: (key: string) => data.get(key) ?? null,
@@ -109,6 +67,22 @@ async function sharedStorage() {
     },
   });
   vi.stubGlobal("navigator", {});
+  await createSessionWriter("alice").save(
+    {
+      queue: queueEntries([track("a")]),
+      index: 0,
+      position: 0,
+      volume: 1,
+      muted: false,
+      shuffle: false,
+      repeat: "off",
+      crossfade: 0,
+      smartTransitions: true,
+      normalizeVolume: false,
+      autoplay: true,
+    },
+    "claim",
+  );
   return (await read())!;
 }
 
@@ -284,29 +258,13 @@ it("rolls back a partially written queue on quota failure and warns once", async
   expect(await read()).toMatchObject({ queue: [{ id: "a" }], position: 27 });
 });
 
-it("keeps the legacy queue and matching checkpoint if IndexedDB is unavailable", async () => {
-  const value = JSON.stringify({ queue: [track("legacy")], owner: "first", revision: 5 });
-  const data = new Map([
-    ["music-streaming.player:alice", value],
-    [
-      "music-streaming.player:alice:position",
-      JSON.stringify({ owner: "first", revision: 5, position: 23 }),
-    ],
-  ]);
-  vi.stubGlobal("window", {
-    localStorage: {
-      getItem: (key: string) => data.get(key),
-      removeItem: (key: string) => data.delete(key),
-    },
-  });
+it("warns once when IndexedDB is unavailable", async () => {
   vi.stubGlobal("indexedDB", undefined);
   const warn = vi.fn();
   const writer = createSessionWriter("alice", warn);
-  const snapshot = (await writer.restore())!;
-  expect(snapshot.position).toBe(23);
-  await writer.save(snapshot, "claim");
-  expect(warn).toHaveBeenCalledTimes(1);
-  expect(data.get("music-streaming.player:alice")).toBe(value);
+  expect(await writer.restore()).toBeNull();
+  expect(await writer.restore()).toBeNull();
+  expect(warn).toHaveBeenCalledOnce();
 });
 
 it("retains the previous queue if the transaction aborts before the cursor commits", async () => {
@@ -326,35 +284,4 @@ it("retains the previous queue if the transaction aborts before the cursor commi
   await writer.save({ ...snapshot, queue: [], index: -1 }, "claim");
   expect(warn).toHaveBeenCalledTimes(1);
   expect(await read()).toMatchObject({ queue: [{ id: "a" }], index: 0 });
-});
-
-it("retains the old local snapshot until migration commits", async () => {
-  const legacy = JSON.stringify({ queue: [track("a")], owner: "legacy", revision: 1 });
-  const data = new Map([
-    ["music-streaming.player:alice", legacy],
-    [
-      "music-streaming.player:alice:position",
-      JSON.stringify({ owner: "legacy", revision: 1, position: 47 }),
-    ],
-  ]);
-  vi.stubGlobal("window", {
-    localStorage: {
-      getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => data.set(key, value),
-      removeItem: (key: string) => data.delete(key),
-    },
-  });
-  const warn = vi.fn();
-  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
-    throw new DOMException("full", "QuotaExceededError");
-  });
-  const writer = createSessionWriter("alice", warn);
-  const restored = (await writer.restore())!;
-  expect(restored.position).toBe(47);
-  expect(warn).toHaveBeenCalledOnce();
-  await writer.save({ ...restored, volume: 0.3 }, "update", ["volume"]);
-  expect(data.get("music-streaming.player:alice")).toBe(legacy);
-  expect(await read()).toMatchObject({ queue: [{ id: "a" }], position: 47 });
-  expect(data.has("music-streaming.player:alice")).toBe(false);
-  expect((await read())?.position).toBe(47);
 });

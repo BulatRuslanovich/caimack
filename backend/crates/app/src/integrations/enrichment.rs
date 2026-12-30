@@ -17,6 +17,7 @@ use crate::catalog::lyrics::LyricsSource;
 use crate::catalog::tags;
 use crate::covers;
 use crate::storage::{ARTIST_IMAGE_DIRECTORY, COVER_DIRECTORY, CoverSize, Storage};
+use crate::upload::cover::PreparedCover;
 
 const CAPACITY: usize = 2048;
 const ARTIST_PAUSE: Duration = Duration::from_secs(2);
@@ -146,18 +147,13 @@ impl Enrichment {
             }
             return Ok(Outcome::Skipped);
         }
-        let path = self.storage.save_renditions(COVER_DIRECTORY, Uuid::now_v7(), &set).await?;
-        let result: anyhow::Result<()> = async {
-            sqlx::query!("UPDATE albums SET cover_path = $2 WHERE id = $1", album, path).execute(&mut *tx).await?;
-            sqlx::query!("UPDATE tracks SET album_id = $2 WHERE id = $1", track, album).execute(&mut *tx).await?;
-            tx.commit().await?;
-            Ok(())
-        }
-        .await;
-        if let Err(error) = result {
-            self.storage.delete_cover(&path).await;
-            return Err(error);
-        }
+        let mut artwork = PreparedCover::save(&self.storage, COVER_DIRECTORY, &set).await?;
+        sqlx::query!("UPDATE albums SET cover_path = $2 WHERE id = $1", album, artwork.path())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!("UPDATE tracks SET album_id = $2 WHERE id = $1", track, album).execute(&mut *tx).await?;
+        artwork.publish(&mut tx).await?;
+        tx.commit().await?;
         Ok(Outcome::Saved)
     }
 
@@ -174,28 +170,23 @@ impl Enrichment {
             return Ok(Outcome::NotFound);
         }
         let set = covers::renditions(bytes).await?;
-        let path = self.storage.save_renditions(ARTIST_IMAGE_DIRECTORY, Uuid::now_v7(), &set).await?;
-
+        let mut artwork = PreparedCover::save(&self.storage, ARTIST_IMAGE_DIRECTORY, &set).await?;
+        let mut tx = self.db.begin().await?;
         let updated = sqlx::query(
             "UPDATE artists SET image_path=$2 WHERE id=$1 AND image_path IS NOT DISTINCT FROM $3 AND name=$4",
         )
         .bind(artist)
-        .bind(&path)
+        .bind(artwork.path())
         .bind(&row.image_path)
         .bind(&row.name)
-        .execute(&self.db)
-        .await;
-        match updated {
-            Ok(done) if done.rows_affected() == 1 => Ok(Outcome::Saved),
-            Ok(_) => {
-                self.storage.delete_cover(&path).await;
-                Ok(Outcome::Skipped)
-            }
-            Err(error) => {
-                self.storage.delete_cover(&path).await;
-                Err(error.into())
-            }
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Ok(Outcome::Skipped);
         }
+        artwork.publish(&mut tx).await?;
+        tx.commit().await?;
+        Ok(Outcome::Saved)
     }
 
     async fn lyrics(&self, track: Uuid) -> anyhow::Result<Outcome> {

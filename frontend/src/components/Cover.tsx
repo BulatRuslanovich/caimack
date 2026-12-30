@@ -72,7 +72,10 @@ export function Cover({
   const loaded = source !== null && loadedSource === source;
 
   const attach = useCallback((image: HTMLImageElement | null) => {
-    if (image?.complete) setLoadedSource(image.getAttribute("src"));
+    if (!image?.complete) return;
+    const src = image.getAttribute("src");
+    if (image.naturalWidth > 0) setLoadedSource(src);
+    else setFailedSource(src);
   }, []);
 
   const style = {
@@ -102,6 +105,7 @@ export function Cover({
             />
           )}
           <img
+            key={source}
             ref={attach}
             src={source!}
             srcSet={srcSet ?? undefined}
@@ -113,7 +117,7 @@ export function Cover({
             onError={() => setFailedSource(source)}
             className={cn(
               "relative size-full object-cover",
-              "[transition:opacity_300ms_var(--ease),scale_150ms_var(--ease)]",
+              "motion-safe:[transition:opacity_300ms_var(--ease),scale_150ms_var(--ease)]",
               loaded ? "opacity-100" : "opacity-0",
             )}
           />
@@ -180,7 +184,7 @@ export function TrackCover({
       albumId={track.albumId}
       trackId={track.id}
       hasCover={track.hasCover}
-      name={track.albumTitle ?? track.title}
+      name={track.albumTitle?.trim() || track.title}
       {...look}
     />
   );

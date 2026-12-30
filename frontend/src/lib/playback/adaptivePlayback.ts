@@ -45,13 +45,13 @@ function manifestStatus(details?: XMLHttpRequest | Response | null): string | nu
 
 export const STREAM_CHANGE = "streamchange";
 
-type HlsModule = typeof import("hls.js");
+type HlsModule = typeof import("hls.js/light");
 
 let hlsLoading: Promise<HlsModule | null> | null = null;
 let sessionAwareLoader: HlsConfig["loader"] | null = null;
 
 function loadHls(): Promise<HlsModule | null> {
-  hlsLoading ??= import("hls.js")
+  hlsLoading ??= import("hls.js/light")
     .then((module) => {
       sessionAwareLoader = createSessionAwareLoader(module.default.DefaultConfig.loader);
       return module;

@@ -3,14 +3,15 @@ import { expect, it, vi } from "vitest";
 import { autoQualityEnabled, setAutoQuality } from "./autoQuality";
 import { sourceKeyOf } from "./audioSource";
 import { mediaUrl } from "@/lib/media";
-vi.mock("@/lib/storage", () => {
+
+it("persists opting out and back in", ({ onTestFinished }) => {
   const data = new Map<string, string>();
-  return {
-    readStored: (key: string) => data.get(key) ?? null,
-    writeStored: (key: string, value: string) => data.set(key, value),
-  };
-});
-it("persists opting out and back in", () => {
+  vi.stubGlobal("window", {
+    localStorage: { getItem: data.get.bind(data), setItem: data.set.bind(data) },
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   expect(autoQualityEnabled()).toBe(true);
   setAutoQuality(false);
   expect(autoQualityEnabled()).toBe(false);

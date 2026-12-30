@@ -429,7 +429,7 @@ async fn ensure_playlist(
         .execute(&mut *tx)
         .await?;
     playlists::add_tracks_to_row(&mut tx, id, tracks, at, true).await?;
-    cover.persist();
+    cover.publish(&mut tx).await?;
     tx.commit().await?;
     Ok(())
 }

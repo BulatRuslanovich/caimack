@@ -4,8 +4,7 @@
 
 import { SkipForwardIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { DeferredAudiobookFullPlayer } from "@/components/FullPlayerLoader";
-import { Player } from "@/components/Player";
+import { AudiobookFullScreenPlayer } from "./AudiobookFullScreenPlayer";
 import { PlayerBar } from "@/components/PlayerBar";
 import { PlayPauseButton } from "@/components/PlayPauseButton";
 import { PrefetchLink } from "@/components/PrefetchLink";
@@ -14,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useAudiobookClock, useAudiobooks, useBookVolume } from "@/contexts/AudiobookContext";
 import { PlaybackDevices } from "../PlaybackDevices";
 import { useT } from "@/contexts/I18nContext";
+import { bindMediaSessionActions } from "@/lib/playback/useMediaSession";
 import { isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { AudiobookCover, useAudiobookArtwork } from "./AudiobookViews";
 import { audiobookHref, type Audiobook } from "@/lib/audiobooks";
@@ -25,12 +25,7 @@ import {
   BOOK_SKIP_MS,
 } from "./AudiobookControls";
 
-export function PlaybackFooter() {
-  const { player } = useAudiobooks();
-  return player.active ? <AudiobookPlayer book={player.active.book} /> : <Player />;
-}
-
-function AudiobookPlayer({ book }: { book: Audiobook }) {
+export function AudiobookPlayer({ book }: { book: Audiobook }) {
   const t = useT();
   const { player } = useAudiobooks();
   const artwork = useAudiobookArtwork(book);
@@ -118,7 +113,7 @@ function AudiobookPlayer({ book }: { book: Audiobook }) {
           </div>
         }
         expandedPlayer={(onClose, restoreFocus) => (
-          <DeferredAudiobookFullPlayer
+          <AudiobookFullScreenPlayer
             artwork={artwork}
             onClose={onClose}
             restoreFocus={restoreFocus}
@@ -194,7 +189,7 @@ function AudiobookPlatform({
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+    return bindMediaSessionActions([
       ["play", () => !last.current.playing && last.current.toggle()],
       ["pause", () => last.current.playing && last.current.toggle()],
       ["stop", () => last.current.close()],
@@ -203,21 +198,7 @@ function AudiobookPlatform({
       ["seekto", ({ seekTime }) => seekTime !== undefined && last.current.seek(seekTime * 1000)],
       ["seekbackward", ({ seekOffset = 15 }) => last.current.skip(-seekOffset * 1000)],
       ["seekforward", ({ seekOffset = 15 }) => last.current.skip(seekOffset * 1000)],
-    ];
-
-    for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {}
-    }
-
-    return () => {
-      for (const [action] of handlers) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {}
-      }
-    };
+    ]);
   }, []);
 
   useEffect(() => {

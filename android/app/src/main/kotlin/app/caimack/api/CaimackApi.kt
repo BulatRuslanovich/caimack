@@ -94,9 +94,6 @@ interface CaimackApi {
     @POST("api/history")
     suspend fun recordPlay(@Body entry: HistoryEntryRequest)
 
-    @PUT("api/playback/state")
-    suspend fun reportPlayback(@Body report: PlaybackStateReport): Response<Unit>
-
     @POST("api/recommendations/radio")
     suspend fun radio(@Body request: RadioRequest): RadioBatch
 
@@ -114,7 +111,7 @@ interface CaimackApi {
     suspend fun settings(): UserSettings
 
     @PUT("api/me/settings")
-    suspend fun updateSettings(@Body changes: SettingsChanges): UserSettings
+    suspend fun updateSettings(@Body changes: UserSettings): UserSettings
 
     @GET("api/home/feed")
     suspend fun homeFeed(@Query("sectionSize") sectionSize: Int = 12): HomeFeed
@@ -124,9 +121,6 @@ interface CaimackApi {
 
     @GET("api/tracks")
     suspend fun tracks(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Query("sort") sort: String = "Title", @Query("q") query: String? = null): Paged<Track>
-
-    @GET("api/tracks/shuffle")
-    suspend fun shuffleTracks(@Query("q") query: String? = null): List<Track>
 
     @GET("api/albums")
     suspend fun albums(@Query("page") page: Int, @Query("pageSize") pageSize: Int, @Query("q") query: String? = null): Paged<Album>
@@ -224,10 +218,4 @@ interface CaimackApi {
 
     @GET("api/search/tracks")
     suspend fun searchTracks(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Track>
-
-    @GET("api/search/albums")
-    suspend fun searchAlbums(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Album>
-
-    @GET("api/search/artists")
-    suspend fun searchArtists(@Query("q") query: String, @Query("page") page: Int, @Query("pageSize") pageSize: Int): Paged<Artist>
 }

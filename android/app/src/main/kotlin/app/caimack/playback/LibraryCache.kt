@@ -22,6 +22,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
     private val edits: (String) -> List<SyncAction> = { emptyList() },
     private val confirmed: (String) -> List<SyncAction> = { emptyList() },
     private val observed: (String, Set<String>) -> Unit = { _, _ -> },
+    private val favoriteIds: () -> Set<String>? = { null },
     private val localVersion: () -> Any? = { null },
     private val probeConnection: () -> Unit = {}) {
     val offline = MutableStateFlow(true)
@@ -56,13 +57,6 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                 else file.delete()
             }
             trim(key)
-            // Migrate the previous single-file cache once; subsequent writes touch one response.
-            val legacy = File(directory, sha256(key) + ".json")
-            if (legacy.isFile) {
-                val old = runCatching { json.parseToJsonElement(legacy.readText()).jsonObject }.getOrNull()
-                old?.forEach { (path, value) -> if (path !in responses) save(key, path, value) }
-                legacy.delete()
-            }
             touch(key)
             pruneAccounts(key)
         }
@@ -73,13 +67,14 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         val version = localVersion()
         val actions = edits(key)
         catalog?.let { if (it.version == version && it.actions == actions) return it.data }
-        val data = merge(local(), responses.mapValues { it.value.value }, actions)
+        val data = merge(local(), responses.mapValues { it.value.value }, actions, favoriteIds())
         if (version != null) catalog = CatalogView(version, actions, data)
         return data
     }
 
-    @Synchronized private fun remember(key: String, path: String, value: JsonElement) {
+    @Synchronized private fun remember(key: String, path: String, value: JsonElement, settings: Boolean) {
         load(key)
+        if (settings && responses[path]?.value == value) return
         save(key, path, value)
         touch(key)
     }
@@ -160,10 +155,17 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                 if (available) offline.value = false else disconnected()
             }
         }
-        val readable = request.method == "GET" && cacheable(path) && key != null
+        val settings = path == "me/settings" && key != null
+        val readable = request.method == "GET" && key != null && cacheable(path)
+        val settingsRead = settings && request.method == "GET"
+        fun cacheKey() = request.url.encodedPath + "?" + request.url.encodedQuery.orEmpty()
         fun fallback(): Response? {
-            if (!readable || identity() != key || request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly) return null
-            val result = OfflineCatalog.read(path, request.url, buildJsonObject {}, catalog(key)) ?: return null
+            if (key == null || (!readable && !settingsRead) || identity() != key || request.tag(CatalogRead::class.java) == CatalogRead.NetworkOnly) return null
+            val result = if (settings) synchronized(this@LibraryCache) {
+                load(key)
+                responses[cacheKey()]?.value?.let { OfflineCatalog.Result(it) }
+            } else OfflineCatalog.read(path, request.url, buildJsonObject {}, catalog(key))
+            if (result == null) return null
             if (identity() != key) return null
             return OfflineCatalog.response(request, result)
         }
@@ -178,15 +180,15 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
         try {
             val sent = if (readable) confirmed(key) else emptyList()
             val response = chain.proceed(request)
-            if (response.code >= 500 && readable) {
-                publish(false)
+            if (response.code >= 500 && (readable || settingsRead)) {
+                if (readable) publish(false)
                 fallback()?.let { response.close(); return@Interceptor it }
             }
             if (response.isSuccessful) {
-                if (readable) {
+                if (readable || settings) {
                     val value = runCatching { json.parseToJsonElement(response.peekBody(16L * 1024 * 1024).string()) }.getOrNull()
                     if (value != null && identity() == key) runCatching {
-                        remember(key, request.url.encodedPath + "?" + request.url.encodedQuery.orEmpty(), value)
+                        remember(key, cacheKey(), value, settings)
                         if (sent.isNotEmpty()) {
                             val trackIds = trackIds(value)
                             val firstHistoryPage = path == "history/recent" &&
@@ -231,7 +233,7 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
 
         private val collectionPath = Regex("(tracks|albums|artists|playlists)(/[^/]+)?(/top-tracks)?|genres/[^/]+/tracks")
 
-        fun merge(local: JsonObject, responses: Map<String, JsonElement>, edits: List<SyncAction> = emptyList()): JsonObject {
+        fun merge(local: JsonObject, responses: Map<String, JsonElement>, edits: List<SyncAction> = emptyList(), favoriteIds: Set<String>? = null): JsonObject {
             fun rows(value: JsonElement?): List<JsonObject> = when (value) {
                 is JsonArray -> value.mapNotNull { it as? JsonObject }
                 is JsonObject -> rows(value["items"])
@@ -330,6 +332,12 @@ class LibraryCache(private val directory: File, private val identity: () -> Stri
                         listOf("trackCount", "durationSeconds").forEach { key -> item[key]?.let { put(key, it) } }
                     })
                 }
+            }
+            // The page cache is bounded. An automatic copy pinned by a full
+            // favorites download can predate the like and its cached page.
+            if (favoriteIds != null) tracks.replaceAll { id, track ->
+                val liked = JsonPrimitive(id in favoriteIds)
+                if (track["isFavorite"] == liked) track else JsonObject(track + ("isFavorite" to liked))
             }
             val mergedSaved = rows(saved ?: local["savedLibrary"]).distinctBy { it["kind"] to it["id"] }
             return OfflineCatalog.view(JsonObject(local + mapOf(

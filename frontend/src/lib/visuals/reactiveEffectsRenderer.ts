@@ -12,7 +12,7 @@ import { createCanvasEffectsRenderer } from "./canvasEffectsRenderer";
 import { fragment, vertex } from "./effectShaders";
 import { softBand } from "./softBand";
 
-export interface EffectFrame extends AudioMotionFrame {
+interface EffectFrame extends AudioMotionFrame {
   effect: ReactivePlayerEffect;
   delta: number;
   intensity: number;

@@ -4,7 +4,7 @@
 
 import { cn } from "@/lib/cn";
 import type { Track } from "@/lib/types";
-import { usePlayback } from "@/lib/playback/usePlayback";
+import { useCollectionPlayback } from "@/lib/playback/usePlayback";
 import type { PlaybackCollection } from "@/lib/playback/playerTypes";
 import { useT } from "@/contexts/I18nContext";
 import { Button } from "./ui/button";
@@ -24,9 +24,9 @@ export function PlayAllButton({
   collection?: PlaybackCollection;
 }) {
   const t = useT();
-  const { isPlaying, playSet, setIsOnAir } = usePlayback(collection);
+  const { isPlaying, playSet, isCurrentCollection } = useCollectionPlayback(collection);
 
-  const playing = setIsOnAir(tracks) && isPlaying;
+  const playing = isCurrentCollection(tracks) && isPlaying;
 
   return (
     <Button

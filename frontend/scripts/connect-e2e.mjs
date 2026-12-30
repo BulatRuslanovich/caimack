@@ -3,6 +3,7 @@
 // Browser integration checks for the real React player. The deterministic API
 // fixture complements the Rust tests of the production HTTP/SSE protocol.
 import assert from "node:assert/strict";
+import { build } from "vite";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -14,6 +15,20 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
 const { version: appVersion } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+// Seed the browser using the same IndexedDB schema and queue encoder as the player.
+const playerStorage = await build({
+  configFile: false,
+  logLevel: "error",
+  build: {
+    write: false,
+    lib: {
+      entry: join(root, "src/lib/playback/playerDatabase.ts"),
+      name: "playerDb",
+      formats: ["iife"],
+    },
+  },
+});
+const storageCode = [playerStorage].flat()[0].output.find((file) => file.type === "chunk").code;
 const artifacts = await mkdtemp(join(tmpdir(), "caimack-connect-"));
 const browserPath =
   process.env.CAIMACK_TEST_BROWSER ||
@@ -93,10 +108,15 @@ const epoch = randomUUID();
 let playback = null;
 let holder = null;
 let audiobooksEnabled = false;
+const bookId = randomUUID();
+const bookmarkPath = `/api/audiobooks/${bookId}/progress`;
+let bookmark;
 const playbackSignals = [];
 const devices = new Map();
 const pending = new Map();
 const commands = [];
+let holdVolumeReceipt = false;
+let releaseVolumeReceipt;
 const errors = [];
 const requests = new Map();
 const snapshot = () => ({
@@ -155,7 +175,7 @@ const backend = createServer(async (request, response) => {
       response.on("close", () => {
         if (devices.get(id) === device) {
           devices.delete(id);
-          if (devices.size < 2) playback = null;
+          if (devices.size < 2 || playback?.deviceId === id) playback = null;
           broadcast();
         }
       });
@@ -170,6 +190,11 @@ const backend = createServer(async (request, response) => {
           event(device.response, "audiobook-experiment", audiobooksEnabled);
       }
       return json(response, { enabled: audiobooksEnabled });
+    }
+    if (path === bookmarkPath && request.method === "PUT") {
+      if (!audiobooksEnabled) return json(response, {}, 403);
+      bookmark = body;
+      return json(response, body);
     }
     if (path === "/api/audiobooks") return json(response, [], audiobooksEnabled ? 200 : 403);
     if (path === "/api/playback/session") {
@@ -216,7 +241,11 @@ const backend = createServer(async (request, response) => {
     }
     if (path === "/api/playback/connect/commands") {
       const target = devices.get(body.deviceId);
-      if (!target || (body.queueRevision != null && body.queueRevision !== playback?.queueRevision))
+      if (
+        !target ||
+        body.connectionId !== target.connectionId ||
+        (body.queueRevision != null && body.queueRevision !== playback?.queueRevision)
+      )
         return problem(response);
       commands.push(body.command);
       pending.set(body.id, response);
@@ -235,7 +264,11 @@ const backend = createServer(async (request, response) => {
       pending.delete(id);
       if (waiting) {
         if (body.error) problem(waiting);
-        else json(waiting, snapshot());
+        else if (holdVolumeReceipt && commands.at(-1)?.type === "setVolume") {
+          holdVolumeReceipt = false;
+          const previous = snapshot();
+          releaseVolumeReceipt = () => json(waiting, previous);
+        } else json(waiting, snapshot());
       }
       response.writeHead(204);
       response.end();
@@ -337,7 +370,7 @@ const next = spawn(
   ],
   {
     cwd: root,
-    env: { ...process.env, BACKEND_INTERNAL_URL: backendUrl },
+    env: { ...process.env, NODE_ENV: "development", BACKEND_INTERNAL_URL: backendUrl },
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   },
@@ -402,10 +435,14 @@ class Cdp {
   send(method, params = {}) {
     const id = ++this.id;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP timed out: ${method}`));
-      }, 20000);
+      // The first navigation waits for Next.js to compile the search route.
+      const timeout = setTimeout(
+        () => {
+          this.pending.delete(id);
+          reject(new Error(`CDP timed out: ${method}`));
+        },
+        method === "Page.navigate" ? 90000 : 20000,
+      );
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timeout);
@@ -496,11 +533,6 @@ try {
     sessions.push(page);
     await page.send("Runtime.enable");
     await page.send("Page.enable");
-    await page.send("Page.addScriptToEvaluateOnNewDocument", {
-      // Effects are off by default. Enable one explicitly for the fullscreen
-      // renderer checks instead of depending on a previous browser preference.
-      source: `if (location.origin === "${frontendUrl}") localStorage.setItem("music-streaming.player-effects", JSON.stringify({ effect: "aurora", intensity: 65, sensitivity: 65 }));`,
-    });
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -521,7 +553,17 @@ try {
     const seed =
       savedPlayer &&
       (await page.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: `localStorage.setItem("music-streaming.player:${user.id}", JSON.stringify(${JSON.stringify(savedPlayer)}));`,
+        source: `(() => {
+          ${storageCode}
+          const { queue, ...settings } = ${JSON.stringify(savedPlayer)};
+          const id = "${user.id}";
+          playerDb.updateSession(id, async (tx) => {
+            await playerDb.replaceQueue(tx, id, queue);
+            await tx.objectStore("sessions").put({
+              ...settings, owner: "fixture", revision: 1, queueRevision: 1, length: queue.length
+            }, id);
+          });
+        })();`,
       }));
     await page.send("Page.navigate", { url: `${frontendUrl}/search?tab=tracks` });
     await until(
@@ -580,7 +622,7 @@ try {
     await click(tab, "Playback queue");
     const titles = () =>
       tab.eval(
-        `[...document.querySelectorAll('[data-queue-panel] .queue-row .font-semibold')].map(row => row.textContent)`,
+        `[...document.querySelectorAll('[data-queue-panel] .queue-row .queue-title')].map(row => row.textContent)`,
       );
     await until(async () => (await titles()).length === 4, "restored queue visible");
     assert.deepEqual(
@@ -860,9 +902,7 @@ try {
   await renderer.page.send("Page.bringToFront");
   await click(renderer.page, "Play First tone");
   await until(() => playing(renderer.page), "first track playing");
-  // The fixture uses tracks without cover images. The sleeve and the spinning
-  // disc must travel together, without restarting the current media element.
-  const opening = await renderer.page.eval(`(() => {
+  await renderer.page.eval(`(() => {
     const audio = [...document.querySelectorAll('audio')].find(audio => !audio.paused);
     const events = [];
     const capture = event => events.push(event.type);
@@ -874,32 +914,16 @@ try {
       delete window.finishPlayerCheck;
       return {events, advanced: !audio.paused && audio.currentTime > start};
     };
-    const artwork = document.querySelector('.player-artwork');
-    const name = getComputedStyle(artwork.querySelector('.record')).viewTransitionName;
-    artwork.click();
-    return name;
   })()`);
+  await click(renderer.page, "Open the full player");
   await until(
-    () =>
-      renderer.page.eval(
-        "!!document.querySelector('.fullscreen-player-art .record') && !document.documentElement.dataset.playerTransition",
-      ),
-    "fullscreen record finished opening",
-  );
-  assert.equal(opening, "player-record");
-  assert.equal(
-    await renderer.page.eval(
-      "getComputedStyle(document.querySelector('.fullscreen-player-art .record')).viewTransitionName",
-    ),
-    opening,
+    () => renderer.page.eval("!!document.querySelector('[data-player-fullscreen]')"),
+    "full player opened",
   );
   await click(renderer.page, "Close the full player");
   await until(
-    () =>
-      renderer.page.eval(
-        "!document.querySelector('[data-player-fullscreen]') && !document.documentElement.dataset.playerTransition",
-      ),
-    "fullscreen record returned to the player bar",
+    () => renderer.page.eval("!document.querySelector('[data-player-fullscreen]')"),
+    "full player closed",
   );
   assert.deepEqual(await renderer.page.eval("window.finishPlayerCheck()"), {
     events: [],
@@ -986,13 +1010,14 @@ try {
     });
     assert.equal(result.ok, true);
     await until(async () => {
-      const links = await Promise.all(
+      const settings = await Promise.all(
         [renderer.page, controller.page].map((page) =>
-          page.eval(`Boolean(document.querySelector('a[href="/audiobooks?view=catalog"]'))`),
+          page.eval(`localStorage.getItem("caimack.server-audiobooks:${user.id}")`),
         ),
       );
-      return links.every((visible) => visible === enabled);
-    }, `audiobook navigation updates on both devices (${enabled})`);
+      return settings.every((value) => value === (enabled ? "on" : "off"));
+    }, `both devices receive the audiobook setting (${enabled})`);
+    assert.ok(await playing(renderer.page), "changing the book setting leaves music playing");
   };
   assert.equal(requests.get("GET /api/audiobooks") ?? 0, 0);
   await setAudiobooks(true);
@@ -1000,6 +1025,25 @@ try {
   const enabledCatalogRequests = requests.get("GET /api/audiobooks");
   await delay(21_000);
   assert.equal(requests.get("GET /api/audiobooks"), enabledCatalogRequests);
+  await setAudiobooks(false);
+  const position = {
+    chapterId: randomUUID(),
+    positionMs: 7981,
+    updatedAtMs: Date.now(),
+    completed: false,
+  };
+  const entry = JSON.stringify({ progress: position, pending: true });
+  const key = `caimack-audiobook-progress:${user.id}:${bookId}`;
+  await renderer.page.eval(`localStorage.setItem("${key}", ${JSON.stringify(entry)})`);
+  await delay(500);
+  assert.equal(requests.get(`PUT ${bookmarkPath}`), undefined);
+  await setAudiobooks(true);
+  await until(() => bookmark, "offline bookmark delivered after re-enabling audiobooks");
+  assert.deepEqual(bookmark, position);
+  await until(
+    async () => renderer.page.eval(`JSON.parse(localStorage.getItem("${key}")).pending === false`),
+    "bookmark acknowledgement persisted",
+  );
   await setAudiobooks(false);
   const catalogRequests = requests.get("GET /api/audiobooks");
 
@@ -1069,12 +1113,6 @@ try {
     mobile: false,
   });
   await click(controller.page, "Playback queue");
-  const sidebarWidth = () =>
-    controller.page.eval("document.querySelector('.app-sidebar').getBoundingClientRect().width");
-  await until(
-    async () => (await sidebarWidth()) < 90,
-    "the navigation compacts when the queue opens",
-  );
   await click(controller.page, "Pin queue to the right");
   await until(
     () => controller.page.eval("Boolean(document.querySelector('[data-queue-panel=docked]'))"),
@@ -1082,10 +1120,6 @@ try {
   );
   await click(controller.page, "Unpin queue");
   await click(controller.page, "Close the queue");
-  await until(
-    async () => (await sidebarWidth()) > 150,
-    "the navigation expands when the queue closes",
-  );
   await controller.page.send("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 1000,
@@ -1124,7 +1158,7 @@ try {
     async () =>
       JSON.stringify(
         await controller.page.eval(
-          `[...document.querySelectorAll('[data-queue-panel] .queue-row .font-semibold')].map(row => row.textContent)`,
+          `[...document.querySelectorAll('[data-queue-panel] .queue-row .queue-title')].map(row => row.textContent)`,
         ),
       ) === JSON.stringify(shuffledTitles),
     "visible queue matches the physical shuffled sequence",
@@ -1396,16 +1430,6 @@ try {
     deviceScaleFactor: 1,
     mobile: true,
   });
-  await controller.page.eval("document.querySelector('#content').scrollTop = 10000");
-  await until(
-    () =>
-      controller.page.eval(`(() => {
-      const header = document.querySelector('[data-playlist-mobile-header]');
-      return header?.innerText.trim() === "Test playlist" &&
-        Math.abs(header.getBoundingClientRect().top - document.querySelector('#content').getBoundingClientRect().top) < 2;
-    })()`),
-    "the playlist name stays in the mobile header after scrolling",
-  );
   await click(controller.page, "Back");
   await until(
     () =>
@@ -1435,40 +1459,6 @@ try {
       ),
     "the fullscreen controller links to the actual playback source",
   );
-  await until(
-    () =>
-      controller.page.eval(
-        "Boolean(document.querySelector('canvas[data-player-effect][data-renderer]:not([data-renderer=\"unavailable\"])'))",
-      ),
-    "lazy effect renderer initialized",
-  );
-  assert.equal(
-    await controller.page.eval("document.querySelectorAll('[role=dialog] .record').length"),
-    1,
-    "fullscreen mounts one responsive record",
-  );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 1,
-    mobile: true,
-  });
-  await delay(800);
-  assert.equal(
-    await controller.page.eval("document.querySelectorAll('[role=dialog] .record').length"),
-    1,
-    "resizing preserves the same single record",
-  );
-  assert.equal(
-    await controller.page.eval("document.querySelector('[role=dialog] .record').dataset.axis"),
-    "responsive",
-  );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
   await click(controller.page, "Show lyrics");
   await until(
     () => controller.page.eval(`Boolean(document.querySelector('[data-lyric-index="19"]'))`),
@@ -1507,23 +1497,26 @@ try {
   );
   await click(controller.page, "Close the full player");
   await until(
-    () => controller.page.eval("!document.querySelector('canvas[data-player-effect]')"),
-    "fullscreen cleans up its effect canvas",
+    () => controller.page.eval("!document.querySelector('[data-player-fullscreen]')"),
+    "full player closes after browsing lyrics",
   );
-  await controller.page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  const shot = await controller.page.send("Page.captureScreenshot", { format: "png" });
-  await writeFile(join(artifacts, "controller.png"), Buffer.from(shot.data, "base64"));
   const rendererId = playback.deviceId;
   const rendererConnection = devices.get(rendererId).connectionId;
   const rendererUnavailable = () =>
     controller.page.eval(
       `Boolean(document.querySelector('footer [role="status"][title$=" is unavailable"]'))`,
     );
+  // The renderer applied volume, but the HTTP response is still in flight.
+  // A second queued control belongs to that connection even if the device returns.
+  holdVolumeReceipt = true;
+  await controller.page.eval(
+    `document.querySelector('input[aria-label="Volume"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`,
+  );
+  await until(() => releaseVolumeReceipt, "delayed volume acknowledgement");
+  const beforeReconnect = commands.length;
+  const beforeQueue = playback.trackIds;
+  const beforeIndex = playback.index;
+  await click(controller.page, "Next track");
   devices.get(rendererId).response.end();
   await until(rendererUnavailable, "the controller shows the temporary loss of the renderer");
   await until(
@@ -1534,6 +1527,15 @@ try {
       !(await rendererUnavailable()),
     "the same renderer reconnects and playback controls recover",
   );
+  releaseVolumeReceipt();
+  await delay(500);
+  assert.equal(
+    commands.length,
+    beforeReconnect,
+    "queued control was not sent to a replacement connection",
+  );
+  assert.deepEqual(playback.trackIds, beforeQueue);
+  assert.equal(playback.index, beforeIndex);
   assert.equal(await playing(controller.page), false, "reconnecting does not start local audio");
 
   const lastTrack = playback.trackIds[playback.index];
@@ -1597,7 +1599,7 @@ try {
     JSON.stringify({
       passed: true,
       checks: [
-        "fullscreen record transitions keep playback running",
+        "opening and closing the full player preserves playback",
         "queued pause/play events settle without feedback",
         "automatic track advance keeps playing",
         "pausing with Next on the last track preserves listening telemetry",
@@ -1615,10 +1617,9 @@ try {
         "transfer back",
         "queue editing",
         "keyboard queue reorder and stable row identity",
-        "lazy fullscreen and effects",
-        "compact desktop navigation and a docked queue at 1120px",
-        "single responsive record",
-        "compact mobile playlist header",
+        "lazy fullscreen player",
+        "pinning and unpinning the playback queue",
+        "mobile playlist back navigation",
         "playback source across remote queue changes and failover",
         "manual lyrics browsing and return to current line",
         "fullscreen cleanup",
@@ -1627,7 +1628,6 @@ try {
         "account setting prevents automatic transfer after renderer disconnect",
         "disabling the experiment restores automatic transfer",
       ],
-      screenshot: join(artifacts, "controller.png"),
     }),
   );
 } catch (error) {

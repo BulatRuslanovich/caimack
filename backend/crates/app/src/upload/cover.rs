@@ -10,6 +10,7 @@ use crate::storage::{COVER_DIRECTORY, Storage};
 pub(crate) struct PreparedCover {
     storage: Storage,
     path: String,
+    fingerprint: String,
     persisted: bool,
 }
 
@@ -29,8 +30,12 @@ impl PreparedCover {
     pub(crate) async fn save(storage: &Storage, directory: &str, set: &[Rendition]) -> AppResult<Self> {
         let owner = Uuid::now_v7();
         // A unique path keeps rollback cleanup from touching another upload's cover.
-        let cover =
-            Self { storage: storage.clone(), path: format!("{directory}/{}.webp", owner.simple()), persisted: false };
+        let cover = Self {
+            storage: storage.clone(),
+            path: format!("{directory}/{}.webp", owner.simple()),
+            fingerprint: crate::sync::hash(&crate::storage::base_rendition(set)?.webp),
+            persisted: false,
+        };
         storage.save_renditions(directory, owner, set).await?;
         Ok(cover)
     }
@@ -39,7 +44,19 @@ impl PreparedCover {
         &self.path
     }
 
-    pub fn persist(&mut self) {
+    // The parent row and its sync fingerprint must become visible together.
+    // Once COMMIT is sent the client can no longer infer rollback from a lost reply.
+    pub async fn publish(&mut self, db: &mut sqlx::PgConnection) -> AppResult<()> {
+        sqlx::query("INSERT INTO sync_image_index(path, fingerprint) VALUES ($1, $2)")
+            .bind(self.path())
+            .bind(&self.fingerprint)
+            .execute(db)
+            .await?;
+        self.persist();
+        Ok(())
+    }
+
+    fn persist(&mut self) {
         self.persisted = true;
     }
 }
@@ -57,6 +74,28 @@ impl Drop for PreparedCover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn publishing_artwork_indexes_the_original_in_the_same_transaction(db: sqlx::PgPool) -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let storage = Storage::open(temp.path())?;
+        let images = [
+            Rendition { edge: media::images::THUMB_EDGE, webp: b"thumb".to_vec() },
+            Rendition { edge: media::images::FULL_EDGE, webp: b"original".to_vec() },
+        ];
+        let mut cover = PreparedCover::save(&storage, COVER_DIRECTORY, &images).await?;
+        let mut tx = db.begin().await?;
+        cover.publish(&mut tx).await?;
+        let lookup = || {
+            sqlx::query_scalar::<_, String>("SELECT fingerprint FROM sync_image_index WHERE path=$1").bind(cover.path())
+        };
+        assert_eq!(lookup().fetch_optional(&db).await?, None);
+        let fingerprint = lookup().fetch_one(&mut *tx).await?;
+        assert_eq!(fingerprint, crate::sync::hash(b"original"));
+        tx.commit().await?;
+        assert_eq!(lookup().fetch_one(&db).await?, fingerprint);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn unused_renditions_are_removed_without_touching_another_upload() -> anyhow::Result<()> {

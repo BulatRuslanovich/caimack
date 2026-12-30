@@ -8,6 +8,36 @@ import org.junit.Test
 class QueueOrderStateTest {
     private fun track(id: String) = Track(id, id, "artist", "Artist", durationSeconds = 180)
 
+    @Test fun metadataRefreshReusesUnchangedRowsAndKeepsThePlayingOccurrenceDuringADrag() {
+        val source = listOf(track("a"), track("b"), track("a"))
+        val order = QueueOrderState(source)
+        val original = order.entries
+        order.sync(source.toList())
+        assertSame(original, order.entries)
+        order.move(original.last().key, original.first().key)
+        assertEquals(0, order.visibleIndex(2))
+        order.sync(listOf(source[0], source[1], source[2].copy(title = "Second a")))
+        assertSame(original[0], order.entries[1])
+        assertSame(original[1], order.entries[2])
+        assertEquals("Second a", order.entries[0].track.title)
+        assertEquals(0, order.visibleIndex(2))
+        assertEquals(0, order.revision)
+        order.cancel()
+        assertEquals(2, order.visibleIndex(2))
+        assertEquals("Second a", order.entries[2].track.title)
+    }
+
+    @Test fun externalReorderReusesDuplicateKeysInOrderAndAssignsNewOnesOnlyWhenNeeded() {
+        val order = QueueOrderState(listOf(track("a"), track("b"), track("a"), track("c")))
+        val keys = order.entries.map { it.key }
+        order.sync(listOf(track("c"), track("a"), track("a"), track("a")))
+        assertEquals(listOf(keys[3], keys[0], keys[2]), order.entries.take(3).map { it.key })
+        assertFalse(order.entries.last().key in keys)
+        assertEquals(-1, order.sourceIndex(keys[1]))
+        assertEquals(-1, order.visibleIndex(4))
+        assertEquals(1, order.revision)
+    }
+
     @Test fun dropKeepsTheOccurrenceAtItsDestinationBeforeAndAfterPlayerConfirmation() {
         val source = listOf(track("a"), track("b"), track("c"), track("d"))
         val order = QueueOrderState(source)

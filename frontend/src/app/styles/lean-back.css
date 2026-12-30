@@ -11,6 +11,12 @@
   animation: lean-back-in 900ms var(--ease);
 }
 
+.lean-back .art-backdrop[data-mode="player"] .art-backdrop-palette {
+  background:
+    radial-gradient(ellipse 75% 105% at 90% 8%, var(--art-secondary), transparent),
+    linear-gradient(155deg, var(--art-color) 12%, var(--art-bottom) 82%);
+}
+
 .lean-back-stage {
   position: relative;
   display: grid;
@@ -80,6 +86,10 @@
   line-height: 1.15;
   color: var(--primary);
   animation: lean-back-line 600ms var(--ease);
+}
+
+:root[data-cover-palette] .lean-back-lyric {
+  color: color-mix(in srgb, white 70%, var(--cover-palette-seed));
 }
 
 .lean-back-progress {

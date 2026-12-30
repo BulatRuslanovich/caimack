@@ -4,6 +4,9 @@ run-name: Desktop ${{ inputs.release_tag || github.ref_name }}
 on:
   workflow_call:
     inputs:
+      source_sha:
+        required: true
+        type: string
       release_tag:
         description: Existing version tag to build (for example v1.2.3)
         required: true
@@ -40,39 +43,40 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            desktop/package-lock.json
+          cache-dependency-path: desktop/package-lock.json
 
-      - name: Validate package versions
+      - uses: actions/download-artifact@v7
+        with:
+          name: renderer-${{ inputs.source_sha }}
+          path: desktop/renderer
+
+      - name: Install packaging dependencies
+        run: npm ci --prefix desktop --prefer-offline --no-audit --no-fund
+      - name: Test on Windows
+        if: matrix.platform == 'windows'
+        run: npm test --prefix desktop
+
+      - name: Package the verified renderer
+        working-directory: desktop
         shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          for (const directory of ['frontend', 'desktop']) {
-            const { version } = JSON.parse(readFileSync(directory + '/package.json', 'utf8'));
-            assert.equal('v' + version, process.env.RELEASE_TAG, directory + ' version must match the release tag');
-          }
-          JS
-
-      - name: Install dependencies and test
-        run: |
-          npm ci --prefix frontend
-          npm ci --prefix desktop
-          npm test --prefix desktop
-
-      - name: Build desktop packages
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run dist:${{ matrix.platform }} --prefix desktop
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          test -s renderer/desktop.html
+          if [[ "$PLATFORM" == windows ]]; then
+            npm exec --no -- electron-builder --win --x64 --publish never
+          else
+            npm exec --no -- electron-builder --linux --x64 --publish never
+            npm run prepare:arch
+          fi
 
       - name: Build the Arch Linux package
         if: matrix.platform == 'linux'
@@ -93,9 +97,9 @@ jobs:
               test -s "desktop/release/caimack-desktop-$version-windows-x64-$target.exe"
             done
           else
-            for extension in AppImage deb tar.xz; do
-              compgen -G "desktop/release/*.$extension" >/dev/null
-            done
+            test -s "desktop/release/caimack-desktop-$version-linux-x86_64.AppImage"
+            test -s "desktop/release/caimack-desktop-$version-linux-amd64.deb"
+            test -s "desktop/release/caimack-desktop-$version-linux-x64.tar.xz"
             test -s "desktop/release/arch/caimack-desktop-$version-1-x86_64.pkg.tar.zst"
           fi
 

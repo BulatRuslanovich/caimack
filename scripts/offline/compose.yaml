@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+services:
+  backend:
+    image: node:24-bookworm-slim
+    environment:
+      HOST: 0.0.0.0
+      TRACKS: "${TRACKS:-2500}"
+    command: ["node", "/app/scripts/offline/fixture.mjs"]
+    volumes:
+      - ./fixture.mjs:/app/scripts/offline/fixture.mjs:ro
+      - ../../android/app/src/androidTest/assets/sync:/app/android/app/src/androidTest/assets/sync:ro
+      - ../../frontend/public/cats/02.jpg:/app/frontend/public/cats/02.jpg:ro
+    ports:
+      - "127.0.0.1:${FIXTURE_HTTP:-28480}:8080"
+  caddy:
+    image: caddy:2-alpine
+    volumes:
+      - ../../deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:${FIXTURE_HTTPS:-58443}:443"

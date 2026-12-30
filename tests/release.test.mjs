@@ -25,6 +25,9 @@ test("release synchronizes manifests, commits, tags, and rejects unsafe inputs",
 
     const initial = git("rev-parse", "HEAD");
 
+    const current = JSON.parse(readFileSync(join(dir, "frontend/package.json"))).version;
+    const verification = run(current, "--verify");
+    assert.equal(verification.status, 0, verification.stderr);
     assert.equal(run("1.0.0", "--check").status, 0);
     assert.equal(git("status", "--porcelain"), "");
     assert.equal(git("rev-parse", "HEAD"), initial);
@@ -37,6 +40,10 @@ test("release synchronizes manifests, commits, tags, and rejects unsafe inputs",
     assert.equal(lock.packages[""].version, "1.0.0");
     assert.equal(JSON.parse(readFileSync(join(dir, "desktop/package.json"))).version, "1.0.0");
     assert.equal(JSON.parse(readFileSync(join(dir, "desktop/package-lock.json"))).packages[""].version, "1.0.0");
+
+    // A retry can use the current workflow to verify a tag that predates --verify.
+    const verifier = join(import.meta.dirname, "../scripts/release/release.mjs");
+    execFileSync(process.execPath, [verifier, "1.0.0", "--verify"], { cwd: dir });
 
     const cargo = readFileSync(join(dir, "backend/Cargo.lock"), "utf8");
     const original = readFileSync(new URL("../backend/Cargo.lock", import.meta.url), "utf8");
@@ -52,6 +59,22 @@ test("release synchronizes manifests, commits, tags, and rejects unsafe inputs",
     assert.equal(git("rev-parse", "v1.0.0^{}"), git("rev-parse", "HEAD"));
     assert.equal(git("status", "--porcelain"), "");
     assert.notEqual(run("1.0.0").status, 0);
+
+    git("checkout", "--detach", "--quiet", "v1.0.0");
+    assert.equal(run("1.0.0", "--verify").status, 0);
+    assert.match(run("1.0.1", "--verify").stderr, /frontend\/package.json/);
+    for (const path of ["frontend/package-lock.json", "desktop/package.json", "desktop/package-lock.json", "backend/Cargo.toml", "backend/Cargo.lock"]) {
+      const file = join(dir, path);
+      const old = readFileSync(file, "utf8");
+      const drift = path.endsWith("package-lock.json")
+        ? old.replace(/("packages":\s*\{\s*"":\s*\{[^}]*?"version":\s*)"1.0.0"/, '$1"1.0.1"')
+        : old.replaceAll('"1.0.0"', '"1.0.1"');
+      writeFileSync(file, drift);
+      assert.ok(run("1.0.0", "--verify").stderr.includes(path), path);
+      assert.equal(readFileSync(file, "utf8"), drift);
+      writeFileSync(file, old);
+    }
+    git("switch", "--quiet", "-");
 
     for (const version of ["01.0.0", "1.100.0", "1.0.0-beta", "bad"]) assert.notEqual(run(version).status, 0);
 

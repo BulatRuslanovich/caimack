@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   audiobookApi,
   audiobookClockOffset,
@@ -38,6 +38,7 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
   const inFlight = useRef(new Set<string>());
   const scopeRequest = useRef<AbortController | null>(null);
   const lastOnline = useRef(online);
+  const [retryPending, setRetryPending] = useState(false);
   const clockKey = `caimack-audiobook-clock:${scope}`;
   const clockOffset = useRef<number | null>(null);
 
@@ -86,6 +87,8 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
   const result = useQuery({
     queryKey: key,
     enabled: enabled && scope !== null,
+    subscribed: enabled,
+    gcTime: 0,
     staleTime: 20_000,
     refetchOnWindowFocus: true,
     refetchOnReconnect: false,
@@ -122,6 +125,8 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
   const downloads = useQuery({
     queryKey: downloadKey,
     enabled: enabled && scope !== null,
+    subscribed: enabled,
+    gcTime: 0,
     staleTime: Infinity,
     networkMode: "always",
     meta: { handlesError: true },
@@ -146,10 +151,11 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
   }, [scope, online, enabled, result.data, downloads.data]);
 
   const books = useMemo(() => {
+    if (!enabled) return [];
     const available = new Map(downloads.data?.map((book) => [book.id, book]));
     for (const book of result.data ?? []) available.set(book.id, book);
     return [...available.values()];
-  }, [result.data, downloads.data]);
+  }, [enabled, result.data, downloads.data]);
 
   const updateBook = useCallback(
     (id: string, update: (book: Audiobook) => Audiobook) => {
@@ -210,6 +216,9 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
         }
       }),
     );
+    if (!signal.aborted) {
+      setRetryPending(Object.values(journal.current).some((entry) => entry.pending));
+    }
   }, [enabled, scope, online, readJournal, updateBook, remember, saveEntry, observeServerTime]);
 
   const checkpoint = useCallback(
@@ -281,8 +290,10 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
   }, [client, enabled, key, pathname, scope]);
 
   useEffect(() => {
-    if (!enabled && scope) void client.cancelQueries({ queryKey: key, exact: true });
-  }, [client, enabled, key, scope]);
+    if (!enabled || !online || !retryPending) return;
+    const timer = window.setInterval(() => void flush(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [enabled, online, retryPending, flush]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -305,17 +316,16 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
             : withLatestProgress(book, progress),
         );
       }
+      void flush();
     };
 
-    const timer = window.setInterval(() => void flush(), 5_000);
     window.addEventListener("storage", onStorage);
     void flush().finally(() => {
-      if (active && networkChanged) void refetch();
+      if (active && networkChanged) void refetch({ cancelRefetch: false });
     });
 
     return () => {
       active = false;
-      window.clearInterval(timer);
       window.removeEventListener("storage", onStorage);
     };
   }, [enabled, scope, online, flush, refetch, readJournal, updateBook]);
@@ -348,12 +358,13 @@ export function useAudiobookCatalog(scope: string | null, online: boolean, enabl
     const known = books.find((item) => item.id === book.id) ?? book;
     const latest = (item: Audiobook, fromServer = false) =>
       applyProgress(item, readJournal(), fromServer);
-    if (!online) return latest(known);
+    const signal = scopeRequest.current?.signal;
+    if (!online || !signal || signal.aborted) return latest(known);
 
     try {
       const remote = await audiobookApi.detail(
         book.id,
-        AbortSignal.timeout(1_200),
+        AbortSignal.any([signal, AbortSignal.timeout(1_200)]),
         observeServerTime(Date.now()),
       );
       const current = latest(remote, true);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -79,13 +78,12 @@ impl Recommendations {
             return Err(AppError::validation("Select at least two tracks."));
         }
         sqlx::query!(
-            "INSERT INTO duplicate_dismissals (first_track_id, second_track_id, dismissed_at)
-             SELECT LEAST(a.id, b.id), GREATEST(a.id, b.id), $2
+            "INSERT INTO duplicate_dismissals (first_track_id, second_track_id)
+             SELECT a.id, b.id
              FROM tracks a JOIN tracks b ON a.id < b.id
              WHERE a.id = ANY($1) AND b.id = ANY($1)
              ON CONFLICT DO NOTHING",
-            &ids,
-            Utc::now()
+            &ids
         )
         .execute(&self.db)
         .await?;
@@ -205,10 +203,10 @@ mod tests {
         sqlx::query(
             "WITH offer AS (
                 INSERT INTO recommendation_impressions
-                    (id,request_id,user_id,track_id,source,position,explore,score,features,created_at,
-                     radio_mode,radio_client,attempt_id,started_at,measured,outcome,listened_seconds)
-                VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,'radio',2,true,0.75,'{\"version\":7}',now(),
-                        'mix','web',gen_random_uuid(),now(),true,1,40)
+                    (id,request_id,user_id,track_id,explore,features,created_at,
+                     radio_mode,attempt_id,started_at,measured,outcome,listened_seconds)
+                VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,true,'{\"version\":7}',now(),
+                        'mix',gen_random_uuid(),now(),true,1,40)
                 RETURNING id,attempt_id
              )
              INSERT INTO playback_events

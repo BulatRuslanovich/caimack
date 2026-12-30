@@ -1,13 +1,87 @@
 site_name: Caimack Documentation
 site_url: https://bulatruslanovich.github.io/caimack/docs/
 repo_url: https://github.com/BulatRuslanovich/caimack
+edit_uri: edit/master/docs/
 site_dir: out/pages/docs
 use_directory_urls: false
-theme: readthedocs
-extra_css:
-  - styles/reading.css
+theme:
+  name: null
+  custom_dir: scripts/pages/theme
+  search_index_only: true
+  static_templates:
+    - 404.html
+    - search.html
+    - ru/search.html
+plugins:
+  - search:
+      lang: [en, ru]
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+      anchorlink: true
+      toc_depth: 3
+  - sane_lists
 hooks:
   - scripts/pages/build.py
 validation:
+  nav:
+    omitted_files: warn
   links:
     anchors: warn
+nav:
+  - en:
+    - Start here:
+      - Install the server: README.md
+      - Listen offline: offline.md
+      - Enable the map: library-map.md
+      - Add an audiobook: audiobooks.md
+    - Apps and devices:
+      - App settings: settings.md
+      - Android downloads: android-downloads.md
+      - Android library sync: android-library-sync.md
+      - Local HTTP on Android: android-local-http.md
+      - Windows and Linux: desktop.md
+    - Music library:
+      - Import music: music-sources.md
+      - Files and metadata: library-files.md
+      - Synced lyrics: lyrics.md
+      - Listening stats: listening-stats.md
+    - Run a server:
+      - Server manager: server-manager.md
+      - Recommendations and MERT: mert.md
+      - Configuration: configuration.md
+      - Backups and diagnostics: operations.md
+    - Development:
+      - Local setup and tests: development.md
+      - Architecture: architecture.md
+      - Client API: api.md
+      - Releases: releases.md
+      - Android releases: android-release.md
+  - ru:
+    - С чего начать:
+      - Установить сервер: ru/README.md
+      - Слушать офлайн: ru/offline.md
+      - Включить карту: ru/library-map.md
+      - Добавить книгу: ru/audiobooks.md
+    - Приложения:
+      - Настройки: ru/settings.md
+      - Загрузки на Android: ru/android-downloads.md
+      - Синхронизация на Android: ru/android-library-sync.md
+      - Локальный HTTP на Android: ru/android-local-http.md
+      - Windows и Linux: ru/desktop.md
+    - Медиатека:
+      - Импорт музыки: ru/music-sources.md
+      - Файлы и метаданные: ru/library-files.md
+      - Тексты песен: ru/lyrics.md
+      - Статистика: ru/listening-stats.md
+    - Сервер:
+      - Управление сервером: ru/server-manager.md
+      - Рекомендации и MERT: ru/mert.md
+      - Параметры сервера: ru/configuration.md
+      - Копии и диагностика: ru/operations.md
+    - Разработка:
+      - Запуск и тесты: ru/development.md
+      - Архитектура: ru/architecture.md
+      - API для клиентов: ru/api.md
+      - Релизы: ru/releases.md
+      - Релизы Android: ru/android-release.md

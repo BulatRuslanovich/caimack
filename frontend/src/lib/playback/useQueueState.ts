@@ -5,7 +5,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { advanceIn } from "./playerQueue";
 import type { PlaybackCollection, RepeatMode } from "./playerTypes";
 import { queueEntries } from "./queueEntries";
-import { acceptRadioEntries } from "./radioEntries";
 import type { PersistedPlayer } from "./usePlayerStorage";
 
 export function useQueueState() {
@@ -22,7 +21,6 @@ export function useQueueState() {
 
   const updateQueue = useCallback((tracks: Track[], nextOrder: number[]) => {
     const entries = queueEntries(tracks, queueRef.current);
-    acceptRadioEntries(entries);
     queueRef.current = entries;
     orderRef.current = nextOrder;
     setQueue(entries);

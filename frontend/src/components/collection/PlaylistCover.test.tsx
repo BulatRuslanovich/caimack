@@ -25,22 +25,18 @@ function artworkSources(html: string) {
 it("finds the first four different album covers in playlist order", () => {
   const html = renderToStaticMarkup(<PlaylistCover playlist={playlist} />);
 
-  expect(html).toContain("grid-cols-2 grid-rows-2");
-  expect(html).toContain("lucide-list-music");
-  expect(html).toContain("absolute right-[5%] bottom-[5%]");
   expect(artworkSources(html)).toEqual(
     ["a", "b", "c", "d"].map((id) => `/api/albums/${id}/cover?size=thumb`),
   );
 });
 
 it.each([
-  [4, ["a", "b"], "grid-rows-1"],
-  [5, ["a", "b", "c"], "row-span-2"],
-])("fills the grid without repeats for a playlist with %i tracks", (count, expected, layout) => {
+  [4, ["a", "b"]],
+  [5, ["a", "b", "c"]],
+])("uses distinct albums for a playlist with %i tracks", (count, expected) => {
   const coverTracks = playlist.coverTracks.slice(0, count);
   const html = renderToStaticMarkup(<PlaylistCover playlist={{ ...playlist, coverTracks }} />);
 
-  expect(html).toContain(layout);
   expect(artworkSources(html)).toEqual(expected.map((id) => `/api/albums/${id}/cover?size=thumb`));
 });
 

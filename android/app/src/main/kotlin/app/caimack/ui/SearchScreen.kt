@@ -100,18 +100,16 @@ fun SearchScreen(
     account: @Composable () -> Unit = {},
 ) {
     val container = LocalContainer.current
-    val offline = LocalOfflineLibrary.current
-    val search = remember(container.accountKey, offline) { CatalogSearch(container.api) }
     val focus = LocalFocusManager.current
     var input by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(initialCategory) }
     var inputFocused by remember { mutableStateOf(false) }
     val categoryState = key(reselection) { rememberSaveableStateHolder() }
-    val catalog = browsingAudiobooks()
     val audiobooksEnabled by container.audiobooksEnabled.collectAsStateWithLifecycle()
+    val catalog = if (audiobooksEnabled) browsingAudiobooks() else remember { AudiobookCatalog() }
     val selected = category.takeUnless { it == SearchCategory.Audiobooks && !audiobooksEnabled }
-    val books = catalog.books.takeIf { audiobooksEnabled }.orEmpty()
+    val books = catalog.books
     val bookMatches = remember(books, query) { books.matchingAudiobooks(query) }
 
     BackHandler(!WindowInsets.isImeVisible && (inputFocused || input.isNotEmpty() || selected != null)) {
@@ -205,7 +203,7 @@ fun SearchScreen(
         val previewBooks = bookMatches.take(PREVIEW)
         Load(
             "search:$query",
-            { search.find(query, LIMIT) },
+            { container.api.search(query, LIMIT) },
             isEmpty = { it.isEmpty() && previewBooks.isEmpty() },
             empty = { Empty(stringResource(R.string.search_nothing_found)) },
             loading = {
@@ -233,7 +231,7 @@ private fun AllResults(
     val palette = LocalPalette.current
     val media = LocalContainer.current.media
     val results = remember(matches) { matches.withoutTop() }
-    val playlists = results.playlists.orEmpty()
+    val playlists = results.playlists
     LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         results.top?.let { top ->
             item {

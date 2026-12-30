@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CollectionPlaybackTest {
+    @Test fun autoplayCannotHideExtraCopiesOfACollectionTrackOrReplaceMissingOnes() {
+        val automatic = setOf("a", "radio")
+        assertFalse(matchesCollection(listOf("a", "b"), listOf("a", "b", "a"), "b", automatic))
+        assertFalse(matchesCollection(listOf("a", "b"), listOf("a", "radio"), "a", automatic))
+        assertTrue(matchesCollection(listOf("a", "a"), listOf("radio", "a", "a"), "a", automatic))
+    }
+
     @Test fun shuffledAndReorderedCollectionsStayActive() {
         assertTrue(matchesCollection(listOf("a", "b", "c"), listOf("c", "a", "b"), "a"))
     }

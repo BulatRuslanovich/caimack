@@ -56,14 +56,14 @@ class OfflineCatalogDeviceTest {
                 put("recommendationsEnabled", true)
             })
             store.enable(true)
-            container.refreshCapabilities()
-            assertEquals("9.0.0", container.serverVersion.value?.version)
-            assertFalse(container.recommendationsEnabled.value)
+            container.serverConfig.refresh()
+            assertEquals("9.0.0", container.serverConfig.version.value?.version)
+            assertFalse(container.serverConfig.recommendationsEnabled.value)
 
             web.close()
-            container.refreshCapabilities()
-            assertNull(container.serverVersion.value)
-            assertTrue(container.recommendationsEnabled.value)
+            container.serverConfig.refresh()
+            assertNull(container.serverConfig.version.value)
+            assertTrue(container.serverConfig.recommendationsEnabled.value)
         } finally {
             store.enable(false)
             container.session.logout()
@@ -112,7 +112,8 @@ class OfflineCatalogDeviceTest {
                     }
                     val body = when (path) {
                         "/api/auth/login", "/api/auth/me" -> container.json.encodeToString(user)
-                        "/api/config", "/api/me/settings", "/api/me/library/order" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config", "/api/me/library/order" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/me/library/folders" -> "[]"
                         "/api/me/library" -> container.json.encodeToString(saved)

@@ -29,7 +29,6 @@ import androidx.core.content.edit
 import app.caimack.CaimackApp
 import app.caimack.MainActivity
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.Track
 import app.caimack.session.SessionState
 import app.caimack.ui.Appearance
@@ -52,6 +51,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -120,7 +120,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
 
             val container = (app as CaimackApp).container
-            if (audiobook != (container.audiobooksEnabled.value && container.audiobookPlayback.state.value != null)) return
+            if (audiobook != (container.activeBookPlayer?.state?.value != null)) return
             if (!audiobook) preferences(app).edit { putLong(POSITION, positionMs); if (durationMs > 0) putLong(DURATION, durationMs) }
             if (container.years.invitation() != null) return
             // The system merges partial updates into its cached full RemoteViews. Remove
@@ -143,7 +143,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (!hasWide && !hasSquare) return
 
             val container = (app as CaimackApp).container
-            val playback = container.audiobookPlayback.state.value.takeIf { container.audiobooksEnabled.value }
+            val playback = container.activeBookPlayer?.state?.value
             val book = playback?.let { state -> container.audiobookStore.state.value.books.find { it.id == state.bookId } }
             val stored = if (book != null) Snapshot(mapOf(
                 TRACK to book.id, TITLE to book.title,
@@ -301,7 +301,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                 setViewVisibility(R.id.widget_progress, playingParts)
 
                 if (idle) {
-                    val enabled = (app.applicationContext as CaimackApp).container.recommendationsEnabled.value
+                    val enabled = (app.applicationContext as CaimackApp).container.serverConfig.recommendationsEnabled.value
                     setViewVisibility(R.id.widget_primary, if (enabled) View.VISIBLE else View.GONE)
                     setViewVisibility(R.id.widget_secondary, if (enabled) View.VISIBLE else View.GONE)
                     button(context, R.id.widget_primary, R.drawable.widget_radio, R.string.widget_my_radio, WidgetActions.MY_RADIO)
@@ -510,7 +510,7 @@ class NowPlayingWidget : AppWidgetProvider() {
 class WidgetActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val container = (context.applicationContext as CaimackApp).container
-        val playback = container.audiobookPlayback.state.value.takeIf { container.audiobooksEnabled.value }
+        val playback = container.activeBookPlayer?.state?.value
         if (playback != null) {
             val book = container.audiobookStore.state.value.books.find { it.id == playback.bookId } ?: return
             when (intent.action) {
@@ -529,22 +529,23 @@ class WidgetActions : BroadcastReceiver() {
             LIKE -> like(context)
             MY_RADIO, DAILY_MIX -> {
                 val done = goAsync()
-                container.scope.launch {
+                val requested = player.requests.begin()
+                container.scope.launch(Dispatchers.Main) {
                     try {
                         val session = container.session.state.first { it !is SessionState.Restoring }
+                        if (!requested()) return@launch
                         if (session !is SessionState.SignedIn) {
                             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             return@launch
                         }
-                        runCatching { container.refreshCapabilities() }
-                        if (!container.recommendationsEnabled.value) return@launch
+                        val current = container.beginPlaybackRequest()
+                        runCatching { container.serverConfig.refresh() }
+                        if (!current() || !container.serverConfig.recommendationsEnabled.value) return@launch
                         if (intent.action == MY_RADIO) {
-                            runCatching { container.radio(RadioRequest(null, emptyList(), radioMode = "personal")) }.getOrNull()
-                                ?.takeIf { it.tracks.isNotEmpty() }
-                                ?.let { player.playMyRadio(it) }
+                            container.startRadioIfCurrent(current)
                         } else {
                             runCatching { container.api.homeMix("daily").tracks }.getOrNull()
-                                ?.takeIf { it.isNotEmpty() }
+                                ?.takeIf { current() && it.isNotEmpty() }
                                 ?.let { player.play(it, 0, "widget") }
                         }
                     } finally {

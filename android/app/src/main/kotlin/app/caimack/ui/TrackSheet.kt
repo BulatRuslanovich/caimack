@@ -35,12 +35,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.TasteRuleRequest
 import app.caimack.api.Track
 import kotlinx.coroutines.Dispatchers
@@ -116,13 +114,10 @@ fun TrackSheet(track: Track, onRemoveFromPlaylist: (() -> Unit)? = null, positio
         }
         TrackDownloadAction(track, onDismiss)
         if (!downloadedOnly && recommendationsEnabled()) SheetRow(stringResource(R.string.menu_radio), Lucide.Radio) {
+            val current = container.beginPlaybackRequest()
             onDismiss()
-            container.scope.launch {
-                val radio = runCatching { container.radio(RadioRequest(track.id, emptyList(), radioMode = "track")) }.getOrNull()
-                withContext(Dispatchers.Main) {
-                    if (radio == null) say(resources.getString(R.string.radio_failed))
-                    else container.player.startRadio(track, radio)
-                }
+            container.scope.launch(Dispatchers.Main) {
+                container.startRadioIfCurrent(current, track) { say(resources.getString(R.string.radio_failed)) }
             }
         }
 
@@ -193,11 +188,11 @@ internal fun TrackActionSheet(track: Track, onDismiss: () -> Unit, content: @Com
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.size(44.dp))
+                Cover(trackCover(track), track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title, Modifier.size(52.dp), thumbnail = true)
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, style = Type.small.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, style = Type.track, color = palette.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(artistsOf(track), style = Type.small, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    soundOf(track)?.let { Text(it, style = Type.small, color = palette.muted, maxLines = 1) }
+                    soundOf(track)?.let { Text(it, style = Type.tiny, color = palette.faint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)

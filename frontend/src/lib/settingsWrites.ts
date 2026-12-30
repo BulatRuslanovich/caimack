@@ -4,7 +4,11 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import type { UserSettings } from "./types";
 
-export const DEFAULTS: UserSettings = { quality: "Normal", timeZone: "UTC" };
+export const DEFAULTS: UserSettings = {
+  quality: "Normal",
+  timeZone: "UTC",
+  disableAutoTransfer: false,
+};
 const key = ["settings"] as const;
 interface Writes {
   confirmed: UserSettings;
@@ -37,15 +41,19 @@ export function writeSettings(client: QueryClient, changes: Partial<UserSettings
   state.pending.push(changes);
   const write = state.tail.then(async () => {
     if (current(client) !== query) return;
+    let saved = false;
     try {
       state.confirmed = await api.updateSettings(changes);
+      saved = true;
     } finally {
       state.pending.shift();
       if (current(client) === query) {
         client.setQueryData(key, Object.assign({}, state.confirmed, ...state.pending));
         if (!state.pending.length) {
           writes.delete(query);
-          void client.fetchQuery({ ...settingsOptions(), staleTime: 0 }).catch(() => {});
+          // A lost response can still mean the server applied the change.
+          if (!saved)
+            void client.fetchQuery({ ...settingsOptions(), staleTime: 0 }).catch(() => {});
         }
       }
     }

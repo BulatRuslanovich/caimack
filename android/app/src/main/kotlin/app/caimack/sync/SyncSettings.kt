@@ -3,6 +3,12 @@
 package app.caimack.sync
 
 import android.widget.Toast
+import android.text.format.Formatter
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import app.caimack.ui.OptionSelector
+import java.text.DateFormat
+import java.util.Date
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
@@ -50,8 +56,19 @@ fun SyncSettings() {
     val requestLan = app.caimack.ui.rememberLocalNetworkPermission {
         Toast.makeText(context, R.string.auth_local_network_denied, Toast.LENGTH_LONG).show()
     }
+    val policy = remember(user, address, state.updateVersion) { container.syncStore.policy(user?.id) }
+    fun allowed(action: () -> Unit) {
+        if (policy.remote && !app.caimack.ui.localServerAddress(address.toString())) action() else requestLan(action)
+    }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (container.syncStore.active && app.caimack.ui.localNetworkGranted(context)) SyncScheduler.start(context)
+        if (container.syncStore.active) SyncScheduler.start(context)
+    }
+    if (user != null) {
+        SyncNetworkSettings(policy, address?.isHttps == true, !updating) { next ->
+            container.sync.stop()
+            container.syncStore.setPolicy(user.id, next)
+            SyncScheduler.schedule(context, reset = true, soon = active)
+        }
     }
     val label = stringResource(R.string.sync_enable)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -67,8 +84,7 @@ fun SyncSettings() {
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                if (value) container.syncStore.configure(account) else container.sync.pause()
-                                container.syncStore.enable(value)
+                                container.setFullSync(context, account, value)
                             }
                             if (value) notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) else SyncScheduler.schedule(context)
                         } catch (error: CancellationException) {
@@ -80,9 +96,19 @@ fun SyncSettings() {
                         }
                     }
                 }
-                if (value) requestLan(update) else update()
+                if (value) allowed(update) else update()
             },
         )
+    }
+    if (active) {
+        SyncControls(state, !updating, start = { repair ->
+            allowed { SyncScheduler.start(context, repair) }
+        }, pause = {
+            container.sync.pause()
+            SyncScheduler.schedule(context)
+        }, confirm = { accept ->
+            if (container.sync.confirm(accept)) allowed { SyncScheduler.start(context) }
+        })
     }
     val owner = container.syncStore.downloadOwner
     var revision by remember { mutableStateOf(0) }
@@ -117,7 +143,6 @@ fun SyncSettings() {
     }
     if (state.reserveBytes > 0) Text(stringResource(R.string.sync_space_reserve,
         android.text.format.Formatter.formatShortFileSize(context, state.reserveBytes)), style = Type.small)
-    state.message?.let { Text(it, style = Type.small) }
     if (owner != null && !state.running && reclaimable > 0) {
         androidx.compose.material3.TextButton(onClick = {
             scope.launch {
@@ -128,4 +153,85 @@ fun SyncSettings() {
             Text(stringResource(R.string.sync_space_clear, android.text.format.Formatter.formatShortFileSize(context, reclaimable)))
         }
     }
+}
+
+@Composable
+private fun SyncNetworkSettings(policy: SyncPolicy, https: Boolean, enabled: Boolean, update: (SyncPolicy) -> Unit) {
+    val network = stringResource(R.string.sync_network)
+    Text(network, style = Type.body.copy(fontWeight = FontWeight.Medium))
+    OptionSelector(network, policy.remote.toString(), listOf(
+        "false" to stringResource(R.string.sync_lan_only),
+        "true" to stringResource(R.string.sync_remote),
+    ), Modifier.fillMaxWidth(), enabled = enabled && https) { update(policy.copy(remote = it.toBoolean())) }
+    if (!https) Text(stringResource(R.string.sync_https_only), style = Type.small)
+    if (!policy.remote) return
+
+    val metered = stringResource(R.string.sync_metered)
+    var warning by remember(policy) { mutableStateOf(false) }
+    Text(metered, style = Type.body.copy(fontWeight = FontWeight.Medium))
+    OptionSelector(metered, policy.metered.name, listOf(
+        TransferLevel.BLOCKED.name to stringResource(R.string.sync_blocked),
+        TransferLevel.ACTIONS.name to stringResource(R.string.sync_actions),
+        TransferLevel.FULL.name to stringResource(R.string.sync_enable),
+    ), Modifier.fillMaxWidth(), enabled = enabled) {
+        val next = TransferLevel.valueOf(it)
+        if (next == TransferLevel.FULL && policy.metered != next) warning = true
+        else update(policy.copy(metered = next))
+    }
+    val label = stringResource(R.string.sync_roaming)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Type.body, modifier = Modifier.weight(1f))
+        Toggle(policy.roaming, enabled = enabled && policy.metered != TransferLevel.BLOCKED,
+            modifier = Modifier.semantics { contentDescription = label }) { update(policy.copy(roaming = it)) }
+    }
+    if (warning) AlertDialog(
+        onDismissRequest = { warning = false },
+        text = { Text(stringResource(R.string.sync_metered_warning)) },
+        dismissButton = { TextButton(onClick = { warning = false }) { Text(stringResource(R.string.action_cancel)) } },
+        confirmButton = { TextButton(onClick = {
+            warning = false
+            update(policy.copy(metered = TransferLevel.FULL))
+        }) { Text(stringResource(R.string.sync_allow)) } },
+    )
+}
+
+@Composable
+private fun SyncControls(
+    state: SyncStatus,
+    enabled: Boolean,
+    start: (repair: Boolean) -> Unit,
+    pause: () -> Unit,
+    confirm: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
+    fun time(value: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(value))
+    val message = state.message ?: stringResource(when {
+        state.paused -> R.string.sync_paused
+        state.running -> R.string.sync_checking
+        state.lastSync == 0L || state.unfinished > 0 -> R.string.sync_wait_network
+        else -> R.string.sync_ready
+    })
+    Text(message, style = Type.body.copy(fontWeight = FontWeight.Medium))
+    Text(stringResource(R.string.sync_progress, state.completed, state.total), style = Type.small)
+    if (state.totalBytes > 0) Text(stringResource(R.string.sync_size_progress, size(state.bytes), size(state.totalBytes)), style = Type.small)
+    Text(stringResource(R.string.sync_counts, state.pending, state.unfinished), style = Type.small)
+    if (state.rejected > 0) Text(stringResource(R.string.sync_rejected, state.rejected), style = Type.small)
+    if (state.lastCheck > 0) Text(stringResource(R.string.sync_last_check, time(state.lastCheck)), style = Type.small)
+    if (state.lastSync > 0) Text(stringResource(R.string.sync_last_complete, time(state.lastSync)), style = Type.small)
+    if (!state.running) {
+        TextButton(onClick = { start(false) }, enabled = enabled) {
+            Text(stringResource(if (state.paused) R.string.sync_resume else R.string.sync_now))
+        }
+        TextButton(onClick = { start(true) }, enabled = enabled) { Text(stringResource(R.string.sync_repair)) }
+    }
+    if (!state.paused) TextButton(onClick = pause, enabled = enabled) { Text(stringResource(R.string.sync_pause)) }
+    val estimate = state.estimate
+    if (estimate != null && !state.running) AlertDialog(
+        onDismissRequest = { confirm(false) },
+        title = { Text(stringResource(R.string.sync_continue_download)) },
+        text = { Text(stringResource(R.string.sync_estimate, estimate.count, size(estimate.bytes), size(estimate.freeBytes))) },
+        dismissButton = { TextButton(onClick = { confirm(false) }) { Text(stringResource(R.string.action_cancel)) } },
+        confirmButton = { TextButton(onClick = { confirm(true) }) { Text(stringResource(R.string.sync_continue_download)) } },
+    )
 }

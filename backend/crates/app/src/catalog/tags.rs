@@ -73,7 +73,6 @@ fn clean_name(value: &str) -> Option<String> {
 #[derive(Default)]
 pub struct TagResolver {
     artists: HashMap<String, Uuid>,
-    known_names: HashMap<String, bool>,
 }
 
 impl TagResolver {
@@ -81,29 +80,27 @@ impl TagResolver {
         let mut resolved = Vec::new();
         let mut seen = HashSet::new();
 
-        for raw in raw_values {
-            if raw.trim().is_empty() {
-                continue;
-            }
-            let whole = raw.trim();
-            let key = normalize_key(whole);
+        // Preserve existing band names containing separators. Fetch both the
+        // whole credits and possible parts before inserting any missing names.
+        let mut keys = HashSet::new();
+        let mut credits = Vec::new();
+        for whole in raw_values.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
+            let parts = split_artist_names(whole);
+            keys.insert(normalize_key(whole));
+            keys.extend(parts.iter().map(|name| normalize_key(name)));
+            credits.push((whole, parts));
+        }
+        let keys: Vec<_> = keys.into_iter().collect();
+        if !keys.is_empty() {
+            let existing =
+                sqlx::query!("SELECT normalized_name, id FROM artists WHERE normalized_name = ANY($1::text[])", &keys)
+                    .fetch_all(&mut *conn)
+                    .await?;
+            self.artists.extend(existing.into_iter().map(|row| (row.normalized_name, row.id)));
+        }
 
-            let known = if self.artists.contains_key(&key) {
-                true
-            } else if let Some(&known) = self.known_names.get(&key) {
-                known
-            } else {
-                let exists = sqlx::query_scalar!(
-                    r#"SELECT EXISTS (SELECT 1 FROM artists WHERE normalized_name = $1) AS "exists!""#,
-                    key
-                )
-                .fetch_one(&mut *conn)
-                .await?;
-                self.known_names.insert(key, exists);
-                exists
-            };
-
-            let names = if known { vec![whole.to_owned()] } else { split_artist_names(whole) };
+        for (whole, parts) in credits {
+            let names = if self.artists.contains_key(&normalize_key(whole)) { vec![whole.to_owned()] } else { parts };
             for name in names {
                 if !seen.insert(normalize_key(&name)) {
                     continue;
@@ -208,6 +205,20 @@ pub async fn genre(conn: &mut PgConnection, name: &str) -> AppResult<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "integration-tests")]
+    #[sqlx::test(migrations = "../../../db/migrations")]
+    async fn credits_keep_known_bands_and_resolve_guests_in_order(db: sqlx::PgPool) -> anyhow::Result<()> {
+        let mut conn = db.acquire().await?;
+        let mut seed = TagResolver::default();
+        let band = seed.artist(&mut conn, "Earth, Wind & Fire").await?;
+        let guest = seed.artist(&mut conn, "Guest").await?;
+        let mut resolver = TagResolver::default();
+        let ids = resolver.resolve_artists(&mut conn, &["Earth, Wind & Fire", "Guest feat. New", "guest"]).await?;
+        assert_eq!(ids, [band, guest, resolver.resolve_album_artist(&mut conn, "New").await?]);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM artists").fetch_one(&mut *conn).await?, 3);
+        Ok(())
+    }
+
     #[test]
     fn explicit_album_artist_takes_priority_over_guest_credits() {
         let album = vec!["Example Ensemble".to_owned()];

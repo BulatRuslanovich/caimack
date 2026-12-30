@@ -230,8 +230,8 @@ mod tests {
 
         // A scanner rejection must hide the track even if its cache hash still matches.
         sqlx::query(
-            "INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status,scanned_at)
-             VALUES ('song.mp3',1,now(),'tagged',$1,5,now())",
+            "INSERT INTO library_files(path,size_bytes,modified_at,content_hash,track_id,status)
+             VALUES ('song.mp3',1,now(),'tagged',$1,5)",
         )
         .bind(id)
         .execute(&mut *tx)

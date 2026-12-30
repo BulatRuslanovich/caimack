@@ -20,12 +20,17 @@ import { Loading } from "./Loading";
 import { LibraryChips, MobileHeader, MobileNav } from "./MobileNav";
 import { NewYearDecorations } from "./NewYearDecorations";
 import { NowPlayingTone } from "./NowPlayingTone";
-import { PlaybackFooter } from "./audiobooks/AudiobookPlayer";
+import dynamic from "next/dynamic";
+import { Player } from "./Player";
 import { SecretCat } from "./SecretCat";
 import { ShortcutsHelp } from "./ShortcutsHelp";
 import { Sidebar } from "./Sidebar";
 import { QueuePanel } from "./QueuePanel";
 import { VersionBanner } from "./VersionBanner";
+
+const AudiobookPlayer = dynamic(() =>
+  import("./audiobooks/AudiobookPlayer").then((module) => module.AudiobookPlayer),
+);
 
 export function AppShell({ children }: { children: ReactNode }) {
   useLibraryDensity();
@@ -127,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <div className="flex flex-col [grid-area:player]">
-        <PlaybackFooter />
+        {audiobook ? <AudiobookPlayer book={audiobook} /> : <Player />}
       </div>
       <MobileNav />
       <NowPlayingTone />

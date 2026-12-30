@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
-import android.content.ContentValues
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.os.Build
-import android.provider.MediaStore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -120,7 +117,6 @@ class TrackDownloadUiTest {
     }
 
     @Test fun downloadsOnlyTheSelectedTrackAndRemovesItsLocalCopy() = withTrack { track, audio, requests, _ ->
-        capture("track-download-menu")
         compose.onNodeWithText("Скачать").performClick()
         compose.waitUntil(15_000) { container.downloads.completed(track.id) != null }
         val download = checkNotNull(container.downloads.completed(track.id))
@@ -172,20 +168,5 @@ class TrackDownloadUiTest {
         release.countDown()
         compose.onNodeWithText("Open actions").performClick()
         compose.onNodeWithText("Скачать").assertIsDisplayed()
-    }
-
-    private fun capture(name: String) {
-        compose.waitForIdle()
-        instrumentation.waitForIdleSync()
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, "$name.png")
-            put(MediaStore.Downloads.MIME_TYPE, "image/png")
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/CaimackReview/downloads")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = checkNotNull(context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-        context.contentResolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
     }
 }

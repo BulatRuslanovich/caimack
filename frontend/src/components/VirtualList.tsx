@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { usePinnedRange } from "@/lib/usePinnedRange";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  useCallback,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -39,7 +39,7 @@ export function VirtualList({
   const root = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   const [focused, setFocused] = useState<number | null>(null);
-  const pinnedKey = [...pinned, focused].filter((n): n is number => n !== null && n >= 0).join(",");
+  const rangeExtractor = usePinnedRange([...pinned, focused]);
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtual = useVirtualizer({
     count,
@@ -52,16 +52,7 @@ export function VirtualList({
     gap,
     scrollMargin: margin,
     overscan: 5,
-    rangeExtractor: useCallback(
-      (range) => {
-        const indices = new Set(defaultRangeExtractor(range));
-        for (const index of pinnedKey.split(",").filter(Boolean).map(Number)) {
-          if (index < range.count) indices.add(index);
-        }
-        return [...indices].sort((a, b) => a - b);
-      },
-      [pinnedKey],
-    ),
+    rangeExtractor,
   });
   useImperativeHandle(
     ref,

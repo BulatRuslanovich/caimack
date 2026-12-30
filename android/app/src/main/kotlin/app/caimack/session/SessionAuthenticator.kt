@@ -13,6 +13,7 @@ import okhttp3.Route
 class SessionAuthenticator(
     private val server: Server,
     private val client: () -> OkHttpClient,
+    private val propagateErrors: Boolean = false,
     private val onExpired: () -> Unit,
 ) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
@@ -33,7 +34,8 @@ class SessionAuthenticator(
 
             val status = try {
                 client().newBuilder().authenticator(Authenticator.NONE).build().newCall(refresh).execute().use { it.code }
-            } catch (_: IOException) {
+            } catch (error: IOException) {
+                if (propagateErrors) throw error
                 return null
             }
 

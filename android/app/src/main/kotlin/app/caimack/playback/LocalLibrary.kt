@@ -7,12 +7,13 @@ import kotlinx.serialization.json.*
 
 data class LocalLibrary(
     val account: String? = null,
-    val trackIds: Set<String> = emptySet(),
+    val sources: Map<String, String> = emptyMap(),
     val syncedTracks: List<Track> = emptyList(),
     val collections: Map<Pair<String, String>, Int> = emptyMap(),
-    val syncedBytes: Long = 0,
     val availableTracks: List<Track> = emptyList(),
-)
+) {
+    val trackIds: Set<String> get() = sources.keys
+}
 
 /** Build once per catalog change; rows only need constant-time membership lookups. */
 internal fun collectionAvailability(tracks: List<Track>, playlists: List<PlaylistDetail>,

@@ -1,13 +1,29 @@
-[Documentation](README.md#music-library)
-
 # Audiobooks
 
-Audiobooks have their own catalog and keep a listening position for each book.
-An administrator can enable **Audiobooks** in **Settings → Experimental** on the
-web. The API reads the saved setting at startup. Changes made in Settings
-apply immediately to the catalog, the scanner and connected clients. If you
+Start a chapter on your computer and pick it up on your phone. Each book
+keeps its own listening position, separate from your music queue.
+
+1. **Enable the catalog.** As an administrator, open **Settings → Experimental**
+   in the web app and turn on **Audiobooks**.
+2. **Add one book.** Open **Audiobooks → Upload audiobook** and choose a single
+   file or all the chapters of one book. Each upload can be up to 2 GiB.
+3. **Check the first chapter.** Open the book once it appears in the catalog.
+   Check the order and press play. Filenames determine chapter order.
+
+The API reads the saved setting at startup. Changes in Settings apply
+immediately to the catalog, the scanner and connected clients. If you
 edit the database directly, restart the API to reload the setting. Turning
 the experiment off keeps the files and saved progress.
+
+When you turn audiobooks off, the server stops the current scan, releases
+the in-memory catalog and clears audiobook playback from Connect. Clients
+stop book playback and downloads. Music playback and the music queue stay
+available. An offline device uses its last known setting until it reconnects.
+
+Turning audiobooks back on starts a fresh scan. Clients keep completed
+downloads and sync any pending listening positions once the catalog is ready.
+Playback resumes only when you choose a book. During the initial scan the
+API can return HTTP 503 after five seconds. Retry once the scan finishes.
 
 ## Listen and download
 

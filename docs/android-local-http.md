@@ -1,9 +1,8 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Optional local HTTP
 
-Use local HTTP when your Caimack server exposes a separate HTTP endpoint on
-your home network. Addresses entered without a scheme use HTTPS.
+For a server with HTTPS, enter its usual address. To connect to a separate
+HTTP endpoint on a trusted home network, first [configure the server](#enable-the-lan-endpoint-on-the-server),
+then allow that connection on the phone.
 
 ## Connect to a local HTTP endpoint
 
@@ -11,12 +10,15 @@ your home network. Addresses entered without a scheme use HTTPS.
 2. Turn on **Allow HTTP on the local network**. The setting is off by default
    and is saved on this device.
 3. Enter the full server address, including `http://`, the local IP, and the
-   listening port.
+   listening port. For the setup below, use `http://192.168.10.5:8082`.
+
+If you leave out the scheme, the app uses HTTPS. On Android 17 and later,
+also grant local network permission in Android's app settings.
 
 ## Enable the LAN endpoint on the server
 
-Use the [Compose overlay](../compose.lan.yml) from a checkout containing
-this guide. Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
+Use the [Compose overlay](../compose.lan.yml) supplied with the deployment.
+Set `LAN_HTTP_HOST` to a private, loopback or link-local IPv4
 address assigned to the Docker host. Set `LAN_HTTP_CIDR` to the client
 subnet. Add the following values to the deployment `.env` and replace them
 with your network settings.
@@ -37,9 +39,10 @@ docker compose -f docker-compose.yml -f docker-compose.images.yml -f compose.lan
 
 For a source deployment, omit `docker-compose.images.yml` and add `--build`.
 For a manager deployment, append `:compose.lan.yml` to the existing
-`COMPOSE_FILE` in `.env` and run `./caimack.sh start`. Standalone installs
-also need `compose.lan.yml` and `deploy/Caddyfile.lan` from the same
-checkout as their base deployment files.
+`COMPOSE_FILE` in `.env` and run `./caimack.sh start`. The standalone manager
+downloads both
+`compose.lan.yml` and `deploy/Caddyfile.lan`. If an older installation lacks
+them, copy both files from its release tag.
 
 Use a frontend built after the [local HTTP compatibility fix](https://github.com/BulatRuslanovich/caimack/commit/0eca0fd499141fcba12bcc1063cf6174a99cadae)
 for browser playback and session features. With `v1.3.0` images, use the
@@ -72,7 +75,7 @@ Android allows the underlying cleartext capability so the setting can take effec
 without reinstalling the app. Application and network interceptors enforce the
 opt-in and local destination restriction for music API calls, audio, downloads
 and images. Turning the setting off cancels active music-server requests when that
-server uses HTTP; retained downloads remain available.
+server uses HTTP. Previously downloaded music remains available.
 
 No build parameter or HTTP allowlist is required. Use HTTPS for public servers.
 

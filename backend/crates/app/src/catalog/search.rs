@@ -19,8 +19,8 @@ const POPULAR_LIMIT: i64 = 12;
 #[derive(Debug, Clone)]
 pub struct SearchTerm {
     pub value: String,
-
     pub pattern: String,
+    key: String,
 }
 
 impl SearchTerm {
@@ -29,8 +29,8 @@ impl SearchTerm {
         if value.is_empty() {
             return None;
         }
-        let escaped = value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        Some(Self { pattern: format!("%{escaped}%"), value })
+        let key = search_key(&value);
+        Some(Self { pattern: pattern(&key), key, value })
     }
 
     pub fn for_search(query: Option<&str>) -> Option<Self> {
@@ -38,40 +38,89 @@ impl SearchTerm {
     }
 }
 
+fn pattern(value: &str) -> String {
+    let escaped = value.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+// Keep in sync with catalog_search_key. Only search folds punctuation,
+// never change the identity keys used by imports or duplicate detection.
+fn search_key(value: &str) -> String {
+    let folded = value.replace('ё', "е");
+    let parts: Vec<_> = folded
+        .split(|c: char| c.is_whitespace() || ".,():;–—‐‑−[]{}-".contains(c))
+        .filter(|s| !s.is_empty())
+        .map(|s| if matches!(s, "ft" | "featuring") { "feat" } else { s })
+        .collect();
+    if parts.is_empty() { value.to_owned() } else { parts.join(" ") }
+}
+
 fn push_like(query: &mut QueryBuilder<Postgres>, column: &str, term: &SearchTerm) {
     query.push(column).push(" LIKE ").push_bind(term.pattern.clone()).push(" ESCAPE '\\'");
 }
 
-pub fn push_track_match(query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
-    query.push("(");
-    push_like(query, "t.normalized_title", term);
-    query.push(" OR EXISTS (SELECT 1 FROM track_artists mta JOIN artists ma ON ma.id = mta.artist_id WHERE mta.track_id = t.id AND ");
-    push_like(query, "ma.normalized_name", term);
-    query.push(") OR ");
-    push_like(query, "al.normalized_title", term);
-    query.push(" OR ");
-    push_like(query, "g.normalized_name", term);
-    query.push(")");
-}
-
 pub fn push_album_match(query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
     query.push("(");
-    push_like(query, "a.normalized_title", term);
+    catalog_match(query, "catalog_search_key(a.normalized_title)", term);
     query.push(" OR ");
-    push_like(query, "ar.normalized_name", term);
+    catalog_match(query, "catalog_search_key(ar.normalized_name)", term);
     query.push(")");
 }
 
 pub fn push_artist_match(query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
-    push_like(query, "a.normalized_name", term);
+    catalog_match(query, "catalog_search_key(a.normalized_name)", term);
 }
 
-fn push_genre_match(query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
-    push_like(query, "g.normalized_name", term);
+fn catalog_match(query: &mut QueryBuilder<Postgres>, key: &str, term: &SearchTerm) {
+    query.push("(");
+    push_like(query, key, term);
+    let len = term.key.chars().count();
+    if (5..=32).contains(&len) && term.key.chars().all(char::is_alphanumeric) {
+        // A single edit leaves either end intact. Leave a gap for swaps in
+        // the middle and use anchored LIKE so the trigram indexes can help.
+        let n = (len - 1) / 2;
+        let prefix: String = term.key.chars().take(n).collect();
+        let suffix: String = term.key.chars().skip(len - n).collect();
+        query
+            .push(" OR ((")
+            .push(key)
+            .push(" LIKE ")
+            .push_bind(format!("{prefix}%"))
+            .push(" OR ")
+            .push(key)
+            .push(" LIKE ")
+            .push_bind(format!("%{suffix}"))
+            .push(") AND catalog_near_match(")
+            .push(key)
+            .push(", ")
+            .push_bind(term.key.clone())
+            .push("))");
+    }
+    query.push(")");
+}
+
+pub fn push_track_match(query: &mut QueryBuilder<Postgres>, term: &SearchTerm) {
+    // Collect indexed IDs first. The semi-join returns a track just once,
+    // even when its title, primary artist and a guest all match.
+    query.push("t.id IN (WITH credits AS MATERIALIZED (SELECT id FROM artists WHERE ");
+    catalog_match(query, "catalog_search_key(normalized_name)", term);
+    query.push(") SELECT id FROM tracks WHERE ");
+    catalog_match(query, "search_title", term);
+    query.push(
+        " UNION ALL SELECT t1.id FROM credits JOIN tracks t1 ON t1.artist_id = credits.id
+        UNION ALL SELECT ta.track_id FROM credits JOIN track_artists ta ON ta.artist_id = credits.id
+        UNION ALL SELECT t2.id FROM albums a2 JOIN tracks t2 ON t2.album_id = a2.id WHERE ",
+    );
+    catalog_match(query, "catalog_search_key(a2.normalized_title)", term);
+    query.push(" UNION ALL SELECT t3.id FROM genres g3 JOIN tracks t3 ON t3.genre_id = g3.id WHERE ");
+    catalog_match(query, "catalog_search_key(g3.normalized_name)", term);
+    query.push(")");
 }
 
 fn rank(column: &str, term: &SearchTerm, query: &mut QueryBuilder<Postgres>) {
-    query.push("search_rank(").push(column).push(", ").push_bind(term.value.clone()).push(")");
+    query.push("CASE WHEN ").push(column).push(" = ").push_bind(term.value.clone()).push(" THEN -1 ELSE search_rank(");
+    query.push("catalog_search_key(").push(column).push(")");
+    query.push(", ").push_bind(term.key.clone()).push(") END");
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -181,13 +230,19 @@ pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) ->
     let artists: Vec<ArtistDto> =
         query(Artist, QueryBuilder::new(artists::ARTIST_SELECT)).build_query_as().fetch_all(db).await?;
     let albums = albums::fetch(db, query(Album, albums::select())).await?;
-    let tracks = tracks::fetch(db, query(Track, tracks::select(user))).await?;
+    // Broad matches can include every song. Rank IDs before hydrating the
+    // selected tracks, their credits, cues, lyrics and per-user favourites.
+    let mut track_query = tracks::select(user);
+    track_query.push(" JOIN unnest(ARRAY(SELECT t.id FROM tracks t LEFT JOIN track_stats s ON s.track_id = t.id");
+    let mut track_query = query(Track, track_query);
+    track_query.push(")) WITH ORDINALITY AS hits(id, pos) ON t.id = hits.id ORDER BY hits.pos");
+    let tracks = tracks::fetch(db, track_query).await?;
     let genres: Vec<GenreDto> =
         query(Genre, QueryBuilder::new(genres::GENRE_SELECT)).build_query_as().fetch_all(db).await?;
 
     let mut query = playlists::select();
     query.push(" WHERE (p.is_public OR p.user_id = ").push_bind(user).push(") AND ");
-    push_like(&mut query, "lower(p.name)", &term);
+    catalog_match(&mut query, "catalog_search_key(lower(p.name))", &term);
     query.push(" ORDER BY ");
     rank("lower(p.name)", &term, &mut query);
     query.push(", lower(p.name), p.id LIMIT ").push_bind(limit);
@@ -201,7 +256,12 @@ pub async fn search(db: &PgPool, user: Uuid, query: Option<&str>, limit: i64) ->
     ];
     let top_kind = leaders
         .iter()
-        .filter_map(|(kind, name)| name.map(|name| (*kind, evaluate_rank(&normalize_key(name), &term.value))))
+        .filter_map(|(kind, name)| {
+            name.map(|name| {
+                let value = normalize_key(name);
+                (*kind, (evaluate_rank(&search_key(&value), &term.key), value != term.value))
+            })
+        })
         .min_by_key(|(_, rank)| *rank)
         .map(|(kind, _)| kind);
 
@@ -305,7 +365,7 @@ impl SearchResultKind {
             Self::Artist => push_artist_match(query, term),
             Self::Album => push_album_match(query, term),
             Self::Track => push_track_match(query, term),
-            Self::Genre => push_genre_match(query, term),
+            Self::Genre => catalog_match(query, "catalog_search_key(g.normalized_name)", term),
         }
     }
 
@@ -325,7 +385,12 @@ impl SearchResultKind {
                 ("g.normalized_name", ", (SELECT count(*) FROM tracks gt WHERE gt.genre_id = g.id) DESC, g.name, g.id")
             }
             Self::Track => {
-                rank("t.normalized_title", term, query);
+                query
+                    .push("catalog_title_rank(t.normalized_title, t.search_title, ")
+                    .push_bind(term.value.clone())
+                    .push(", ")
+                    .push_bind(term.key.clone())
+                    .push(")");
                 query.push(", ").push(tracks::POPULARITY).push(" DESC, t.title, t.id");
                 return;
             }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <path fill="#faaf59" d="M0 0h160v160H0z"/>
+  <circle cx="88" cy="110" r="64" fill="#c6472f"/>
+  <path fill="#461b29" d="M12 160V98a26 26 0 0152 0v62zm76 0v-62a26 26 0 0152 0v62z"/>
+  <path fill="#f7dbc0" d="M30 160V117a26 26 0 0152 0v43zm76 0v-43a26 26 0 0152 0v43z"/>
+  <text x="8" y="26" fill="#521a1e" font-size="22" font-family="Georgia,serif" font-style="italic">Gymnopédie</text>
+  <text x="10" y="39" fill="#521a1e" font-size="7" letter-spacing="2">ERIK SATIE</text>
+</svg>

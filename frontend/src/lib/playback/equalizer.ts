@@ -2,17 +2,26 @@
 
 import { useSyncExternalStore } from "react";
 import { readStoredJson, writeStored } from "@/lib/storage";
+import { EQ_Q, equalizerResponse, filterType } from "./equalizer-response";
 import {
   EQ_BANDS,
   EQ_PRESETS,
   DEFAULT_EQUALIZER,
   clampGain,
+  clampReserve,
   equalizerState,
   effectivePreamp,
   type EqualizerState,
   type EqualizerPreset,
 } from "./equalizer-model";
-export { EQ_BANDS, EQ_LIMIT_DB, EQ_PRESETS, type EqualizerPreset } from "./equalizer-model";
+export {
+  EQ_BANDS,
+  EQ_LIMIT_DB,
+  EQ_STEP_DB,
+  EQ_RESERVE_MAX_DB,
+  EQ_PRESETS,
+  type EqualizerPreset,
+} from "./equalizer-model";
 
 const STORAGE_KEY = "music-streaming.equalizer";
 
@@ -35,6 +44,7 @@ function current(): EqualizerState {
 }
 
 function update(next: EqualizerState): void {
+  if (state === next) return;
   state = next;
   writeStored(STORAGE_KEY, JSON.stringify(next));
   apply();
@@ -42,12 +52,20 @@ function update(next: EqualizerState): void {
 }
 
 function equalizerSupported(): boolean {
-  if (typeof window === "undefined" || typeof AudioContext === "undefined") return false;
+  return (
+    typeof window !== "undefined" &&
+    typeof AudioContext === "function" &&
+    typeof AudioContext.prototype.createMediaElementSource === "function" &&
+    typeof AudioContext.prototype.createBiquadFilter === "function" &&
+    typeof AudioContext.prototype.createGain === "function"
+  );
+}
 
-  const ios =
+function isIOS(): boolean {
+  return (
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return !ios;
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
 let context: AudioContext | null = null;
@@ -65,17 +83,45 @@ const ANALYSER_BIN_HZ = 12;
 let elements: HTMLMediaElement[] = [];
 const attached = new WeakSet<HTMLMediaElement>();
 
+function resumePlaybackAudio(): void {
+  if (context?.state === "suspended" || context?.state === "interrupted") {
+    void context.resume().catch(() => {});
+  }
+}
+
+function configureIOSPlayback(): void {
+  try {
+    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+    if (audioSession) audioSession.type = "playback";
+  } catch {
+    // Audio Session is optional, even when Web Audio is available.
+  }
+}
+
+function attachMediaElements(): void {
+  if (!context || !inputMix) return;
+  for (const element of elements) {
+    if (attached.has(element)) continue;
+    context.createMediaElementSource(element).connect(inputMix);
+    attached.add(element);
+  }
+}
+
 function ensureGraph(attachMedia = true): void {
   if (!equalizerSupported() || elements.length === 0) return;
+  // A media element cannot be detached from Web Audio. Keep iOS playback
+  // native until the listener opts in, including after a player remount.
+  const ios = isIOS();
+  if (!current().enabled && ios) return;
 
   if (!context) {
+    if (ios) configureIOSPlayback();
     context = new AudioContext();
     filters = EQ_BANDS.map((frequency, band) => {
       const filter = context!.createBiquadFilter();
-      filter.type =
-        band === 0 ? "lowshelf" : band === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
+      filter.type = filterType(band);
       filter.frequency.value = frequency;
-      filter.Q.value = Math.SQRT2;
+      filter.Q.value = EQ_Q;
       return filter;
     });
     preamp = context.createGain();
@@ -84,18 +130,36 @@ function ensureGraph(attachMedia = true): void {
 
     for (let band = 1; band < filters.length; band++) filters[band - 1].connect(filters[band]);
     filters[filters.length - 1].connect(preamp).connect(context.destination);
+    for (const listener of listeners) listener();
   }
 
-  if (attachMedia) {
-    for (const element of elements) {
-      if (attached.has(element)) continue;
-      context.createMediaElementSource(element).connect(inputMix!);
-      attached.add(element);
-    }
-  }
-
-  void context.resume().catch(() => {});
   apply();
+  if (ios && context.state !== "running") {
+    // Safari can defer resume until a tap. Do not silence a playing track
+    // by routing it into a suspended context while waiting for permission.
+    void context
+      .resume()
+      .then(() => {
+        if (attachMedia && current().enabled && context?.state === "running") attachMediaElements();
+      })
+      .catch(disableEqualizer);
+    return;
+  }
+  if (attachMedia) attachMediaElements();
+  resumePlaybackAudio();
+}
+
+function disableEqualizer(): void {
+  if (current().enabled) update({ ...current(), enabled: false });
+}
+
+function connectPlaybackAudio(): void {
+  try {
+    ensureGraph();
+  } catch {
+    // A browser may refuse a new context. Keep native playback available.
+    disableEqualizer();
+  }
 }
 
 // Moving an already playing element to Web Audio can interrupt its output.
@@ -103,20 +167,21 @@ function ensureGraph(attachMedia = true): void {
 export function preparePlaybackAudio(element: HTMLMediaElement): void {
   if (!elements.includes(element) || !equalizerSupported()) return;
   if (attached.has(element)) {
-    if (context?.state === "suspended") void context.resume().catch(() => {});
+    resumePlaybackAudio();
     return;
   }
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   if (elements.some((media) => !media.paused)) return;
-  try {
-    ensureGraph();
-  } catch {
-    // A browser may refuse a new context. Keep native playback available.
-  }
+  connectPlaybackAudio();
 }
 
 function vinylScratchSupported(): boolean {
-  return equalizerSupported() && typeof AudioWorkletNode !== "undefined" && window.isSecureContext;
+  return (
+    equalizerSupported() &&
+    !isIOS() &&
+    typeof AudioWorkletNode !== "undefined" &&
+    window.isSecureContext
+  );
 }
 
 export function prepareVinylScratch(): Promise<boolean> {
@@ -211,7 +276,22 @@ function apply(): void {
     filters[band].gain.setTargetAtTime(gain, context!.currentTime, 0.02),
   );
 
-  preamp.gain.setTargetAtTime(10 ** (effectivePreamp(state) / 20), context.currentTime, 0.02);
+  const target = 10 ** (effectivePreamp(state, context.sampleRate) / 20);
+  // Reduce gain before the boosted bands settle, release it more gently.
+  const time =
+    state.autoHeadroom && state.enabled ? (target < preamp.gain.value ? 0.005 : 0.04) : 0.02;
+  preamp.gain.setTargetAtTime(target, context.currentTime, time);
+}
+
+// A settings-only analyser must not change the smoothing or FFT used by artwork.
+export function watchSpectrum(after: boolean) {
+  const source = after ? preamp : inputMix;
+  if (!context || !source || !elements.some((media) => attached.has(media))) return null;
+  const node = context.createAnalyser();
+  node.fftSize = 4096;
+  node.smoothingTimeConstant = 0.72;
+  source.connect(node);
+  return { node, release: () => source.disconnect(node) };
 }
 
 export function audioAnalyser(profile: "ambient" | "transients" = "ambient"): AnalyserNode | null {
@@ -238,22 +318,33 @@ export function audioAnalyser(profile: "ambient" | "transients" = "ambient"): An
   return selected;
 }
 
-function attachOnGesture(): void {
-  const attach = () => {
-    window.removeEventListener("pointerdown", attach, true);
-    window.removeEventListener("keydown", attach, true);
-    if (current().enabled) ensureGraph();
-  };
-
-  window.addEventListener("pointerdown", attach, true);
-  window.addEventListener("keydown", attach, true);
-}
-
-export function connectEqualizer(media: HTMLMediaElement[]): void {
+export function connectEqualizer(media: HTMLMediaElement[]): () => void {
   elements = media;
 
-  if (context) ensureGraph();
-  else if (current().enabled) attachOnGesture();
+  if (context) connectPlaybackAudio();
+  const resumeIfPlaying = () => {
+    if (elements.some((element) => attached.has(element) && !element.paused)) {
+      resumePlaybackAudio();
+    }
+  };
+  const onGesture = () => {
+    if (current().enabled && elements.some((element) => !attached.has(element))) {
+      connectPlaybackAudio();
+    } else resumeIfPlaying();
+  };
+  const onVisible = () => {
+    if (!document.hidden) resumeIfPlaying();
+  };
+  const pointerEvent = isIOS() ? "pointerup" : "pointerdown";
+  window.addEventListener(pointerEvent, onGesture, true);
+  window.addEventListener("keydown", onGesture, true);
+  window.addEventListener("visibilitychange", onVisible);
+  return () => {
+    window.removeEventListener(pointerEvent, onGesture, true);
+    window.removeEventListener("keydown", onGesture, true);
+    window.removeEventListener("visibilitychange", onVisible);
+    if (elements === media) elements = [];
+  };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -262,10 +353,15 @@ function subscribe(listener: () => void): () => void {
 }
 
 const noop = () => () => {};
+const defaultRate = () => 48_000;
+const outputRate = () => context?.sampleRate ?? defaultRate();
 
 export function useEqualizer() {
   const snapshot = useSyncExternalStore(subscribe, current, () => OFF);
   const supported = useSyncExternalStore(noop, equalizerSupported, () => false);
+  const sampleRate = useSyncExternalStore(subscribe, outputRate, defaultRate);
+  const response = equalizerResponse(snapshot.gains, sampleRate);
+  const effectivePreampDb = effectivePreamp(snapshot, sampleRate);
 
   const preset = (Object.keys(EQ_PRESETS) as EqualizerPreset[]).find((name) =>
     EQ_PRESETS[name].every((gain, band) => gain === snapshot.gains[band]),
@@ -273,14 +369,17 @@ export function useEqualizer() {
 
   return {
     ...snapshot,
-    effectivePreampDb: effectivePreamp(snapshot),
+    response,
+    effectivePreampDb,
+    overloadRisk: snapshot.enabled && response.peakDb + effectivePreampDb > 0,
     supported,
     preset,
     setEnabled(enabled: boolean) {
       update({ ...current(), enabled });
-      if (enabled) ensureGraph();
+      if (enabled) connectPlaybackAudio();
     },
     setGain(band: number, gain: number) {
+      if (current().gains[band] === clampGain(gain)) return;
       update({
         ...current(),
         gains: current().gains.map((value, index) => (index === band ? clampGain(gain) : value)),
@@ -294,6 +393,9 @@ export function useEqualizer() {
     },
     setAutoHeadroom(autoHeadroom: boolean) {
       update({ ...current(), autoHeadroom });
+    },
+    setReserve(reserveDb: number) {
+      update({ ...current(), reserveDb: clampReserve(reserveDb) });
     },
     reset() {
       update({ ...DEFAULT_EQUALIZER, enabled: current().enabled });

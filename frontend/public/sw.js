@@ -28,7 +28,7 @@ const DEV = self.location.search === "?dev";
 const IMAGE = /^\/api\/(albums|artists|playlists|tracks)\/[0-9a-f-]+\/(cover|image)$/i;
 const HLS = /^\/api\/tracks\/([0-9a-f-]+)\/hls\//i;
 
-const VERSIONED_HLS = /\/hls\/[a-f0-9]{64}\/(low|normal)\//i;
+const VERSIONED_HLS = /\/hls\/[a-f0-9]{64}\/(low|normal)\/(index\.m3u8|media\.m4s)$/i;
 
 const UNCACHEABLE_API =
   /^\/api\/(auth|me|connect|audiobooks|experiments|music(?:\/|$)|tracks\/[^/]+\/stream|playback\/|library\/(scan|enrichment)|integrations\/[^/]+\/imports(?:\/|$))/i;
@@ -86,6 +86,7 @@ self.addEventListener("fetch", (event) => {
 
   const hlsMatch = HLS.exec(url.pathname);
   if (hlsMatch) {
+    if (!url.pathname.endsWith("/hls/master.m3u8") && !VERSIONED_HLS.test(url.pathname)) return;
     const trackId = hlsMatch[1];
     event.respondWith(
       url.pathname.endsWith(".m3u8")
@@ -176,21 +177,16 @@ async function segment(event, request, trackId) {
   const key = new URL(request.url);
   if (range) key.searchParams.set("range", range);
 
-  const versioned = VERSIONED_HLS.test(key.pathname);
   const cached = await cache.match(key.href, { ignoreVary: true });
   const ifRange = range && request.headers.get("If-Range");
   const usable =
     cached && (!ifRange || (ifRange.startsWith('"') && cached.headers.get("ETag") === ifRange));
-  let response;
-  if (!versioned || !usable) {
-    response = await fetch(request, versioned ? {} : { cache: "no-cache" }).catch(() => null);
-  }
-  if (!response) {
-    if (!usable) return Response.error();
+  if (usable) {
     event.waitUntil(touch(key.href).catch(() => {}));
     return range ? new Response(cached.body, { status: 206, headers: cached.headers }) : cached;
   }
 
+  const response = await fetch(request);
   if (!response.body || response.status !== (range ? 206 : 200)) return response;
 
   // Keep one reader so aborting a standby request also stops its cache fill.
@@ -356,6 +352,7 @@ async function shell(event, request) {
 
 async function pinnedPages() {
   const paths = new Set(["/", "/audiobooks", "/audiobooks?view=catalog"]);
+  if (!(await caches.has(AUDIOBOOK_CACHE))) return new Set([self.location.origin + "/"]);
   const books = await caches.open(AUDIOBOOK_CACHE);
   for (const key of await books.keys()) {
     const match = /^\/__caimack\/audiobooks\/[^/]+\/([^/]+)\/book$/.exec(new URL(key.url).pathname);

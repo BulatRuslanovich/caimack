@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useSyncExternalStore } from "react";
-import { readStored, writeStored } from "@/lib/storage";
+import { storedSetting } from "@/lib/storage";
 
-const KEY = "music-streaming.visualizer";
-
-const listeners = new Set<() => void>();
-
-function enabled(): boolean {
-  return readStored(KEY) !== "off";
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const visualizer = storedSetting("music-streaming.visualizer");
 
 export function setVisualizer(on: boolean): void {
-  writeStored(KEY, on ? "on" : "off");
-  for (const listener of listeners) listener();
+  visualizer.write(on ? "on" : "off");
 }
 
 export function useVisualizer(): boolean {
-  return useSyncExternalStore(subscribe, enabled, () => false);
+  return useSyncExternalStore(
+    visualizer.subscribe,
+    () => visualizer.read() !== "off",
+    () => false,
+  );
 }

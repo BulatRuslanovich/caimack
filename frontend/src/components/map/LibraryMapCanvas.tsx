@@ -27,7 +27,6 @@ import {
   useState,
   type Ref,
 } from "react";
-import { coverTile } from "./covers";
 import { landmarkAt, mapLandmarks, visibleLandmarks } from "./landmarks";
 import { CARD_WIDTH_PX, MapTrackCard, MapTrackPanel, type MapCard } from "./MapTrackCard";
 import { createMapPainter } from "./painter";
@@ -39,7 +38,6 @@ export interface MapLabel {
   x: number;
   y: number;
   z?: number;
-  strong?: boolean;
 }
 
 export interface MapRoute {
@@ -68,7 +66,7 @@ const NO_LINKS: [number, number][] = [];
 
 export interface MapSurfaceProps {
   points: MapPoint[];
-  labels: MapLabel[];
+  genreLabel: MapLabel | null;
   highlightGenre: string | null;
   nowPlayingId: string | null;
   playing: boolean;
@@ -87,7 +85,7 @@ type Placed = MapCard;
 
 export function LibraryMapCanvas({
   points,
-  labels,
+  genreLabel,
   highlightGenre,
   nowPlayingId,
   playing,
@@ -141,17 +139,16 @@ export function LibraryMapCanvas({
     () => (linksEnabled ? constellation(points, 2, spatial) : NO_LINKS),
     [points, spatial, linksEnabled],
   );
-  const landmarks = useMemo(() => mapLandmarks(points), [points]);
-  const starfield = useMemo(() => buildStarfield(points), [points]);
-  const shownLabels = labels;
-  const shownRoute = layers.has("route") ? route : null;
   const covers = layers.has("covers");
+  const landmarks = useMemo(() => (covers ? mapLandmarks(points) : []), [covers, points]);
+  const starfield = useMemo(() => buildStarfield(points), [points]);
+  const shownRoute = layers.has("route") ? route : null;
   const nebula = layers.has("nebula");
   const animate = layers.has("motion");
 
-  const latest = useRef({
+  const scene = {
     points,
-    labels: shownLabels,
+    genreLabel,
     highlightGenre,
     nowPlayingId,
     playing,
@@ -165,25 +162,10 @@ export function LibraryMapCanvas({
     links,
     landmarks,
     starfield,
-  });
+  };
+  const latest = useRef(scene);
   useEffect(() => {
-    latest.current = {
-      points,
-      labels: shownLabels,
-      highlightGenre,
-      nowPlayingId,
-      playing,
-      route: shownRoute,
-      path,
-      covers,
-      nebula,
-      selectedIds,
-      maxPlays,
-      bounds,
-      links,
-      landmarks,
-      starfield,
-    };
+    latest.current = scene;
   });
 
   const painter = useRef<ReturnType<typeof createMapPainter> | null>(null);
@@ -223,7 +205,10 @@ export function LibraryMapCanvas({
     dirtyRef.current = false;
     paintedRef.current = now;
 
-    painter.current ??= createMapPainter(context);
+    painter.current ??= createMapPainter(context, () => {
+      dirtyRef.current = true;
+      scheduleRef.current();
+    });
     const moving = painter.current.draw(
       viewRef.current,
       sizeRef.current,
@@ -235,11 +220,7 @@ export function LibraryMapCanvas({
         motion,
         intro,
         reveal,
-        cover: (point) =>
-          coverTile(point, () => {
-            dirtyRef.current = true;
-            scheduleRef.current();
-          }),
+        cover: painter.current.cover,
         coverHits: coverHitsRef,
       },
       dirty,
@@ -310,7 +291,7 @@ export function LibraryMapCanvas({
     redraw();
   }, [
     points,
-    shownLabels,
+    genreLabel,
     highlightGenre,
     nowPlayingId,
     playing,
@@ -401,6 +382,7 @@ export function LibraryMapCanvas({
       painter.current = null;
       canvas.removeEventListener("wheel", wheel);
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
     };
   }, [draw, redraw, setView]);
 

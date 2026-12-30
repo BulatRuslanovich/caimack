@@ -111,8 +111,6 @@ fn russian(template: &str) -> Option<&'static str> {
             "Слишком много команд воспроизведения. Дождитесь выполнения предыдущих действий."
         }
         "The requested resource was not found." => "Не найдено.",
-        "Invalid credentials." => "Нужно войти заново.",
-        "Access denied." => "Нет доступа.",
         "An unexpected error occurred." => "Что-то пошло не так.",
         "One or more validation errors occurred." => "Запрос заполнен неверно.",
 
@@ -168,7 +166,6 @@ fn russian(template: &str) -> Option<&'static str> {
 
         "The file is empty." => "Файл пустой.",
         "The file contains no audio stream." => "В файле нет звука.",
-        "The file exceeds the {0} MB limit." => "Файл больше {0} МБ.",
         "The file exceeds the {0} MB upload limit." => "Файл больше {0} МБ.",
         "Only {0} files are supported." => "Подходят только файлы {0}.",
         "The file is not a readable {0} file." => "Файл {0} не читается.",
@@ -202,8 +199,6 @@ fn russian(template: &str) -> Option<&'static str> {
         "A play is only recorded after {0} seconds of listening." => "Прослушивание засчитывается после {0} с.",
 
         "Radio limit must be between 1 and {0}." => "Радио берёт от 1 до {0} треков.",
-        "Days must be between 1 and {0}." => "Период — от 1 до {0} дней.",
-        "Unknown audio quality." => "Неизвестное качество звука.",
         "The offline export exceeds the server size limit." => {
             "Размер данных для офлайн-синхронизации превышает лимит сервера."
         }
@@ -214,12 +209,8 @@ fn russian(template: &str) -> Option<&'static str> {
         "Select the tracks to remove." => "Выберите треки, которые убрать.",
 
         "Add a Yandex Music token in the settings first." => "Сначала добавьте токен Яндекс Музыки в настройках.",
-        "Invalid VK Music upload." => "Некорректная загрузка из VK Музыки.",
-        "The VK Music upload is too large." => "Загрузка из VK Музыки слишком большая.",
+        "Search timed out." => "Время поиска истекло.",
         "The VK Music file exceeds the 24 MB upload limit." => "Файл из VK Музыки превышает лимит в 24 МБ.",
-        "The VK Music track has invalid title or artist information." => {
-            "У трека VK Музыки некорректное название или имя исполнителя."
-        }
         "Could not read the audio from VK Music." => "Не удалось прочитать аудио из VK Музыки.",
         "Yandex Music rejected the token." => "Яндекс Музыка не приняла токен.",
         "Yandex Music did not answer ({0})." => "Яндекс Музыка не ответила ({0}).",
@@ -260,7 +251,7 @@ mod tests {
 
     #[test]
     fn localize_substitutes_arguments_in_translation() {
-        let text = localize("The file exceeds the {0} MB limit.", &["200".to_owned()], Lang::Ru);
+        let text = localize("The file exceeds the {0} MB upload limit.", &["200".to_owned()], Lang::Ru);
         assert_eq!(text, "Файл больше 200 МБ.");
     }
 

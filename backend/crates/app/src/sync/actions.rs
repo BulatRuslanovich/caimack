@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -45,7 +46,7 @@ pub async fn exchange(db: &PgPool, storage: &Storage, user: Uuid, batch: Batch) 
     }
     let mut results = Vec::new();
     for action in batch.actions {
-        let hash = super::hash(&serde_json::to_vec(&action).map_err(AppError::internal)?);
+        let hash = Sha256::digest(serde_json::to_vec(&action).map_err(AppError::internal)?);
         let mut tx = db.begin().await?;
         // Also serialize the first insert; a receipt lookup alone cannot guard a
         // concurrent replay of an action whose transaction has not committed yet.
@@ -53,43 +54,50 @@ pub async fn exchange(db: &PgPool, storage: &Storage, user: Uuid, batch: Batch) 
             .bind(user.to_string())
             .execute(&mut *tx)
             .await?;
-        let prior: Option<(String, Value)> =
-            sqlx::query_as("SELECT request_hash,result FROM sync_receipts WHERE user_id=$1 AND action_id=$2")
+        let prior: Option<(Vec<u8>, Option<String>)> =
+            sqlx::query_as("SELECT request_hash,rejection FROM sync_receipts WHERE user_id=$1 AND action_id=$2")
                 .bind(user)
                 .bind(action.id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        if let Some((prior_hash, result)) = prior {
-            if prior_hash != hash {
+        if let Some((prior_hash, rejection)) = prior {
+            if prior_hash != hash[..] {
                 return Err(AppError::conflict("A sync action identifier was reused with different contents."));
             }
-            results.push(result);
+            results.push(receipt(action.id, rejection));
             tx.commit().await?;
             continue;
         }
         sqlx::query("SAVEPOINT sync_action").execute(&mut *tx).await?;
-        let (result, deleted) = match apply(&mut tx, user, &action).await {
-            Ok(deleted) => (json!({"id":action.id,"status":"applied"}), deleted),
+        let (rejection, deleted) = match apply(&mut tx, user, &action).await {
+            Ok(deleted) => (None, deleted),
             Err(error) if error.status() < 500 => {
                 sqlx::query("ROLLBACK TO SAVEPOINT sync_action").execute(&mut *tx).await?;
-                (json!({"id":action.id,"status":"rejected","message":error.to_string()}), None)
+                (Some(error.to_string()), None)
             }
             Err(error) => return Err(error),
         };
-        sqlx::query("INSERT INTO sync_receipts (user_id,action_id,request_hash,result) VALUES ($1,$2,$3,$4)")
+        sqlx::query("INSERT INTO sync_receipts (user_id,action_id,request_hash,rejection) VALUES ($1,$2,$3,$4)")
             .bind(user)
             .bind(action.id)
-            .bind(hash)
-            .bind(&result)
+            .bind(&hash[..])
+            .bind(&rejection)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
         if let Some(deleted) = deleted {
             deleted.cleanup(storage).await;
         }
-        results.push(result);
+        results.push(receipt(action.id, rejection));
     }
     Ok(json!({"results":results}))
+}
+
+fn receipt(id: Uuid, rejection: Option<String>) -> Value {
+    match rejection {
+        Some(message) => json!({"id":id,"status":"rejected","message":message}),
+        None => json!({"id":id,"status":"applied"}),
+    }
 }
 
 fn invalid() -> AppError {

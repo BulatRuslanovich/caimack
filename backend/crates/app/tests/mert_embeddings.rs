@@ -2,15 +2,18 @@
 
 #![cfg(feature = "integration-tests")]
 
-use app::recommendations::index;
+use app::{recommendations::index, schema};
 use media::mert;
-use sqlx::PgPool;
+use sqlx::{PgPool, migrate::Migrator};
 use uuid::Uuid;
 
-#[sqlx::test(migrations = "../../../db/migrations")]
+#[sqlx::test(migrations = false)]
 async fn index_and_offline_export_exclude_previous_models_strategies_dimensions_and_stale_audio(
     db: PgPool,
 ) -> anyhow::Result<()> {
+    Migrator::with_migrations(schema::MIGRATOR.iter().take_while(|m| m.version < 34).cloned().collect())
+        .run(&db)
+        .await?;
     let artist = Uuid::now_v7();
     sqlx::query("INSERT INTO artists(id,name,normalized_name,created_at) VALUES ($1,'Artist','artist',now())")
         .bind(artist)
@@ -18,6 +21,7 @@ async fn index_and_offline_export_exclude_previous_models_strategies_dimensions_
         .await?;
     let mut expected = Vec::new();
     let current = mert::windows::STRATEGY;
+    let retired = "mert_5240c270_5s_final_mean_v1";
     for (model, strategy, dimension, length, hash, succeeded, eligible) in [
         ("other_model", current, 1024, 1024, "current", true, false),
         (mert::MODEL_ID, "previous_strategy", 1024, 1024, "current", true, false),
@@ -26,7 +30,7 @@ async fn index_and_offline_export_exclude_previous_models_strategies_dimensions_
         (mert::MODEL_ID, current, 1024, 1024, "old_audio", true, false),
         (mert::MODEL_ID, current, 1024, 1024, "current", false, false),
         (mert::MODEL_ID, current, 1024, 1024, "current", true, true),
-        (mert::MODEL_ID, mert::windows::LEGACY_STRATEGY, 1024, 1024, "current", true, true),
+        (mert::MODEL_ID, retired, 1024, 1024, "current", true, false),
     ] {
         let track = Uuid::now_v7();
         let file = format!("{track}.mp3");
@@ -42,6 +46,13 @@ async fn index_and_offline_export_exclude_previous_models_strategies_dimensions_
             expected.push(track);
         }
     }
+    schema::migrate(&db).await?;
+    schema::migrate(&db).await?;
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM track_embeddings WHERE strategy = $1")
+        .bind(retired)
+        .fetch_one(&db)
+        .await?;
+    assert_eq!(remaining, 0);
     let snapshot = index::load(&db).await?;
     expected.sort_unstable();
     assert_eq!(snapshot.dimension(), mert::DIMENSION);

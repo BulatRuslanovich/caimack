@@ -13,8 +13,8 @@ internal class QueueOrderState(queue: List<Track>) {
     private var sequence = 0
     private var request = 0
     private var source = queue
-    private var confirmed = reconcile(queue, emptyList())
-    private var indices = confirmed.mapIndexed { index, entry -> entry.key to index }.toMap()
+    private var confirmed = queue.map { QueueEntry(sequence++, it) }
+    private var indices = indexOfEntries(confirmed)
     var entries by mutableStateOf(confirmed)
         private set
     var pending by mutableStateOf<Int?>(null)
@@ -22,29 +22,65 @@ internal class QueueOrderState(queue: List<Track>) {
     var revision by mutableStateOf(0)
         private set
 
-    private fun reconcile(queue: List<Track>, previous: List<QueueEntry>): List<QueueEntry> {
-        val available = previous.groupBy { it.track.id }.mapValues { ArrayDeque(it.value) }
-        return queue.map { track -> QueueEntry(available[track.id]?.removeFirstOrNull()?.key ?: sequence++, track) }
+    private fun indexOfEntries(rows: List<QueueEntry>) = buildMap(rows.size) {
+        rows.forEachIndexed { index, row -> put(row.key, index) }
+    }
+
+    /** Null means the order changed. Copy only if some metadata actually changed. */
+    private fun List<QueueEntry>.refresh(queue: List<Track>): List<QueueEntry>? {
+        if (size != queue.size) return null
+        var changed: MutableList<QueueEntry>? = null
+        for (index in this.indices) {
+            val row = this[index]
+            val track = queue[index]
+            if (row.track === track) continue
+            if (row.track.id != track.id) return null
+            if (changed == null) changed = toMutableList()
+            changed[index] = row.copy(track = track)
+        }
+        return changed ?: this
+    }
+
+    private fun reconcile(queue: List<Track>): List<QueueEntry> {
+        // Most songs appear only once. Allocate a FIFO only for actual duplicates.
+        val first = HashMap<String, QueueEntry>(confirmed.size)
+        val repeats = mutableMapOf<String, ArrayDeque<QueueEntry>>()
+        for (row in confirmed) {
+            val id = row.track.id
+            if (first.putIfAbsent(id, row) != null) repeats.getOrPut(id) { ArrayDeque() }.addLast(row)
+        }
+        return queue.map { track ->
+            val old = first.remove(track.id) ?: repeats[track.id]?.removeFirstOrNull()
+            if (old != null && old.track === track) old else QueueEntry(old?.key ?: sequence++, track)
+        }
     }
 
     fun sync(queue: List<Track>) {
         if (queue === source) return
-        val unchanged = queue.map { it.id } == source.map { it.id }
         source = queue
-        val previous = if (!unchanged && queue.map { it.id } == entries.map { it.track.id }) entries else confirmed
-        confirmed = reconcile(queue, previous)
-        indices = confirmed.mapIndexed { index, entry -> entry.key to index }.toMap()
-        if (unchanged) {
-            val tracks = confirmed.associate { it.key to it.track }
-            entries = entries.map { it.copy(track = tracks[it.key] ?: it.track) }
-        } else {
-            entries = confirmed
-            pending = null
-            revision++
+        val refreshed = confirmed.refresh(queue)
+        if (refreshed != null) {
+            // Metadata refreshes preserve the index and any unconfirmed drag or swipe.
+            if (refreshed === confirmed) return
+            entries = if (entries === confirmed) refreshed else entries.map { row ->
+                refreshed.getOrNull(sourceIndex(row.key)) ?: row
+            }
+            confirmed = refreshed
+            return
         }
+        confirmed = if (entries === confirmed) reconcile(queue) else entries.refresh(queue) ?: reconcile(queue)
+        indices = indexOfEntries(confirmed)
+        entries = confirmed
+        pending = null
+        revision++
     }
 
     fun sourceIndex(key: Int): Int = indices[key] ?: -1
+
+    fun visibleIndex(sourceIndex: Int): Int {
+        val key = confirmed.getOrNull(sourceIndex)?.key ?: return -1
+        return if (entries.getOrNull(sourceIndex)?.key == key) sourceIndex else entries.indexOfFirst { it.key == key }
+    }
 
     fun remove(key: Int): Int? {
         val index = sourceIndex(key)
@@ -75,9 +111,9 @@ internal class QueueOrderState(queue: List<Track>) {
         val from = sourceIndex(key)
         val to = entries.indexOfFirst { it.key == key }
         if (from < 0 || to < 0 || from == to) return null
-        if (entries.map { it.track.id } == confirmed.map { it.track.id }) {
+        if (entries.size == confirmed.size && entries.indices.all { entries[it].track.id == confirmed[it].track.id }) {
             confirmed = entries
-            indices = confirmed.mapIndexed { index, entry -> entry.key to index }.toMap()
+            indices = indexOfEntries(confirmed)
             return null
         }
         pending = ++request

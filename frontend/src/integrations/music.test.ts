@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { expect, it, vi } from "vitest";
-import { isMusicLink, musicApi, searchMusic } from "./music";
+import { QueryClient } from "@tanstack/react-query";
+import { importsQuery, isMusicLink, musicApi, refreshImports, searchMusic } from "./music";
 import { fetchWithSession, request } from "@/lib/http";
 
 vi.mock("@/lib/http", () => ({ API_BASE: "/api", fetchWithSession: vi.fn(), request: vi.fn() }));
@@ -55,4 +56,32 @@ it("reads history without reconnecting and sends the token only in headers on re
     method: "POST",
     headers: { "x-yandex-music-token": "fixture-token" },
   });
+});
+
+it("keeps successful search groups after an independent provider fails", async () => {
+  const events = [
+    { source: "yandex", error: "Token expired" },
+    { source: "soundcloud", groups: [[{ source: "soundcloud", id: "second" }]] },
+  ];
+  vi.mocked(fetchWithSession).mockResolvedValueOnce(
+    new Response(events.map((event) => JSON.stringify(event)).join("\n")),
+  );
+  const received: unknown[] = [];
+  await searchMusic(
+    "Artist Song",
+    ["yandex", "soundcloud"],
+    new AbortController().signal,
+    (event) => received.push(event),
+  );
+  expect(received).toEqual(events);
+});
+
+it("refreshes persisted import state when the search screen has already closed", async () => {
+  const client = new QueryClient();
+  client.setQueryData(importsQuery.queryKey, []);
+  const waiting = [{ id: "partial", state: "waiting", usesBrowser: true, done: 2, total: 3 }];
+  vi.mocked(request).mockResolvedValueOnce(waiting);
+  await refreshImports(client);
+  expect(client.getQueryData(importsQuery.queryKey)).toEqual(waiting);
+  client.clear();
 });

@@ -1,11 +1,11 @@
 # Maintainer: Caimack contributors
 # The desktop build populates pkgver and the archive checksum in the release copy.
 pkgname=caimack-desktop
-pkgver=1.1.2
+pkgver=GENERATED_VERSION
 pkgrel=1
 pkgdesc='Desktop client for Caimack music libraries'
 arch=('x86_64')
-url='https://github.com/MX-Goliath/caimack'
+url='https://github.com/BulatRuslanovich/caimack'
 license=('AGPL-3.0-only')
 depends=('alsa-lib' 'at-spi2-core' 'dbus' 'glib2' 'gtk3' 'libdrm' 'libx11'
          'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes' 'libxkbcommon'

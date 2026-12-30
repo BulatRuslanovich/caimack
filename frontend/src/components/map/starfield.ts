@@ -4,7 +4,7 @@ import type { Bounds } from "@/lib/libraryMap";
 import type { Rgb } from "@/lib/cssColor";
 
 const FIELD_SIZE = 192;
-export interface MapStar {
+interface MapStar {
   tint: number;
   size: number;
   light: number;

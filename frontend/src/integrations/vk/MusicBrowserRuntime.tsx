@@ -2,9 +2,10 @@
 
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { request } from "@/lib/http";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryCache } from "@tanstack/react-query";
+import { activeImport, importsQuery, type MusicImport } from "../music";
 import {
   getVkPlaylist,
   searchVkMusic,
@@ -35,17 +36,40 @@ async function answer(ticket: Ticket) {
   }
 }
 
-export function MusicBrowserRuntime({
-  available,
-  children,
-}: {
-  available: boolean;
-  children: ReactNode;
-}) {
+export function browserWork(jobs: Pick<MusicImport, "usesBrowser" | "state">[] | undefined) {
+  return jobs?.some((job) => job.usesBrowser && activeImport(job)) ?? false;
+}
+
+export function sourcesOpen(cache: QueryCache) {
+  return !!cache.find({ queryKey: ["music-sources"], exact: false, type: "active" });
+}
+
+export function MusicBrowserRuntime() {
   const client = useQueryClient();
+  const cache = client.getQueryCache();
+  const open = useSyncExternalStore(
+    useCallback(
+      (notify) =>
+        cache.subscribe(({ query }) => {
+          if (query.queryKey[0] === "music-sources") notify();
+        }),
+      [cache],
+    ),
+    () => sourcesOpen(cache),
+    () => false,
+  );
+  // Recover background work on opening the sources, then follow only jobs
+  // which still need this browser when the user leaves the screen.
+  const jobs = useQuery({
+    ...importsQuery,
+    enabled: ({ state }) => (open ? state.status === "pending" : browserWork(state.data)),
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: true,
+  });
+  const needed = open || browserWork(jobs.data);
 
   useEffect(() => {
-    if (!available) return;
+    if (!needed) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -96,7 +120,7 @@ export function MusicBrowserRuntime({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [available, client]);
+  }, [needed, client]);
 
-  return children;
+  return null;
 }

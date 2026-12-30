@@ -34,7 +34,7 @@ interface TransportInput {
   latestRef: RefObject<ConnectRenderer>;
   wantsLocalRef: RefObject<boolean>;
   executionChainRef: RefObject<Promise<void>>;
-  receive: (snapshot: ConnectSnapshot) => void;
+  receive: (snapshot: ConnectSnapshot, transport: boolean) => void;
   receiveAudiobookExperiment: (enabled: boolean) => void;
   report: (signal?: AbortSignal, checkQueue?: boolean) => Promise<void>;
   setConnected: Dispatch<SetStateAction<boolean>>;
@@ -78,9 +78,10 @@ export function useConnectTransport({
         })}`,
       ));
       source.addEventListener("snapshot", (event) => {
-        if (stopped) return;
+        if (stopped || source !== stream) return;
         try {
-          receive(JSON.parse(event.data) as ConnectSnapshot);
+          receive(JSON.parse(event.data) as ConnectSnapshot, true);
+          if (!connectionRef.current) return;
           backoff.connected();
           setConnected(true);
         } catch {
@@ -88,7 +89,7 @@ export function useConnectTransport({
         }
       });
       source.addEventListener("audiobook-experiment", (event) => {
-        if (stopped) return;
+        if (stopped || source !== stream) return;
         if (event.data === "true") receiveAudiobookExperiment(true);
         else if (event.data === "false") receiveAudiobookExperiment(false);
       });
@@ -102,7 +103,8 @@ export function useConnectTransport({
         executionChainRef.current = executionChainRef.current
           .catch(() => {})
           .then(async () => {
-            if (stopped || envelope.connectionId !== connectionRef.current) return;
+            if (stopped || source !== stream || envelope.connectionId !== connectionRef.current)
+              return;
             let error: string | null = null;
             const cancellation = new AbortController();
             executing.add(cancellation);
@@ -173,25 +175,26 @@ export function useConnectTransport({
               window.clearTimeout(deadline);
               executing.delete(cancellation);
             }
-            if (!stopped)
+            if (!stopped && source === stream && envelope.connectionId === connectionRef.current)
               await api
                 .connectAck(envelope.id, ownRef.current!, envelope.connectionId, error)
                 .catch(() => {});
           });
       });
-      source.addEventListener("error", () => {
-        if (stopped || source !== stream) return;
-        for (const command of executing) command.abort();
-        setConnected(false);
-        stream.close();
-        source = null;
-        connectionRef.current = null;
-        retry = window.setTimeout(() => {
-          retry = null;
-          if (backoff.shouldRefresh(Date.now())) void refreshSession().finally(open);
-          else open();
-        }, backoff.delay());
-      });
+      stream.addEventListener("error", () => disconnect(stream));
+    };
+    const disconnect = (stream: EventSource) => {
+      if (stopped || source !== stream) return;
+      for (const command of executing) command.abort();
+      setConnected(false);
+      stream.close();
+      source = null;
+      connectionRef.current = null;
+      retry = window.setTimeout(() => {
+        retry = null;
+        if (backoff.shouldRefresh(Date.now())) void refreshSession().finally(open);
+        else open();
+      }, backoff.delay());
     };
     const online = () => {
       if (retry === null) return;
@@ -199,9 +202,18 @@ export function useConnectTransport({
       retry = null;
       open();
     };
+    const heartbeat = window.setInterval(() => {
+      const id = connectionRef.current;
+      const stream = source;
+      if (!id || !ownRef.current || !stream) return;
+      void api.connectHeartbeat(ownRef.current, id).catch(() => {
+        if (id === connectionRef.current) disconnect(stream);
+      });
+    }, 10_000);
     window.addEventListener("online", online);
     open();
     return () => {
+      window.clearInterval(heartbeat);
       window.removeEventListener("online", online);
       stopped = true;
       for (const command of executing) command.abort();
@@ -225,14 +237,4 @@ export function useConnectTransport({
     setSelectedId,
     setLease,
   ]);
-
-  useEffect(() => {
-    if (!userId) return;
-    const heartbeat = window.setInterval(() => {
-      const id = connectionRef.current;
-      if (id && ownRef.current)
-        void api.connectHeartbeat(ownRef.current, id).catch(() => setConnected(false));
-    }, 10_000);
-    return () => clearInterval(heartbeat);
-  }, [userId, connectionRef, ownRef, setConnected]);
 }

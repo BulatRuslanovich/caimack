@@ -15,19 +15,11 @@ export const loadFullPlayer = () =>
       pending = undefined;
       throw error;
     }));
-export const preloadFullPlayer = () => void loadFullPlayer().catch(() => undefined);
 // Player awaits loadFullPlayer before opening the view transition. Re-wrapping
 // that resolved module in React.lazy would suspend again inside its snapshot.
 export function DeferredFullPlayer(
   props: ComponentProps<typeof import("./FullScreenPlayer").FullScreenPlayer>,
 ) {
   const Component = loaded?.FullScreenPlayer;
-  return Component ? <Component {...props} /> : null;
-}
-
-export function DeferredAudiobookFullPlayer(
-  props: ComponentProps<typeof import("./FullScreenPlayer").AudiobookFullScreenPlayer>,
-) {
-  const Component = loaded?.AudiobookFullScreenPlayer;
   return Component ? <Component {...props} /> : null;
 }

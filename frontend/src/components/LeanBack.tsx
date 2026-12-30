@@ -2,6 +2,7 @@
 
 "use client";
 
+import { usePageVisible } from "@/lib/useMotionVisibility";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
@@ -154,10 +155,17 @@ function LeanBackProgress({ fallback }: { fallback: number }) {
 function useClock(locale: string) {
   const [now, setNow] = useState(() => new Date());
 
+  const visible = usePageVisible();
   useEffect(() => {
-    const ticking = window.setInterval(() => setNow(new Date()), 1_000);
-    return () => window.clearInterval(ticking);
-  }, []);
+    if (!visible) return;
+    let timer: number;
+    const update = () => {
+      setNow(new Date());
+      timer = window.setTimeout(update, 60_000 - (Date.now() % 60_000));
+    };
+    timer = window.setTimeout(update, 0);
+    return () => window.clearTimeout(timer);
+  }, [visible]);
 
   return {
     time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(now),

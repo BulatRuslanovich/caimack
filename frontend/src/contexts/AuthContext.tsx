@@ -9,7 +9,7 @@ import { queries } from "@/lib/queries";
 import { cacheAppShell, clearStreamCache } from "@/lib/serviceWorker";
 import { readSessionHint } from "@/lib/session/sessionHint";
 import { renewalIntervalMs } from "@/lib/session/sessionRenewal";
-import type { User } from "@/lib/types";
+import type { ClientConfig, User } from "@/lib/types";
 import { useRequiredContext } from "@/lib/useRequiredContext";
 import { useTimeZoneSync } from "@/lib/useTimeZoneSync";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,7 +28,7 @@ import React, {
 interface AuthState {
   user: User | null;
   isAdmin: boolean;
-  supportedIntegrations: readonly string[] | undefined;
+  config: ClientConfig | undefined;
   loading: boolean;
   signIn: (username: string, password: string) => Promise<void>;
   register: (token: string, username: string, password: string) => Promise<void>;
@@ -75,9 +75,8 @@ export function AuthProvider({
   const needsCheck = resolved === null;
   const loading = needsCheck && hint === null;
 
-  const config = useQuery({ ...queries.config(), enabled: user !== null });
-  const supportedIntegrations = config.data?.integrations;
-  useSessionRenewal(user !== null, config.data?.accessTokenMinutes ?? 0);
+  const { data: config } = useQuery({ ...queries.config(), enabled: user !== null });
+  useSessionRenewal(user !== null, config?.accessTokenMinutes ?? 0);
 
   useEffect(() => {
     if (!needsCheck) return;
@@ -156,13 +155,13 @@ export function AuthProvider({
     () => ({
       user,
       isAdmin: user?.isAdmin ?? false,
-      supportedIntegrations,
+      config,
       loading,
       signIn,
       register,
       signOut,
     }),
-    [user, supportedIntegrations, loading, signIn, register, signOut],
+    [user, config, loading, signIn, register, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

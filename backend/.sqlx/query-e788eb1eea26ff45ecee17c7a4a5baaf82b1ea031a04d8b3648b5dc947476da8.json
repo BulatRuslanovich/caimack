@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO track_cues (track_id, source_hash, version, succeeded, audio_start_seconds, audio_end_seconds,\n                                 outro_start_seconds, tempo_bpm, waveform, loudness_lufs, true_peak_db,\n                                 loudness_range_lu, musical_key, analyzed_at)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)\n         ON CONFLICT (track_id) DO UPDATE SET\n             source_hash = EXCLUDED.source_hash, version = EXCLUDED.version, succeeded = EXCLUDED.succeeded,\n             audio_start_seconds = EXCLUDED.audio_start_seconds, audio_end_seconds = EXCLUDED.audio_end_seconds,\n             outro_start_seconds = EXCLUDED.outro_start_seconds, tempo_bpm = EXCLUDED.tempo_bpm,\n             waveform = EXCLUDED.waveform, loudness_lufs = EXCLUDED.loudness_lufs,\n             true_peak_db = EXCLUDED.true_peak_db, loudness_range_lu = EXCLUDED.loudness_range_lu,\n             musical_key = EXCLUDED.musical_key,\n             analyzed_at = EXCLUDED.analyzed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Varchar",
+        "Int4",
+        "Bool",
+        "Float8",
+        "Float8",
+        "Float8",
+        "Float8",
+        "Bytea",
+        "Float8",
+        "Float8",
+        "Float8",
+        "Int2",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e788eb1eea26ff45ecee17c7a4a5baaf82b1ea031a04d8b3648b5dc947476da8"
+}

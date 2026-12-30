@@ -33,7 +33,7 @@ it("leaves progressive audio and Range requests to the browser network stack", (
 
 it("never serves saved playback and background job statuses", () => {
   for (const path of [
-    "/api/playback/now",
+    "/api/playback/connect/events",
     "/api/library/scan",
     "/api/music/imports",
     "/api/audiobooks",

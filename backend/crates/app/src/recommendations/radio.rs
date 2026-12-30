@@ -38,26 +38,7 @@ pub struct RadioRequestDto {
     pub limit: Option<i64>,
     pub focus: Option<String>,
     pub radio_mode: RadioMode,
-    pub radio_client: Option<RadioClient>,
     pub transition_from_track_id: Option<Uuid>,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RadioClient {
-    Web,
-    Desktop,
-    Android,
-}
-
-impl RadioClient {
-    const fn key(self) -> &'static str {
-        match self {
-            Self::Web => "web",
-            Self::Desktop => "desktop",
-            Self::Android => "android",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -71,12 +52,12 @@ pub enum RadioMode {
 }
 
 impl RadioMode {
-    const fn keys(self) -> (&'static str, &'static str) {
+    const fn key(self) -> &'static str {
         match self {
-            Self::Personal => ("personal", "radio"),
-            Self::Autoplay => ("autoplay", "radio:autoplay"),
-            Self::Track => ("track", "radio:track"),
-            Self::Playlist => ("playlist", "radio:playlist"),
+            Self::Personal => "personal",
+            Self::Autoplay => "autoplay",
+            Self::Track => "track",
+            Self::Playlist => "playlist",
         }
     }
 }
@@ -201,12 +182,10 @@ impl Recommendations {
         let user = profile.listener.user;
         let snapshot = &profile.library.snapshot;
         let limit = request.limit.unwrap_or(DEFAULT_BATCH);
-        let (mode, source) = request.radio_mode.keys();
-        let client = request.radio_client.map_or("unknown", RadioClient::key);
+        let mode = request.radio_mode.key();
         let queue = request.exclude.unwrap_or_default();
         let seed = request.seed_track_id;
         let previous = request.transition_from_track_id;
-        let playlist_id = request.playlist_id;
         let session_id = request.session_id;
         let model = if record {
             self.radio_models.get(&self.db, user).await.unwrap_or_else(|error| {
@@ -216,7 +195,6 @@ impl Recommendations {
         } else {
             None
         };
-        let model_version = model.as_ref().map(|published| published.revision);
         let computing_profile = Arc::clone(profile);
         let db = self.db.clone();
         let (batch, playlist_seed_count) = self
@@ -243,7 +221,7 @@ impl Recommendations {
                     limit: usize::try_from(limit).unwrap_or(1),
                     focus,
                     transition_from: previous,
-                    model: model.as_ref().map(|published| &published.model),
+                    model: model.as_deref(),
                 };
                 if let Some(members) = members {
                     let (batch, seed_count) = radio::for_playlist(snapshot, listener, taste, &request, &members);
@@ -287,10 +265,8 @@ impl Recommendations {
                     shown.push(ExactShown {
                         track: id,
                         explore: pick.explore,
-                        score: pick.score,
                         reference_score: pick.reference_score,
                         features: pick.features,
-                        category: pick.category.key(),
                         trainable: !(batch.moved && index == 0),
                     });
                 }
@@ -298,18 +274,7 @@ impl Recommendations {
             })
             .collect();
         if record {
-            let context = RadioContext {
-                mode,
-                client,
-                source,
-                session_id,
-                policy_version: radio::POLICY_VERSION,
-                model_version,
-                details: serde_json::json!({
-                    "seedTrackId": seed, "anchorTrackId": anchor, "transitionFromTrackId": previous,
-                    "playlistId": playlist_id, "focus": request.focus.as_deref().unwrap_or("balanced"),
-                }),
-            };
+            let context = RadioContext { mode, session_id };
             match impressions::record_exact(&self.db, user, &context, &shown).await {
                 Ok(ids) => {
                     for (track, id) in tracks.iter_mut().zip(ids) {

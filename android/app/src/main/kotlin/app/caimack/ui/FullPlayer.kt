@@ -567,7 +567,7 @@ private fun PlayerArtwork(scene: PlayerScene, onScrub: (Long?) -> Unit, modifier
     PlayerSceneLayer(scene, modifier.testTag("player-artwork-scene")) { frame ->
         val frameTone = rememberPlayerCoverTone(frame.state.current?.let { trackCover(it) })
         val auraColor = frameTone?.playerColor() ?: palette.primary
-        CompositionLocalProvider(LocalNowPlayingTone provides auraColor) {
+        CompositionLocalProvider(LocalNowPlayingTone provides rememberUpdatedState(auraColor)) {
             Deck(frame.state, onScrub, Modifier.fillMaxSize().padding(horizontal = horizontalInset))
         }
     }

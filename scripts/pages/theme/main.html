@@ -1,0 +1,151 @@
+{# SPDX-License-Identifier: AGPL-3.0-only #}
+{% set path = page.url if page else static_path %}
+{% set ru = path.startswith('ru/') %}
+{% set lang = 'ru' if ru else 'en' %}
+{% set topic = path.removeprefix('ru/') %}
+{% set groups = (nav.items | selectattr('title', 'eq', lang) | first).children %}
+{% set tasks = groups[0] %}
+{% set docs = 'Документация' if ru else 'Documentation' %}
+{% set search = 'Поиск по документации' if ru else 'Search the docs' %}
+{% set toc_label = 'На этой странице' if ru else 'On this page' %}
+{% set search_page = topic == 'search.html' %}
+{% set entries = page.toc.items[0].children if page and page.toc else [] %}
+{% set icons = 'assets/icons.svg' | url %}
+{% macro icon(name) -%}
+<svg class="icon {{ name }}" aria-hidden="true"><use href="{{ icons }}#{{ name }}"/></svg>
+{%- endmacro %}
+{% macro quick_links() %}
+  <div class="tasks">
+    <h2>{{ 'Что хочешь сделать?' if ru else 'What do you want to do?' }}</h2>
+    {% set task_icons = {'index.html':'server', 'offline.html':'download', 'library-map.html':'stars', 'audiobooks.html':'book'} %}
+    {% for item in tasks.children %}
+      <a href="{{ item.url | url }}"{% if item.active %} aria-current="page"{% endif %}>
+        {{ icon(task_icons.get(item.url.removeprefix('ru/'), 'arrow')) }} {{ item.title | e }}
+      </a>
+    {% endfor %}
+  </div>
+{% endmacro %}
+{% macro toc() %}
+  <nav aria-label="{{ toc_label }}" class="contents">
+    {% for item in entries %}
+      <a href="{{ item.url | e }}">{{ item.title | striptags | e }}</a>
+      {% for sub in item.children %}
+        <a href="{{ sub.url | e }}" class="sub">{{ sub.title | striptags | e }}</a>
+      {% endfor %}
+    {% endfor %}
+  </nav>
+{% endmacro %}
+{% macro search_form() %}
+  <form role="search" action="{{ ('ru/search.html' if ru else 'search.html') | url }}" class="search-form">
+    <label>{{ icon('search') }}
+      <input type="search" name="q" placeholder="{{ search }}" aria-label="{{ search }}" autocomplete="off" spellcheck="false">
+    </label>
+    {% if not search_page %}
+      <button type="button" class="dismiss" aria-label="{{ 'Закрыть' if ru else 'Close' }}">{{ icon('close') }}</button>
+    {% endif %}
+  </form>
+  <div class="search-status" role="status"></div>
+  <div class="results" data-index="{{ ('search/' ~ lang ~ '.json') | url }}"></div>
+{% endmacro %}
+<!doctype html>
+<html lang="{{ lang }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f7f2">
+    <title>{% block title %}{{ page.title | e }}{% endblock %} · {{ 'Документация Caimack' if ru else 'Caimack Docs' }}</title>
+    {% if page %}
+      <meta name="description" content="{{ (page.meta.description or page.content | striptags | trim | truncate(165)) | e }}">
+      <link rel="canonical" href="{{ page.canonical_url | e }}">
+      <link rel="alternate" hreflang="ru" href="{{ config.site_url }}ru/{{ topic }}">
+      <link rel="alternate" hreflang="en" href="{{ config.site_url }}{{ topic }}">
+    {% else %}
+      <meta name="robots" content="noindex">
+    {% endif %}
+    <link rel="icon" href="{{ 'assets/logo.svg' | url }}" type="image/svg+xml">
+    <script src="{{ 'assets/site.js' | url }}"></script>
+    <link rel="stylesheet" href="{{ 'assets/site.css' | url }}">
+    <link rel="stylesheet" href="{{ 'styles/reading.css' | url }}">
+    <script src="{{ 'reading.js' | url }}" defer></script>
+    {% if page and '<img ' in page.content %}
+      <script src="{{ 'assets/viewer.js' | url }}" defer></script>
+    {% endif %}
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{{ 'К содержанию' if ru else 'Skip to content' }}</a>
+    <header class="masthead">
+      <div class="shell">
+        <a class="brand" href="{{ base_url.rstrip('/') }}/../{{ '' if ru else 'en/' }}">
+          <img width="143" height="28" src="{{ 'assets/wordmark.svg' | url }}#light" alt="Caimack">
+        </a>
+        <a class="docs-link" href="{{ tasks.children[0].url | url }}">{{ docs }}</a>
+        {% if not search_page %}
+          <a class="open-search" href="{{ ('ru/search.html' if ru else 'search.html') | url }}" aria-label="{{ search }}" aria-keyshortcuts="Control+k Meta+k /">
+            {{ icon('search') }} <span>{{ search }}</span> <kbd>/</kbd>
+          </a>
+        {% endif %}
+        <nav class="languages" aria-label="{{ 'Язык' if ru else 'Language' }}">
+          {% set translation = topic if topic != '404.html' else 'index.html' %}
+          <a href="{{ ('ru/' ~ translation) | url }}" hreflang="ru" lang="ru" aria-label="RU — Русский"{% if ru %} aria-current="page"{% endif %}>RU</a>
+          <span aria-hidden="true">/</span>
+          <a href="{{ translation | url }}" hreflang="en" lang="en" aria-label="EN — English"{% if not ru %} aria-current="page"{% endif %}>EN</a>
+        </nav>
+        <button type="button" class="theme-toggle" aria-label="{{ 'Тёмная тема' if ru else 'Dark theme' }}" hidden>
+          {{ icon('moon') }}{{ icon('sun') }}
+        </button>
+        <a href="{{ config.repo_url }}" class="repository" aria-label="GitHub">{{ icon('github') }} <span>GitHub</span></a>
+      </div>
+    </header>
+    <div class="shell layout">
+      <nav class="sidebar" aria-label="{{ docs }}">
+        {% if topic == 'index.html' %}{{ quick_links() }}{% endif %}
+        <details class="directory">
+          <summary>{{ icon('menu') }} {{ 'Все руководства' if ru else 'All guides' }} {{ icon('chevron') }}</summary>
+          {% if topic != 'index.html' %}{{ quick_links() }}{% endif %}
+          <div class="topics">
+            {% for group in groups[1:] %}
+              <details{% if group.active %} open{% endif %}>
+                <summary>{{ group.title | e }} {{ icon('chevron') }}</summary>
+                {% for item in group.children %}
+                  <a href="{{ item.url | url }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.title | e }}</a>
+                {% endfor %}
+              </details>
+            {% endfor %}
+          </div>
+        </details>
+      </nav>
+      <main id="main" tabindex="-1">
+        {% block content %}
+          <div class="category">{{ icon('wave') }} {{ page.parent.title | e }} <span>·</span> {{ page.title | e }}</div>
+          {% if entries %}
+            <details class="local-contents">
+              <summary>{{ toc_label }} {{ icon('chevron') }}</summary>
+              {{ toc() }}
+            </details>
+          {% endif %}
+          <article{% if path == 'index.html' %} id="caimack-documentation"{% endif %}>{{ page.content }}</article>
+          <footer>
+            <a href="{{ page.edit_url | e }}">{{ icon('github') }} {{ 'Исправить на GitHub' if ru else 'Edit on GitHub' }}</a>
+            <a href="#main">{{ 'В начало' if ru else 'Back to top' }} {{ icon('arrow') }}</a>
+          </footer>
+        {% endblock %}
+      </main>
+      {% if entries %}
+        <aside>
+          <h2>{{ toc_label }}</h2>
+          {{ toc() }}
+        </aside>
+      {% endif %}
+    </div>
+    {% if not search_page %}
+      <dialog class="search-panel" aria-label="{{ search }}">
+        {{ search_form() }}
+      </dialog>
+    {% endif %}
+    <template id="copy-control">
+      <button class="copy-code" type="button" data-done="{{ 'Скопировано' if ru else 'Copied' }}" data-error="{{ 'Скопируй вручную' if ru else 'Copy manually' }}">
+        {{ icon('copy') }} <span aria-live="polite">{{ 'Копировать' if ru else 'Copy' }}</span>
+      </button>
+    </template>
+  </body>
+</html>

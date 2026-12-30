@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 
 const source = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
 const origin = "https://music.test";
-function worker() {
+function worker(hasDownloads = true) {
   const entries = new Map<string, Response>();
   const listeners = new Map<string, (event: unknown) => void>();
   const assets = {
@@ -35,7 +35,7 @@ function worker() {
       addEventListener: (name: string, handler: (event: unknown) => void) =>
         listeners.set(name, handler),
     },
-    caches: { open },
+    caches: { open, has: async () => hasDownloads },
     fetch,
     URL,
     Request,
@@ -66,6 +66,14 @@ it.each(["open", "put"])("serves network bytes on %s failure", async (which) => 
   expect(await load("sample")).toBe("chunk");
   expect(fetch).toHaveBeenCalledOnce();
 });
+it("trims music assets without creating an audiobook cache", async () => {
+  const { load, open, entries } = worker(false);
+  await load("unused");
+  await load("recent");
+  expect(open).not.toHaveBeenCalledWith("caimack-audiobooks-v1");
+  expect(entries.size).toBe(1);
+});
+
 it("evicts old unused chunks while retaining live builds and offline books", async () => {
   const { load, fetch, entries } = worker();
   await load("book");

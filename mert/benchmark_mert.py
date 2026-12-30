@@ -17,11 +17,12 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from mert_model import MODEL, REVISION, SAMPLE_RATE, load_weights
+
 MODELS = {
-    "m-a-p/MERT-v1-330M": "5240c2708a5acaee1007f43fb9735c7dcd0b78c9",
+    MODEL: REVISION,
     "m-a-p/MERT-v1-95M": "12af15fef9d0ac838c3f475bfbbf26d2060dd4f5",
 }
-SAMPLE_RATE = 24_000
 EXTENSIONS = {".mp3", ".flac", ".wav", ".m4a", ".ogg", ".opus", ".aac"}
 
 
@@ -30,6 +31,20 @@ def positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return number
+
+
+def pool(vectors: list[list[float]]) -> list[float]:
+    if (
+        not vectors
+        or not vectors[0]
+        or any(len(row) != len(vectors[0]) for row in vectors)
+    ):
+        raise ValueError("fragment embeddings must have equal nonzero dimensions")
+    averaged = [sum(column) / len(vectors) for column in zip(*vectors)]
+    norm = math.sqrt(sum(value * value for value in averaged))
+    if not math.isfinite(norm) or norm < 1e-12:
+        raise ValueError("MERT returned a non-finite or zero embedding")
+    return [value / norm for value in averaged]
 
 
 def fragment_offsets(duration: float, seconds: float, count: int) -> list[float]:
@@ -126,20 +141,6 @@ def decode(path: Path, offset: float, seconds: float) -> array.array:
     return samples
 
 
-def pool(vectors: list[list[float]]) -> list[float]:
-    if (
-        not vectors
-        or not vectors[0]
-        or any(len(row) != len(vectors[0]) for row in vectors)
-    ):
-        raise ValueError("fragment embeddings must have equal nonzero dimensions")
-    averaged = [sum(column) / len(vectors) for column in zip(*vectors)]
-    norm = math.sqrt(sum(value * value for value in averaged))
-    if not math.isfinite(norm) or norm < 1e-12:
-        raise ValueError("MERT returned a non-finite or zero embedding")
-    return [value / norm for value in averaged]
-
-
 def write_json(path: Path, value: object) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(
@@ -149,20 +150,11 @@ def write_json(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
-def load_weights(model, checkpoint: Path) -> None:
-    import torch
-
-    # Native loading runs PyTorch's compatibility hooks for legacy weight_norm.
-    # Transformers 4.38's from_pretrained path can skip these trained parameters.
-    state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
-    model.load_state_dict(state, strict=True)
-
-
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=Path("/input"))
     parser.add_argument("--output", type=Path, default=Path("/output/runs"))
-    parser.add_argument("--model", choices=MODELS, default="m-a-p/MERT-v1-330M")
+    parser.add_argument("--model", choices=MODELS, default=MODEL)
     parser.add_argument("--limit", type=positive_int, default=5)
     parser.add_argument("--windows", type=positive_int, default=3)
     parser.add_argument("--seconds", type=positive_int, default=5)

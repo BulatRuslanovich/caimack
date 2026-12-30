@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.caimack.R
-import app.caimack.api.RadioRequest
 import app.caimack.api.Track
 import kotlinx.coroutines.launch
 
@@ -56,13 +55,21 @@ internal fun RadioHero(candidates: List<Track>) {
     val active = radio.active && playback.current != null && radio.seedTrackId == null
     val playing = active && playback.playing
     var starting by remember { mutableStateOf(false) }
-    val lead = (if (active) playback.current else null) ?: candidates.firstOrNull { it.hasCover } ?: candidates.firstOrNull()
-    val sleeves = (if (active) playback.queue.asSequence().drop(playback.index + 1) else candidates.asSequence())
-        .filter { it.hasCover && (it.albumId ?: it.id) != (lead?.albumId ?: lead?.id) }
-        .distinctBy { it.albumId ?: it.id }.take(2).toList()
-    val artists = (listOfNotNull(lead?.takeIf { it.hasCover }) + sleeves)
-        .flatMap { track -> track.artists?.takeIf { it.isNotEmpty() }?.map { it.name } ?: listOf(track.artistName) }
-        .filter { it.isNotBlank() }.distinct().joinToString(", ")
+    val lead = if (active) playback.current else remember(candidates) {
+        candidates.firstOrNull { it.hasCover } ?: candidates.firstOrNull()
+    }
+    val source = if (active) playback.queue else candidates
+    val start = if (active) playback.index + 1 else 0
+    val sleeves = remember(source, start, lead) {
+        source.subList(start, source.size).asSequence()
+            .filter { it.hasCover && (it.albumId ?: it.id) != (lead?.albumId ?: lead?.id) }
+            .distinctBy { it.albumId ?: it.id }.take(2).toList()
+    }
+    val artists = remember(lead, sleeves) {
+        (listOfNotNull(lead?.takeIf { it.hasCover }) + sleeves)
+            .flatMap { track -> track.artists?.takeIf { it.isNotEmpty() }?.map { it.name } ?: listOf(track.artistName) }
+            .filter { it.isNotBlank() }.distinct().joinToString(", ")
+    }
     val tone by animateColorAsState(rememberVividToneColor(listOfNotNull(lead?.let { trackCover(it) })), tween(1000), label = "radio-light")
     val action = stringResource(when {
         starting -> R.string.radio_tile_starting
@@ -112,15 +119,12 @@ internal fun RadioHero(candidates: List<Track>) {
                         if (active) container.player.toggle()
                         else {
                             starting = true
+                            val current = container.beginPlaybackRequest()
                             scope.launch {
                                 try {
-                                    val batch = container.radio(RadioRequest(null, emptyList(), radioMode = "personal"))
-                                    if (batch.tracks.isEmpty()) Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
-                                    else container.player.playMyRadio(batch)
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
+                                    container.startRadioIfCurrent(current) {
+                                        Toast.makeText(context, R.string.radio_failed, Toast.LENGTH_SHORT).show()
+                                    }
                                 } finally { starting = false }
                             }
                         }
@@ -150,7 +154,7 @@ internal fun RadioHero(candidates: List<Track>) {
 
 @Composable
 private fun VinylFace(track: Track?, spinning: Boolean, modifier: Modifier) {
-    val reduced = !systemMotionEnabled()
+    val reduced = !LocalTabVisible.current || LocalNowPlayingTransition.current?.full == true || !systemMotionEnabled()
     val festive = LocalNewYearActive.current
     val pressing = if (festive) ImageBitmap.imageResource(R.drawable.new_year_cherry_vinyl) else null
     val angle = remember { Animatable(0f) }

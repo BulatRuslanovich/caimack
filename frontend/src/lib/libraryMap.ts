@@ -8,7 +8,7 @@ export interface Spot {
   z?: number;
 }
 
-export function distanceSquared(a: Spot, b: Spot): number {
+function distanceSquared(a: Spot, b: Spot): number {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + ((a.z ?? 0) - (b.z ?? 0)) ** 2;
 }
 
@@ -18,7 +18,7 @@ export interface MapView {
   panY: number;
 }
 
-export const MIN_ZOOM = 0.8;
+const MIN_ZOOM = 0.8;
 export const MAX_ZOOM = 40;
 
 export const MAX_SELECTION_PLAY = 300;

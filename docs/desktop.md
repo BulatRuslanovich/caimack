@@ -1,17 +1,18 @@
-[Documentation](README.md#listen-on-your-devices)
-
 # Caimack Desktop
 
-Caimack Desktop brings the web app's library, search, and player to Windows
-and Linux, with offline downloads and tray playback.
+Play music from the tray on Windows or Linux. Save a few albums inside
+the app with [Downloads](#downloads), or keep your whole collection in
+a [folder you can open in another player](#library-synchronization).
 
 ## Install and connect
 
-Download a package for your platform from
-[GitHub Releases](https://github.com/BulatRuslanovich/caimack/releases).
-Enter the server address, including its scheme and port when needed, and sign
-in with your existing account. For an HTTP endpoint on your own network, turn
-on **Allow HTTP on the local network** on the connection screen.
+1. Get the installer or portable executable for Windows, or the AppImage,
+   Debian package or tarball for Linux, from [GitHub Releases](https://github.com/BulatRuslanovich/caimack/releases).
+2. Enter the full server address, including the scheme and any custom port.
+   For an HTTP endpoint at home, turn on **Allow HTTP on the local network**
+   on the connection screen.
+3. Sign in with your existing account. Open an album and play a track to
+   check the connection.
 
 The portable Windows executable keeps its profile and individual downloads in
 `Caimack Data` beside the executable. Synchronized libraries stay in their
@@ -29,17 +30,44 @@ Automatic downloading can retain the daily mix and recent favourites.
 
 ## Library synchronization
 
-In **Downloads → Library synchronization**, choose a folder and turn on
-synchronization. Use **Sync now / resume** to start or **Pause** to stop
-transfers. The client uses the Android synchronization protocol, including
-original audio, tag-only updates, a validated catalog, relative M3U8 playlists,
-lyrics, cover images and vector exports. The connection must resolve to a
-private or link-local address. A server on the same machine can also use
-loopback.
+Choose a folder in **Downloads → Library synchronization**. Enable **Keep a
+full offline library**. The default **Local network only** accepts private,
+link-local and loopback addresses. **Local network and internet (HTTPS)**
+keeps the same address and account and uses the computer’s current connection,
+including mobile hotspots. Choose **Manually only** to prevent scheduled
+checks, reconnects and new pending actions from starting transfers, even at
+home. **Pause** survives a restart. **Sync now** resumes a paused transfer.
+
+For internet sync, update the server and migrate its database first. Use the
+final HTTPS origin with a trusted certificate matching its hostname. Redirects
+are rejected. Preserve Range, ETag, revision headers and gzip at the proxy.
+The bundled Caddy configuration supports this.
+
+Confirm the estimated missing audio and check free space before the first
+internet download. Cancel to pause and retain the previous library. Artwork,
+temporary files, lyrics and vectors need extra space. The mirror contains
+original audio, relative M3U8 playlists, lyrics, artwork and optional tag-only
+updates. While running, the app checks roughly every 15 minutes. A check
+normally fetches only versions. Personal changes replace the state and update
+playlists without downloading the catalog. Interrupted transfers resume from
+verified versions. **Check and repair** refreshes metadata and verifies the
+audio hashes. Unrelated or manually edited files are preserved.
 
 Each server and account gets its own managed subfolder in the selected folder.
-Disabling synchronization keeps the exported files on disk. The client retains
-offline actions until the server confirms them and the next catalog is accepted.
+Disabling synchronization keeps the exported originals playable while that
+folder is selected. Individual and automatic downloads skip matching exports.
+If a file disappears or fails verification, the next access drops it from the
+available tracks and the player can use a separate download. Use **Check and
+repair** to restore the export.
+
+When you enable sync, an existing individual original can supply the export
+without another audio transfer. Caimack checks the file against the server's
+SHA-256 digest. The export and private download remain independent so editing
+or deleting one leaves the other intact. Allow disk space for both copies.
+Compressed HLS downloads cannot supply an original.
+
+The client retains offline actions until the server confirms them and the next
+catalog is accepted.
 Rejected changes appear in the synchronization settings. Pressing **Pause**
 leaves pending changes available for the next run.
 

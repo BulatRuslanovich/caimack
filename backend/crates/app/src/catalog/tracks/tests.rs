@@ -91,8 +91,7 @@ async fn filtered_pages_use_stable_tie_breakers(db: PgPool) -> anyhow::Result<()
     assert!(favorites.items.iter().all(|t| t.is_favorite));
     assert_eq!(favorites.items.iter().map(|t| t.id).collect::<Vec<_>>(), expected);
 
-    let filter =
-        TrackFilter { bpm_min: Some(91.0), bpm_max: Some(92.0), keys: vec![MusicalKey { index: 1, confidence: 1.0 }] };
+    let filter = TrackFilter { bpm_min: Some(91.0), bpm_max: Some(92.0), keys: vec![MusicalKey { index: 1 }] };
     let request = PageRequest::new(Some(2), Some(2));
     let filtered = list(&db, user, request, TrackSort::Key, None, Some("rock"), &filter).await?;
     assert_eq!((filtered.total, filtered.items.len()), (3, 1));

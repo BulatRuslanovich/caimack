@@ -1,27 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use super::connect::Account;
+use crate::{AppError, AppResult};
 use tokio::sync::Notify;
 use uuid::Uuid;
-
-const STATE_LIFETIME: chrono::Duration = chrono::Duration::hours(12);
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlaybackState {
-    pub device_id: String,
-    pub device_name: String,
-    pub track_ids: Vec<Uuid>,
-    pub index: usize,
-    pub position_seconds: f64,
-    pub is_playing: bool,
-    pub shuffle: bool,
-    pub repeat: String,
-    pub reported_at: DateTime<Utc>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Takeover {
@@ -52,19 +38,23 @@ impl Holder {
     }
 }
 
-#[derive(Default)]
-struct Inner {
-    holders: HashMap<Uuid, Arc<Holder>>,
-    states: HashMap<Uuid, PlaybackState>,
+#[derive(Clone)]
+pub struct PlaybackRegistry {
+    accounts: Arc<Mutex<HashMap<Uuid, Account>>>,
+    pub(super) epoch: Uuid,
 }
 
-#[derive(Default, Clone)]
-pub struct PlaybackRegistry {
-    inner: Arc<Mutex<Inner>>,
-    pub connect: super::connect::ConnectRegistry,
+impl Default for PlaybackRegistry {
+    fn default() -> Self {
+        Self { accounts: Arc::default(), epoch: Uuid::now_v7() }
+    }
 }
 
 impl PlaybackRegistry {
+    pub(super) fn lock(&self) -> AppResult<MutexGuard<'_, HashMap<Uuid, Account>>> {
+        self.accounts.lock().map_err(|_| AppError::Internal(anyhow::anyhow!("Playback registry is unavailable")))
+    }
+
     pub fn claim(&self, user: Uuid, device_id: &str, device_name: &str) -> Arc<Holder> {
         let holder = Arc::new(Holder {
             device_id: device_id.to_owned(),
@@ -73,7 +63,10 @@ impl PlaybackRegistry {
             displaced_by: Mutex::new(None),
         });
 
-        let previous = self.inner.lock().ok().and_then(|mut inner| inner.holders.insert(user, Arc::clone(&holder)));
+        let previous = self
+            .lock()
+            .ok()
+            .and_then(|mut accounts| accounts.entry(user).or_default().holder.replace(Arc::clone(&holder)));
         if let Some(previous) = previous
             && previous.device_id != device_id
         {
@@ -83,71 +76,18 @@ impl PlaybackRegistry {
     }
 
     pub fn release(&self, user: Uuid, holder: &Arc<Holder>) {
-        if let Ok(mut inner) = self.inner.lock()
-            && inner.holders.get(&user).is_some_and(|current| Arc::ptr_eq(current, holder))
+        if let Ok(mut accounts) = self.lock()
+            && let Some(account) = accounts.get_mut(&user)
+            && account.holder.as_ref().is_some_and(|current| Arc::ptr_eq(current, holder))
         {
-            inner.holders.remove(&user);
+            account.holder = None;
         }
     }
-
-    pub fn report(&self, user: Uuid, state: PlaybackState) -> bool {
-        let Ok(mut inner) = self.inner.lock() else { return false };
-        let accepted = match inner.holders.get(&user) {
-            Some(holder) => holder.device_id == state.device_id,
-            None => {
-                state.is_playing
-                    || inner.states.get(&user).is_none_or(|last| last.device_id == state.device_id || abandoned(last))
-            }
-        };
-        if accepted {
-            inner.states.insert(user, state);
-        }
-        accepted
-    }
-
-    pub fn elsewhere(&self, user: Uuid, device_id: &str) -> Option<PlaybackState> {
-        let (state, live) = {
-            let inner = self.inner.lock().ok()?;
-            let state = inner.states.get(&user).filter(|state| state.device_id != device_id)?.clone();
-            let live = inner.holders.get(&user).is_some_and(|holder| holder.device_id == state.device_id);
-            (state, live)
-        };
-
-        if !live && abandoned(&state) {
-            return None;
-        }
-        if !state.is_playing {
-            return Some(state);
-        }
-        if !live {
-            return Some(PlaybackState { is_playing: false, ..state });
-        }
-        let elapsed = (Utc::now() - state.reported_at).num_milliseconds().max(0) as f64 / 1000.0;
-        Some(PlaybackState { position_seconds: state.position_seconds + elapsed, ..state })
-    }
-}
-
-fn abandoned(state: &PlaybackState) -> bool {
-    Utc::now() - state.reported_at > STATE_LIFETIME
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn state(device: &str, playing: bool) -> PlaybackState {
-        PlaybackState {
-            device_id: device.to_owned(),
-            device_name: device.to_owned(),
-            track_ids: vec![Uuid::nil()],
-            index: 0,
-            position_seconds: 10.0,
-            is_playing: playing,
-            shuffle: false,
-            repeat: "off".to_owned(),
-            reported_at: Utc::now(),
-        }
-    }
 
     #[tokio::test]
     async fn new_session_on_another_device_displaces_the_holder() {
@@ -162,33 +102,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_holder_may_report() {
+    fn closing_a_replaced_session_does_not_release_the_new_holder() {
         let registry = PlaybackRegistry::default();
         let user = Uuid::now_v7();
-        let _phone = registry.claim(user, "phone", "Phone");
-
-        assert_eq!(
-            [registry.report(user, state("laptop", true)), registry.report(user, state("phone", true))],
-            [false, true]
-        );
-    }
-
-    #[test]
-    fn paused_state_without_holder_is_shown_paused_elsewhere() {
-        let registry = PlaybackRegistry::default();
-        let user = Uuid::now_v7();
-        registry.report(user, state("laptop", true));
-
-        let seen = registry.elsewhere(user, "phone");
-
-        assert_eq!(seen.map(|s| (s.is_playing, s.position_seconds)), Some((false, 10.0)));
-    }
-
-    #[test]
-    fn own_device_sees_nothing_elsewhere() {
-        let registry = PlaybackRegistry::default();
-        let user = Uuid::now_v7();
-        registry.report(user, state("laptop", false));
-        assert!(registry.elsewhere(user, "laptop").is_none());
+        let old = registry.claim(user, "phone", "Phone");
+        let current = registry.claim(user, "phone", "Phone");
+        registry.release(user, &old);
+        assert!(Arc::ptr_eq(registry.lock().unwrap()[&user].holder.as_ref().unwrap(), &current));
+        registry.release(user, &current);
+        assert!(registry.lock().unwrap()[&user].holder.is_none());
     }
 }

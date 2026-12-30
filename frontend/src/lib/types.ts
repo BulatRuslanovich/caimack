@@ -18,7 +18,7 @@ export interface MusicalKey {
   camelot: string;
 }
 
-export interface TrackLoudness {
+interface TrackLoudness {
   lufs: number;
   truePeak: number;
   range?: number | null;
@@ -181,7 +181,7 @@ export interface HistoryEntry {
   playbackPosition: number;
 }
 
-export interface LibraryStats {
+interface LibraryStats {
   trackCount: number;
   albumCount: number;
   totalDurationSeconds: number;
@@ -283,23 +283,6 @@ export interface QueueSignals {
 }
 
 export type RadioMode = "personal" | "autoplay" | "track" | "playlist";
-
-export interface ExactRadioStats {
-  mode: RadioMode;
-  client: string;
-  position: number;
-  policyVersion: number;
-  modelVersion: number | null;
-  offered: number;
-  queued: number;
-  started: number;
-  measured: number;
-  finished: number;
-  earlySkips: number;
-  pending: number;
-  unplayed: number;
-  listenedSeconds: number;
-}
 
 export interface RecommendedTrack {
   track: Track;
@@ -406,11 +389,6 @@ export interface ListeningWeek {
   artistShare: number | null;
 }
 
-export interface RecommendationStats {
-  days: number;
-  exactRadio: ExactRadioStats[];
-}
-
 export interface AccountSession {
   id: string;
   deviceName?: string | null;
@@ -471,36 +449,6 @@ export interface RadioBatch {
   playlistSeedCount?: number | null;
 }
 
-export interface PlayingElsewhere {
-  deviceId: string;
-  deviceName: string;
-  track: Track;
-  positionSeconds: number;
-  isPlaying: boolean;
-  reportedAt: string;
-}
-
-export interface PlaybackHandoff {
-  deviceId: string;
-  deviceName: string;
-  tracks: Track[];
-  index: number;
-  positionSeconds: number;
-  shuffle: boolean;
-  repeat: "off" | "all" | "one";
-}
-
-export interface PlaybackStateReport {
-  deviceId: string;
-  deviceName: string;
-  trackIds: string[];
-  index: number;
-  positionSeconds: number;
-  isPlaying: boolean;
-  shuffle: boolean;
-  repeat: "off" | "all" | "one";
-}
-
 export interface User {
   id: string;
   username: string;
@@ -524,7 +472,7 @@ export interface ClientConfig {
 export type AudioQuality = "Low" | "Normal" | "Original";
 
 export interface UserSettings {
-  disableAutoTransfer?: boolean;
+  disableAutoTransfer: boolean;
   quality: AudioQuality;
   timeZone: string;
 }
@@ -573,7 +521,7 @@ export interface UploadProbeResult {
   }[];
 }
 
-export interface LibraryScanProblem {
+interface LibraryScanProblem {
   path: string;
   reason: string;
 }

@@ -23,7 +23,7 @@ await Promise.all([
   writeFile(
     join(target, "PKGBUILD"),
     template
-      .replace(/^pkgver=.*$/m, "pkgver=" + version)
+      .replace("GENERATED_VERSION", version)
       .replace("GENERATED_BY_PREPARE_ARCH", hash.digest("hex")),
   ),
   copyFile(source, join(target, archive)),

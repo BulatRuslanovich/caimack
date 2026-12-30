@@ -3,7 +3,6 @@ package app.caimack.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.media3.exoplayer.scheduler.Requirements
@@ -30,7 +29,7 @@ class OfflineHomeDeviceTest {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
 
-    @Test fun downloadedBookCoverRefreshesOnTheOpenScreenAfterReconnect() {
+    @Test fun reconnectRefreshesDownloadedBookCoverWithoutDownloadingAudioAgain() {
         check(compose.activity.packageName.endsWith(".uitest"))
         val container = (compose.activity.application as CaimackApp).container
         val originalHttp = container.connectionPreferences.allowLocalHttp.value
@@ -50,12 +49,12 @@ class OfflineHomeDeviceTest {
         }
         val colors = listOf(Color.rgb(218, 17, 66), Color.rgb(15, 119, 217))
         val images = colors.map(::png)
-        fun awaitCover(color: Int) {
+        fun awaitCover(version: Int) {
             compose.waitUntil(8_000) {
-                val screen = compose.onRoot().captureToImage().asAndroidBitmap()
-                (0 until screen.height step 8).sumOf { y ->
-                    (0 until screen.width step 8).count { x -> screen.getPixel(x, y) == color }
-                } > 40
+                val url = container.audiobookStore.cover(book()) ?: return@waitUntil false
+                if (!url.startsWith("file:")) return@waitUntil false
+                val file = java.io.File(java.net.URI(url))
+                file.isFile && file.readBytes().contentEquals(images[version - 1])
             }
         }
         MockWebServer().use { web ->
@@ -64,7 +63,8 @@ class OfflineHomeDeviceTest {
                     if (!online.get()) return MockResponse.Builder().code(503).build()
                     val body = when (request.url.encodedPath) {
                         "/api/auth/login", "/api/auth/me" -> container.json.encodeToString(User("covers", "Cover listener"))
-                        "/api/config", "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config" -> "{}"
                         "/api/home/feed" -> """{"blocks":[]}"""
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
                         "/api/audiobooks" -> container.json.encodeToString(listOf(book()))
@@ -91,7 +91,7 @@ class OfflineHomeDeviceTest {
                 compose.waitUntil(15_000) { book().id in container.audiobookStore.state.value.downloaded }
                 compose.onNode(hasText(compose.activity.getString(R.string.nav_audiobooks)) and hasClickAction()).performClick()
                 awaitText(book().title)
-                awaitCover(colors.first())
+                awaitCover(1)
                 fun disconnect() {
                     online.set(false)
                     runBlocking { container.api.homeFeed() }
@@ -99,14 +99,14 @@ class OfflineHomeDeviceTest {
                     compose.waitUntil(8_000) { !container.audiobookStore.state.value.online }
                 }
                 disconnect()
-                awaitCover(colors.first())
+                awaitCover(1)
                 version.set(2)
                 online.set(true)
                 container.refreshLibraryConnection()
-                awaitCover(colors.last())
+                awaitCover(2)
                 disconnect()
                 check(container.audiobookStore.cover(book())?.startsWith("file:") == true)
-                awaitCover(colors.last())
+                awaitCover(2)
                 check(audioRequests.get() == 1)
             } finally {
                 online.set(true)
@@ -140,7 +140,8 @@ class OfflineHomeDeviceTest {
                         "/api/experiments/audiobooks" -> """{"enabled":true}"""
                         "/api/audiobooks" -> container.json.encodeToString(listOf(localBook, remoteBook))
                         "/api/book-audio" -> return MockResponse.Builder().body(Buffer().write(audio)).build()
-                        "/api/config", "/api/me/settings" -> "{}"
+                        "/api/me/settings" -> """{"quality":"Normal"}"""
+                        "/api/config" -> "{}"
                         "/api/home/feed" -> container.json.encodeToString(HomeFeed(if (includeMix.get()) listOf(
                             HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = listOf(missing, saved)),
                             HomeBlock("quick", "quickTiles", "QuickTiles", "Quick", tracks = listOf(missing, saved)),
@@ -220,7 +221,7 @@ class OfflineHomeDeviceTest {
                 compose.onNodeWithText(missing.title).assertIsNotEnabled()
                 compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 awaitText(compose.activity.getString(R.string.home_daily_mix))
-                compose.runOnUiThread { container.downloads.removeInBackground(listOf(saved.id)) }
+                compose.runOnUiThread { container.downloads.remove(listOf(saved.id)) }
                 awaitText(compose.activity.getString(R.string.home_empty_downloads))
                 online.set(true)
                 runBlocking { container.api.me() }

@@ -37,31 +37,25 @@ class SyncStoreProjectionTest {
             put("tracks", json.encodeToJsonElement(tracks))
             put("files", JsonArray(tracks.map { buildJsonObject { put("id", it.id) } }))
         }
-        fun audio(id: String) = SyncedFile("content://test/$id", "$id.mp3", "v1", "hash", 17, 3, 2_500_000_000L)
+        val available = setOf(first.id, second.id)
         try {
             val store = SyncStore(isolated, json, server)
             store.configure(user)
             store.enable(true)
             store.accept(manifest(listOf(first, second)))
-            store.updateIndex { it.copy(files = mapOf(first.id to audio(first.id))) }
-            val initial = store.tracks()
-            assertEquals("Stored size includes audio payload and embedded metadata", 2_500_000_020L, store.audioBytes())
-            val restoredSize = SyncStore(isolated, json, server).apply { session(user) }
-            assertEquals("Existing indexes expose their size without downloading again", 2_500_000_020L, restoredSize.audioBytes())
+            val initial = store.tracks(setOf(first.id))
             assertEquals(listOf("one"), initial.map { it.id })
             store.status.value = store.status.value.copy(bytes = 100)
-            assertSame(initial, store.tracks())
-            store.updateIndex { it.copy(files = it.files + (second.id to audio(second.id))) }
-            assertEquals(listOf("one", "two"), store.tracks().map { it.id })
-            assertEquals(5_000_000_040L, store.audioBytes())
-            assertSame(initial.single(), store.tracks().first())
+            assertSame(initial, store.tracks(setOf(first.id)))
+            assertEquals(listOf("one", "two"), store.tracks(available).map { it.id })
+            assertSame(initial.single(), store.tracks(available).first())
             val edit = SyncAction(kind = "favorite", entityId = first.id, payload = buildJsonObject { put("value", true) })
             assertTrue(store.enqueue(edit))
             val restored = SyncStore(isolated, json, server).apply { session(user) }
             assertEquals(store.snapshot, restored.snapshot)
             assertEquals(store.index, restored.index)
             assertEquals(listOf(edit), restored.pending())
-            assertEquals(first.title, restored.tracks().first().title)
+            assertEquals(first.title, restored.tracks(available).first().title)
             store.acknowledge(listOf(buildJsonObject { put("id", edit.id); put("status", "applied") }))
             val confirmed = SyncStore(isolated, json, server).apply { session(user) }
             assertTrue(confirmed.pending().isEmpty())
@@ -71,16 +65,13 @@ class SyncStoreProjectionTest {
             store.acknowledge(listOf(buildJsonObject {
                 put("id", rejected.id); put("status", "rejected"); put("message", "Нет доступа — попробуйте позже")
             }))
-            assertEquals("Нет доступа — попробуйте позже", SyncStore(isolated, json, server).rejectionMessages())
+            assertEquals(1, SyncStore(isolated, json, server).status.value.rejected)
             store.accept(manifest(listOf(first.copy(title = "Updated"), second)))
-            assertEquals("Updated", store.tracks().first().title)
+            assertEquals("Updated", store.tracks(available).first().title)
             store.session(User("other", "Other account"))
-            assertEquals("Another account must not see the synchronized size", 0L, store.audioBytes())
+            assertTrue(store.tracks(available).isEmpty())
             store.session(user)
-            assertEquals(5_000_000_040L, store.audioBytes())
-            store.updateIndex { it.copy(files = emptyMap()) }
-            assertEquals(0L, store.audioBytes())
-            assertTrue(store.tracks().isEmpty())
+            assertTrue(store.tracks(emptySet()).isEmpty())
             val journal = store.directory.resolve("actions.json")
             val prior = journal.readText()
             journal.writeText("[{")
@@ -100,7 +91,7 @@ class SyncStoreProjectionTest {
             assertEquals(listOf(edit), degraded.pending())
             assertTrue(degraded.reclaimable().isEmpty())
             store.logout()
-            assertTrue(store.tracks().isEmpty())
+            assertTrue(store.tracks(available).isEmpty())
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
             base.deleteSharedPreferences("$prefix-library-sync")

@@ -4,7 +4,6 @@ package app.caimack.ui
 
 import app.caimack.api.LyricLine
 import app.caimack.api.Lyrics
-import app.caimack.api.LyricWord
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,11 +32,10 @@ class LyricsTest {
     }
 
     @Test fun wordFillFollowsAudioPositionAndResetsAfterSeeking() {
-        val word = LyricWord(1000, 2000, "Привет ")
-        assertEquals(0f, lyricWordProgress(word, 900))
-        assertEquals(.5f, lyricWordProgress(word, 1500))
-        assertEquals(1f, lyricWordProgress(word, 2000))
-        assertEquals(0f, lyricWordProgress(word, 500))
-        assertEquals(1f, lyricWordProgress(word.copy(end = 1000), 1000))
+        assertEquals(0f, lyricProgress(1000, 2000, 900))
+        assertEquals(.5f, lyricProgress(1000, 2000, 1500))
+        assertEquals(1f, lyricProgress(1000, 2000, 2000))
+        assertEquals(0f, lyricProgress(1000, 2000, 500))
+        assertEquals(1f, lyricProgress(1000, 1000, 1000))
     }
 }

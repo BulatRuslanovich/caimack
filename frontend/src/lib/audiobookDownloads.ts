@@ -3,7 +3,7 @@
 import type { Audiobook } from "./audiobooks";
 import { fetchWithSession } from "./http";
 
-export const AUDIOBOOK_CACHE = "caimack-audiobooks-v1";
+const AUDIOBOOK_CACHE = "caimack-audiobooks-v1";
 
 const prefix = (userId: string) => `/__caimack/audiobooks/${encodeURIComponent(userId)}/`;
 const bookPrefix = (userId: string, id: string) => `${prefix(userId)}${encodeURIComponent(id)}/`;

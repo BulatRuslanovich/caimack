@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ARRAY(\n                 SELECT t.id FROM jsonb_array_elements_text(d.track_ids) WITH ORDINALITY AS item(id, pos)\n                 JOIN tracks t ON t.id=item.id::uuid\n                 WHERE NOT EXISTS (\n                     SELECT 1 FROM taste_rules r WHERE r.user_id=d.user_id AND r.action IN (1,3)\n                       AND (r.until IS NULL OR r.until>now())\n                       AND (r.target_id IN (t.id,t.artist_id,t.album_id,t.genre_id)\n                            OR EXISTS (SELECT 1 FROM track_artists a\n                                       WHERE a.track_id=t.id AND a.artist_id=r.target_id))\n                 ) ORDER BY item.pos\n               ) AS \"ids!\" FROM daily_mixes d\n               WHERE d.user_id = $1 AND d.local_date = DATE '2000-01-01' + $2::int",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "48aad13c3f951137b93f7a7b20cf9d7245dfa2b760fb13f1ee9877cfe62c3bb3"
+}

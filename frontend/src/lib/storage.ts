@@ -26,6 +26,37 @@ export function writeStored(key: string, value: string | null, kind: StorageArea
   } catch {}
 }
 
+// A storage event only reaches other tabs. Notify local subscribers on writes as well.
+export function storedSetting(key: string, onChange?: (value: string | null) => void) {
+  const listeners = new Set<() => void>();
+  const read = () => readStored(key);
+
+  function notify(value: string | null) {
+    onChange?.(value);
+    for (const listener of listeners) listener();
+  }
+
+  function onStorage(event: StorageEvent) {
+    if (event.key === key || event.key === null) notify(read());
+  }
+
+  return {
+    read,
+    write(value: string | null) {
+      writeStored(key, value);
+      notify(value);
+    },
+    subscribe(listener: () => void) {
+      if (!listeners.size) window.addEventListener("storage", onStorage);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) window.removeEventListener("storage", onStorage);
+      };
+    },
+  };
+}
+
 export function readStoredJson(key: string, kind: StorageArea = "local"): unknown {
   const raw = readStored(key, kind);
   if (raw === null) return null;

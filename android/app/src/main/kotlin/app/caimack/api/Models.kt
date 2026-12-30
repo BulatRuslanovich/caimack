@@ -219,11 +219,11 @@ data class SearchResults(
     val tracks: List<Track> = emptyList(),
     val genres: List<Genre> = emptyList(),
     val top: SearchTopResult? = null,
-    val playlists: List<Playlist>? = null,
+    val playlists: List<Playlist> = emptyList(),
 )
 
 @Serializable
-data class UserSettings(val quality: String = "Original")
+data class UserSettings(val quality: String)
 
 @Serializable
 data class LyricLine(
@@ -286,7 +286,6 @@ data class RadioRequest(
     val focus: String? = null,
     val playlistId: String? = null,
     val radioMode: String,
-    val radioClient: String? = null,
     val transitionFromTrackId: String? = null,
 )
 
@@ -313,28 +312,10 @@ data class RadioBatch(
 )
 
 @Serializable
-data class SettingsChanges(val quality: String? = null)
-
-@Serializable
-data class PlaybackStateReport(
-    val deviceId: String,
-    val deviceName: String,
-    val trackIds: List<String>,
-    val index: Int,
-    val positionSeconds: Double,
-    val isPlaying: Boolean,
-    val shuffle: Boolean,
-    val repeat: String,
-)
-
-@Serializable
 data class RecapTrack(val track: Track, val plays: Int)
 
 @Serializable
 data class RecapArtist(val artist: Artist, val plays: Int, val listenedSeconds: Long)
-
-@Serializable
-data class RecapGenre(val id: String, val name: String, val share: Double)
 
 @Serializable
 data class Recap(

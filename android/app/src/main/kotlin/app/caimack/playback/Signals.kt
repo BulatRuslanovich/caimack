@@ -29,7 +29,6 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
     private var timer: Job? = null
     private var recorded: String? = null
     private var trackSessionId: String? = null
-    private val acceptedImpressions = mutableSetOf<String>()
     private val changes = MutableSharedFlow<PlaybackSignal>(extraBufferCapacity = 64)
     val reactions = changes.asSharedFlow()
 
@@ -63,19 +62,6 @@ class Signals(private val api: CaimackApi, private val scope: CoroutineScope, pr
         add(PlaybackSignal(type, trackId, duration, occurredAt = Instant.now().toString(),
             sessionId = PlaySources.sessionOf(trackId) ?: sessionId, source = PlaySources.of(trackId)))
     }
-
-    fun accept(entry: RadioEntry) {
-        if (!acceptedImpressions.add(entry.impressionId) || entry.accepted) return
-        add(PlaybackSignal("radioQueueAccepted", entry.trackId, 0, occurredAt = Instant.now().toString(),
-            sessionId = entry.sessionId ?: sessionId, source = radioSource(entry.mode), impressionId = entry.impressionId))
-    }
-
-    internal fun retainImpressions(active: Set<String>) {
-        acceptedImpressions.retainAll(active)
-        tracker.retainImpressions(active)
-    }
-
-    fun accepted(entry: RadioEntry) = entry.accepted || entry.impressionId in acceptedImpressions
 
     fun progress(trackId: String, durationSeconds: Int, positionSeconds: Double) {
         tracker.accumulate(positionSeconds)

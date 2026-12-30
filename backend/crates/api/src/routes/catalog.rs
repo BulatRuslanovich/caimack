@@ -13,8 +13,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::auth::{Admin, CurrentUser};
-use crate::extract::{Json, Paging, Query, RoutePath, optional};
-use crate::problem::ApiResult;
+use crate::extract::{Json, Paging, Query, RoutePath, optional, parse_optional};
+use crate::problem::{ApiError, ApiResult};
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -53,10 +53,6 @@ fn optional_bool<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Op
     }
 }
 
-fn invalid_query(field: &str, value: &str) -> Response {
-    crate::problem::validation_problem(field, format!("The value '{value}' is not valid."))
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TrackListQuery {
@@ -80,14 +76,15 @@ struct TrackFilterQuery {
 }
 
 impl TrackFilterQuery {
-    fn parse(&self) -> Result<TrackFilter, Box<Response>> {
-        let mut keys = Vec::new();
-        for code in self.key.iter().flat_map(|list| list.split(',')).map(str::trim).filter(|code| !code.is_empty()) {
-            match MusicalKey::from_camelot(code) {
-                Some(key) => keys.push(key),
-                None => return Err(Box::new(invalid_query("key", code))),
-            }
-        }
+    fn parse(&self) -> ApiResult<TrackFilter> {
+        let keys = self
+            .key
+            .iter()
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+            .map(|code| MusicalKey::from_camelot(code).ok_or_else(|| ApiError::invalid_value("key", code)))
+            .collect::<ApiResult<Vec<_>>>()?;
         Ok(TrackFilter { bpm_min: self.bpm_min, bpm_max: self.bpm_max, keys })
     }
 }
@@ -96,36 +93,14 @@ async fn list_tracks(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Query(query): Query<TrackListQuery>,
-) -> Response {
-    let sort = match query.sort.as_deref().filter(|s| !s.trim().is_empty()) {
-        None => TrackSort::default(),
-        Some(text) => match TrackSort::parse(text) {
-            Some(sort) => sort,
-            None => return invalid_query("sort", text),
-        },
-    };
-    let direction = match query.direction.as_deref().filter(|s| !s.trim().is_empty()) {
-        None => None,
-        Some(text) => match SortDirection::parse(text) {
-            Some(direction) => Some(direction),
-            None => return invalid_query("direction", text),
-        },
-    };
-    let filter = match query.filter.parse() {
-        Ok(filter) => filter,
-        Err(error) => return *error,
-    };
-    let result =
+) -> ApiResult<impl IntoResponse> {
+    let sort = parse_optional("sort", query.sort.as_deref(), TrackSort::parse)?.unwrap_or_default();
+    let direction = parse_optional("direction", query.direction.as_deref(), SortDirection::parse)?;
+    let filter = query.filter.parse()?;
+    Ok(Json(
         tracks::list(&state.db, user.user_id, query.paging.request(), sort, direction, query.q.as_deref(), &filter)
-            .await;
-    respond(result)
-}
-
-fn respond<T: serde::Serialize>(result: app::AppResult<T>) -> Response {
-    match result {
-        Ok(value) => Json(value).into_response(),
-        Err(error) => crate::problem::ApiError::from(error).into_response(),
-    }
+            .await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -141,12 +116,9 @@ async fn shuffle_tracks(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Query(query): Query<ShuffleQuery>,
-) -> Response {
-    let filter = match query.filter.parse() {
-        Ok(filter) => filter,
-        Err(error) => return *error,
-    };
-    respond(tracks::shuffle(&state.db, user.user_id, query.limit, query.q.as_deref(), &filter).await)
+) -> ApiResult<impl IntoResponse> {
+    let filter = query.filter.parse()?;
+    Ok(Json(tracks::shuffle(&state.db, user.user_id, query.limit, query.q.as_deref(), &filter).await?))
 }
 
 #[derive(Deserialize)]
@@ -407,13 +379,29 @@ async fn library_overview(
 mod tests {
     use super::*;
 
-    #[test]
-    fn unknown_sort_is_rejected_by_parse() {
-        assert!(TrackSort::parse("popular").is_none());
+    #[tokio::test]
+    async fn invalid_sort_returns_a_field_validation_problem() -> anyhow::Result<()> {
+        use axum::{
+            body::{Body, to_bytes},
+            http::{Request, header},
+            middleware,
+        };
+        use tower::ServiceExt;
+
+        let router = Router::new()
+            .route("/", get(|| async { parse_optional("sort", Some("popular"), TrackSort::parse).map(|_| ()) }))
+            .layer(middleware::from_fn(crate::problem::finish));
+        let response = router.oneshot(Request::new(Body::empty())).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json; charset=utf-8");
+        let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+        assert_eq!(body["errors"]["sort"][0], "The value 'popular' is not valid.");
+        Ok(())
     }
 
     #[test]
     fn sort_accepts_any_case_and_numbers() {
+        assert!(matches!(parse_optional("sort", Some("  "), TrackSort::parse), Ok(None)));
         assert_eq!(
             [TrackSort::parse("RECENT"), TrackSort::parse("3")],
             [Some(TrackSort::Recent), Some(TrackSort::Album)]

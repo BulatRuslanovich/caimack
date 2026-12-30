@@ -30,6 +30,7 @@ pub use upload::BookUpload;
 #[derive(Clone, Default)]
 pub struct Audiobooks {
     catalog: Arc<RwLock<Arc<Snapshot>>>,
+    ready: watch::Sender<bool>,
     requested: Arc<Notify>,
     scan_lock: Arc<Mutex<()>>,
     enabled: watch::Sender<bool>,
@@ -134,8 +135,10 @@ impl Audiobooks {
     }
 
     pub async fn set_experiment(&self, db: &PgPool, enabled: bool) -> AppResult<()> {
-        // Only publish committed writes, in database order.
         let _write = self.settings_write.lock().await;
+        if enabled == self.enabled() {
+            return Ok(());
+        }
         sqlx::query(
             "INSERT INTO server_experiments (name, enabled) VALUES ('audiobooks', $1)
                      ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled",
@@ -143,57 +146,91 @@ impl Audiobooks {
         .bind(enabled)
         .execute(db)
         .await?;
-        self.enabled.send_if_modified(|current| std::mem::replace(current, enabled) != enabled);
-        self.request_scan();
+        self.enabled.send_replace(enabled);
+        if !enabled {
+            self.ready.send_replace(false);
+        }
         Ok(())
     }
 
+    // A cold catalog must not return "book not found" for a pending offline checkpoint.
+    pub async fn catalog_ready(&self) -> bool {
+        let mut ready = self.ready.subscribe();
+        let mut enabled = self.enabled.subscribe();
+        tokio::select! {
+            result = ready.wait_for(|ready| *ready) => result.is_ok() && self.enabled(),
+            _ = enabled.wait_for(|enabled| !*enabled) => false,
+            () = tokio::time::sleep(Duration::from_secs(5)) => false,
+        }
+    }
+
     pub fn spawn(&self, root: PathBuf, interval: Option<Duration>, cancel: CancellationToken) -> JoinHandle<()> {
-        let audiobooks = self.clone();
+        let service = self.clone();
+        let mut enabled = self.enabled.subscribe();
         tokio::spawn(async move {
-            loop {
-                if !audiobooks.enabled() {
+            while !cancel.is_cancelled() {
+                if !*enabled.borrow_and_update() {
+                    let guard = service.scan_lock.lock().await;
+                    *service.catalog.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::default();
+                    drop(guard);
                     tokio::select! {
                         () = cancel.cancelled() => return,
-                        () = audiobooks.requested.notified() => continue,
+                        _ = enabled.changed() => continue,
                     }
                 }
-                let guard = audiobooks.scan_lock.lock().await;
-                let previous = audiobooks.snapshot();
+                let guard = service.scan_lock.lock().await;
+                if enabled.has_changed().unwrap_or(true) || cancel.is_cancelled() {
+                    continue;
+                }
+                let previous = service.snapshot();
                 let root = root.clone();
-                let cancel_scan = cancel.clone();
-                let result = tokio::task::spawn_blocking(move || scan::read(&root, &previous, &cancel_scan)).await;
-                match result {
-                    Ok(Ok(snapshot)) if !cancel.is_cancelled() => {
-                        tracing::debug!("Audiobook folder contains {} books", snapshot.books.len());
-                        *audiobooks.catalog.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Arc::new(snapshot);
+                let scan = cancel.child_token();
+                let token = scan.clone();
+                let mut task = tokio::task::spawn_blocking(move || scan::read(&root, &previous, &token));
+                let result = tokio::select! {
+                    _ = enabled.changed() => {
+                        scan.cancel();
+                        // Hold the lock until the filesystem worker really stops.
+                        let _ = task.await;
+                        continue;
                     }
-                    Ok(Ok(_)) => {}
+                    result = &mut task => result,
+                };
+                let publish = service.settings_write.lock().await;
+                if cancel.is_cancelled() || enabled.has_changed().unwrap_or(true) {
+                    continue;
+                }
+                match result {
+                    Ok(Ok(snapshot)) => {
+                        tracing::debug!("Audiobook folder contains {} books", snapshot.books.len());
+                        *service.catalog.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Arc::new(snapshot);
+                        service.ready.send_replace(true);
+                    }
                     Ok(Err(error)) => tracing::warn!(%error, "Could not scan the audiobook folder"),
                     Err(error) => tracing::error!(%error, "Audiobook scan failed"),
                 }
+                drop(publish);
                 drop(guard);
-                if cancel.is_cancelled() {
-                    return;
-                }
-                let next_scan = async {
-                    match interval {
-                        Some(interval) => tokio::time::sleep(interval).await,
-                        None => std::future::pending().await,
-                    }
-                };
                 tokio::select! {
                     () = cancel.cancelled() => return,
-                    () = audiobooks.requested.notified() => {},
-                    () = next_scan => {},
+                    _ = enabled.changed() => {}
+                    () = service.requested.notified() => {}
+                    () = async {
+                        match interval {
+                            Some(interval) => tokio::time::sleep(interval).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {}
                 }
             }
         })
     }
 
     pub fn request_scan(&self) {
-        self.requested.notify_one();
+        if self.enabled() {
+            self.requested.notify_one();
+        }
     }
 
     pub async fn list(&self, db: &PgPool, user_id: Uuid, lang: Lang) -> AppResult<Vec<Audiobook>> {
@@ -355,6 +392,12 @@ mod tests {
     async fn experiment_changes_are_persisted_and_seen_by_every_clone(db: PgPool) -> anyhow::Result<()> {
         let service = Audiobooks::open(&db).await?;
         let reader = service.clone();
+        let root = tempfile::tempdir()?;
+        let cancel = CancellationToken::new();
+        let worker = service.spawn(root.path().to_owned(), None, cancel.clone());
+        service.request_scan();
+        assert!(!service.catalog_ready().await);
+        assert!(service.snapshot().root.as_os_str().is_empty());
         let mut events = reader.experiment_changes();
         assert!(events.has_changed()?);
         assert!(!*events.borrow_and_update());
@@ -362,12 +405,26 @@ mod tests {
         assert!(events.has_changed()?);
         assert!(*events.borrow_and_update());
         assert!(reader.enabled());
+        assert!(reader.catalog_ready().await);
+        assert_eq!(reader.snapshot().root, root.path().canonicalize()?);
         assert!(Audiobooks::open(&db).await?.enabled());
         service.set_experiment(&db, true).await?;
         assert!(!events.has_changed()?);
         service.set_experiment(&db, false).await?;
         assert!(!reader.enabled());
         assert!(!Audiobooks::open(&db).await?.enabled());
+        assert!(!reader.catalog_ready().await);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !reader.snapshot().root.as_os_str().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        service.set_experiment(&db, true).await?;
+        assert!(reader.catalog_ready().await);
+        assert_eq!(reader.snapshot().root, root.path().canonicalize()?);
+        cancel.cancel();
+        worker.await?;
         Ok(())
     }
 

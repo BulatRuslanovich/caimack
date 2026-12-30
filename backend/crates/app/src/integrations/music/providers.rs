@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::BoxFuture;
+use futures_util::{Stream, StreamExt, future::BoxFuture, stream};
 use reqwest::Url;
 use serde::Serialize;
 use uuid::Uuid;
@@ -14,6 +14,8 @@ use super::transport::Transport;
 use super::{Candidate, Music, PlaylistSnapshot, SearchKind, SearchResults};
 use crate::config::YandexMusicConfig;
 use crate::{AppError, AppResult};
+
+pub(super) const PREVIEW_TTL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub(super) struct Capabilities {
@@ -58,6 +60,10 @@ pub(super) trait MusicProvider: Send + Sync {
 
     fn audio_status(&self, user: Uuid) -> SourceStatus {
         self.status(user)
+    }
+
+    fn uses_browser(&self) -> bool {
+        false
     }
 
     fn set_token(&self, _user: Uuid, _token: Option<&str>) {}
@@ -164,13 +170,36 @@ impl Music {
                     SearchKind::Albums => capabilities.albums,
                 }
             })
-            .filter(|provider| provider.status(user) == SourceStatus::Ready)
             .filter(|provider| requested.iter().any(|id| id == provider.id()))
+            .filter(|provider| provider.status(user) == SourceStatus::Ready)
             .map(|provider| provider.id())
             .collect()
     }
 
-    pub async fn search(&self, user: Uuid, source: &str, query: &str, albums: bool) -> AppResult<SearchResults> {
+    pub fn search(
+        &self,
+        user: Uuid,
+        sources: Vec<&'static str>,
+        query: String,
+        albums: bool,
+    ) -> impl Stream<Item = (&'static str, AppResult<SearchResults>)> + use<> {
+        let music = self.clone();
+        stream::iter(sources)
+            .map(move |source| {
+                let music = music.clone();
+                let query = query.clone();
+                async move {
+                    let found =
+                        tokio::time::timeout(Duration::from_secs(48), music.search_one(user, source, &query, albums))
+                            .await
+                            .unwrap_or_else(|_| Err(AppError::validation("Search timed out.")));
+                    (source, found)
+                }
+            })
+            .buffer_unordered(10)
+    }
+
+    async fn search_one(&self, user: Uuid, source: &str, query: &str, albums: bool) -> AppResult<SearchResults> {
         let provider = self.provider(source).ok_or_else(unsupported)?;
         if !(2..=200).contains(&query.chars().count()) {
             return Err(AppError::validation("Enter a search between 2 and 200 characters."));
@@ -190,6 +219,9 @@ impl Music {
     }
 
     pub(super) fn playlist_link(&self, input: &str) -> AppResult<PlaylistLink<'_>> {
+        if input.len() > super::jobs::MAX_PLAYLIST_URL_BYTES {
+            return Err(AppError::validation("The playlist link is too long."));
+        }
         let invalid = || AppError::validation("Enter a playlist link from a supported music source.");
         let url = Url::parse(input.trim()).map_err(|_| invalid())?;
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
@@ -214,7 +246,7 @@ impl Music {
         }
         let id = Uuid::now_v7();
         let mut previews = self.previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        previews.retain(|_, preview| preview.read_at.elapsed() < Duration::from_secs(900));
+        previews.retain(|_, preview| preview.read_at.elapsed() < PREVIEW_TTL);
         previews.insert(
             user,
             super::Preview { id, read_at: std::time::Instant::now(), url: url.into(), snapshot: snapshot.clone() },
@@ -226,9 +258,7 @@ impl Music {
         let previews = self.previews.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         previews
             .get(&user)
-            .filter(|preview| {
-                preview.id == id && preview.url == url && preview.read_at.elapsed() < Duration::from_secs(900)
-            })
+            .filter(|preview| preview.id == id && preview.url == url && preview.read_at.elapsed() < PREVIEW_TTL)
             .map(|preview| preview.snapshot.clone())
             .ok_or_else(|| AppError::validation("Read the playlist again before starting the import."))
     }
