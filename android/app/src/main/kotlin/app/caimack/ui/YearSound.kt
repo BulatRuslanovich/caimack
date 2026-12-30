@@ -27,7 +27,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import app.caimack.R
-import app.caimack.api.Track
 import app.caimack.api.audioUrl
 import app.caimack.playback.localRecording
 
@@ -52,18 +51,24 @@ internal class YearPreviewRenderers(context: Context, private val gain: GainProc
         DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(GainProcessor(gain))).build()
 }
 
+private data class PreviewKey(val scene: Int, val record: Int, val question: Boolean, val trackId: String?)
+
 /** A short-lived preview renderer with the same downloads and range cache as playback.
  * It never opens a media session, replaces a queue or sends playback reports. */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun YearSound(scene: Int, track: Track?, playing: Boolean, durationMs: Int, heard: MutableSet<String>) {
+internal fun YearSound(scene: Int, slide: RecapSlide, playing: Boolean) {
+    val track = slide.preview
+    val durationMs = slide.durationMs
     val context = LocalContext.current
     val app = LocalContainer.current
     val music by app.player.state.collectAsStateWithLifecycle()
     val book by app.audiobookPlayback.state.collectAsStateWithLifecycle()
     val busy = music.playRequested || book?.playing == true
     var quiet by remember { mutableStateOf(busy) }
-    val silent = quiet || busy
+    val key = PreviewKey(scene, slide.record, slide.waitForAnswer, track?.id)
+    var failed by remember(key) { mutableStateOf(false) }
+    val silent = quiet || busy || failed
     val gain = remember(app) { YearPreviewGain() }
     val preview = remember(app) {
         ExoPlayer.Builder(context, YearPreviewRenderers(context, gain))
@@ -71,18 +76,17 @@ internal fun YearSound(scene: Int, track: Track?, playing: Boolean, durationMs: 
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-            .apply {
-                addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying) currentMediaItem?.mediaId?.let(heard::add)
-                    }
-
-                    override fun onPlayerError(error: PlaybackException) { quiet = true }
-                })
-            }
     }
     DisposableEffect(preview) { onDispose { preview.release() } }
-    LaunchedEffect(scene, track?.id, silent, durationMs) {
+    DisposableEffect(preview, key) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) { failed = true }
+        }
+        preview.addListener(listener)
+        onDispose { preview.removeListener(listener) }
+    }
+    // Entering a slide or flipping a sleeve restarts its clip. A pause only changes playWhenReady.
+    LaunchedEffect(key, silent, durationMs) {
         preview.stop()
         preview.clearMediaItems()
         if (track == null || silent) return@LaunchedEffect
@@ -100,7 +104,7 @@ internal fun YearSound(scene: Int, track: Track?, playing: Boolean, durationMs: 
         preview.setMediaItem(source)
         preview.prepare()
     }
-    LaunchedEffect(scene, track?.id, playing, silent) {
+    LaunchedEffect(key, playing, silent) {
         preview.playWhenReady = track != null && playing && !silent
     }
     if (track != null) RecapIconButton(
@@ -109,6 +113,7 @@ internal fun YearSound(scene: Int, track: Track?, playing: Boolean, durationMs: 
     ) {
         if (music.playRequested) app.player.pause()
         if (book?.playing == true) app.audiobookPlayback.pauseForMusic()
+        failed = false
         quiet = !silent
     }
 }

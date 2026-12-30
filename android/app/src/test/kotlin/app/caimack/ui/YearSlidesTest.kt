@@ -48,20 +48,40 @@ class YearSlidesTest {
         val music = YearPreviews(data, listOf(duplicate) + tracks, null, "1")
         val deck = yearSlides(data, null, music, {}, 0, {}, {})
         val clips = deck.mapNotNull { it.preview } + music.records.drop(1).filterNotNull()
-        assertEquals(13, clips.size)
+        assertEquals(14, clips.size)
         assertEquals(clips.size, clips.distinctBy { it.id }.size)
         assertFalse(duplicate in clips)
         assertEquals(hit, deck[4].preview)
         assertEquals(tracks[1], deck[1].preview)
         assertEquals(listOf("a", "b"), music.records.map { it?.albumId })
+        val asking = YearPreviews(data, tracks, null, null)
+        val question = yearSlides(data, null, asking, {}, 0, {}, {})
+        assertTrue(question.all { it.preview != null })
+        assertFalse(asking.question in clips)
+        assertFalse(asking.quiz.choices.any { it.track == asking.question })
         assertEquals(YearPreviews(data, emptyList(), null, null).opening, music.opening)
+        assertEquals(question.map { it.preview }.drop(5), deck.map { it.preview }.drop(5))
+    }
 
-        val short = data.copy(firstTrack = hit)
-        val local = YearPreviews(short, tracks, setOf("1", "3"), "1")
-        val ids = yearSlides(short, null, local, {}, 0, {}, {}).mapNotNull { it.preview?.id }
-        assertEquals(listOf("1", "3"), ids.sorted())
-        assertNull(local.first)
-        assertEquals(tracks.filter { it.id in ids }, local.tracks)
+    @Test fun limitedDownloadsCoverEverySlideAndSleeveWithoutLeakingTheAnswer() {
+        val data = story(5).copy(
+            topTracks = songs.mapIndexed { i, song -> song.copy(plays = 50 - i) },
+            topArtists = listOf(YearArtist(Artist("artist", "Artist"), 600, 3, songs[0].track, emptyList())),
+            topAlbums = songs.take(2).map { YearAlbum(Album(it.track.id, "Album", "artist", "Artist"), 60, it.track) },
+        )
+        val tracks = songs.map { it.track }
+        val available = setOf("1", "3")
+        val asking = YearPreviews(data, tracks, available, null)
+        assertTrue(yearSlides(data, null, asking, {}, 0, {}, {}).all { it.preview?.id == "3" })
+        assertTrue(asking.records.all { it?.id == "3" })
+        val local = YearPreviews(data, tracks, available, "1")
+        val deck = yearSlides(data, null, local, {}, 0, {}, {})
+        assertTrue(deck.all { it.preview?.id in available })
+        assertEquals("1", deck[4].preview?.id)
+        assertEquals(tracks.filter { it.id in available }, local.tracks)
+
+        val offline = YearPreviews(data, tracks, emptySet(), "1")
+        assertTrue(yearSlides(data, null, offline, {}, 0, {}, {}).all { it.preview == null })
     }
 
     @Test fun quizRevealsAnyTiedLeaderInPlaceThenGoesStraightToTheRanking() {
@@ -80,6 +100,7 @@ class YearSlidesTest {
     }
 
     @Test fun shortHistoriesGoStraightToTheSong() {
+        assertTrue(slides(1).all { it.preview == songs.first().track })
         for (count in 1..3) {
             val slide = slides(count)[4]
             assertFalse(slide.waitForAnswer)

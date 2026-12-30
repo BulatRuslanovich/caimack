@@ -125,7 +125,7 @@ internal fun yearSlides(
         }
     })
     if (quiz.playable) {
-        add(RecapSlide(RecapScene.Year, 8000, music.hit, waitForAnswer = answer == null) {
+        add(RecapSlide(RecapScene.Year, 8000, music.hit ?: music.question, waitForAnswer = answer == null) {
             HitQuiz(quiz, answer, onAnswer)
         })
     } else {
@@ -154,7 +154,7 @@ internal fun yearSlides(
         YearNote(stringResource(R.string.year_favorite) + "\n" + artist.topTrack.title, true)
     })
     data.topAlbums.getOrNull(record)?.let { current ->
-        add(RecapSlide(RecapScene.Year, 14000, music.records[record]) {
+        add(RecapSlide(RecapScene.Year, 14000, music.records[record], record = record) {
             YearNote("${stringResource(R.string.year_records)} · ${record + 1}/${data.topAlbums.size}", true)
             val progress = LocalYearProgress.current
             val edge = minOf(197.dp, storyWindowHeight() * .25f)
@@ -219,7 +219,7 @@ internal fun yearSlides(
         YearHeading(days(data.streak), 25)
     })
     if (data.galaxy.isNotEmpty()) add(RecapSlide(RecapScene.Galaxy, 15000, music.galaxy) { MusicalGalaxy(data) })
-    add(RecapSlide(RecapScene.Year) { YearFinale(data, mix, onPlaylist, quiz.hit.track, music.tracks) })
+    add(RecapSlide(RecapScene.Year, preview = music.finale) { YearFinale(data, mix, onPlaylist, quiz.hit.track, music.tracks) })
 }
 
 @Composable
