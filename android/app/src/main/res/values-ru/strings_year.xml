@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <resources>
     <string name="year_title">Итоги года</string>
-    <string name="year_intro">Твой %1$s в музыке</string>
+    <string name="year_intro">Твой %1$d в музыке</string>
     <string name="year_start">Смотреть итоги</string>
     <string name="year_first">С чего всё началось</string>
     <string name="year_time">Время в музыке</string>
@@ -23,13 +23,13 @@
     <string name="year_records">Альбомы года</string>
     <string name="year_flip">Показать следующий альбом</string>
     <string name="year_style">Твой звук</string>
-    <string name="year_era">%1$s-е</string>
+    <string name="year_era">%1$d-е</string>
     <string name="year_age">Музыкальный возраст</string>
     <string name="year_days_title">Музыкальный календарь</string>
     <string name="year_streak">Самая длинная серия</string>
     <string name="year_galaxy">Музыкальная галактика</string>
     <string name="year_sum">Твой год в цифрах</string>
-    <string name="year_playlist">Мой топ %1$s</string>
+    <string name="year_playlist">Мой топ %1$d</string>
     <string name="year_open">Открыть плейлист</string>
     <string name="year_archive">Плейлисты по годам</string>
     <string name="year_sound">Слушать фрагменты</string>
