@@ -13,6 +13,7 @@ import {
   materializeQueue,
   restorePlaybackOrder,
   selectQueueEntry,
+  skipQueueToEntry,
   startPlaybackQueue,
   radioStartAfterInsert,
   remapIndexAfterMove,
@@ -276,6 +277,23 @@ describe("visible playback queue", () => {
     expect(next.queue.map((track) => track.id)).toEqual(["a", "e", "b", "c", "d"]);
     expect(next.index).toBe(1);
     expect(advanceIn(next.order, next.index, 1, false)).toEqual({ kind: "play", index: 2 });
+  });
+
+  it("skips to the selected occurrence and removes the entire prefix even on repeat", () => {
+    const queue = queueEntries(tracks("a", "b", "c", "b", "d"));
+    const next = skipQueueToEntry(queue, 1, 3)!;
+    expect(next.queue[0]).toBe(queue[3]);
+    expect(next.queue).toEqual([queue[3], queue[4]]);
+    expect(next.index).toBe(0);
+    expect(next.order).toEqual([0, 1]);
+    expect(advanceIn(next.order, 1, 1, true)).toEqual({ kind: "play", index: 0 });
+    expect(queue).toHaveLength(5);
+  });
+
+  it("can skip to the last track and ignores targets that are no longer upcoming", () => {
+    const queue = tracks("a", "b", "c");
+    expect(skipQueueToEntry(queue, 1, 2)).toEqual({ queue: [queue[2]], order: [0], index: 0 });
+    for (const index of [-1, 0, 1, 3]) expect(skipQueueToEntry(queue, 1, index)).toBeNull();
   });
 
   it("materializes a transferred order and preserves its selected occurrence and history", () => {

@@ -27,14 +27,16 @@ class QueueRowUiTest {
     private val track = Track("queue-row", "A long title with a distinct ending", "artist", "Artist", durationSeconds = 180)
     private var moved = 0
     private var removed = 0
+    private var skipped = 0
 
-    private fun show(editing: Boolean = false, playing: Boolean = false, canMoveUp: Boolean = true) {
+    private fun show(editing: Boolean = false, playing: Boolean = false, canMoveUp: Boolean = true, upcoming: Boolean = false) {
         compose.setContent {
             CaimackTheme(dark = true) {
                 CompositionLocalProvider(LocalContainer provides container) {
                     QueueRow(
-                        track = track, current = true, playing = playing, editing = editing,
+                        track = track, current = !upcoming, playing = playing, editing = editing,
                         enabled = true, note = null, lifted = false, onPlay = {},
+                        onSkipTo = if (upcoming) ({ skipped++ }) else null,
                         onRemove = { removed++ }, onMoveUp = if (canMoveUp) ({ moved++ }) else null,
                         onMoveDown = { moved-- }, handle = Modifier,
                     )
@@ -62,11 +64,20 @@ class QueueRowUiTest {
         compose.onNodeWithContentDescription(context.getString(R.string.queue_more, track.title)).performClick()
         val sheet = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle))
         sheet.assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.queue_skip_to)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.queue_move_down)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.queue_remove_action)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.queue_move_up)).performClick()
         sheet.assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, moved) }
+    }
+
+    @Test fun upcomingTrackOffersSkipAndClosesTheMenu() {
+        show(upcoming = true)
+        compose.onNodeWithContentDescription(context.getString(R.string.queue_more, track.title)).performClick()
+        compose.onNodeWithText(context.getString(R.string.queue_skip_to)).performClick()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, skipped) }
     }
 
     @Test fun firstEntryCannotBeMovedAboveTheQueue() {

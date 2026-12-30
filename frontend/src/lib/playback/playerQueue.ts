@@ -75,6 +75,16 @@ export function restorePlaybackOrder(
   return materializeQueue(queue, order.slice(0, index + 1).concat(tail), index);
 }
 
+export function skipQueueToEntry(
+  queue: Track[],
+  current: number,
+  selected: number,
+): QueuePlayback | null {
+  if (selected <= current || !queue[selected]) return null;
+  const remaining = queue.slice(selected);
+  return { queue: remaining, order: [...remaining.keys()], index: 0 };
+}
+
 export function selectQueueEntry(queue: Track[], current: number, selected: number): QueuePlayback {
   const order = [...queue.keys()];
   if (selected < 0 || selected >= queue.length) return { queue, order, index: current };

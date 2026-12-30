@@ -26,10 +26,11 @@ import {
   ListMusicIcon,
   ListVideoIcon,
   PauseIcon,
+  SkipForwardIcon,
   Trash2Icon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TrackCover } from "./Cover";
 import { EmptyState } from "./EmptyState";
 import { NowPlayingBars } from "./PlaybackIndicators";
@@ -56,8 +57,9 @@ export function QueueList() {
   const player = useQueueView();
   const actions = usePlayerActions();
   const t = useT();
-  const { notify } = useToast();
+  const { notify } = useToast("queue-edit");
   const invalidate = useInvalidate();
+  const list = useRef<HTMLOListElement>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -74,17 +76,30 @@ export function QueueList() {
     const timer = window.setTimeout(() => setPending(null), 12_500);
     return () => window.clearTimeout(timer);
   }, [pending]);
-  const { snapshotQueue, removeFromQueue, restoreQueue } = actions;
+  const { snapshotQueue, removeFromQueue, restoreQueue, skipQueueTo } = actions;
+  const undoable = useCallback(
+    (message: string, snapshot: ReturnType<typeof snapshotQueue>) => {
+      notify(message, "info", { label: t("action.undo"), run: () => restoreQueue(snapshot) });
+    },
+    [notify, restoreQueue, t],
+  );
+  const skipTo = useCallback(
+    (index: number, track: Track) => {
+      const snapshot = snapshotQueue();
+      if (index <= snapshot.index || snapshot.queue[index] !== track) return;
+      skipQueueTo(index);
+      list.current?.scrollTo({ top: 0 });
+      undoable(t("queue.skippedTo", { title: track.title }), snapshot);
+    },
+    [snapshotQueue, skipQueueTo, undoable, t],
+  );
   const remove = useCallback(
     (index: number, track: Track) => {
       const snapshot = snapshotQueue();
       removeFromQueue(index);
-      notify(t("queue.removed", { title: track.title }), "info", {
-        label: t("action.undo"),
-        run: () => restoreQueue(snapshot),
-      });
+      undoable(t("queue.removed", { title: track.title }), snapshot);
     },
-    [snapshotQueue, removeFromQueue, restoreQueue, notify, t],
+    [snapshotQueue, removeFromQueue, undoable, t],
   );
 
   const sourceIndices = useMemo(() => queueRanks(player.queue), [player.queue]);
@@ -122,10 +137,6 @@ export function QueueList() {
         : player.radio === "failed"
           ? t("queue.radioFailed")
           : null;
-
-  const undoable = (message: string, snapshot: ReturnType<typeof actions.snapshotQueue>) => {
-    notify(message, "info", { label: t("action.undo"), run: () => actions.restoreQueue(snapshot) });
-  };
 
   const move = (from: number, to: number) => {
     if (waiting || from < 0 || to < 0 || to >= player.queue.length || from === to) return;
@@ -240,6 +251,7 @@ export function QueueList() {
         }}
       >
         <QueueViewport
+          list={list}
           activeId={activeId}
           initialIndex={Math.max(0, currentIndex - firstShown)}
           count={shown.length}
@@ -276,6 +288,7 @@ export function QueueList() {
                 }
                 signals={player.radioSession?.signals?.[track.id]}
                 onPlay={actions.jumpTo}
+                onSkipTo={index > currentIndex ? skipTo : undefined}
                 onRemove={remove}
                 onMove={move}
                 onMenu={setMenuId}
@@ -340,6 +353,7 @@ const QueueRow = memo(function QueueRow({
   reason,
   signals,
   onPlay,
+  onSkipTo,
   onRemove,
   onMove,
   onMenu,
@@ -356,6 +370,7 @@ const QueueRow = memo(function QueueRow({
   reason?: RecommendationReason;
   signals?: QueueSignals;
   onPlay: (index: number) => void;
+  onSkipTo?: (index: number, track: Track) => void;
   onRemove: (index: number, track: Track) => void;
   onMenu: (id: string | null) => void;
   onMove: (from: number, to: number) => void;
@@ -456,6 +471,12 @@ const QueueRow = memo(function QueueRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
+              {onSkipTo && (
+                <DropdownMenuItem disabled={disabled} onSelect={() => onSkipTo(index, track)}>
+                  <SkipForwardIcon />
+                  {t("queue.skipTo")}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 disabled={disabled || index <= 0}
                 onSelect={() => onMove(index, index - 1)}

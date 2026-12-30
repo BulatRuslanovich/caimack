@@ -3,9 +3,10 @@
 
 import { usePinnedRange } from "@/lib/usePinnedRange";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 export function QueueViewport({
+  list,
   count,
   getItemKey,
   renderRow,
@@ -14,6 +15,7 @@ export function QueueViewport({
   menuId,
   initialIndex,
 }: {
+  list: RefObject<HTMLOListElement | null>;
   count: number;
   getItemKey: (index: number) => string;
   renderRow: (index: number) => ReactNode;
@@ -22,7 +24,6 @@ export function QueueViewport({
   activeId: string | null;
   initialIndex: number;
 }) {
-  const list = useRef<HTMLOListElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const windowed = count > 150;
   const active = indexOf(activeId),

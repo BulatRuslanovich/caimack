@@ -233,12 +233,14 @@ class PlayerConnection(
 
     fun seekTo(positionMs: Long) = withController(ConnectCommand.Seek(positionMs / 1000.0)) { it.seekTo(positionMs) }
 
-    fun skipTo(index: Int) {
+    fun skipTo(index: Int, removePrevious: Boolean = false) {
         val track = state.value.queue.getOrNull(index) ?: return
-        withController(ConnectCommand.Jump(index, track.id)) {
+        val command = if (removePrevious) ConnectCommand.SkipQueueTo(index, track.id) else ConnectCommand.Jump(index, track.id)
+        withController(command) {
             it.sendCustomCommand(SessionCommand(LibraryTree.QUEUE_JUMP, Bundle.EMPTY), Bundle().apply {
                 putInt("index", index)
                 putString("trackId", track.id)
+                putBoolean("removePrevious", removePrevious)
             })
         }
     }

@@ -15,6 +15,8 @@
     <string name="queue_edit">Edit queue</string>
     <string name="queue_move_up">Move up</string>
     <string name="queue_move_down">Move down</string>
+    <string name="queue_skip_to">Skip queue to this track</string>
+    <string name="queue_skipped_to">Removed all tracks before “%1$s” from the queue.</string>
     <string name="queue_more">Queue actions: %1$s</string>
     <string name="queue_current_playing">Current track, playing</string>
     <string name="queue_current_paused">Current track, paused</string>

@@ -83,10 +83,12 @@ describe("the existing player controlling a remote renderer", () => {
     actions.removeFromQueue(1);
     actions.moveInQueue(2, 1);
     actions.jumpTo(2);
+    actions.skipQueueTo(2);
     expect(send.mock.calls).toEqual([
       [{ type: "remove", index: 1, trackId: "second" }, 12],
       [{ type: "move", from: 2, to: 1, trackId: "third" }, 12],
       [{ type: "jump", index: 2, trackId: "third" }, 12],
+      [{ type: "skipQueueTo", index: 2, trackId: "third" }, 12],
     ]);
   });
 

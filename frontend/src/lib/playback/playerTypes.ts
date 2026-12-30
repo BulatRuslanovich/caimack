@@ -115,6 +115,7 @@ export interface PlayerActions {
   moveInQueue: (from: number, to: number) => void;
   clearQueue: () => void;
   jumpTo: (index: number) => void;
+  skipQueueTo: (index: number) => void;
   patchTrack: (trackId: string, changes: Partial<Track>) => void;
   snapshotQueue: () => QueueSnapshot;
   restoreQueue: (snapshot: QueueSnapshot) => void;

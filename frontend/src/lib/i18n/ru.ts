@@ -492,6 +492,8 @@ export const ru: Dictionary = {
   "queue.finishEditing": "Готово",
   "queue.moveUp": "Переместить выше",
   "queue.moveDown": "Переместить ниже",
+  "queue.skipTo": "Пропустить очередь до трека",
+  "queue.skippedTo": "Все треки перед «{title}» убраны из очереди.",
   "queue.label": "Очередь воспроизведения",
   "queue.close": "Закрыть очередь",
   "queue.empty": "Очередь пуста.",

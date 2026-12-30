@@ -175,6 +175,10 @@ pub enum Command {
         index: usize,
         track_id: Uuid,
     },
+    SkipQueueTo {
+        index: usize,
+        track_id: Uuid,
+    },
     Clear,
     ClearUpcoming,
     StartRadio {
@@ -225,7 +229,7 @@ impl Command {
     }
 
     fn edits_queue(&self) -> bool {
-        matches!(self, Self::Remove { .. } | Self::Move { .. } | Self::Jump { .. })
+        matches!(self, Self::Remove { .. } | Self::Move { .. } | Self::Jump { .. } | Self::SkipQueueTo { .. })
     }
 }
 
@@ -869,12 +873,18 @@ mod tests {
             Playback { track_ids: vec![Uuid::now_v7(), Uuid::now_v7()], order: vec![0, 1], ..Default::default() };
         hub.report_connected(user, "phone", connection.id, playback.clone()).unwrap();
         let revision = hub.snapshot(user).unwrap().playback.unwrap().queue_revision;
+        let skip = CommandRequest {
+            command: Command::SkipQueueTo { index: 1, track_id: playback.track_ids[1] },
+            queue_revision: Some(revision),
+            ..request("phone", connection.id)
+        };
         playback.position_seconds = 42.0;
         hub.report_connected(user, "phone", connection.id, playback.clone()).unwrap();
         assert_eq!(hub.snapshot(user).unwrap().playback.unwrap().queue_revision, revision);
         playback.order.reverse();
         hub.report_connected(user, "phone", connection.id, playback).unwrap();
         assert!(hub.snapshot(user).unwrap().playback.unwrap().queue_revision > revision);
+        assert!(hub.send(user, skip).is_err());
     }
 
     #[test]

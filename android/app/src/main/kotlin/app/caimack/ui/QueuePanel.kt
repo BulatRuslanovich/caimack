@@ -296,6 +296,15 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
                                         player.skipTo(index)
                                     }
                                 },
+                                onSkipTo = if (line.position > current) ({
+                                    editEntry { snapshot ->
+                                        val index = order.sourceIndex(key)
+                                        if (!enabled || index <= snapshot.index) return@editEntry null
+                                        player.skipTo(index, removePrevious = true)
+                                        list.requestScrollToItem(0)
+                                        resources.getString(R.string.queue_skipped_to, track.title)
+                                    }
+                                }) else null,
                                 onRemove = { remove(fromSwipe = false) },
                                 onMoveUp = entries.getOrNull(line.position - 1)?.let { target ->
                                     { moveEntry(key, target.key) }
@@ -346,6 +355,7 @@ internal fun QueueRow(
     note: RadioNote?,
     lifted: Boolean,
     onPlay: () -> Unit,
+    onSkipTo: (() -> Unit)?,
     onRemove: () -> Unit,
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
@@ -417,6 +427,10 @@ internal fun QueueRow(
     }
     if (menu && !editing) {
         TrackActionSheet(track, onDismiss = { menu = false }) {
+            if (onSkipTo != null) SheetRow(stringResource(R.string.queue_skip_to), Lucide.SkipForward, enabled) {
+                menu = false
+                onSkipTo()
+            }
             SheetRow(stringResource(R.string.queue_move_up), Lucide.ChevronUp, enabled && onMoveUp != null) {
                 menu = false
                 onMoveUp?.invoke()

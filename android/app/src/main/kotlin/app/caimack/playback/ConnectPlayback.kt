@@ -423,7 +423,8 @@ class ConnectPlayback(private val context: Context, private val container: AppCo
             return true
         }
         val revision = when (command) {
-            is ConnectCommand.Remove, is ConnectCommand.Move, is ConnectCommand.Jump -> current.value.playback?.queueRevision
+            is ConnectCommand.Remove, is ConnectCommand.Move,
+            is ConnectCommand.Jump, is ConnectCommand.SkipQueueTo -> current.value.playback?.queueRevision
             else -> null
         }
         if (outbound.trySend(Outbound(target, sender, selection, command, revision, command.musicHandoff())).isFailure) failure()
