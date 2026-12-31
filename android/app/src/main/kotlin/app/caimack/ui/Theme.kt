@@ -5,6 +5,7 @@ package app.caimack.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -574,6 +575,28 @@ object Type {
 }
 
 val LocalPalette = compositionLocalOf { CoffeeDark }
+
+private val LocalLibraryPalette = compositionLocalOf<Palette?> { null }
+
+@Composable
+internal fun PlayerTheme(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalLibraryPalette provides LocalPalette.current) {
+        CaimackTheme(dark = true, colorway = LocalColorway.current, palette = PlayerPalette, content = content)
+    }
+}
+
+/** Restore the active app theme for the entire overlay, including any dialogs it opens. */
+@Composable
+internal fun PlayerOverlay(content: @Composable () -> Unit) {
+    val palette = LocalLibraryPalette.current
+    if (palette == null) {
+        content()
+    } else {
+        CompositionLocalProvider(LocalContentColor provides palette.foreground) {
+            CaimackTheme(dark = palette.dark, colorway = LocalColorway.current, palette = palette, content = content)
+        }
+    }
+}
 
 @Composable
 fun CaimackTheme(

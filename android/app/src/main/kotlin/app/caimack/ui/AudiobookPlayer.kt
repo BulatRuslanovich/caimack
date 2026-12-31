@@ -81,7 +81,7 @@ internal fun AudiobookFullPlayer(
     onClose: () -> Unit,
 ) {
     val libraryPalette = LocalPalette.current
-    CaimackTheme(dark = true, palette = PlayerPalette) {
+    PlayerTheme {
         BookPlayerContent(book, playback, cover, libraryPalette, onOpenBook, onClose)
     }
 }
@@ -109,7 +109,9 @@ private fun BookPlayerContent(
     var sleepSheet by remember(book.id, playback.remote) { mutableStateOf(false) }
     val sleepTimer by player.sleepTimer.state.collectAsStateWithLifecycle()
 
-    if (sleepSheet) SleepSheet(audiobook = true) { sleepSheet = false }
+    if (sleepSheet) PlayerOverlay {
+        SleepSheet(audiobook = true) { sleepSheet = false }
+    }
 
     FullPlayerLayout(
         panelOpen = chapters,
@@ -118,12 +120,14 @@ private fun BookPlayerContent(
             PlayerHeader(stringResource(R.string.player_now_playing), onClose) {
                 Box {
                     IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { options = true }
-                    DropdownMenu(options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.audiobook_open_book)) },
-                            leadingIcon = { Icon(Lucide.LibraryBig, null) },
-                            onClick = { options = false; onOpenBook() },
-                        )
+                    PlayerOverlay {
+                        DropdownMenu(options, onDismissRequest = { options = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.audiobook_open_book)) },
+                                leadingIcon = { Icon(Lucide.LibraryBig, null) },
+                                onClick = { options = false; onOpenBook() },
+                            )
+                        }
                     }
                 }
             }

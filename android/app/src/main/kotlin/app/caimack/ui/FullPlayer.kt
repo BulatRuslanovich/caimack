@@ -59,8 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -133,7 +131,7 @@ private val PlayerHeaderHeight = 48.dp
 
 @Composable
 fun FullPlayer(state: PlayerState, onClose: () -> Unit) {
-    CaimackTheme(dark = true, palette = PlayerPalette) {
+    PlayerTheme {
         FullPlayerContent(state, onClose)
     }
 }
@@ -149,9 +147,7 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf(Panel.None) }
     var actions by remember { mutableStateOf(false) }
     var sleeping by remember { mutableStateOf(false) }
-    var options by remember { mutableStateOf(false) }
     var playlistsFor by remember { mutableStateOf<Track?>(null) }
-    val sleepTimer = displayedSleepTimer()
     container.favorites.state.collectAsState().value
     val liked = container.favorites.isFavorite(track)
     val radio = displayedRadio()
@@ -188,9 +184,11 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         }
     }
 
-    if (actions) TrackSheet(track, positionMs = player.position, downloadedOnly = radio.downloadedOnly) { actions = false }
-    playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
-    if (sleeping) SleepSheet { sleeping = false }
+    if (actions || playlistsFor != null || sleeping) PlayerOverlay {
+        if (actions) TrackSheet(track, positionMs = player.position, downloadedOnly = radio.downloadedOnly) { actions = false }
+        playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
+        if (sleeping) SleepSheet { sleeping = false }
+    }
     var scrub by remember { mutableStateOf<Long?>(null) }
     val live = if (panel != Panel.Queue) positionState(state) else null
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
@@ -324,14 +322,8 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         panelOpen = panel != Panel.None,
         onBack = { if (panel != Panel.None) panel = Panel.None else onClose() },
         header = {
-            MusicPlayerHeader(state.collection, track, radio.downloadedOnly, onClose) {
-                Box {
-                    IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { options = true }
-                    DropdownMenu(options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.menu_more)) }, onClick = { options = false; actions = true })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.sleep_title)) }, leadingIcon = { Icon(Lucide.Moon, null, tint = if (sleepTimer != null) palette.primary else palette.muted) }, onClick = { options = false; sleeping = true })
-                    }
-                }
+            MusicPlayerHeader(state.collection, track, radio.downloadedOnly, onClose, onSleepTimer = { sleeping = true }) {
+                IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { actions = true }
             }
         },
         artwork = { modifier, inset -> PlayerArtwork(scene, { scrub = it }, modifier, inset) },
@@ -339,8 +331,11 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         stage = stage,
         controls = controls,
         overlay = { modifier ->
-            SnackbarHost(snackbar, modifier) { data ->
-                Snackbar(data, containerColor = palette.popover, contentColor = palette.foreground, actionColor = palette.primary)
+            PlayerOverlay {
+                val colors = LocalPalette.current
+                SnackbarHost(snackbar, modifier) { data ->
+                    Snackbar(data, containerColor = colors.popover, contentColor = colors.foreground, actionColor = colors.primary)
+                }
             }
         },
     )
@@ -370,6 +365,7 @@ private fun MusicPlayerHeader(
     track: Track,
     downloadedOnly: Boolean,
     onClose: () -> Unit,
+    onSleepTimer: () -> Unit,
     options: @Composable () -> Unit,
 ) {
     val api = catalogApi()
@@ -410,6 +406,7 @@ private fun MusicPlayerHeader(
         } else stringResource(R.string.player_now_playing),
         onClose = onClose,
         onTitleClick = if (route != null && title != null) ({ navigate(route) }) else null,
+        onSleepTimer = onSleepTimer,
         options = options,
     )
 }
@@ -419,11 +416,14 @@ internal fun PlayerHeader(
     title: String,
     onClose: () -> Unit,
     onTitleClick: (() -> Unit)? = null,
+    onSleepTimer: (() -> Unit)? = null,
     options: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
     Row(Modifier.fillMaxWidth().testTag("full-player-header"), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Lucide.ChevronDown, stringResource(R.string.player_close_full), onClick = onClose)
+        // Balance the extra action so the title stays centered over the cover.
+        if (onSleepTimer != null) Spacer(Modifier.size(48.dp))
         val action = if (onTitleClick != null) {
             Modifier.clip(Radius.panel).clickable(role = Role.Button, onClick = onTitleClick)
         } else Modifier
@@ -432,7 +432,12 @@ internal fun PlayerHeader(
             contentAlignment = Alignment.Center,
         ) {
             Text(title, style = Type.small, color = if (onTitleClick != null) palette.foreground else palette.muted,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (onSleepTimer != null) {
+            val timer = displayedSleepTimer()
+            PlayerModeButton(Lucide.Moon, stringResource(R.string.sleep_title), timer != null,
+                sleepTimerLabel(timer, audiobook = false), onClick = onSleepTimer)
         }
         options()
     }

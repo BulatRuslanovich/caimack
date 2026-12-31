@@ -425,7 +425,7 @@ internal fun QueueRow(
             }
         }
     }
-    if (menu && !editing) {
+    if (menu && !editing) PlayerOverlay {
         TrackActionSheet(track, onDismiss = { menu = false }) {
             if (onSkipTo != null) SheetRow(stringResource(R.string.queue_skip_to), Lucide.SkipForward, enabled) {
                 menu = false

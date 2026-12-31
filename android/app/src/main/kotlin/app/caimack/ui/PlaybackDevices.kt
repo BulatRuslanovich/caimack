@@ -120,19 +120,22 @@ fun PlaybackDevicesButton(
             }
         }
     }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = palette.popover) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = Type.heading)
-            Text(stringResource(if (audiobook) R.string.connect_audiobook_description else R.string.connect_description), style = Type.small, color = palette.muted)
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.border)
-            SheetRow(stringResource(R.string.connect_this_device), if (selectedId == null) Lucide.Check else Lucide.MonitorSpeaker) { choose(null) }
-            state.devices.filter { it.id != container.deviceId && (!audiobook || it.audiobooks) }.forEach { device ->
-                SheetRow(device.name, if (device.id == selectedId) Lucide.Check else Lucide.MonitorSpeaker) { choose(device.id) }
+    if (open) PlayerOverlay {
+        val colors = LocalPalette.current
+        ModalBottomSheet(onDismissRequest = { open = false }, containerColor = colors.popover) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, style = Type.heading)
+                Text(stringResource(if (audiobook) R.string.connect_audiobook_description else R.string.connect_description), style = Type.small, color = colors.muted)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.border)
+                SheetRow(stringResource(R.string.connect_this_device), if (selectedId == null) Lucide.Check else Lucide.MonitorSpeaker) { choose(null) }
+                state.devices.filter { it.id != container.deviceId && (!audiobook || it.audiobooks) }.forEach { device ->
+                    SheetRow(device.name, if (device.id == selectedId) Lucide.Check else Lucide.MonitorSpeaker) { choose(device.id) }
+                }
+                if (choosing || state.pending) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (!state.connected) Text(stringResource(R.string.connect_reconnecting), style = Type.small, color = colors.muted)
+                Text(stringResource(R.string.connect_find_devices), style = Type.tiny, color = colors.muted,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
             }
-            if (choosing || state.pending) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (!state.connected) Text(stringResource(R.string.connect_reconnecting), style = Type.small, color = palette.muted)
-            Text(stringResource(R.string.connect_find_devices), style = Type.tiny, color = palette.muted,
-                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
         }
     }
 }

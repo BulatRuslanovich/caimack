@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -41,6 +44,42 @@ import org.junit.Test
 class FullPlayerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test fun timerAndTrackActionsOpenDirectlyAndUseTheLibraryTheme() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val track = Track("actions", "First", "a", "Artist", durationSeconds = 120, codec = "flac")
+        val palette = paletteOf(Colorway.Plum, dark = false)
+        compose.setContent {
+            CaimackTheme(dark = false, colorway = Colorway.Plum) {
+                CompositionLocalProvider(LocalContainer provides container) {
+                    FullPlayer(PlayerState(queue = listOf(track))) {}
+                }
+            }
+        }
+        fun textColor(label: Int): androidx.compose.ui.graphics.Color {
+            val layout = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(context.getString(label), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            return layout.single().layoutInput.style.color
+        }
+
+        val header = compose.onNodeWithTag("full-player-header").fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithTag("full-player-context").fetchSemanticsNode().boundsInRoot
+        assertEquals(header.center.x, title.center.x, 1f)
+        compose.onNodeWithContentDescription(context.getString(R.string.sleep_title)).performClick()
+        assertEquals(palette.foreground, textColor(R.string.sleep_track_end))
+        compose.onNodeWithText(context.getString(R.string.sleep_track_end)).performClick()
+        try {
+            compose.onNodeWithContentDescription(context.getString(R.string.sleep_title)).assertIsSelected()
+            compose.onNodeWithContentDescription(context.getString(R.string.menu_more)).performClick()
+            assertEquals(palette.foreground, textColor(R.string.menu_play_next))
+            compose.onNodeWithText(context.getString(R.string.track_info_title)).performClick()
+            assertEquals(palette.muted, textColor(R.string.track_info_codec))
+        } finally {
+            compose.runOnIdle { container.sleepTimer.cancel() }
+        }
+    }
 
     @Test fun downwardSwipeCollapsesArtworkButDoesNotDismissQueue() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
