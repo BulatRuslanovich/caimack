@@ -410,11 +410,20 @@
   min-width: 0;
   padding-block: 0.25rem;
 }
-.daily-mix-header {
+.daily-mix-header,
+.daily-mix-heading {
   display: grid;
-  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
+}
+.daily-mix-heading {
+  grid-template-columns: 2.75rem minmax(0, 1fr);
+  gap: inherit;
+  border-radius: var(--radius-md);
+}
+.daily-mix-heading:hover {
+  text-decoration: none;
 }
 .daily-mix-header > button {
   width: 2.75rem;
@@ -486,7 +495,7 @@
   color: var(--foreground);
   white-space: nowrap;
 }
-.daily-mix-link:hover {
+.daily-mix-heading:is(:hover, :focus-visible) .daily-mix-link {
   text-decoration: underline;
 }
 @container home-page (width >= 63rem) {

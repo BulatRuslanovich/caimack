@@ -24,7 +24,15 @@ import {
 
 const AUDIO_EVENTS = [STREAM_CHANGE, "loadedmetadata", "playing"];
 
-export function StreamQuality({ track, className }: { track: Track; className?: string }) {
+export function StreamQuality({
+  track,
+  className,
+  inSheet = false,
+}: {
+  track: Track;
+  className?: string;
+  inSheet?: boolean;
+}) {
   const t = useT();
   const settings = useSettings();
   const [stream, setStream] = useState<string | null>(null);
@@ -54,7 +62,7 @@ export function StreamQuality({ track, className }: { track: Track; className?: 
   }, [track, t]);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={!inSheet}>
       <DropdownMenuTrigger asChild>
         <Button
           size="sm"
@@ -73,7 +81,12 @@ export function StreamQuality({ track, className }: { track: Track; className?: 
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="w-72">
+      <DropdownMenuContent
+        className="w-72"
+        onPointerDownOutside={(event) => {
+          if (inSheet) event.detail.originalEvent.preventDefault();
+        }}
+      >
         <DropdownMenuLabel className="space-y-1 px-3 pt-3 pb-2">
           <span className="block text-sm font-semibold text-foreground">
             {t("settings.quality")}

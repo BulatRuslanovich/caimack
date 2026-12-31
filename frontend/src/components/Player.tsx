@@ -13,6 +13,7 @@ import { reasonLabel } from "@/lib/recommendationReason";
 import { useToggleFavorite } from "@/lib/useToggleFavorite";
 import { HeartIcon, ListVideoIcon, SkipForwardIcon } from "lucide-react";
 import Link from "next/link";
+import { Suspense, useState } from "react";
 import { ArtistLinks } from "./ArtistLinks";
 import { DeferredFullPlayer, loadFullPlayer } from "./FullPlayerLoader";
 import { PlaybackDevices, PlaybackDeviceStatus } from "./PlaybackDevices";
@@ -23,6 +24,7 @@ import { PlayerProgress, PlayerProgressLine } from "./PlayerProgress";
 import { PlayerTransport } from "./PlayerTransport";
 import { PlayerVolume } from "./PlayerVolume";
 import { Record } from "./Record";
+import { TrackMenu } from "./TrackMenu";
 import { Button } from "./ui/button";
 
 function Progress({ fallbackDuration, line }: { fallbackDuration: number; line?: boolean }) {
@@ -46,6 +48,7 @@ export function Player() {
   const { queueOpen, setQueueOpen } = usePlayerUi();
   const { currentTrack } = state;
   const toggleFavorite = useToggleFavorite();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   usePlayerShortcuts(() => setQueueOpen((open) => !open));
 
@@ -139,6 +142,15 @@ export function Player() {
         <>
           <div className="flex shrink-0 items-center gap-0.5">
             <PlaybackDevices compact />
+            <Suspense fallback={null}>
+              <TrackMenu
+                track={currentTrack}
+                open={menuOpen}
+                onOpenChange={setMenuOpen}
+                isFavorite={currentTrack.isFavorite}
+                onToggleFavorite={likeCurrent}
+              />
+            </Suspense>
             <PlayerOptionsMenu track={currentTrack} />
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
@@ -158,7 +170,7 @@ export function Player() {
               <ListVideoIcon />
             </Button>
             <div className="flex items-center gap-1">
-              <PlayerVolume seekbarClassName="w-20 max-w-20 max-lg:w-12 max-lg:max-w-12" />
+              <PlayerVolume seekbarClassName="w-20 max-w-20 max-xl:w-12 max-xl:max-w-12" />
             </div>
           </div>
         </>

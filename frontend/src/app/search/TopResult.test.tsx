@@ -30,3 +30,15 @@ it.each([
 
   expect(markup).toContain(`aria-label="${label}"`);
 });
+
+it.each([true, false])("offers favorite and track actions on a match (liked: %s)", (isFavorite) => {
+  const markup = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <TopResult top={{ kind: "Track", track: { ...track, isFavorite } }} compactTrack />
+    </QueryClientProvider>,
+  );
+  expect(markup).toContain(`aria-pressed="${isFavorite}"`);
+  expect(markup).toContain(isFavorite ? "tracks.removeFromFavorites" : "tracks.addToFavorites");
+  expect(markup).toContain('aria-label="tracks.moreActions"');
+  expect(markup).toContain('aria-haspopup="menu"');
+});

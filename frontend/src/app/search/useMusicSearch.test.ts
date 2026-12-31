@@ -1,10 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { expect, it } from "vitest";
-import { musicSearchMode } from "./useMusicSearch";
+import type { MusicSource } from "@/integrations/music";
+import { musicSearchMode, searchSources } from "./useMusicSearch";
 
 const admin = { isAdmin: true, externalSearch: true, linkImport: true };
 const playlist = "https://open.spotify.com/playlist/0123456789012345678901";
+
+it("hides disabled services even when previously checked, keeping temporary filters visible", () => {
+  const sources: MusicSource[] = ["hidden", "off", "ready", "token"].map((id) => ({
+    id,
+    name: id,
+    capabilities: { tracks: true, albums: true, playlist: false, audio: true },
+    status: id === "token" ? "needsToken" : "ready",
+    audioStatus: "ready",
+  }));
+  const result = searchSources(sources, ["hidden"], { hidden: true, off: false }, null, false);
+  expect(result.available).toEqual(sources.slice(1));
+  expect(result.searchable).toEqual(sources.slice(1));
+  expect(result.selected).toEqual([sources[2]]);
+  expect(result.enabled("hidden")).toBe(false);
+  expect(result.enabled("off")).toBe(false);
+  expect(
+    searchSources(
+      sources,
+      sources.map(({ id }) => id),
+      {},
+      "albums",
+      false,
+    ).searchable,
+  ).toEqual([]);
+});
 
 it("keeps local tabs, non-admins and disabled searches independent of providers", () => {
   for (const tab of ["artists", "playlists", "audiobooks", "genres"] as const) {

@@ -83,6 +83,10 @@ export interface MapSurfaceProps {
 
 type Placed = MapCard;
 
+// Pan and zoom belong to a specific set of projected points. Let the query
+// cache evict them together when the library changes.
+const canvasViews = new WeakMap<MapPoint[], { view: MapView; width: number; height: number }>();
+
 export function LibraryMapCanvas({
   points,
   genreLabel,
@@ -326,16 +330,17 @@ export function LibraryMapCanvas({
       const { width, height } = wrap.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
       const ratio = window.devicePixelRatio || 1;
-      const previous = sizeRef.current;
+      const previous = viewRef.current
+        ? { ...sizeRef.current, view: viewRef.current }
+        : canvasViews.get(latest.current.points);
 
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
       sizeRef.current = { width, height };
 
-      const view = viewRef.current;
       tweenRef.current = null;
-      viewRef.current = view
-        ? resizeView(view, previous, { width, height })
+      viewRef.current = previous
+        ? resizeView(previous.view, previous, { width, height })
         : fitView(width, height, latest.current.bounds);
 
       dirtyRef.current = true;
@@ -374,6 +379,8 @@ export function LibraryMapCanvas({
     canvas.addEventListener("wheel", wheel, { passive: false });
 
     return () => {
+      const view = tweenRef.current?.to ?? viewRef.current;
+      if (view) canvasViews.set(latest.current.points, { view, ...sizeRef.current });
       observer.disconnect();
       themes.disconnect();
       scheme.removeEventListener("change", themeChanged);

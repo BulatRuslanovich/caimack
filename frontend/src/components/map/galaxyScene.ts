@@ -35,9 +35,13 @@ export interface GalaxyViewState {
   anchorId: string | null;
 }
 
+// Keep the camera and its history with the cached projection, never the WebGL renderer.
+const galaxyViews = new WeakMap<MapPoint[], GalaxyNavigation>();
+
 export function createGalaxyScene(
   canvas: HTMLCanvasElement,
   overlayCanvas: HTMLCanvasElement,
+  initialPoints: MapPoint[],
   events: {
     onView: (state: GalaxyViewState) => void;
     onNavigate: () => void;
@@ -58,7 +62,8 @@ export function createGalaxyScene(
   const scene = new Scene();
   const objects = createGalaxyObjects(scene, ratio, maxPointSize);
   const overlay = createGalaxyOverlay(overlayCanvas, invalidate);
-  const nav = new GalaxyNavigation();
+  const nav = galaxyViews.get(initialPoints) ?? new GalaxyNavigation();
+  let currentPoints = initialPoints;
   const camera = nav.camera;
   const travel = new Vector3();
   const inertia = new GalaxyInertia();
@@ -275,6 +280,7 @@ export function createGalaxyScene(
       invalidate();
     },
     setPoints(points: MapPoint[]) {
+      currentPoints = points;
       const catalog = new GalaxyCatalog(points);
       nav.setCatalog(catalog);
       objects.setStars(catalog);
@@ -351,6 +357,8 @@ export function createGalaxyScene(
     },
     dispose() {
       disposed = true;
+      nav.setMotion(false);
+      galaxyViews.set(currentPoints, nav);
       observer.disconnect();
       themes.disconnect();
       scheme.removeEventListener("change", themeChanged);

@@ -507,14 +507,18 @@
   justify-content: space-between;
   white-space: nowrap;
 }
+@keyframes year-fill {
+  from {
+    width: 0;
+  }
+}
 .year-race > div > div {
   height: 3.6cqw;
-  border-radius: 2rem;
+  border-radius: 1.8cqw;
   margin-top: 1cqw;
-  transform-origin: left;
   background: linear-gradient(90deg, #9c8cff, #c0efcb 71%, #ffbe63);
-  transition: transform 1.1s;
-  animation: year-turn 0.9s;
+  transition: width 1.1s;
+  animation: year-fill 0.9s;
 }
 .year-record {
   width: min(76.5cqw, 40.5dvh);

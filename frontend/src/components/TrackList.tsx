@@ -487,8 +487,8 @@ export function TrackList({
 
       {playingIndex >= 0 && !currentVisible && (
         <Button
-          variant="secondary"
-          className="fixed bottom-[calc(var(--player-height)+1.5rem)] left-1/2 z-40 -translate-x-1/2 shadow-pop max-md:bottom-[calc(var(--player-height)+var(--mobile-nav-height)+env(safe-area-inset-bottom)+1rem)]"
+          variant="ghost"
+          className="fixed bottom-[calc(var(--player-height)+1.5rem)] left-1/2 z-40 -translate-x-1/2 border border-border-strong bg-popover/95 text-popover-foreground shadow-pop backdrop-blur-md hover:bg-popover hover:text-primary max-md:bottom-[calc(var(--player-height)+var(--mobile-nav-height)+env(safe-area-inset-bottom)+1rem)] [&+nav]:mb-8"
           onClick={() => {
             viewport.current?.scrollToIndex(playingIndex);
             bodyRef.current

@@ -200,7 +200,7 @@ export function LibraryDragList({
         }
       >
         {dragging && (
-          <div className="library-drag-overlay pointer-events-none rounded-xl bg-primary-soft shadow-2xl ring-2 ring-primary ring-inset">
+          <div className="library-drag-overlay pointer-events-none -m-2 rounded-xl bg-popover p-2 text-popover-foreground shadow-2xl ring-2 ring-primary [&_img]:opacity-100 [&_img]:transition-none">
             {dragging.node}
           </div>
         )}

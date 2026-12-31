@@ -89,7 +89,7 @@ export function MusicSourceFilter({
             </DropdownMenuItem>
           );
         })}
-        <DropdownMenuSeparator />
+        {sources.length > 0 && <DropdownMenuSeparator />}
         <DropdownMenuItem asChild>
           <Link href="/settings?tab=music">{t("music.sourceSettings")}</Link>
         </DropdownMenuItem>

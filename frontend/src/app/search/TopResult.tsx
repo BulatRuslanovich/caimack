@@ -4,20 +4,22 @@
 
 import { formatArtists, genreName } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
-import { PauseIcon, PlayIcon } from "lucide-react";
+import { HeartIcon, PauseIcon, PlayIcon } from "lucide-react";
 import type { Route } from "next";
 import { PrefetchLink as Link } from "@/components/PrefetchLink";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { artistImageUrl, coverUrl, trackCoverUrl } from "@/lib/media";
 import { useTrackPlayback } from "@/lib/playback/usePlayback";
 import { queries } from "@/lib/queries";
 import type { SearchTopResult, Track } from "@/lib/types";
 import { useTone } from "@/lib/useCoverTone";
+import { useToggleFavorite } from "@/lib/useToggleFavorite";
 import { useT } from "@/contexts/I18nContext";
 import { AlbumMosaic } from "@/components/collection/CoverMosaic";
 import { AlbumCover, ArtistCover, TrackCover } from "@/components/Cover";
 import { PlayAllButton } from "@/components/PlayAllButton";
+import { TrackMenu } from "@/components/TrackMenu";
 import { Button } from "@/components/ui/button";
 import { Caption } from "@/components/ui/caption";
 import { Section } from "@/components/PageHeader";
@@ -48,7 +50,7 @@ export function TopResult({
           subtitle={formatArtists(top.track)}
           art={<TrackCover track={top.track} sizes={compactTrack ? "64px" : artworkSizes} />}
           toneSrc={trackCoverUrl(top.track, "thumb")}
-          action={<TrackPlayButton track={top.track} />}
+          action={<TrackActions key={top.track.id} track={top.track} />}
           compact={compactTrack}
         />
       ) : top.kind === "Album" && top.album ? (
@@ -100,21 +102,45 @@ export function TopResult({
   );
 }
 
-function TrackPlayButton({ track }: { track: Track }) {
+function TrackActions({ track }: { track: Track }) {
   const t = useT();
   const { playTrack, soundingNow } = useTrackPlayback();
   const playing = soundingNow(track.id);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [change, setChange] = useState<{ track: Track; favorite: boolean }>();
+  const favorite = change?.track === track ? change.favorite : track.isFavorite;
+  const toggle = useToggleFavorite();
+  const like = () =>
+    toggle({ id: track.id, isFavorite: favorite }, (next) => setChange({ track, favorite: next }));
 
   return (
-    <Button
-      variant="play"
-      size="play"
-      className="shrink-0 max-md:size-11"
-      onClick={() => playTrack(track)}
-      aria-label={playing ? t("action.pause") : t("action.playNamed", { name: track.title })}
-    >
-      {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
-    </Button>
+    <div className="flex shrink-0 items-center gap-1">
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={favorite ? t("tracks.removeFromFavorites") : t("tracks.addToFavorites")}
+        aria-pressed={favorite}
+        onClick={like}
+      >
+        <HeartIcon size={18} className={favorite ? "fill-current text-primary" : undefined} />
+      </Button>
+      <TrackMenu
+        track={track}
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        isFavorite={favorite}
+        onToggleFavorite={like}
+      />
+      <Button
+        variant="play"
+        size="play"
+        className="max-md:size-11"
+        onClick={() => playTrack(track)}
+        aria-label={playing ? t("action.pause") : t("action.playNamed", { name: track.title })}
+      >
+        {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
+      </Button>
+    </div>
   );
 }
 
@@ -161,11 +187,11 @@ function Card<T extends string>({
 
       <div
         className={cn(
-          "flex w-full min-w-0 justify-between gap-3",
+          "flex w-full min-w-0 flex-wrap justify-between gap-3",
           compact ? "items-center" : "items-end",
         )}
       >
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 basis-32 flex-col gap-1">
           <Caption>{kind}</Caption>
           <h3
             className={cn(
