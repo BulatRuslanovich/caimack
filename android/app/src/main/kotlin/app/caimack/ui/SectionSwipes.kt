@@ -30,37 +30,58 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** The viewport and bottom bar share one drag, but the mini-player owns its own gestures. */
-internal class SectionSwipes(private val scope: CoroutineScope) {
-    var drawerOffset by mutableFloatStateOf(0f)
-        private set
-    var pageOffset by mutableFloatStateOf(0f)
-        private set
-    var dragging = false
+/** Short, resisted movement before a page transition takes over on release. */
+internal class PagePull(private val scope: CoroutineScope) {
+    var offset by mutableFloatStateOf(0f)
         private set
     private var settle: Job? = null
 
     fun begin() {
-        dragging = true
         settle?.cancel()
-        pageOffset = 0f
+        offset = 0f
+    }
+
+    fun move(distance: Float, limit: Float) {
+        offset = limit * distance / (abs(distance) + limit * 2)
+    }
+
+    fun finish(committed: Boolean) {
+        if (offset == 0f) return
+        settle = scope.launch {
+            // Hold until the incoming page starts moving. Cancelled drags return immediately.
+            val spec = if (committed) tween<Float>(180, delayMillis = 60) else tween(180)
+            animate(offset, 0f, animationSpec = spec) { value, _ -> offset = value }
+        }
+    }
+
+    companion object {
+        val Limit = 40.dp
+    }
+}
+
+/** The viewport and bottom bar share one drag, but the mini-player owns its own gestures. */
+internal class SectionSwipes(scope: CoroutineScope) {
+    private val pull = PagePull(scope)
+    val pageOffset get() = pull.offset
+    var drawerOffset by mutableFloatStateOf(0f)
+        private set
+    var dragging = false
+        private set
+
+    fun begin() {
+        dragging = true
+        pull.begin()
     }
 
     fun move(drawer: Boolean, distance: Float, direction: Float, limit: Float) {
-        // The menu follows the finger. Tabs give a short pull before NavHost slides them.
         if (drawer) drawerOffset = distance
-        else pageOffset = direction * limit * distance / (distance + limit * 2)
+        else pull.move(direction * distance, limit)
     }
 
     fun finish(changedTab: Boolean) {
         dragging = false
         drawerOffset = 0f
-        if (pageOffset != 0f) settle = scope.launch {
-            // Hold the pull until the incoming page starts moving. A cancelled drag springs
-            // straight back, without waiting for navigation.
-            val spec = if (changedTab) tween<Float>(180, delayMillis = 60) else tween(180)
-            animate(pageOffset, 0f, animationSpec = spec) { value, _ -> pageOffset = value }
-        }
+        pull.finish(changedTab)
     }
 }
 
@@ -92,7 +113,7 @@ internal fun Modifier.sectionSwipes(
             swipes.begin()
             var changedTab = false
             try {
-                val limit = 40.dp.toPx()
+                val limit = PagePull.Limit.toPx()
                 val threshold = if (drawer) minOf(132.dp.toPx(), size.width * 0.32f)
                     else minOf(96.dp.toPx(), size.width * 0.22f)
                 val commit = trackSectionDrag(down, start, direction, threshold) { distance ->
