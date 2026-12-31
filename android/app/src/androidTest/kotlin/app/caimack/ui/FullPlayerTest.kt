@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.click
@@ -22,8 +23,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -44,6 +47,27 @@ import org.junit.Test
 class FullPlayerTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test fun swipeUpFromArtworkOrFooterOpensQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val track = Track("swipe", "First", "a", "Artist", durationSeconds = 120)
+        val queue = listOf(track, track.copy(id = "next", title = "Second"))
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides container) {
+                FullPlayer(PlayerState(queue = queue, nextIndex = 1)) { error("Unexpected close") }
+            }
+        }
+
+        val button = compose.onNodeWithContentDescription(context.getString(R.string.queue_title))
+        compose.onNodeWithTag("player-artwork-scene").performTouchInput { swipeUp() }
+        button.assertIsSelected().performClick()
+        compose.onNodeWithTag("full-player-controls-region").performTouchInput {
+            swipe(Offset(centerX, height * .85f), Offset(centerX, top), 250)
+        }
+        button.assertIsSelected()
+        compose.onNodeWithText("Second").assertIsDisplayed()
+    }
 
     @Test fun timerAndTrackActionsOpenDirectlyAndUseTheLibraryTheme() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -81,7 +105,7 @@ class FullPlayerTest {
         }
     }
 
-    @Test fun downwardSwipeCollapsesArtworkButDoesNotDismissQueue() {
+    @Test fun downwardSwipeReturnsFromQueueBeforeCollapsingPlayer() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val container = (context.applicationContext as CaimackApp).container
         val track = Track("swipe", "First", "a", "Artist", durationSeconds = 120)
@@ -94,11 +118,126 @@ class FullPlayerTest {
         }
 
         compose.onNodeWithText(context.getString(R.string.queue_up_next)).performClick()
-        compose.onNodeWithText("Second").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("queue-list").performTouchInput { swipeDown() }
         compose.runOnIdle { assertEquals(0, closed) }
-        compose.onNodeWithContentDescription(context.getString(R.string.queue_title)).performClick()
-        compose.onNodeWithTag("player-artwork-scene").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("player-artwork-scene").assertIsDisplayed().performTouchInput { swipeDown() }
         compose.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test fun shortQueueSwipesFollowTheFingerThenSettleWithoutChangingPanels() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val tracks = List(20) { Track("id$it", "Title $it", "a", "Artist", durationSeconds = 120) }
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides container, LocalPlayerMotion provides true) {
+                FullPlayer(PlayerState(queue = tracks, nextIndex = 1)) { error("Unexpected close") }
+            }
+        }
+
+        val artwork = compose.onNodeWithTag("player-artwork-scene")
+        val list = compose.onNodeWithTag("queue-list")
+        val footer = compose.onNodeWithTag("full-player-footer")
+        val footerBounds = footer.fetchSemanticsNode().boundsInRoot
+        val drag = with(compose.density) { 56.dp.toPx() }
+        val start = artwork.fetchSemanticsNode().positionInRoot.y
+        artwork.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -drag))
+        }
+        val lift = start - artwork.fetchSemanticsNode().positionInRoot.y
+        assertTrue("Artwork should follow a short upward drag with resistance", lift > 0 && lift < drag)
+        assertEquals(footerBounds, footer.fetchSemanticsNode().boundsInRoot)
+        artwork.performTouchInput { up() }
+        assertEquals(start, artwork.fetchSemanticsNode().positionInRoot.y, 0.5f)
+        list.assertDoesNotExist()
+
+        artwork.performTouchInput { swipeUp() }
+        val open = list.fetchSemanticsNode().positionInRoot.y
+        list.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, drag / 2))
+            moveBy(Offset(0f, drag / 2))
+        }
+        val pull = list.fetchSemanticsNode().positionInRoot.y - open
+        assertTrue("Queue should follow a pull at the top of the list", pull > 0 && pull < drag)
+        assertEquals(footerBounds, footer.fetchSemanticsNode().boundsInRoot)
+        list.performTouchInput { up() }
+        assertEquals(open, list.fetchSemanticsNode().positionInRoot.y, 0.5f)
+        artwork.assertDoesNotExist()
+    }
+
+    @Test fun queueSlidesInFromBelowAndBackDown() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val tracks = List(30) { Track("id$it", "Title $it", "a", "Artist", durationSeconds = 120) }
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides container, LocalPlayerMotion provides true) {
+                FullPlayer(PlayerState(queue = tracks, index = 3, nextIndex = 4)) { error("Unexpected close") }
+            }
+        }
+
+        val artwork = compose.onNodeWithTag("player-artwork-scene")
+        val list = compose.onNodeWithTag("queue-list")
+        fun listY() = list.fetchSemanticsNode().positionInRoot.y
+        val transport = compose.onNodeWithTag("full-player-transport")
+        val footer = compose.onNodeWithTag("full-player-footer")
+        val fixed = footer.fetchSemanticsNode()
+        val footerBounds = fixed.boundsInRoot
+        val transportId = transport.fetchSemanticsNode().id
+        fun transportY(): Float {
+            val buttons = transport.assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(transportId, buttons.id)
+            val bar = footer.assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(fixed.id, bar.id)
+            assertEquals(footerBounds, bar.boundsInRoot)
+            return buttons.positionInRoot.y
+        }
+        val start = transportY()
+        compose.mainClock.autoAdvance = false
+        try {
+            artwork.performTouchInput { swipeUp() }
+            compose.mainClock.advanceTimeBy(112)
+            val entering = listY()
+            val movingDown = transportY()
+            compose.mainClock.advanceTimeBy(400)
+            val open = listY()
+            val lowered = transportY()
+            assertTrue("Queue should slide up from below", entering > open)
+            assertTrue("Playback buttons slide down into the freed space", start < movingDown && movingDown < lowered)
+            list.performTouchInput { swipeDown() }
+            compose.mainClock.advanceTimeBy(144)
+            assertTrue("Queue should exit downwards", listY() > open)
+            val movingUp = transportY()
+            assertTrue("Playback buttons slide back up", start < movingUp && movingUp < lowered)
+            compose.mainClock.advanceTimeBy(400)
+            list.assertDoesNotExist()
+            artwork.assertIsDisplayed()
+            assertEquals(start, transportY(), 0f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun scrollingQueueDoesNotDismissItAndHeaderCanAlwaysCloseIt() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as CaimackApp).container
+        val tracks = List(60) { Track("id$it", "Title $it", "a", "Artist", durationSeconds = 120) }
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides container) {
+                FullPlayer(PlayerState(queue = tracks)) { error("Unexpected close") }
+            }
+        }
+
+        val artwork = compose.onNodeWithTag("player-artwork-scene")
+        artwork.performTouchInput { swipeUp() }
+        val list = compose.onNodeWithTag("queue-list")
+        list.performScrollToIndex(40)
+        fun scrollPosition() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val before = scrollPosition()
+        list.performTouchInput { swipeDown(durationMillis = 450) }
+        assertTrue(scrollPosition() < before)
+        compose.onRoot().performTouchInput { swipe(Offset(centerX, height * .08f), center, 250) }
+        artwork.assertIsDisplayed()
     }
 
     @Test fun queueOriginOpensTheCollectionThatStartedPlayback() {
