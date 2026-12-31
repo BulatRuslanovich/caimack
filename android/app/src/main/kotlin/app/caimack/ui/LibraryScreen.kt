@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package app.caimack.ui
 
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
@@ -15,7 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -25,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -71,8 +73,8 @@ private data class CachedFavoriteCount(val total: Int, val downloadedTracks: Set
 @Composable
 fun LibraryScreen(nav: NavController, initialFilter: String = "all", account: @Composable () -> Unit = {}) {
     val api = LocalContainer.current.api
-    val loading: @Composable () -> Unit = { LibraryStatus(account) { Loading() } }
-    val error: @Composable (() -> Unit) -> Unit = { retry -> LibraryStatus(account) { Failure(retry) } }
+    val loading: @Composable () -> Unit = { LibraryStatus(nav, account) { Loading() } }
+    val error: @Composable (() -> Unit) -> Unit = { retry -> LibraryStatus(nav, account) { Failure(retry) } }
     Load(LIBRARY_FOLDERS, { api.libraryFolders() }, loading = loading, error = error, tabContent = true) { folders ->
         Load(LIBRARY_ORDER, { api.libraryOrder() }, loading = loading, error = error, tabContent = true) { order ->
             LibraryBrowser(nav, folders, order, initialFilter, account)
@@ -81,13 +83,48 @@ fun LibraryScreen(nav: NavController, initialFilter: String = "all", account: @C
 }
 
 @Composable
-private fun LibraryStatus(account: @Composable () -> Unit, content: @Composable () -> Unit) {
+private fun LibraryStatus(nav: NavController, account: @Composable () -> Unit, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.nav_library)) }
-            account()
+        TabHeader(account) {
+            LibraryTitle(null)
+            DownloadsButton(nav)
         }
         content()
+    }
+}
+
+@Composable
+private fun RowScope.LibraryTitle(folder: LibraryFolder?) {
+    if (folder == null) {
+        Text(stringResource(R.string.nav_library), style = Type.title, modifier = Modifier.weight(1f),
+            autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = Type.title.fontSize),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } else {
+        Text(folder.name, style = Type.heading, modifier = Modifier.weight(1f),
+            autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = Type.heading.fontSize),
+            lineHeight = 1.2.em, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun LibraryFolderPage(
+    folder: LibraryFolder?,
+    modifier: Modifier,
+    content: @Composable ColumnScope.(LibraryFolder?) -> Unit,
+) {
+    AnimatedContent(
+        targetState = folder,
+        modifier = modifier,
+        contentKey = { it?.id },
+        transitionSpec = {
+            val back = initialState != null && initialState?.parentId == targetState?.id
+            val direction = if (back) SlideDirection.End else SlideDirection.Start
+            slideIntoContainer(direction, tween(SCREEN_TRANSITION_MS)) togetherWith
+                slideOutOfContainer(direction, tween(SCREEN_TRANSITION_MS))
+        },
+        label = "library folder",
+    ) { page ->
+        Column(Modifier.fillMaxSize()) { content(page) }
     }
 }
 
@@ -164,18 +201,13 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     var createMenu by remember { mutableStateOf(false) }
     var creatingFolder by remember { mutableStateOf(false) }
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
-    val currentFolder = folders.find { it.id == selectedFolder }
-    val folderId = currentFolder?.id
-    var parentDropBounds by remember(folderId) { mutableStateOf<Rect?>(null) }
-    var parentDropActive by remember(folderId) { mutableStateOf(false) }
-    BackHandler(currentFolder != null) { selectedFolder = currentFolder?.parentId }
+    val activeFolder = folders.find { it.id == selectedFolder }
+    BackHandler(activeFolder != null) { selectedFolder = activeFolder?.parentId }
     BackHandler(searchExpanded && !imeVisible) {
         focus.clearFocus(); search = ""; searchExpanded = false
     }
     val scope = rememberCoroutineScope()
     val query = search.trim()
-    val downloadsTitle = stringResource(R.string.downloads_title)
-    val showFavorites = (!downloadedOnly || (favoriteCount ?: 0) > 0) && folderId == null && (filter == "all" || filter == "playlist") && stringResource(R.string.nav_favorites).contains(query, ignoreCase = true)
     // Load already refreshes all three library requests on a tab switch.
     var refreshOnResume by remember(visible) { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { refreshOnResume = true }
@@ -194,7 +226,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
     }
     if (creating) PlaylistDialog(stringResource(R.string.playlist_new), onDismiss = { creating = false }) { changes ->
         val created = container.api.createPlaylist(changes)
-        if (folderId != null) container.api.organizeLibrary(LibraryChange("moveItem", created.id, kind = "playlist", folderId = folderId))
+        if (activeFolder != null) container.api.organizeLibrary(LibraryChange("moveItem", created.id, kind = "playlist", folderId = activeFolder.id))
         remote.cache.remove("playlists:mine")
         remote.cache.remove(SAVED_LIBRARY)
         withContext(Dispatchers.Main) {
@@ -202,107 +234,116 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             nav.navigate(PlaylistRoute(created.id))
         }
     }
-    if (creatingFolder) LibraryFolderEditor(parentId = folderId) { creatingFolder = false }
-    Column(Modifier.fillMaxSize().onGloballyPositioned { libraryOrigin = it.positionInRoot() }
+    if (creatingFolder) LibraryFolderEditor(parentId = activeFolder?.id) { creatingFolder = false }
+    val pageModifier = Modifier.fillMaxSize().onGloballyPositioned { libraryOrigin = it.positionInRoot() }
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 dismissSearch(down.position)
             }
-        }) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (currentFolder != null) {
+        }
+    Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true,
+        loading = { LibraryStatus(nav, account) { Loading() } },
+        error = { retry -> LibraryStatus(nav, account) { Failure(retry) } },
+    ) { library ->
+        val libraryByKey = remember(library) { library.associateBy { "${it.kind}:${it.id}" } }
+        val eligible = remember(library, downloadedOnly, available) {
+            if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
+        }
+        val availableFolders = remember(eligible, folders, downloadedOnly) {
+            if (downloadedOnly) libraryFolderAncestors(eligible, folders) else emptySet()
+        }
+        // Build the contents once per library change instead of scanning the catalog for every visible folder.
+        val foldersByKey = remember(folders) { folders.associateBy { "folder:${it.id}" } }
+        val itemsByFolder = remember(eligible, folders.isEmpty()) {
+            if (folders.isEmpty()) emptyMap() else eligible.asSequence().filter { it.folderId != null }.groupBy { it.folderId }
+        }
+        val childCounts = remember(folders, downloadedOnly, availableFolders) {
+            folders.asSequence().filter { !downloadedOnly || it.id in availableFolders }.groupingBy { it.parentId }.eachCount()
+        }
+        LibraryFolderPage(activeFolder, pageModifier) { currentFolder ->
+            val folderId = currentFolder?.id
+            var parentDropBounds by remember { mutableStateOf<Rect?>(null) }
+            var parentDropActive by remember { mutableStateOf(false) }
+            TabHeader(account, leadingIcon = currentFolder != null) {
+                if (currentFolder != null) {
+                    IconButton(
+                        onClick = { selectedFolder = currentFolder.parentId },
+                        modifier = Modifier.onGloballyPositioned { parentDropBounds = it.boundsInRoot() },
+                    ) {
+                        Icon(Lucide.ArrowLeft, stringResource(R.string.folders_up),
+                            tint = if (parentDropActive) palette.primary else LocalContentColor.current)
+                    }
+                }
+                LibraryTitle(currentFolder)
+                if (currentFolder != null && !local) LibraryFolderMenu(currentFolder, folders)
+                DownloadsButton(nav)
                 IconButton(
-                    onClick = { selectedFolder = currentFolder.parentId },
-                    modifier = Modifier.onGloballyPositioned { parentDropBounds = it.boundsInRoot() },
-                ) {
-                    Icon(Lucide.ArrowLeft, stringResource(R.string.folders_up),
-                        tint = if (parentDropActive) palette.primary else LocalContentColor.current)
-                }
-            }
-            Text(currentFolder?.name ?: stringResource(R.string.nav_library), style = Type.title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (currentFolder != null) LibraryFolderMenu(currentFolder, folders)
-            IconButton(
-                onClick = {
-                    if (searchExpanded && search.isBlank()) {
-                        focus.clearFocus(); keyboard?.hide(); search = ""; searchExpanded = false
-                    } else if (searchExpanded) { searchFocus.requestFocus(); keyboard?.show() }
-                    else searchExpanded = true
-                },
-                modifier = Modifier.onGloballyPositioned { searchButtonBounds = it.boundsInRoot() }
-                    .semantics { selected = searchExpanded },
-            ) { Icon(Lucide.Search, stringResource(R.string.collection_search), tint = if (searchExpanded) palette.primary else palette.foreground) }
-            if (!local) Box {
-                IconButton(onClick = { createMenu = true }) { Icon(Lucide.Plus, stringResource(R.string.folders_create)) }
-                DropdownMenu(createMenu, onDismissRequest = { createMenu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.playlist_new)) }, onClick = { createMenu = false; creating = true })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.folders_new)) }, leadingIcon = { Icon(Lucide.Folder, null) }, onClick = { createMenu = false; creatingFolder = true })
-                }
-            }
-            account()
-        }
-        AnimatedVisibility(searchExpanded,
-            enter = expandVertically(tween(220)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
-        ) {
-            var hadFocus by remember { mutableStateOf(false) }
-            LaunchedEffect(searchExpanded) {
-                if (searchExpanded) { searchFocus.requestFocus(); keyboard?.show() }
-            }
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .onGloballyPositioned { searchBounds = it.boundsInRoot() }) {
-                SearchInput(search, {
-                    search = it
-                    if (it.isBlank() && !searchFocused) { search = ""; searchExpanded = false }
-                }, stringResource(R.string.collection_search),
-                    focusRequester = searchFocus,
-                    onFocusChange = { focused ->
-                        searchFocused = focused
-                        if (focused) hadFocus = true
-                        else if (hadFocus && search.isBlank()) { search = ""; searchExpanded = false }
+                    onClick = {
+                        if (searchExpanded && search.isBlank()) {
+                            focus.clearFocus(); keyboard?.hide(); search = ""; searchExpanded = false
+                        } else if (searchExpanded) { searchFocus.requestFocus(); keyboard?.show() }
+                        else searchExpanded = true
                     },
-                )
+                    modifier = Modifier.onGloballyPositioned { searchButtonBounds = it.boundsInRoot() }
+                        .semantics { selected = searchExpanded },
+                ) { Icon(Lucide.Search, stringResource(R.string.collection_search), tint = if (searchExpanded) palette.primary else palette.foreground) }
+                if (!local) Box {
+                    IconButton(onClick = { createMenu = true }) { Icon(Lucide.Plus, stringResource(R.string.folders_create)) }
+                    DropdownMenu(createMenu, onDismissRequest = { createMenu = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.playlist_new)) }, onClick = { createMenu = false; creating = true })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.folders_new)) }, leadingIcon = { Icon(Lucide.Folder, null) }, onClick = { createMenu = false; creatingFolder = true })
+                    }
+                }
             }
-        }
-        LibraryFilters(filter, downloadedOnly, audiobooksEnabled, { selectedFilter = it }, { downloadedOnly = it })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(Radius.row).clickable {
-                    sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" }
-                }.padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            AnimatedVisibility(searchExpanded,
+                enter = expandVertically(tween(220)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
             ) {
-                Icon(Lucide.ListFilter, null, tint = palette.muted, modifier = Modifier.size(20.dp))
-                Text(stringResource(when (sort) {
-                    "name" -> R.string.collection_name
-                    "recent" -> R.string.collection_recent
-                    else -> R.string.collection_manual
-                }), style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                var hadFocus by remember { mutableStateOf(false) }
+                LaunchedEffect(searchExpanded) {
+                    if (searchExpanded) { searchFocus.requestFocus(); keyboard?.show() }
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    .onGloballyPositioned { searchBounds = it.boundsInRoot() }) {
+                    SearchInput(search, {
+                        search = it
+                        if (it.isBlank() && !searchFocused) { search = ""; searchExpanded = false }
+                    }, stringResource(R.string.collection_search),
+                        focusRequester = searchFocus,
+                        onFocusChange = { focused ->
+                            searchFocused = focused
+                            if (focused) hadFocus = true
+                            else if (hadFocus && search.isBlank()) { search = ""; searchExpanded = false }
+                        },
+                    )
+                }
             }
-            TextButton(onClick = { nav.navigate(RecentRoute(downloadedOnly)) }) {
-                Icon(Lucide.History, null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.nav_recently_played), style = Type.tiny)
+            LibraryFilters(filter, downloadedOnly, audiobooksEnabled, { selectedFilter = it }, { downloadedOnly = it })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(Radius.row).clickable {
+                        sort = when (sort) { "manual" -> "recent"; "recent" -> "name"; else -> "manual" }
+                    }.padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Lucide.ListFilter, null, tint = palette.muted, modifier = Modifier.size(20.dp))
+                    Text(stringResource(when (sort) {
+                        "name" -> R.string.collection_name
+                        "recent" -> R.string.collection_recent
+                        else -> R.string.collection_manual
+                    }), style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = { nav.navigate(RecentRoute(downloadedOnly)) }) {
+                    Icon(Lucide.History, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.nav_recently_played), style = Type.tiny)
+                }
+                IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
             }
-            IconButton(onClick = { container.appearance.setLibraryGrid(!grid) }) { Icon(if (grid) Lucide.List else Lucide.LayoutGrid, stringResource(if (grid) R.string.collection_list else R.string.collection_grid)) }
-        }
-        Load(SAVED_LIBRARY, { api.savedLibrary() }, tabContent = true) { library ->
-            val libraryByKey = remember(library) { library.associateBy { "${it.kind}:${it.id}" } }
-            val eligible = remember(library, downloadedOnly, available) {
-                if (downloadedOnly) library.filter { (it.kind to it.id) in available } else library
-            }
-            val availableFolders = remember(eligible, folders, downloadedOnly) {
-                if (downloadedOnly) libraryFolderAncestors(eligible, folders) else emptySet()
-            }
-            // Build the contents once per library change instead of scanning the catalog for every visible folder.
-            val foldersByKey = remember(folders) { folders.associateBy { "folder:${it.id}" } }
-            val itemsByFolder = remember(eligible, folders.isEmpty()) {
-                if (folders.isEmpty()) emptyMap() else eligible.asSequence().filter { it.folderId != null }.groupBy { it.folderId }
-            }
-            val childCounts = remember(folders, downloadedOnly, availableFolders) {
-                folders.asSequence().filter { !downloadedOnly || it.id in availableFolders }.groupingBy { it.parentId }.eachCount()
-            }
+            val showFavorites = folderId == null && (filter == "all" || filter == "playlist") &&
+                (!downloadedOnly || (favoriteCount ?: 0) > 0) && stringResource(R.string.nav_favorites).contains(query, ignoreCase = true)
             val shown = remember(eligible, folderId, filter, query) {
                 eligible.filter { (query.isNotEmpty() || it.folderId == folderId) && (filter == "all" || it.kind == filter) &&
                     (query.isEmpty() || "${it.title} ${it.subtitle}".contains(query, ignoreCase = true)) }
@@ -324,6 +365,7 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 buildList {
                     if (folderId == null) {
                         add("favorites")
+                        // Preserve the web shortcut's position when syncing a reordered Android list.
                         add("downloads")
                     }
                     addAll(folders.filter { it.parentId == folderId }.sortedByDescending { it.createdAt }.map { "folder:${it.id}" })
@@ -333,12 +375,10 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
             val fullOrder = remember(defaultKeys, order, folderId) {
                 orderedLibraryKeys(defaultKeys, order[folderId ?: "root"].orEmpty())
             }
-            val showDownloads = folderId == null && filter != "audiobook" && downloadsTitle.contains(query, ignoreCase = true)
             val manualOrder = sort == "manual" && query.isEmpty()
-            val visibleKeys = remember(showFavorites, showDownloads, shownFolders, shown, shownBooks, alphabetical, manualOrder, fullOrder) {
+            val visibleKeys = remember(showFavorites, shownFolders, shown, shownBooks, alphabetical, manualOrder, fullOrder) {
                 val keys = buildList {
                     if (showFavorites) add("favorites")
-                    if (showDownloads) add("downloads")
                     addAll(shownFolders.map { "folder:${it.id}" })
                     if (manualOrder) {
                         shown.forEach { add("${it.kind}:${it.id}") }
@@ -384,20 +424,14 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                     } finally { organizing = false }
                 }
             }
-            val width = LocalConfiguration.current.screenWidthDp.dp
-            val density = LocalLibraryDensity.current
-            val twoColumns = !grid || ((width - 32.dp + density.gap) / (density.cardWidth + density.gap)).toInt() == 2
-            val pairShortcuts = twoColumns && width >= 380.dp * LocalDensity.current.fontScale &&
-                visibleKeys.take(2).toSet() == setOf("favorites", "downloads")
             LibraryDragGrid(
-                pairShortcuts = pairShortcuts && !grid,
                 keys = visibleKeys,
                 grid = grid, enabled = !local && !organizing && query.isEmpty(), scopeKey = "${folderId}:${filter}:${downloadedOnly}:${query}:${grid}",
                 parentDropBounds = parentDropBounds,
                 onParentDropActive = { parentDropActive = it },
                 canDrop = { moving, target ->
                     val destination = if (target == "up") currentFolder?.parentId else target.removePrefix("folder:")
-                    moving !in listOf("favorites", "downloads") &&
+                    moving != "favorites" &&
                         !moving.startsWith("audiobook:") &&
                         (target == "up" || target.startsWith("folder:")) &&
                         (!moving.startsWith("folder:") || folderTrail(folders, destination).none { "folder:${it.id}" == moving })
@@ -426,20 +460,17 @@ internal fun LibraryBrowser(nav: NavController, folders: List<LibraryFolder>, or
                 },
             ) { key ->
                 when (key) {
-                    "favorites" -> LibraryEntry(stringResource(R.string.nav_favorites), stringResource(R.string.playlists_kind), Lucide.Heart,
-                        grid = grid, paired = pairShortcuts, first = key == visibleKeys.first(), details = favoriteCount?.let { pluralStringResource(R.plurals.count_tracks, it, it) },
-                        reserveDetailsSpace = true,
-                    ) { nav.navigate(FavoritesRoute(downloadedOnly)) }
-                    "downloads" -> {
-                        val count = LocalAvailableTracks.current.size
-                        LibraryEntry(downloadsTitle, pluralStringResource(R.plurals.count_tracks, count, count), Lucide.Download,
-                            grid = grid, paired = pairShortcuts, first = key == visibleKeys.first()) { nav.navigate(DownloadsRoute) }
-                    }
+                    "favorites" -> LibraryFavorites(grid, favoriteCount) { nav.navigate(FavoritesRoute(downloadedOnly)) }
                     else -> if (key.startsWith("folder:")) {
                         foldersByKey[key]?.let { folder ->
                             val items = itemsByFolder[folder.id].orEmpty()
                             val childCount = childCounts[folder.id] ?: 0
-                            LibraryFolderView(folder, folders, items, order[folder.id].orEmpty(), childCount, grid) { selectedFolder = folder.id }
+                            LibraryFolderView(folder, folders, items, order[folder.id].orEmpty(), childCount, grid) {
+                                focus.clearFocus()
+                                search = ""
+                                searchExpanded = false
+                                selectedFolder = folder.id
+                            }
                         }
                     } else if (key.startsWith("audiobook:")) {
                         booksByKey[key]?.let { book ->
@@ -601,45 +632,14 @@ private fun LibraryToggle(kind: String, id: String, library: List<LibraryItem>, 
 }
 
 @Composable
-internal fun LibraryEntry(
-    title: String,
-    hint: String?,
-    icon: ImageVector,
-    grid: Boolean = false,
-    details: String? = null,
-    reserveDetailsSpace: Boolean = false,
-    paired: Boolean = false,
-    first: Boolean = false,
-    onClick: () -> Unit,
-) {
+internal fun LibraryFavorites(grid: Boolean, count: Int?, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val accent = if (icon == Lucide.Download) palette.success else palette.primary
-    if (paired) {
-        val margin = if (grid) Modifier else Modifier.padding(
-            start = if (first) 16.dp else 5.dp, end = if (first) 5.dp else 16.dp,
-            top = 6.dp, bottom = 10.dp,
-        )
-        Row(
-            Modifier.fillMaxWidth().then(margin)
-                .clip(Radius.panel).background(accent.copy(alpha = 0.12f))
-                .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = Type.track, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (reserveDetailsSpace) details.orEmpty() else hint.orEmpty(),
-                    style = Type.tiny, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        return
-    }
-    Card(title, hint.orEmpty(), onClick, list = !grid, details = details, reserveDetailsSpace = reserveDetailsSpace) { modifier ->
-        Box(modifier.clip(if (grid) Radius.panel else Radius.row).background(
-            if (icon == Lucide.Download) palette.success.copy(alpha = 0.14f) else palette.primarySoft
-        ), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(if (grid) 34.dp else 26.dp))
+    Card(stringResource(R.string.nav_favorites), stringResource(R.string.playlists_kind), onClick, list = !grid,
+        details = count?.let { pluralStringResource(R.plurals.count_tracks, it, it) }, reserveDetailsSpace = true,
+    ) { modifier ->
+        Box(modifier.clip(if (grid) Radius.panel else Radius.row).background(palette.primarySoft),
+            contentAlignment = Alignment.Center) {
+            Icon(Lucide.Heart, null, tint = palette.primary, modifier = Modifier.size(if (grid) 34.dp else 26.dp))
         }
     }
 }

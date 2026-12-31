@@ -13,7 +13,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 
-private const val SCREEN_TRANSITION_MS = 240
+internal const val SCREEN_TRANSITION_MS = 240
 
 @Composable
 internal fun AppNavHost(

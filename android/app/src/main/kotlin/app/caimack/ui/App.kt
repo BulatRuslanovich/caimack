@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -605,6 +606,28 @@ private fun NavigationToolbar(nav: NavController, user: User, onBack: () -> Unit
         if (listening != null) {
             androidx.compose.foundation.layout.Spacer(Modifier.width(48.dp))
         } else AccountButton(user, onAccount)
+    }
+}
+
+@Composable
+internal fun TabHeader(
+    account: @Composable () -> Unit,
+    leadingIcon: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).padding(start = if (leadingIcon) 4.dp else 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+        account()
+    }
+}
+
+@Composable
+internal fun DownloadsButton(nav: NavController) {
+    IconButton(onClick = { nav.navigate(DownloadsRoute) }) {
+        Icon(Lucide.CircleArrowDown, stringResource(R.string.downloads_title), tint = LocalPalette.current.muted)
     }
 }
 

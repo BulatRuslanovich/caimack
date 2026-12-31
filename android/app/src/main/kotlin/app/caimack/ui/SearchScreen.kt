@@ -142,9 +142,8 @@ fun SearchScreen(
             enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
-            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.nav_search)) }
-                account()
+            TabHeader(account) {
+                Text(stringResource(R.string.nav_search), style = Type.title, modifier = Modifier.weight(1f), maxLines = 1)
             }
         }
         SearchInput(
