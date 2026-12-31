@@ -204,7 +204,8 @@ class FullPlayerTest {
             val lowered = transportY()
             assertTrue("Queue should slide up from below", entering > open)
             assertTrue("Playback buttons slide down into the freed space", start < movingDown && movingDown < lowered)
-            list.performTouchInput { swipeDown() }
+            // A single short swipe should close the queue without first scrolling to history.
+            list.performTouchInput { swipe(center, center + Offset(0f, 100.dp.toPx()), 250) }
             compose.mainClock.advanceTimeBy(144)
             assertTrue("Queue should exit downwards", listY() > open)
             val movingUp = transportY()

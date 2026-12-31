@@ -12,12 +12,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Dp
@@ -94,6 +98,29 @@ class QueueGesturesUiTest {
         val start = Offset(bounds.width / 2f, position(title).y - bounds.top)
         root.performTouchInput {
             swipe(start, start + Offset(bounds.width * fraction, 0f), durationMillis = 280)
+        }
+    }
+
+    @Test fun historyStartsCollapsedWithItsToggleVisibleAboveTheCurrentTrack() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tracks = List(60) { Track("id$it", "Track $it", "artist", "Artist", durationSeconds = 180) }
+        state = PlayerState(queue = tracks, index = 30)
+        withQueue {
+            val header = compose.onNodeWithText(context.getString(R.string.queue_history, 30))
+            val current = compose.onNodeWithText("Track 30")
+            header.assertIsDisplayed()
+            compose.onNodeWithText("Track 29").assertDoesNotExist()
+            current.assertIsDisplayed().assertIsSelected()
+            assertTrue(header.fetchSemanticsNode().boundsInRoot.bottom <= current.fetchSemanticsNode().boundsInRoot.top)
+            compose.onNodeWithText("Track 31").assertIsDisplayed()
+            val list = compose.onNode(hasScrollToIndexAction())
+            header.performClick()
+            compose.onNodeWithText("Track 0").assertIsDisplayed()
+            header.performClick()
+            compose.onNodeWithText("Track 0").assertDoesNotExist()
+            current.assertIsDisplayed()
+            list.performScrollToIndex(10)
+            header.assertDoesNotExist()
         }
     }
 

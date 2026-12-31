@@ -104,13 +104,8 @@ fun QueuePanel(state: PlayerState, onUndoable: (String, QueueSnapshot) -> Unit) 
     var editing by rememberSaveable { mutableStateOf(false) }
     val order = remember { QueueOrderState(state.queue) }
     order.sync(state.queue)
-    val list = rememberLazyListState(
-        initialFirstVisibleItemIndex = when {
-            state.index <= 0 -> 0
-            showHistory -> state.index + 1
-            else -> 1
-        },
-    )
+    // Start at the history toggle so a downward swipe can dismiss the queue immediately.
+    val list = rememberLazyListState()
     val drag = rememberQueueDragState(list, order::move)
     LaunchedEffect(order.revision) {
         if (drag.dragged != null) drag.cancel()
