@@ -77,14 +77,11 @@ pub struct SignalsDto {
     pub impression_id: Option<Uuid>,
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RecommendedTrackDto {
     pub track: TrackDto,
     pub reason: ReasonDto,
-    pub score: Option<f64>,
-    pub signals: Option<SignalsDto>,
+    pub signals: SignalsDto,
 }
 
 pub mod reasons {

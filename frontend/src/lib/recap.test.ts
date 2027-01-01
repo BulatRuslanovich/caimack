@@ -32,7 +32,7 @@ describe("recap", () => {
       streak: 1,
       listeningAge: null,
       firstTrack: tracks[1],
-      topTracks: tracks.slice(0, 5).map((track, i) => ({ track, plays: 50 - i, firstDate: date })),
+      topTracks: tracks.slice(0, 5).map((track, i) => ({ track, plays: 50 - i })),
       topAlbums: tracks.slice(0, 2).map((track) => ({
         track,
         plays: 60,

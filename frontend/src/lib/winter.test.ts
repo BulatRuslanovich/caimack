@@ -3,15 +3,7 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { NO_FLASH_THEME_SCRIPT } from "./themeScript";
-import {
-  effects,
-  levels,
-  parseWinter,
-  preset,
-  recordedMinutes,
-  WINTER_KEY,
-  winterTokens,
-} from "./winter";
+import { effects, levels, parseWinter, preset, WINTER_KEY, winterTokens } from "./winter";
 
 describe("winter settings", () => {
   it("uses the same custom effects at first paint and after hydration", () => {
@@ -35,17 +27,5 @@ describe("winter settings", () => {
     expect(parseWinter(null)).toEqual(preset("cozy"));
     expect(parseWinter("festive no-unknown")).toEqual(preset("cozy"));
     expect(winterTokens(preset("minimal"))).toBe("minimal no-garland no-snow no-drifts");
-  });
-
-  it("counts only recorded days from the previous year across week boundaries", () => {
-    expect(
-      recordedMinutes(
-        [
-          { startDate: "2025-12-29", daySeconds: [1000, 1000, 1000, 30, 0, 0, 0] },
-          { startDate: "2026-12-28", daySeconds: [0, 60, 30, 60, 500, 500, 500] },
-        ],
-        2026,
-      ),
-    ).toBe(3);
   });
 });

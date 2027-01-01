@@ -43,7 +43,7 @@ class YearInvitationDeviceTest {
         val track = Track("first", "Song", "artist", "Artist", durationSeconds = 120)
         val day = "2026-12-01"
         val story = YearStory(2026, day, day, track, day, 90, 1, 1, 0,
-            listOf(YearSong(track, 1, day)), emptyList(), emptyList(), emptyList(),
+            listOf(YearSong(track, 1)), emptyList(), emptyList(), emptyList(),
             daySeconds = listOf(90), busiestDay = day, streak = 1, galaxy = emptyList())
         val web = MockWebServer()
         web.dispatcher = object : Dispatcher() {

@@ -170,11 +170,6 @@ impl Lrclib {
         }
     }
 
-    pub async fn wait_ready(&self) {
-        let schedule = self.requests.lock().await;
-        sleep_until(schedule.next_request_at).await;
-    }
-
     async fn request(&self, path: &str, parameters: &[(&str, &str)]) -> anyhow::Result<reqwest::Response> {
         // Serialize requests across tracks, endpoints and clones so no caller bypasses a provider cooldown.
         let mut schedule = self.requests.lock().await;
@@ -418,10 +413,6 @@ mod tests {
         let cloned = client.clone();
         let query = query();
         tokio::time::pause();
-        {
-            let mut waiting = std::pin::pin!(client.wait_ready());
-            assert!(poll_fn(|cx| Poll::Ready(waiting.as_mut().poll(cx).is_pending())).await);
-        }
         let mut next = std::pin::pin!(cloned.search(&query));
         assert!(poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx).is_pending())).await);
         tokio::time::advance(delay - Duration::from_secs(1)).await;

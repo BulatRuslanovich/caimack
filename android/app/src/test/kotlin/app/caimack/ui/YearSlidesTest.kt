@@ -18,7 +18,7 @@ import org.junit.Test
 class YearSlidesTest {
     private val date = "2026-03-16"
     private val songs = (1..5).map { id ->
-        YearSong(Track("$id", "Track $id", "artist", "Artist", durationSeconds = 120), 62, date)
+        YearSong(Track("$id", "Track $id", "artist", "Artist", durationSeconds = 120), 62)
     }
 
     private fun story(count: Int) = YearStory(
@@ -38,7 +38,7 @@ class YearSlidesTest {
         }
         val hit = tracks.first()
         val data = story(5).copy(
-            topTracks = tracks.take(5).mapIndexed { i, t -> YearSong(t, 50 - i, date) },
+            topTracks = tracks.take(5).mapIndexed { i, t -> YearSong(t, 50 - i) },
             firstTrack = tracks[1],
             topArtists = listOf(hit, tracks[1]).map { YearArtist(Artist(it.artistId, it.artistName), 600, 3, it, emptyList()) },
             topAlbums = tracks.take(2).map { YearAlbum(Album(it.albumId!!, "Album", "artist", "Artist"), 60, it) },

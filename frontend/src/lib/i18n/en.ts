@@ -895,7 +895,6 @@ export const en = {
   "settings.newYear.vinyl": "Collectible vinyl",
   "settings.newYear.drifts": "Snow on the player",
   "settings.newYear.greeting": "Happy New Year, {name}!",
-  "settings.newYear.minutes": "Your {year} history includes {minutes} minutes of music.",
   "settings.newYear.hint":
     "Automatic from December 1 to January 14. Customize effects for this browser.",
   "settings.audiobooksHint": "Enable audiobooks on all devices connected to this server.",

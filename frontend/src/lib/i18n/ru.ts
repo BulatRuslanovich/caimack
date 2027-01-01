@@ -942,7 +942,6 @@ export const ru: Dictionary = {
   "settings.newYear.vinyl": "Коллекционный винил",
   "settings.newYear.drifts": "Снег на плеере",
   "settings.newYear.greeting": "С Новым годом, {name}!",
-  "settings.newYear.minutes": "В истории за {year} год — {minutes} мин музыки.",
   "settings.newYear.hint":
     "Автоматически с 1 декабря по 14 января. Эффекты можно настроить отдельно для этого браузера.",
   "settings.audiobooksHint":

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Count, Event, calendar, increments, ranked, retained_events};
+use super::{Count, Event, add, calendar, credits, increments, ranked, retained_events};
 use crate::catalog::dto::{AlbumDto, ArtistDto, TrackDto};
 use crate::catalog::{albums, artists, tracks};
 use crate::i18n::Lang;
@@ -60,16 +60,13 @@ pub struct Story {
     pub day_seconds: Vec<i64>,
     pub busiest_day: NaiveDate,
     pub streak: usize,
-    pub discoveries: Vec<Song>,
     pub galaxy: Vec<Star>,
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Song {
     pub track: TrackDto,
     pub plays: i32,
-    pub first_date: NaiveDate,
 }
 
 #[derive(Serialize)]
@@ -106,19 +103,9 @@ struct Activity {
     album: HashMap<Uuid, Count>,
     monthly: HashMap<Uuid, [i64; 12]>,
     artist_days: HashMap<Uuid, HashSet<NaiveDate>>,
-    first: HashMap<Uuid, (chrono::DateTime<Utc>, NaiveDate)>,
+    first: Option<(chrono::DateTime<Utc>, NaiveDate, Uuid)>,
     months: HashMap<Uuid, u16>,
     daily: BTreeMap<NaiveDate, i64>,
-}
-
-fn credits(track: &TrackDto) -> impl Iterator<Item = Uuid> + '_ {
-    track.artists.iter().map(|a| a.id).chain(track.artists.is_empty().then_some(track.artist_id))
-}
-
-fn add(counts: &mut HashMap<Uuid, Count>, id: Uuid, delta: Count) {
-    let count = counts.entry(id).or_default();
-    count.plays += delta.plays;
-    count.seconds += delta.seconds;
 }
 
 fn activity(events: &[Event], tracks: &HashMap<Uuid, TrackDto>, year: i32) -> Activity {
@@ -133,9 +120,10 @@ fn activity(events: &[Event], tracks: &HashMap<Uuid, TrackDto>, year: i32) -> Ac
         *result.daily.entry(day).or_default() += delta.seconds;
         add(&mut result.track, track.id, delta);
         if delta.plays > 0 {
-            let at = (event.occurred_at, day);
-            let first = result.first.entry(track.id).or_insert(at);
-            *first = (*first).min(at);
+            let at = (event.occurred_at, day, track.id);
+            if result.first.is_none_or(|first| at < first) {
+                result.first = Some(at);
+            }
             *result.months.entry(track.id).or_default() |= 1 << day.month0();
         }
         for id in credits(track) {
@@ -191,11 +179,7 @@ async fn build_story(
     today: NaiveDate,
 ) -> AppResult<Story> {
     let db = &reco.db;
-    let (&first_id, &(_, first_date)) = data
-        .first
-        .iter()
-        .min_by_key(|(id, at)| (*at, *id))
-        .ok_or_else(|| AppError::not_found("No plays in this period."))?;
+    let (_, first_date, first_id) = data.first.ok_or_else(|| AppError::not_found("No plays in this period."))?;
     let from_date = data.daily.keys().next().copied().unwrap_or(first_date);
     let to_date = today.min(NaiveDate::from_ymd_opt(year, 12, 31).unwrap_or(today));
     let day_seconds: Vec<_> = from_date
@@ -205,11 +189,6 @@ async fn build_story(
         .collect();
     let busiest_day = data.daily.iter().max_by_key(|(_, seconds)| *seconds).map(|(day, _)| *day).unwrap_or(first_date);
     let streak = day_seconds.split(|&s| s == 0).map(<[_]>::len).max().unwrap_or(0);
-    let song = |&(id, count): &(Uuid, Count)| Song {
-        track: tracks[&id].clone(),
-        plays: count.plays,
-        first_date: data.first[&id].1,
-    };
     let artist_ranking = ranked(&data.artist, true);
     let artist_ids: Vec<_> = artist_ranking.iter().take(TOP).map(|r| r.0).collect();
     let mut people: HashMap<_, _> = artists::fetch_where(
@@ -314,7 +293,11 @@ async fn build_story(
         distinct_tracks: ranking.len(),
         distinct_artists: artist_ranking.len(),
         distinct_genres: genres.len(),
-        top_tracks: ranking.iter().take(TOP).map(song).collect(),
+        top_tracks: ranking
+            .iter()
+            .take(TOP)
+            .map(|&(id, count)| Song { track: tracks[&id].clone(), plays: count.plays })
+            .collect(),
         top_artists,
         top_albums,
         top_genres: genres.into_iter().take(TOP).map(|p| p.0).collect(),
@@ -323,8 +306,6 @@ async fn build_story(
         day_seconds,
         busiest_day,
         streak,
-        // Older clients read the array length without a fallback.
-        discoveries: Vec::new(),
         galaxy,
     })
 }
@@ -534,12 +515,12 @@ mod tests {
                 .await?;
         assert_eq!(story.listened_seconds, 210);
         assert_eq!(story.first_track.id, ids[1]);
+        assert_eq!(story.first_date, day);
         assert_eq!(story.top_tracks[0].track.id, ids[0]);
         assert_eq!(story.top_tracks[0].plays, 2);
         assert_eq!(story.top_artists[0].month_seconds[11], 210);
         assert_eq!(story.galaxy[0].months, 1 << 11);
         assert_eq!((story.day_seconds.len(), story.streak), (31, 2));
-        assert!(story.discoveries.is_empty());
         let make = || ensure_playlist(&db, &storage, user, year, &ids, Lang::Ru);
         tokio::try_join!(make(), make())?;
         let archive_items = archive(&db, user, year + 2).await?;

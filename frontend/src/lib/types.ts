@@ -293,7 +293,6 @@ export interface RecommendedTrack {
 export interface YearSong {
   track: Track;
   plays: number;
-  firstDate: string;
 }
 
 export interface YearStory {

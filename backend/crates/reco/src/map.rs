@@ -18,8 +18,6 @@ const GRADIENT_CLIP: f32 = 4.0;
 const INITIAL_SPREAD: f32 = 10.0;
 const SEED: u64 = 17;
 
-const CLUSTER_RADIUS: f32 = 0.08;
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MapLayout {
     pub tracks: Vec<Uuid>,
@@ -389,26 +387,6 @@ fn normalize<const D: usize>(points: &mut [[f32; D]]) {
     }
 }
 
-pub fn densest_spot(spots: &[(f32, f32, f32)]) -> Option<(f32, f32)> {
-    let kernel = |a: &(f32, f32, f32), b: &(f32, f32, f32)| {
-        let (dx, dy) = (a.0 - b.0, a.1 - b.1);
-        (-(dx * dx + dy * dy) / (2.0 * CLUSTER_RADIUS * CLUSTER_RADIUS)).exp()
-    };
-    let best = spots.iter().max_by(|a, b| {
-        let density = |spot| spots.iter().map(|other| other.2 * kernel(spot, other)).sum::<f32>();
-        density(a).total_cmp(&density(b))
-    })?;
-
-    let (mut x, mut y, mut total) = (0.0, 0.0, 0.0);
-    for other in spots {
-        let weight = other.2 * kernel(best, other);
-        x += other.0 * weight;
-        y += other.1 * weight;
-        total += weight;
-    }
-    Some(if total > 0.0 { (x / total, y / total) } else { (best.0, best.1) })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,12 +525,5 @@ mod tests {
         let updated = layout(&reordered, Some(&first));
         assert!(updated.x.iter().eq(first.x.iter().rev()));
         assert!(updated.y.iter().eq(first.y.iter().rev()));
-    }
-
-    #[test]
-    fn the_label_goes_to_the_dense_cluster() {
-        let spots = [(0.1, 0.1, 1.0), (0.12, 0.1, 1.0), (0.1, 0.12, 1.0), (0.9, 0.9, 1.0)];
-        let (x, y) = densest_spot(&spots).unwrap_or_default();
-        assert!(x < 0.2 && y < 0.2);
     }
 }

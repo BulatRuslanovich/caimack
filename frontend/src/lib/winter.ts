@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ListeningWeek } from "./types";
-
 export const WINTER_KEY = "music-streaming.winter";
 export const levels = ["minimal", "cozy", "festive"] as const;
 export const effects = ["garland", "snow", "vinyl", "drifts"] as const;
@@ -43,19 +41,4 @@ export function pressingFilter(track: { id: string; albumId?: string | null }) {
   for (const char of track.albumId ?? track.id)
     hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
   return filters[hash % filters.length];
-}
-
-export function recordedMinutes(
-  weeks: Pick<ListeningWeek, "startDate" | "daySeconds">[],
-  year: number,
-) {
-  let total = 0;
-  for (const week of weeks) {
-    const date = new Date(week.startDate + "T00:00:00Z");
-    for (const seconds of week.daySeconds) {
-      if (date.getUTCFullYear() === year) total += seconds;
-      date.setUTCDate(date.getUTCDate() + 1);
-    }
-  }
-  return Math.floor(total / 60);
 }

@@ -544,7 +544,7 @@ class AppFlowsDeviceTest {
         val story = YearStory(
             year = 2026, fromDate = day, toDate = day, firstTrack = original.first(), firstDate = day,
             listenedSeconds = 910, distinctTracks = original.size, distinctArtists = 1, distinctGenres = 0,
-            topTracks = original.mapIndexed { index, track -> YearSong(track, original.size - index, day) },
+            topTracks = original.mapIndexed { index, track -> YearSong(track, original.size - index) },
             topArtists = emptyList(), topAlbums = emptyList(), topGenres = emptyList(),
             daySeconds = listOf(910), busiestDay = day, streak = 1, galaxy = emptyList(),
         )

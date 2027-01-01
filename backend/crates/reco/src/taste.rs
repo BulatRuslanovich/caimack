@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
+use crate::calibration;
 use crate::rules::Rules;
 use crate::snapshot::Snapshot;
 use crate::vector::{self, dot};
@@ -215,7 +216,7 @@ pub fn taste(snapshot: &Snapshot, listener: &Listener) -> Taste {
                 best[row] = best[row].max(similarity);
             }
         }
-        vector::percentile_ranks(&best)
+        calibration::relative_scores(&best)
     };
 
     Taste { modes, centre, artists, genres, artist_plays, fit }

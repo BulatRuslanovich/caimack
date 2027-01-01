@@ -2,17 +2,14 @@
 
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
-import { useI18n } from "@/contexts/I18nContext";
+import { useT } from "@/contexts/I18nContext";
 import { useNowPlaying } from "@/contexts/PlayerContext";
-import { queries } from "@/lib/queries";
 import { readStored, writeStored } from "@/lib/storage";
 import { useGreetingYear, useNewYearActive, useWinter } from "@/lib/theme";
 import { useMotionVisibility } from "@/lib/useMotionVisibility";
-import { recordedMinutes } from "@/lib/winter";
 
 export function NewYearDecorations() {
   const active = useNewYearActive();
@@ -105,11 +102,14 @@ function Snow({ festive }: { festive: boolean }) {
   );
 }
 
+function NewYearGreeting({ name }: { name: string }) {
+  const t = useT();
+  return t("settings.newYear.greeting", { name });
+}
+
 function SeasonalBrand({ visible }: { visible: boolean }) {
   const year = useGreetingYear();
   const { user } = useAuth();
-  const { t, locale } = useI18n();
-  const client = useQueryClient();
   useEffect(() => {
     const icon = document.createElement("link");
     icon.rel = "icon";
@@ -122,29 +122,12 @@ function SeasonalBrand({ visible }: { visible: boolean }) {
     if (!visible || !user || year === null) return;
     const key = `music-streaming.greeting.${user.id}`;
     if (readStored(key) === String(year)) return;
-    let cancelled = false;
-    const greet = (minutes: number) => {
-      if (cancelled || readStored(key) === String(year)) return;
-      writeStored(key, String(year));
-      toast(t("settings.newYear.greeting", { name: user.username }), {
-        id: key,
-        className: "winter-greeting",
-        duration: 8000,
-        description: minutes
-          ? t("settings.newYear.minutes", {
-              year: String(year),
-              minutes: minutes.toLocaleString(locale),
-            })
-          : undefined,
-      });
-    };
-    void client.fetchQuery({ ...queries.listeningStats(), retry: false }).then(
-      (data) => greet(recordedMinutes(data.weeks, year)),
-      () => greet(0),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [user, client, t, locale, year, visible]);
+    writeStored(key, String(year));
+    toast(<NewYearGreeting name={user.username} />, {
+      id: key,
+      className: "winter-greeting",
+      duration: 8000,
+    });
+  }, [user, year, visible]);
   return null;
 }

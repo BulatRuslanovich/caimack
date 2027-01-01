@@ -399,12 +399,10 @@ export async function fixture({ trackCount = 1, isAdmin = false } = {}) {
           topTracks: yearTracks().map((track) => ({
             track,
             plays: 10,
-            firstDate,
           })),
           topArtists: [],
           topAlbums: [],
           topGenres: [],
-          discoveries: [],
           galaxy: [],
           decade: null,
           listeningAge: null,

@@ -258,8 +258,7 @@ impl Recommendations {
                 let track = RecommendedTrackDto {
                     track: found.get(&id)?.clone(),
                     reason,
-                    score: Some(f64::from(pick.score)),
-                    signals: Some(SignalsDto { explore: pick.explore, impression_id: None }),
+                    signals: SignalsDto { explore: pick.explore, impression_id: None },
                 };
                 if record {
                     shown.push(ExactShown {
@@ -278,9 +277,7 @@ impl Recommendations {
             match impressions::record_exact(&self.db, user, &context, &shown).await {
                 Ok(ids) => {
                     for (track, id) in tracks.iter_mut().zip(ids) {
-                        if let Some(signals) = &mut track.signals {
-                            signals.impression_id = Some(id);
-                        }
+                        track.signals.impression_id = Some(id);
                     }
                 }
                 Err(error) => tracing::error!(%error, count = shown.len(), "Recording exact radio impressions failed"),

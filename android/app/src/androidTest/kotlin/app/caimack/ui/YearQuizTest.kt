@@ -25,7 +25,7 @@ class YearQuizTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = (context.applicationContext as CaimackApp).container
         val songs = listOf(62, 62, 55, 10).mapIndexed { i, plays ->
-            YearSong(Track("$i", "Song $i", "artist", "Artist", durationSeconds = 120), plays, "2026-03-16")
+            YearSong(Track("$i", "Song $i", "artist", "Artist", durationSeconds = 120), plays)
         }
         compose.mainClock.autoAdvance = false
         compose.setContent {

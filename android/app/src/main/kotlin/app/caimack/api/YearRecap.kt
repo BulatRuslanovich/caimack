@@ -11,7 +11,7 @@ data class YearRecap(val story: YearStory? = null, val playlists: List<YearPlayl
 data class YearPlaylist(val year: Int, val id: String, val trackCount: Int, val hasCover: Boolean)
 
 @Serializable
-data class YearSong(val track: Track, val plays: Int, val firstDate: String)
+data class YearSong(val track: Track, val plays: Int)
 
 @Serializable
 data class YearArtist(

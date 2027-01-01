@@ -34,6 +34,7 @@ mod tests {
 
     #[test]
     fn compressed_cosines_keep_the_same_relative_evidence() {
+        assert_eq!(relative_scores(&[0.3, -1.0, 2.0]), [0.5, 0.0, 1.0]);
         assert_eq!(relative_scores(&[0.91, 0.92, 0.95]), relative_scores(&[0.1, 0.2, 0.5]));
     }
 
@@ -41,11 +42,13 @@ mod tests {
     fn ties_and_rounding_noise_do_not_manufacture_preferences() {
         assert_eq!(relative_scores(&[0.9, 0.900_000_1, 0.9]), vec![0.5; 3]);
         assert_eq!(relative_scores(&[0.1, 0.5, 0.5, 0.9]), vec![0.0, 0.5, 0.5, 1.0]);
+        assert_eq!(relative_scores(&[0.5, 0.9, 0.1, 0.5]), [0.5, 1.0, 0.0, 0.5]);
     }
 
     #[test]
     fn empty_missing_and_singleton_pools_are_neutral() {
         assert!(relative_scores(&[]).is_empty());
+        assert_eq!(relative_scores(&[5.0]), [0.5]);
         assert_eq!(relative_scores(&[f32::NAN, 0.9, f32::INFINITY]), vec![0.5; 3]);
     }
 }

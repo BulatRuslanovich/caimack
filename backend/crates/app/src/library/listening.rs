@@ -93,6 +93,16 @@ struct Totals {
     days: [i64; 7],
 }
 
+fn credits(track: &TrackDto) -> impl Iterator<Item = Uuid> + '_ {
+    track.artists.iter().map(|a| a.id).chain(track.artists.is_empty().then_some(track.artist_id))
+}
+
+fn add(counts: &mut HashMap<Uuid, Count>, id: Uuid, delta: Count) {
+    let count = counts.entry(id).or_default();
+    count.plays += delta.plays;
+    count.seconds += delta.seconds;
+}
+
 fn monday(day: NaiveDate) -> NaiveDate {
     day - Duration::days(i64::from(day.weekday().num_days_from_monday()))
 }
@@ -130,9 +140,7 @@ fn accumulate(events: &[Event], first: NaiveDate, weeks: usize) -> Vec<Totals> {
         let day = (event.local_date - first).num_days();
         let Ok(day) = usize::try_from(day) else { continue };
         let Some(week) = totals.get_mut(day / 7) else { continue };
-        let count = week.tracks.entry(event.track_id).or_default();
-        count.seconds += delta.seconds;
-        count.plays += delta.plays;
+        add(&mut week.tracks, event.track_id, delta);
         week.days[day % 7] += delta.seconds;
     }
     totals
@@ -198,15 +206,8 @@ pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
     for week in &mut totals {
         for (id, count) in &week.tracks {
             let Some(track) = found.get(id) else { continue };
-            let credits: Vec<_> = if track.artists.is_empty() {
-                vec![track.artist_id]
-            } else {
-                track.artists.iter().map(|a| a.id).collect()
-            };
-            for artist in credits {
-                let target = week.artists.entry(artist).or_default();
-                target.plays += count.plays;
-                target.seconds += count.seconds;
+            for artist in credits(track) {
+                add(&mut week.artists, artist, *count);
             }
             if let Some(year) = track.year.filter(|year| (1000..=today.year()).contains(year)) {
                 *week.decades.entry(year / 10 * 10).or_default() += count.seconds;
@@ -241,7 +242,7 @@ pub async fn overview(db: &PgPool, user: Uuid) -> AppResult<ListeningOverview> {
         let previous_tracks = previous.map_or(&[][..], |i| track_rankings[i].as_slice());
         let previous_artists = previous.map_or(&[][..], |i| artist_rankings[i].as_slice());
         let weeks_in_top5 = |rankings: &[Vec<(Uuid, Count)>], id| {
-            rankings[..=index].iter().filter(|ranking| position(ranking, id).is_some_and(|rank| rank <= 5)).count()
+            rankings[..=index].iter().filter(|ranking| ranking.iter().take(5).any(|row| row.0 == id)).count()
         };
         let start = first + Duration::weeks(index as i64);
         let decade = week.decades.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)));
