@@ -162,6 +162,6 @@ internal fun YearHost(onPlaylist: (String) -> Unit) {
             close()
             onPlaylist(it)
         }
-        StoryPlayer(slides, close, annual = true, onReplay = { record = 0; answer = null })
+        StoryPlayer(slides, close, onReplay = { record = 0; answer = null })
     }
 }

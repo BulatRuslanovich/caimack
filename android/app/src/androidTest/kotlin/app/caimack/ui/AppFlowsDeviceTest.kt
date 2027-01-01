@@ -47,10 +47,10 @@ import app.caimack.api.Playlist
 import app.caimack.api.PlaylistDetail
 import app.caimack.api.SearchResults
 import app.caimack.api.Track
-import app.caimack.api.Artist
-import app.caimack.api.Recap
-import app.caimack.api.RecapArtist
-import app.caimack.api.RecapTrack
+import app.caimack.api.YearPlaylist
+import app.caimack.api.YearRecap
+import app.caimack.api.YearSong
+import app.caimack.api.YearStory
 import app.caimack.api.User
 import app.caimack.session.SessionState
 import java.util.Locale
@@ -539,83 +539,66 @@ class AppFlowsDeviceTest {
     }
 
     @Test
-    fun monthlyRecapNavigatesFromHomeAndSavesPoster() {
-        val songs = original.mapIndexed { index, track -> track.copy(hasCover = false, isFavorite = index == 0) }
-        val featured = Artist("artist", "Электрические сны", hasImage = false)
-        val recap = Recap(
-            year = 2026, month = 11, listenedSeconds = 102840, plays = 482, distinctTracks = 203, distinctArtists = 74,
-            previousListenedSeconds = 91000, topTracks = songs.mapIndexed { index, track -> RecapTrack(track, 32 - index * 4) },
-            topArtists = listOf(RecapArtist(featured, 62, 9000)), topGenre = "Электроника",
-            daySeconds = List(30) { if (it == 18) 8100L else 220L * it }, hourSeconds = List(24) { if (it > 16) 4200L else 500L },
-            soundOfMonth = songs.last(), newArtists = 18, newArtistPicks = listOf(featured),
+    fun yearRecapNavigatesFromHomeAndSavesPoster() {
+        val day = "2026-12-01"
+        val story = YearStory(
+            year = 2026, fromDate = day, toDate = day, firstTrack = original.first(), firstDate = day,
+            listenedSeconds = 910, distinctTracks = original.size, distinctArtists = 1, distinctGenres = 0,
+            topTracks = original.mapIndexed { index, track -> YearSong(track, original.size - index, day) },
+            topArtists = emptyList(), topAlbums = emptyList(), topGenres = emptyList(),
+            daySeconds = listOf(910), busiestDay = day, streak = 1, galaxy = emptyList(),
         )
-        val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("sync/tone.mp3").use { it.readBytes() }
+        val recap = YearRecap(story, listOf(YearPlaylist(story.year, "review", original.size, false)))
+        serveSilentTracks()
         val previous = web.dispatcher
         val saved = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         var export: android.net.Uri? = null
         try {
             web.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    val path = request.url.encodedPath
-                    if (path.endsWith("/stream")) {
-                        return MockResponse.Builder().code(200).addHeader("Content-Type", "audio/mpeg").body(Buffer().write(audio)).build()
-                    }
-                    val body = when (path) {
-                        "/api/recap" -> Json.encodeToString(recap)
-                        "/api/home/feed" -> Json.encodeToString(HomeFeed(listOf(HomeBlock("daily", "dailyMix", "Hero", "Lead", tracks = songs))))
-                        else -> return previous.dispatch(request)
-                    }
-                    return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
+                    if (request.url.encodedPath != "/api/me/year-recap") return previous.dispatch(request)
+                    return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json")
+                        .body(Json.encodeToString(recap)).build()
                 }
             }
-            Remote.standalone.cache.clear()
             container.appearance.setLanguage("ru")
             compose.activityRule.scenario.recreate()
-            if (compose.onAllNodesWithText("Ваш ноябрь в музыке").fetchSemanticsNodes().isEmpty()) {
-                compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(2)
-            }
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Ваш ноябрь в музыке").fetchSemanticsNodes().isNotEmpty() }
+            container.years.refresh()
+            val start = label(R.string.year_start)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(start).fetchSemanticsNodes().isNotEmpty() }
             compose.mainClock.autoAdvance = false
-            compose.onNodeWithText("Ваш ноябрь в музыке").performClick()
+            compose.onNodeWithText(start).performClick()
             compose.mainClock.advanceTimeBy(320)
             compose.onAllNodesWithContentDescription(label(R.string.recap_pause)).fetchSemanticsNodes().firstOrNull()?.let {
                 compose.onNodeWithContentDescription(label(R.string.recap_pause)).performClick()
             }
             compose.mainClock.advanceTimeBy(80)
             compose.mainClock.autoAdvance = true
-            compose.onNodeWithText("Ноябрь").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.year_tagline)).assertIsDisplayed()
 
             compose.onNode(isDialog()).performTouchInput {
                 swipe(Offset(width * 0.8f, height * 0.55f), Offset(width * 0.23f, height * 0.55f))
             }
             compose.mainClock.advanceTimeBy(400)
-            compose.onNodeWithText(label(R.string.recap_time_eyebrow)).assertIsDisplayed()
-            repeat(3) { compose.onNodeWithContentDescription(label(R.string.recap_next)).performClick() }
+            compose.onNodeWithText(label(R.string.year_first)).assertIsDisplayed()
+            repeat(6) { compose.onNodeWithContentDescription(label(R.string.recap_next)).performClick() }
             compose.mainClock.advanceTimeBy(400)
-            compose.onNodeWithText(label(R.string.recap_repeat_label)).assertIsDisplayed()
-            compose.onNodeWithContentDescription("${label(R.string.action_play)} ${songs[1].title}").assertIsDisplayed()
-            compose.onNodeWithText(label(R.string.recap_add_favorite)).performClick()
-            compose.onNodeWithText(label(R.string.recap_favorited)).assertIsDisplayed()
-
-            repeat(5) { compose.onNodeWithContentDescription(label(R.string.recap_next)).performClick() }
-            compose.mainClock.advanceTimeBy(400)
-            compose.onNodeWithText("Ноябрь в цифрах").assertIsDisplayed()
-            compose.onNodeWithText(label(R.string.recap_save_png)).performClick()
+            compose.onNodeWithText(label(R.string.recap_save_png)).performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 context.contentResolver.query(
                     saved, arrayOf(MediaStore.Images.Media._ID),
                     "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.IS_PENDING} = 0",
-                    arrayOf("caimack-2026-11.png"), "${MediaStore.Images.Media._ID} DESC",
+                    arrayOf("caimack-2026.png"), "${MediaStore.Images.Media._ID} DESC",
                 )?.use { cursor -> if (cursor.moveToFirst()) export = ContentUris.withAppendedId(saved, cursor.getLong(0)) }
                 export != null
             }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(checkNotNull(export)).use { BitmapFactory.decodeStream(it, null, bounds) }
             assertTrue(bounds.outWidth > 0 && bounds.outHeight > 0)
-            compose.onNodeWithText(label(R.string.recap_play_top)).performClick()
-            compose.waitUntil(10_000) { container.player.state.value.queue.take(songs.size).map { it.id } == songs.map { it.id } }
+            compose.onNodeWithText(label(R.string.recap_play_top)).performScrollTo().performClick()
+            compose.waitUntil(10_000) { container.player.state.value.queue.take(original.size).map { it.id } == original.map { it.id } }
             compose.onNodeWithContentDescription(label(R.string.recap_again)).performClick()
-            compose.onNodeWithText("Ноябрь").assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.year_tagline)).assertIsDisplayed()
         } finally {
             compose.mainClock.autoAdvance = true
             export?.let { context.contentResolver.delete(it, null, null) }

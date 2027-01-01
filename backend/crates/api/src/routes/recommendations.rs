@@ -8,7 +8,7 @@ use app::recommendations::rules::CreateRuleRequest;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -34,7 +34,6 @@ pub fn router(enabled: bool) -> Router<AppState> {
         .route("/api/playlists/{id}/suggestions", get(playlist_suggestions))
         .route("/api/recommendations/rules", get(rules).post(add_rule))
         .route("/api/recommendations/rules/{id}", delete(remove_rule))
-        .route("/api/recap", get(recap))
         .route("/api/library/map", get(map))
 }
 
@@ -98,13 +97,6 @@ async fn remove_rule(
 ) -> ApiResult<StatusCode> {
     state.recommendations.remove_rule(user.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn recap(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Response> {
-    Ok(match state.recommendations.recap(user.user_id).await? {
-        Some(recap) => Json(recap).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
 }
 
 #[derive(Deserialize)]

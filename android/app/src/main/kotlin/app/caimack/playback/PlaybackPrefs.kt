@@ -46,26 +46,10 @@ class PlaybackPrefs(private val context: Context) {
         Background.schedule(context)
     }
 
-    private val reminder = MutableStateFlow(preferences.getBoolean(RECAP_REMINDER, false))
-
-    val recapReminder: StateFlow<Boolean> = reminder
-
-    fun setRecapReminder(enabled: Boolean) {
-        preferences.edit { putBoolean(RECAP_REMINDER, enabled) }
-        reminder.value = enabled
-        Background.schedule(context)
-    }
-
-    var recapNotifiedMonth: String?
-        get() = preferences.getString(RECAP_NOTIFIED, null)
-        set(value) = preferences.edit { putString(RECAP_NOTIFIED, value) }
-
     private companion object {
         const val FILE = "playback"
         const val SMART_TRANSITIONS = "smart_transitions"
         const val NORMALIZE_VOLUME = "normalize_volume"
         const val AUTO_DOWNLOAD = "auto_download"
-        const val RECAP_REMINDER = "recap_reminder"
-        const val RECAP_NOTIFIED = "recap_notified"
     }
 }

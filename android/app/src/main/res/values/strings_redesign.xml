@@ -10,8 +10,6 @@
     <string name="settings_playback_intro">Quality, transitions and loudness</string>
     <string name="settings_preset">Preset</string>
     <string name="settings_preset_custom">Custom</string>
-    <string name="notifications_explanation">Enable notifications for your monthly listening recap. Playback does not need this permission.</string>
-    <string name="notifications_enable">Enable reminders</string>
     <string name="downloads_empty_hint">Open a track’s menu or an album to download music for offline listening.</string>
     <string name="playlists_empty_hint">Collect your favourite tracks in your first playlist.</string>
     <string name="genre_rock">Rock</string>

@@ -96,40 +96,6 @@ fun SettingsScreen(category: SettingsCategory? = null) {
     }
     val scroll = rememberScrollState()
 
-    var permissionExplanation by remember { mutableStateOf(false) }
-    var notificationsAllowed by remember { mutableStateOf(app.caimack.playback.Background.canNotify(sourceContext)) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                notificationsAllowed = app.caimack.playback.Background.canNotify(sourceContext)
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notificationsAllowed = granted
-        container.playbackPrefs.setRecapReminder(granted)
-    }
-    val reminderChange: (Boolean) -> Unit = { enabled ->
-        if (!enabled) container.playbackPrefs.setRecapReminder(false)
-        else if (notificationsAllowed) container.playbackPrefs.setRecapReminder(true)
-        else permissionExplanation = true
-    }
-    if (permissionExplanation) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { permissionExplanation = false },
-        title = { Text(stringResource(R.string.settings_recap_reminder)) },
-        text = { Text(stringResource(R.string.notifications_explanation)) },
-        confirmButton = { TextButton(onClick = {
-            permissionExplanation = false
-            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        }) { Text(stringResource(R.string.notifications_enable)) } },
-        dismissButton = { TextButton(onClick = { permissionExplanation = false }) { Text(stringResource(R.string.action_cancel)) } },
-    )
-
     fun updateQuality(quality: String) {
         val context = sourceContext.applicationContext
         container.scope.launch(Dispatchers.Main.immediate) {
@@ -249,22 +215,6 @@ fun SettingsScreen(category: SettingsCategory? = null) {
                             style = Type.small, color = palette.muted)
                     }
                     app.caimack.sync.SyncSettings()
-                }
-            }
-            if (SettingKey.Reminder in visible) {
-                Panel(stringResource(R.string.nav_account)) {
-                    val recapReminder by container.playbackPrefs.recapReminder.collectAsStateWithLifecycle()
-                    Row(
-                        Modifier.fillMaxWidth().clickable { reminderChange(!(recapReminder && notificationsAllowed)) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.settings_recap_reminder),
-                            style = Type.body.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        )
-                        Toggle(recapReminder && notificationsAllowed, onCheckedChange = reminderChange)
-                    }
                 }
             }
 

@@ -101,9 +101,6 @@ interface CaimackApi {
     suspend fun addTasteRule(@Body request: TasteRuleRequest): TasteRule
 
 
-    @GET("api/recap")
-    suspend fun recap(): Response<Recap>
-
     @POST("api/me/year-recap")
     suspend fun yearRecap(): YearRecap
 

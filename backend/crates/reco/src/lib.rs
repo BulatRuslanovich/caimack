@@ -8,7 +8,6 @@ pub mod map;
 pub mod radio;
 pub mod random;
 pub mod ranker;
-pub mod recap;
 pub mod rules;
 pub mod session;
 pub mod shelves;

@@ -414,7 +414,7 @@ private fun YearFinale(data: YearStory, mix: YearPlaylist?, onPlaylist: (String)
     YearHeading(title)
     SummaryFacts(facts)
     if (mix != null) YearMix(mix, insideStory = true) { onPlaylist(mix.id) }
-    RecapPosterActions(title, data.year, null, facts, period(data)) {
+    RecapPosterActions(title, data.year, facts, period(data)) {
         if (mix != null && playable.isNotEmpty()) {
             val state by app.player.state.collectAsStateWithLifecycle()
             val active = matchesCollection(playable.map { it.id }, state.queue.map { it.id }, state.current?.id, displayedRadio().notes.keys)

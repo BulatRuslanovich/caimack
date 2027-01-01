@@ -70,10 +70,6 @@
     <string name="settings_smart_transitions">Умные переходы</string>
     <string name="settings_normalize_volume">Выравнивать громкость</string>
     <string name="settings_auto_downloads">Скачивать «Плейлист дня» и любимые по Wi-Fi</string>
-    <string name="settings_recap_reminder">Напоминать об итогах месяца</string>
-    <string name="recap_reminder_channel">Итоги месяца</string>
-    <string name="recap_reminder_title">Итоги за %1$s готовы</string>
-    <string name="recap_reminder_text">Посмотрите, что звучало чаще всего</string>
     <string name="settings_help_coverTone">Добавляет мягкие оттенки обложек карточкам, шапкам коллекций и мини-плееру. У палитры и полноэкранного плеера свои цвета.</string>
     <string name="settings_help_quality">Предпочитаемое качество. При медленном соединении оригинал может временно смениться на AAC. Фактическое качество видно в плеере; скачанные треки играют с устройства.</string>
     <string name="settings_help_smartTransitions">Подбирает переход между треками с учётом их звучания.</string>

@@ -10,8 +10,6 @@
     <string name="settings_playback_intro">Качество, переходы и громкость</string>
     <string name="settings_preset">Пресет</string>
     <string name="settings_preset_custom">Свои настройки</string>
-    <string name="notifications_explanation">Разрешите уведомления, чтобы получать напоминание о месячных итогах прослушивания. Для воспроизведения это разрешение не требуется.</string>
-    <string name="notifications_enable">Включить напоминания</string>
     <string name="downloads_empty_hint">Откройте меню трека или альбом, чтобы скачать музыку и слушать её без интернета.</string>
     <string name="playlists_empty_hint">Соберите любимые треки в свой первый плейлист.</string>
     <string name="genre_rock">Рок</string>

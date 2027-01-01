@@ -311,31 +311,6 @@ data class RadioBatch(
     val sessionId: String? = null,
 )
 
-@Serializable
-data class RecapTrack(val track: Track, val plays: Int)
-
-@Serializable
-data class RecapArtist(val artist: Artist, val plays: Int, val listenedSeconds: Long)
-
-@Serializable
-data class Recap(
-    val year: Int,
-    val month: Int,
-    val listenedSeconds: Long,
-    val plays: Int,
-    val distinctTracks: Int,
-    val distinctArtists: Int,
-    val previousListenedSeconds: Long? = null,
-    val topTracks: List<RecapTrack> = emptyList(),
-    val topArtists: List<RecapArtist> = emptyList(),
-    val topGenre: String? = null,
-    val daySeconds: List<Long> = emptyList(),
-    val hourSeconds: List<Long> = emptyList(),
-    val soundOfMonth: Track? = null,
-    val newArtists: Int? = null,
-    val newArtistPicks: List<Artist> = emptyList(),
-)
-
 internal const val TRACK_LOOKUP_LIMIT = 500
 
 @Serializable

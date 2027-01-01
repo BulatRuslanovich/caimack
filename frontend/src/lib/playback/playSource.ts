@@ -64,7 +64,6 @@ export function sourceFromPath(pathname: string | null): string | null {
     case "search":
     case "tracks":
     case "genres":
-    case "recap":
       return section;
     default:
       return null;

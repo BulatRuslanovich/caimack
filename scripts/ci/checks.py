@@ -22,10 +22,10 @@ API_CONTRACT = (
     "catalog/albums", "catalog/artists", "catalog/dto", "catalog/edit", "catalog/lyrics",
     "catalog/overview", "catalog/search", "catalog/tracks", "error", "integrations/music/model", "json",
     "library/admin", "library/collection", "library/folders", "library/history", "library/listening",
-    "library/playlists", "library/settings", "library_scan", "paging", "playback/connect",
+    "library/listening/year", "library/playlists", "library/settings", "library_scan", "paging", "playback/connect",
     "playback/signals", "recommendations/duplicates", "recommendations/home/mod",
     "recommendations/home/mix", "recommendations/map", "recommendations/mod",
-    "recommendations/radio", "recommendations/recap", "recommendations/rules",
+    "recommendations/radio", "recommendations/rules",
     "sync/actions", "sync/manifest", "sync/mod", "sync/revisions", "sync/tags",
     "upload/decision", "upload/mod", "upload/probe",
 ))

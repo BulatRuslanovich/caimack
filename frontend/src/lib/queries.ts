@@ -144,14 +144,6 @@ export const queries = {
       staleTime: 600_000,
     }),
 
-  recap: () =>
-    queryOptions({
-      queryKey: ["recap"],
-      queryFn: () => api.recap(),
-      retry: false,
-      staleTime: 3_600_000,
-    }),
-
   homeFeed: () =>
     queryOptions({ queryKey: ["homeFeed"], queryFn: ({ signal }) => api.homeFeed(signal) }),
 
@@ -496,7 +488,6 @@ const invalidates = {
     ["history"],
     ["duplicates"],
     ["yearRecap"],
-    ["recap"],
     ["homeFeed"],
     ["homeMix"],
     ["libraryOverview"],

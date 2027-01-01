@@ -30,49 +30,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.caimack.api.Track
-import kotlin.math.hypot
-import kotlin.math.max
 
 internal data class RecapColors(val paper: Color, val ink: Color, val accent: Color)
 
-internal enum class RecapScene(paper: Long, ink: Long, accent: Long, val groovesX: Float = 1f, val groovesY: Float = 0.9f) {
+internal enum class RecapScene(paper: Long, ink: Long, accent: Long) {
     Year(0xFF121019, 0xFFFCFAFF, 0xFFB9AFFF),
     Galaxy(0xFF121019, 0xFFFCFAFF, 0xFFB9AFFF),
     Lavender(0xFFBCB2FF, 0xFF17121F, 0xFF423265),
-    Mint(0xFFB7F4D0, 0xFF17121F, 0xFF124936),
-    Intro(0xFFDBC9F5, 0xFF302043, 0xFF693B83),
-    Time(0xFFDCF4C2, 0xFF293D25, 0xFF35592E, groovesY = 0.36f),
-    Artist(0xFFFFCABB, 0xFF4A222D, 0xFF912D4F, 0.08f, 0.32f),
-    Track(0xFFD5DFFF, 0xFF24325E, 0xFF414998, groovesY = 0.45f),
-    Repeat(0xFFFFD1ED, 0xFF502344, 0xFF8D3062, 0.25f, 0.48f),
-    Day(0xFFFFDFA3, 0xFF50331B, 0xFF703917, 0.13f),
-    Hours(0xFF262347, 0xFFF0E2FF, 0xFFE9B4FF, 0.12f, 0.24f),
-    Sound(0xFFC6EEE2, 0xFF193E3E, 0xFF236263, groovesY = 0.44f),
-    Discoveries(0xFFF3EDB5, 0xFF40311C, 0xFF6F5131, 0.28f, 0.78f),
-    Summary(0xFFFFD2B6, 0xFF362046, 0xFF73355C, groovesY = 1.02f);
+    Mint(0xFFB7F4D0, 0xFF17121F, 0xFF124936);
 
     val colors = RecapColors(Color(paper), Color(ink), Color(accent))
 }
 
-internal val LocalRecapColors = staticCompositionLocalOf { RecapScene.Intro.colors }
-
-internal fun Modifier.recapPaper(colors: RecapColors, groovesX: Float, groovesY: Float) = drawWithCache {
-    val origin = Offset(size.width * groovesX, size.height * groovesY)
-    val outer = hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y))
-    val step = 12.dp.toPx()
-    val stroke = Stroke(width = 0.8.dp.toPx())
-    onDrawBehind {
-        drawRect(colors.paper)
-        var radius = step
-        while (radius < outer) {
-            drawCircle(colors.ink.copy(alpha = 0.16f * (1f - radius / outer)), radius, origin, style = stroke)
-            radius += step
-        }
-    }
-}
+internal val LocalRecapColors = staticCompositionLocalOf { RecapScene.Year.colors }
 
 @Composable
-internal fun RecapRecord(track: Track?, modifier: Modifier = Modifier) {
+internal fun RecapRecord(track: Track, modifier: Modifier = Modifier) {
     Box(
         modifier.clip(CircleShape).drawWithCache {
             val sheen = Brush.sweepGradient(
@@ -96,12 +69,8 @@ internal fun RecapRecord(track: Track?, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.fillMaxSize(0.39f).clip(CircleShape).background(Color(0xFFDDADF0)), contentAlignment = Alignment.Center) {
-            if (track == null) {
-                Icon(Lucide.AudioLines, null, tint = Color(0xFF302043), modifier = Modifier.fillMaxSize(0.5f))
-            } else {
-                Cover(trackCover(track, small = false), "", Modifier.fillMaxSize(), round = true, fadeIn = false)
-                Box(Modifier.fillMaxSize(0.09f).clip(CircleShape).background(Color(0xFF231831)))
-            }
+            Cover(trackCover(track, small = false), "", Modifier.fillMaxSize(), round = true, fadeIn = false)
+            Box(Modifier.fillMaxSize(0.09f).clip(CircleShape).background(Color(0xFF231831)))
         }
     }
 }

@@ -272,7 +272,6 @@ private fun HomeFeed(
 
         blocks.filter { it.zone == "Lead" }.forEach { block -> item(block.key) { Block(block, nav, shown, seen) } }
 
-        if (recommendations && status == null) item("recap") { RecapBanner() }
         val browse = blocks.filter { it.zone == "Browse" }
         val audiobookAnchor = browse.firstOrNull { it.baseKey == "newArrivals" }
         if (audiobookAnchor == null) audiobooks?.let { homeAudiobook(it) }

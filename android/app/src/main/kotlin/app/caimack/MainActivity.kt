@@ -2,7 +2,6 @@
 
 package app.caimack
 
-import app.caimack.playback.Background
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -108,9 +107,6 @@ class MainActivity : ComponentActivity() {
         if (intent.action == YearRecaps.WIDGET_ACTION) {
             container.years.open.value = intent.getStringExtra(YearRecaps.INVITATION)
             container.years.refresh()
-        }
-        if (intent.getStringExtra(Background.EXTRA_OPEN) == Background.OPEN_RECAP) {
-            container.openRecap.value = true
         }
         if (intent.action == AudiobookPlayback.OPEN && container.audiobooksEnabled.value) {
             container.audiobookPlayback.openFromNotification.value = true

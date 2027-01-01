@@ -290,24 +290,6 @@ export interface RecommendedTrack {
   signals?: QueueSignals | null;
 }
 
-export interface Recap {
-  year: number;
-  month: number;
-  listenedSeconds: number;
-  plays: number;
-  distinctTracks: number;
-  distinctArtists: number;
-  previousListenedSeconds?: number | null;
-  topTracks: { track: Track; plays: number }[];
-  topArtists: { artist: Artist; plays: number; listenedSeconds: number }[];
-  topGenre?: string | null;
-  daySeconds: number[];
-  hourSeconds: number[];
-  soundOfMonth?: Track | null;
-  newArtists?: number | null;
-  newArtistPicks: Artist[];
-}
-
 export interface YearSong {
   track: Track;
   plays: number;

@@ -32,7 +32,6 @@ const MapPage = lazy(() =>
   import("@/app/map/LibraryMapPage").then((m) => ({ default: m.LibraryMapPage })),
 );
 const Year = lazy(() => import("@/app/year/page"));
-const Recap = lazy(() => import("@/app/recap/page"));
 const Album = lazy(() =>
   import("@/app/albums/[id]/AlbumPage").then((m) => ({ default: m.AlbumPage })),
 );
@@ -58,7 +57,6 @@ const pages: Record<string, ComponentType> = {
   "/recently-played": Recent,
   "/map": MapPage,
   "/year": Year,
-  "/recap": Recap,
   "/downloads": DownloadsPage,
 };
 const adminPages: Record<string, ComponentType> = {

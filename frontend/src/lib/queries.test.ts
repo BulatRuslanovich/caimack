@@ -396,7 +396,6 @@ describe("favorite cache invalidation", () => {
       queries.recentlyPlayed({ page: 1 }).queryKey,
       queries.duplicates().queryKey,
       queries.yearRecap().queryKey,
-      queries.recap().queryKey,
       queries.homeFeed().queryKey,
       queries.homeMix("daily").queryKey,
       queries.libraryOverview().queryKey,

@@ -72,10 +72,6 @@
     <string name="settings_smart_transitions">Smart transitions</string>
     <string name="settings_normalize_volume">Even out loudness</string>
     <string name="settings_auto_downloads">Download the daily mix and liked songs over Wi-Fi</string>
-    <string name="settings_recap_reminder">Remind me about the monthly recap</string>
-    <string name="recap_reminder_channel">Monthly recap</string>
-    <string name="recap_reminder_title">Your %1$s recap is ready</string>
-    <string name="recap_reminder_text">See what you played most</string>
     <string name="settings_help_quality">Preferred quality. A slow connection may temporarily switch Original to AAC. The player shows actual quality; downloaded tracks play from the device.</string>
     <string name="settings_help_smartTransitions">Adapt transitions to the sound of each track.</string>
     <string name="settings_help_normalizeVolume">Reduce loudness differences between tracks.</string>

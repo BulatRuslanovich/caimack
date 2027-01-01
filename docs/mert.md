@@ -36,7 +36,7 @@ For source builds, use the base and module files with `up -d --build`.
 The module starts MERT and sets `RECOMMENDATIONS_ENABLED=true` on the API.
 For an API launched outside Docker, set that flag and `MERT_URL` explicitly.
 Without the module, the API reports the capability as disabled and clients hide
-radio, personalised mixes, the map, recap, and taste controls.
+radio, personalised mixes, the map, and taste controls.
 
 To disable an existing deployment, stop the GPU services explicitly and apply the
 ordinary configuration again.

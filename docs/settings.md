@@ -99,7 +99,6 @@ that created it.
 | `haptics` · touch, music | On, off | Touch feedback and music vibration on supported devices |
 | Saved queue · shuffle, repeat | Both off | Restore order and repetition with the queue |
 | `radio.autoplay` | On | Continue with radio after the queue ends |
-| `playback` · recap_reminder | Off | Monthly recap notification, subject to OS permission |
 | `playback` · auto_download, favorite_limit | Off, 100 | Download daily picks and a limited number of favorites. Zero includes all favorites. |
 | `library-sync` · enabled, paused | Both off | Full library sync takes over automatic downloads while active |
 | `library-sync` · remote, metered, roaming | Off, blocked, off | Restrict transfers for the selected server and account |

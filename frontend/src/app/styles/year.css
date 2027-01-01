@@ -217,9 +217,6 @@
   background:
     linear-gradient(#121019b0, transparent 11% 89%, #121019be),
     radial-gradient(ellipse, #121019 34%, #121019de 55%, #12101933 85%);
-  opacity: 1;
-  mask-image: none;
-  z-index: -1;
 }
 .year-stage .year-art {
   z-index: -2;

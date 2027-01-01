@@ -25,7 +25,6 @@ import { DailyMix, HERO_PREVIEW_SIZE } from "./DailyMix";
 import { capFiveOnMobile, deferredSection, dropOrphanRow, listPanel } from "./layout";
 import { MixCover } from "./MixCover";
 import { YearBanner } from "./YearBanner";
-import { RecapBanner } from "./RecapBanner";
 import { QuickTiles } from "./QuickTiles";
 import { RadioHero } from "./RadioHero";
 
@@ -213,8 +212,6 @@ function Blocks({
           </div>
         )}
       </div>
-
-      {!offline && <RecapBanner />}
 
       {!audiobookAnchor && <AudiobookHome />}
       {browse}

@@ -52,7 +52,6 @@ vi.mock("@/components/PageHeader", () => ({
 }));
 vi.mock("./RadioHero", () => ({ RadioHero: () => <section className="radio-hero" /> }));
 vi.mock("./YearBanner", () => ({ YearBanner: () => <section className="year-banner" /> }));
-vi.mock("./RecapBanner", () => ({ RecapBanner: () => null }));
 
 function book(id: string, updatedAtMs?: number, completed = false): Audiobook {
   return {

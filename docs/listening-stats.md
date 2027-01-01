@@ -37,13 +37,14 @@ same minutes count for both artists. Adding their times can exceed your total. D
 time, including music whose year is unknown in the denominator. Cards are omitted
 when the required metadata or ranking is unavailable.
 
-## Open your monthly recap
+## Year in music
 
-With [recommendations enabled](mert.md), open your recap from Home during the
-first seven days of the month. It covers the previous month in your account's
-time zone and appears when you have qualifying plays.
+Open **Year in music** from Home in December or January. December shows the
+current year and January shows the previous one, based on your account's time
+zone. The story uses retained listening history and appears when you have
+qualifying plays for that year. It works with recommendations disabled.
 
-On the web and Android, use the arrows or swipe on a touchscreen to move through
-the stories. From the last chapter, you can play your top tracks and save a PNG
-of your highlights. Android saves it to **Pictures → Caimack** and can send it
-through the system share sheet.
+Use the arrows or swipe to move through the story. In the last chapter, you
+can save a PNG of your highlights and open your top songs playlist. On Android,
+the image goes to **Pictures → Caimack**. Your yearly playlists stay on Home
+after the story ends in January.

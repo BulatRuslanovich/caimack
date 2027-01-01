@@ -11,26 +11,17 @@ import { SHARE_CARD_SIZES, wrapLines } from "@/lib/shareCard";
 interface Poster {
   heading: string;
   year: number;
-  month?: number;
-  period?: string;
+  period: string;
   duration: string;
   durationLabel: string;
   facts: [string, string][];
 }
 
-export function ShareRecap({
-  heading,
-  year,
-  month,
-  period,
-  duration,
-  durationLabel,
-  facts,
-}: Poster) {
+export function ShareRecap({ heading, year, period, duration, durationLabel, facts }: Poster) {
   const t = useT();
   const poster = useMemo(
-    () => ({ heading, year, month, period, duration, durationLabel, facts }),
-    [heading, year, month, period, duration, durationLabel, facts],
+    () => ({ heading, year, period, duration, durationLabel, facts }),
+    [heading, year, period, duration, durationLabel, facts],
   );
   const [result, setResult] = useState<{ poster: Poster; file: File | null } | null>(null);
 
@@ -89,15 +80,7 @@ export function ShareRecap({
   );
 }
 
-async function renderPoster({
-  heading,
-  year,
-  month,
-  period,
-  duration,
-  durationLabel,
-  facts,
-}: Poster) {
+async function renderPoster({ heading, year, period, duration, durationLabel, facts }: Poster) {
   await document.fonts.ready;
   const { width, height } = SHARE_CARD_SIZES.story;
   const canvas = document.createElement("canvas");
@@ -109,8 +92,8 @@ async function renderPoster({
   const style = getComputedStyle(document.documentElement);
   const display = style.getPropertyValue("--font-unbounded").trim() || "sans-serif";
   const body = style.getPropertyValue("--font-onest").trim() || "sans-serif";
-  const paper = month ? "#ffd2b6" : "#121019";
-  const ink = month ? "#362046" : "#faf7ff";
+  const paper = "#121019";
+  const ink = "#faf7ff";
   const inset = 84;
   const maxWidth = width - 2 * inset;
 
@@ -126,30 +109,20 @@ async function renderPoster({
     context.stroke();
   }
   context.restore();
-  if (period) {
-    const chrome = context.createLinearGradient(0, 0, width, 0);
-    ["#ffc45c", "#feffd4", "#91ecc4", "#ada2ff"].forEach((color, i) =>
-      chrome.addColorStop(i / 3, color),
-    );
-    context.strokeStyle = chrome;
-    context.lineWidth = 19;
-    for (let i = 0; i < 5; i++) {
-      context.beginPath();
-      context.ellipse(
-        width * 0.32,
-        height + 284,
-        920 + i * 70,
-        315 + 41 * i,
-        -0.22,
-        0,
-        Math.PI * 2,
-      );
-      context.stroke();
-    }
-    context.fillStyle = chrome;
-    context.font = `580 46px ${body}`;
-    context.fillText(period, inset, height - 320, maxWidth);
+  const chrome = context.createLinearGradient(0, 0, width, 0);
+  ["#ffc45c", "#feffd4", "#91ecc4", "#ada2ff"].forEach((color, i) =>
+    chrome.addColorStop(i / 3, color),
+  );
+  context.strokeStyle = chrome;
+  context.lineWidth = 19;
+  for (let i = 0; i < 5; i++) {
+    context.beginPath();
+    context.ellipse(width * 0.32, height + 284, 920 + i * 70, 315 + 41 * i, -0.22, 0, Math.PI * 2);
+    context.stroke();
   }
+  context.fillStyle = chrome;
+  context.font = `580 46px ${body}`;
+  context.fillText(period, inset, height - 320, maxWidth);
   context.fillStyle = ink;
   context.textBaseline = "top";
   context.font = `600 38px ${body}`;
@@ -158,7 +131,7 @@ async function renderPoster({
   context.fillText(String(year), width - inset, 95);
   context.textAlign = "left";
 
-  if (!month) context.fillStyle = "#b0a4ff";
+  context.fillStyle = "#b0a4ff";
   context.font = `500 96px ${display}`;
   const lines = wrapLines((line) => context.measureText(line).width, heading, maxWidth, 3);
   lines.forEach((line, index) => context.fillText(line, inset, 250 + index * 115, maxWidth));
@@ -183,11 +156,5 @@ async function renderPoster({
       "image/png",
     );
   });
-  return new File(
-    [blob],
-    `caimack-${year}${month ? "-" + String(month).padStart(2, "0") : ""}.png`,
-    {
-      type: "image/png",
-    },
-  );
+  return new File([blob], `caimack-${year}.png`, { type: "image/png" });
 }

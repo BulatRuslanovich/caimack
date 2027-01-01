@@ -262,7 +262,6 @@ class AppContainer(context: Context) {
 
     val sleepTimer = SleepTimer()
 
-    val openRecap = MutableStateFlow(false)
     internal val years = YearRecaps(context, this)
 
     val radio = RadioSession(context)

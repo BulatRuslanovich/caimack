@@ -38,7 +38,6 @@ import type {
   PlaylistTrackChanges,
   RadioBatch,
   YearRecap,
-  Recap,
   SearchPopular,
   SearchResults,
   Track,
@@ -359,7 +358,6 @@ export const api = {
 
   yearRecap: (signal?: AbortSignal) =>
     request<YearRecap>("/me/year-recap", { method: "POST", signal }),
-  recap: async () => (await request<Recap | undefined>("/recap")) ?? null,
 
   invitation: (token: string) => request<{ expiresAt: string }>(`/auth/invitations/${token}`),
   register: (body: { token: string; username: string; password: string; deviceName?: string }) =>

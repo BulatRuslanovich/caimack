@@ -14,7 +14,6 @@ internal enum class SettingKey(val section: Int, vararg val terms: Int) {
     Loudness(R.string.settings_playback, R.string.settings_normalize_volume, R.string.settings_help_normalizeVolume),
     Downloads(R.string.settings_downloads, R.string.settings_auto_downloads, R.string.favorite_limit, R.string.downloads_title,
         R.string.sync_enable, R.string.sync_network, R.string.sync_metered, R.string.sync_roaming, R.string.sync_repair),
-    Reminder(R.string.nav_account, R.string.settings_recap_reminder),
     Tile(R.string.settings_playback, R.string.settings_tile),
     TouchHaptics(R.string.settings_playback, R.string.settings_touch_haptics, R.string.settings_touch_haptics_hint),
     MusicHaptics(R.string.settings_playback, R.string.settings_music_haptics, R.string.settings_music_haptics_hint),

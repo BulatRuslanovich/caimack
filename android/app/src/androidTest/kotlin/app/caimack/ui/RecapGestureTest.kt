@@ -5,6 +5,7 @@ package app.caimack.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import app.caimack.CaimackApp
 import org.junit.Rule
 import org.junit.Test
 
@@ -26,7 +29,13 @@ class RecapGestureTest {
                 Box(Modifier.fillMaxWidth().height(100.dp).testTag(name))
             }
         }
-        compose.setContent { CaimackTheme(dark = true) { StoryPlayer(slides, onClose = {}) } }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = (context.applicationContext as CaimackApp).container
+        compose.setContent {
+            CompositionLocalProvider(LocalContainer provides app) {
+                CaimackTheme(dark = true) { StoryPlayer(slides, onClose = {}) }
+            }
+        }
         compose.mainClock.advanceTimeBy(500)
     }
 
