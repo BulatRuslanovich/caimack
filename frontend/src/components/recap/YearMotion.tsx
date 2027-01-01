@@ -189,7 +189,7 @@ export function ArtistRace({ data }: { data: YearStory }) {
               </strong>
               {t("unit.minutes", { count: Math.round(total / 60) })}
             </p>
-            <div style={{ transform: `scaleX(${total / Math.max(1, rows[0].total)})` }} />
+            <div style={{ width: `${(100 * total) / Math.max(1, rows[0].total)}%` }} />
           </div>
         ))}
       </div>

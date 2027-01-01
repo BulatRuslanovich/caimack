@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -64,8 +64,8 @@ class NavigationTest {
                         }
                         composable<LibraryRoute> {
                             Column {
-                                LibraryEntry(stringResource(R.string.downloads_title), null, Lucide.Download) { nav.navigate(DownloadsRoute) }
-                                LibraryEntry(stringResource(R.string.nav_favorites), null, Lucide.Heart) { nav.navigate(FavoritesRoute()) }
+                                TabHeader(account = {}) { DownloadsButton(nav) }
+                                LibraryFavorites(grid = false, count = null) { nav.navigate(FavoritesRoute()) }
                                 Text("library-screen", Modifier.testTag("library"))
                             }
                         }
@@ -224,7 +224,8 @@ class NavigationTest {
         tapTab(R.string.nav_favorites)
         compose.onNodeWithTag("favorites").assertIsDisplayed()
         compose.runOnIdle { nav.openSection(LibraryRoute) }
-        tapTab(R.string.downloads_title)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithContentDescription(context.getString(R.string.downloads_title)).performClick()
         compose.onNodeWithTag("downloads").assertIsDisplayed()
     }
 

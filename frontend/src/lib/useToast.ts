@@ -26,20 +26,23 @@ const VISIBLE_MS: Record<ToastTone, number> = {
 
 const ACTION_VISIBLE_MS = 10_000;
 
-export function useToast(): ToastState {
+export function useToast(id?: string): ToastState {
   const t = useT();
 
-  const notify = useCallback((message: string, tone: ToastTone = "info", action?: ToastAction) => {
-    const options = {
-      id: `${tone}:${message}`,
-      duration: action ? ACTION_VISIBLE_MS : VISIBLE_MS[tone],
-      action: action && { label: action.label, onClick: action.run },
-    };
+  const notify = useCallback(
+    (message: string, tone: ToastTone = "info", action?: ToastAction) => {
+      const options = {
+        id: id ?? `${tone}:${message}`,
+        duration: action ? ACTION_VISIBLE_MS : VISIBLE_MS[tone],
+        action: action && { label: action.label, onClick: action.run },
+      };
 
-    if (tone === "success") toast.success(message, options);
-    else if (tone === "error") toast.error(message, options);
-    else toast(message, options);
-  }, []);
+      if (tone === "success") toast.success(message, options);
+      else if (tone === "error") toast.error(message, options);
+      else toast(message, options);
+    },
+    [id],
+  );
 
   const notifyError = useCallback(
     (error: unknown, fallback?: string) => {

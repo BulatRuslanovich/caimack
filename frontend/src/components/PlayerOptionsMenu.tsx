@@ -2,13 +2,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { EllipsisVerticalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "lucide-react";
 import { useT } from "@/contexts/I18nContext";
 import type { Track } from "@/lib/types";
 import { SleepTimerButton } from "./SleepTimerButton";
 import { StreamQuality } from "./StreamQuality";
 import { Button } from "./ui/button";
-import { Sheet, SheetContent, SheetTitle } from "./ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
 
 export function PlayerOptionsMenu({
   track,
@@ -26,32 +26,38 @@ export function PlayerOptionsMenu({
     onOpenChange?.(value);
   };
   return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon-lg"
-        aria-label={t("player.options")}
-        onClick={() => change(true)}
+    <Sheet open={open} onOpenChange={change}>
+      <SheetTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t("player.options")}
+          title={t("player.options")}
+        >
+          <SlidersHorizontalIcon size={18} />
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        className="mx-auto max-w-md gap-3 px-5"
+        onPointerDownOutside={(event) => {
+          // The first outside press belongs to the open timer or quality menu.
+          if (event.detail.originalEvent.defaultPrevented) event.preventDefault();
+        }}
       >
-        <EllipsisVerticalIcon size={20} />
-      </Button>
-      <Sheet open={open} onOpenChange={change}>
-        <SheetContent className="mx-auto max-w-md gap-3 px-5">
-          <SheetTitle className="text-section font-semibold">{t("player.options")}</SheetTitle>
-          <div className="flex min-h-12 items-center justify-between gap-3">
-            <span>{t("sleep.label")}</span>
-            <SleepTimerButton size="icon-lg" />
-          </div>
-          <div className="flex min-h-12 items-center justify-between gap-3">
-            <span>{t("settings.quality")}</span>
-            <StreamQuality track={track} />
-          </div>
-          {children?.(() => change(false))}
-          <Button variant="ghost" onClick={() => change(false)}>
-            {t("action.close")}
-          </Button>
-        </SheetContent>
-      </Sheet>
-    </>
+        <SheetTitle className="text-section font-semibold">{t("player.options")}</SheetTitle>
+        <div className="flex min-h-12 items-center justify-between gap-3">
+          <span>{t("sleep.label")}</span>
+          <SleepTimerButton size="icon-lg" inSheet />
+        </div>
+        <div className="flex min-h-12 items-center justify-between gap-3">
+          <span>{t("settings.quality")}</span>
+          <StreamQuality track={track} inSheet />
+        </div>
+        {children?.(() => change(false))}
+        <Button variant="ghost" onClick={() => change(false)}>
+          {t("action.close")}
+        </Button>
+      </SheetContent>
+    </Sheet>
   );
 }

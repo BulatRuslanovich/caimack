@@ -49,7 +49,7 @@ import retrofit2.HttpException
 class LibraryTree(
     context: Context,
     private val container: AppContainer,
-    private val onQueueJump: (Int, String) -> Unit,
+    private val onQueueJump: (Int, String, Boolean) -> Unit,
     private val onExplicitNext: () -> Unit,
     private val resolve: (MediaItem) -> MediaItem,
 ) : MediaLibrarySession.Callback {
@@ -136,7 +136,7 @@ class LibraryTree(
             QUEUE_JUMP -> {
                 val index = args.getInt("index", -1)
                 val id = args.getString("trackId")
-                if (id == null || runCatching { onQueueJump(index, id) }.isFailure) {
+                if (id == null || runCatching { onQueueJump(index, id, args.getBoolean("removePrevious")) }.isFailure) {
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
                 }
             }

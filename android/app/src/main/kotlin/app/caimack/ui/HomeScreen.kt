@@ -2,7 +2,6 @@
 
 package app.caimack.ui
 
-import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.aspectRatio
 import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
@@ -104,13 +103,10 @@ internal fun HomeScreen(
     val filters: @Composable () -> Unit = {
         val palette = LocalPalette.current
         Column {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TabHeader(account) {
                 BrandWordmark(palette.foreground, Modifier.width(146.dp), palette.primary)
                 Box(Modifier.weight(1f))
-                IconButton(onClick = { nav.navigate(DownloadsRoute) }) {
-                    Icon(Lucide.CircleArrowDown, stringResource(R.string.downloads_title), tint = palette.muted)
-                }
-                account()
+                DownloadsButton(nav)
             }
             CategoryFilterRow(selected, false, {}, scroll = scroll, autoReset = false) {
                 item("all") { CategoryFilter(R.string.home_filter_all, selected == "all") { select("all") } }
@@ -135,7 +131,7 @@ private fun DownloadedMusicHome(filters: (@Composable () -> Unit)?, fallback: Na
     val container = LocalContainer.current
     val library by container.localLibrary.collectAsStateWithLifecycle()
     val tracks = library.takeIf { it.account == container.accountKey }?.availableTracks.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(top = 4.dp, bottom = 20.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = playerContentPadding(bottom = 20.dp)) {
         if (filters != null) item("home-filters") { filters() }
         if (fallback != null && tracks.isNotEmpty()) item("personal-radio") { RadioHero(tracks) }
         if (fallback != null) item("year") { YearBanner { fallback.navigate(PlaylistRoute(it)) } }
@@ -260,7 +256,7 @@ private fun HomeFeed(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = playerContentPadding(top = 4.dp, bottom = 20.dp),
+        contentPadding = playerContentPadding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (filters != null) item("home-filters") { filters() }

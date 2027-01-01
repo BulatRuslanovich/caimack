@@ -15,6 +15,8 @@
     <string name="queue_edit">Изменить очередь</string>
     <string name="queue_move_up">Переместить выше</string>
     <string name="queue_move_down">Переместить ниже</string>
+    <string name="queue_skip_to">Пропустить очередь до трека</string>
+    <string name="queue_skipped_to">Все треки перед «%1$s» убраны из очереди.</string>
     <string name="queue_more">Действия в очереди: %1$s</string>
     <string name="queue_current_playing">Текущий трек, воспроизведение</string>
     <string name="queue_current_paused">Текущий трек, пауза</string>

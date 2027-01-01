@@ -21,7 +21,7 @@ internal class PlaybackRequests {
         when (command) {
             is ConnectCommand.Play, is ConnectCommand.PlayAudiobook, is ConnectCommand.StartRadio,
             is ConnectCommand.SetPlaying, ConnectCommand.Next, ConnectCommand.Previous,
-            is ConnectCommand.Seek, is ConnectCommand.Jump, is ConnectCommand.Enqueue,
+            is ConnectCommand.Seek, is ConnectCommand.Jump, is ConnectCommand.SkipQueueTo, is ConnectCommand.Enqueue,
             is ConnectCommand.Move, is ConnectCommand.Remove, ConnectCommand.ClearUpcoming, ConnectCommand.Clear -> invalidate()
             else -> Unit
         }

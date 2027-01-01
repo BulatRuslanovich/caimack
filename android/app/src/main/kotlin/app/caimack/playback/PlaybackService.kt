@@ -426,9 +426,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }.also { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(it) }
 
-        val tree = LibraryTree(this, container, onQueueJump = { index, id ->
+        val tree = LibraryTree(this, container, onQueueJump = { index, id, removePrevious ->
             check(index in 0 until player.mediaItemCount && player.getMediaItemAt(index).mediaId == id) { "Playback queue changed" }
-            queuePlayback.jumpTo(index)
+            queuePlayback.jumpTo(index, removePrevious)
         }, onExplicitNext = {
             if (!container.connect.isRemote && player.hasNextMediaItem()) signals.tracker.finish(ListeningTracker.SKIPPED)
         }) { resolve(container, it) }
@@ -978,6 +978,10 @@ class PlaybackService : MediaLibraryService() {
             }
             is ConnectCommand.Remove -> { checkIndex(command.index, command.trackId); player.removeMediaItem(command.index) }
             is ConnectCommand.Jump -> { checkIndex(command.index, command.trackId); queuePlayback.jumpTo(command.index) }
+            is ConnectCommand.SkipQueueTo -> {
+                checkIndex(command.index, command.trackId)
+                queuePlayback.jumpTo(command.index, removePrevious = true)
+            }
             is ConnectCommand.Move -> {
                 checkIndex(command.from, command.trackId)
                 check(command.to in 0 until player.mediaItemCount)

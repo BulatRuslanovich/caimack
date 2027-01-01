@@ -11,6 +11,19 @@ vi.mock("@/lib/api", () => ({ api: { lookupTracks: vi.fn() } }));
 
 beforeEach(() => vi.clearAllMocks());
 
+it("skips the queue only if the selected entry still matches", async () => {
+  const state = { queue: [{ id: "first" }, { id: "second" }], currentIndex: 0 } as PlayerState;
+  const skipQueueTo = vi.fn();
+  const actions = { skipQueueTo } as unknown as PlayerActions;
+  const skip = { type: "skipQueueTo", index: 1, trackId: "second" } as const;
+  await applyConnectCommand(skip, state, actions, vi.fn());
+  expect(skipQueueTo).toHaveBeenCalledWith(1);
+  await expect(
+    applyConnectCommand({ ...skip, trackId: "first" }, state, actions, vi.fn()),
+  ).rejects.toThrow("The playback queue changed.");
+  expect(skipQueueTo).toHaveBeenCalledTimes(1);
+});
+
 const command: Extract<ConnectCommand, { type: "play" }> = {
   type: "play",
   trackIds: ["first", "first", "second"],

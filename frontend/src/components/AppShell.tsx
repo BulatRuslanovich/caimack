@@ -8,6 +8,7 @@ import { useT } from "@/contexts/I18nContext";
 import { usePlayerUi } from "@/contexts/PlayerUiContext";
 import { isDesktop } from "@/desktop/runtime";
 import { useLibraryDensity } from "@/lib/libraryDensity";
+import { useContentScroll } from "@/lib/scroll";
 import { isTypingTarget } from "@/lib/shortcuts";
 import { signConsole } from "@/lib/signature";
 import { watchNewYearTheme, watchSystemTheme } from "@/lib/theme";
@@ -38,6 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const t = useT();
   const pathname = usePathname();
+  const content = useContentScroll(loading || !user ? null : pathname);
   const router = useRouter();
   const { queueOpen, queueDocked, setQueueOpen } = usePlayerUi();
   const audiobook = useActiveBook();
@@ -105,6 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="detail-backdrop-host pointer-events-none relative isolate min-h-0 overflow-hidden [grid-area:content]"
       />
       <main
+        ref={content}
         id="content"
         tabIndex={-1}
         onScroll={(event) => {

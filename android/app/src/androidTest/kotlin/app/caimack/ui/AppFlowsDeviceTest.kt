@@ -270,6 +270,45 @@ class AppFlowsDeviceTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun headersStayAlignedAndLibraryFoldersSlideInBothDirections() {
+        container.appearance.setLanguage("ru")
+        compose.activityRule.scenario.recreate()
+        val avatar = compose.onNode(hasText("В") and hasClickAction())
+        val homeBounds = avatar.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        tab(R.string.nav_search).performClick()
+        assertEquals(homeBounds, avatar.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        tab(R.string.nav_library).performClick()
+        awaitLabel("На вечер")
+        assertEquals(homeBounds, avatar.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        val downloads = compose.onNodeWithContentDescription(label(R.string.downloads_title))
+        val search = compose.onNodeWithContentDescription(label(R.string.collection_search))
+        assertTrue(downloads.fetchSemanticsNode().boundsInRoot.right <= search.fetchSemanticsNode().boundsInRoot.left)
+        compose.onNode(hasTestTag("library-entry:downloads")).assertDoesNotExist()
+
+        val folder = compose.onNode(hasText("На вечер") and hasClickAction())
+        val up = compose.onNodeWithContentDescription(label(R.string.folders_up))
+        val start = folder.fetchSemanticsNode().positionInRoot.x
+        compose.mainClock.autoAdvance = false
+        try {
+            folder.performClick()
+            compose.mainClock.advanceTimeBy(SCREEN_TRANSITION_MS / 2L)
+            assertTrue(folder.fetchSemanticsNode().positionInRoot.x < start)
+            val entering = up.fetchSemanticsNode().positionInRoot.x
+            compose.mainClock.advanceTimeBy(SCREEN_TRANSITION_MS.toLong())
+            val settled = up.assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
+            assertTrue(entering > settled)
+            up.performClick()
+            compose.mainClock.advanceTimeBy(SCREEN_TRANSITION_MS / 2L)
+            assertTrue(up.fetchSemanticsNode().positionInRoot.x > settled)
+            assertTrue(folder.fetchSemanticsNode().positionInRoot.x < start)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        folder.assertIsDisplayed()
+        downloads.performClick()
+        compose.onNodeWithText(label(R.string.downloads_title)).assertIsDisplayed()
+    }
+
     @Test fun libraryRestoresFolderFilterAndScrollAfterVisitingSearch() {
         val oldGrid = container.appearance.libraryGrid.value
         val previous = web.dispatcher
@@ -804,7 +843,9 @@ class AppFlowsDeviceTest {
         }
         compose.activityRule.scenario.recreate()
         compose.onNode(hasText(label(R.string.nav_library)) and hasClickAction()).performClick()
-        awaitLabel(label(R.string.downloads_title))
+        awaitLabel(label(R.string.nav_favorites))
+        compose.onNodeWithContentDescription(label(R.string.downloads_title)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.downloads_title)).assertDoesNotExist()
         tab(R.string.nav_search).performClick()
         compose.onNodeWithText(label(R.string.nav_tracks)).performClick()
         awaitLabel(original.first().title)

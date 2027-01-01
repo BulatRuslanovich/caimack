@@ -93,7 +93,7 @@ export type ConnectCommand =
       radio?: RadioSessionState | null;
     }
   | { type: "enqueue"; trackId: string; next: boolean }
-  | { type: "remove" | "jump"; index: number; trackId: string }
+  | { type: "remove" | "jump" | "skipQueueTo"; index: number; trackId: string }
   | { type: "move"; from: number; to: number; trackId: string }
   | { type: "startRadio"; seedTrackId: string | null }
   | { type: "setRadioFocus"; focus: RadioFocus }
@@ -219,6 +219,11 @@ export function remoteActions(
     jumpTo: (index) => {
       const track = state.queue[index];
       if (track) sendNow({ type: "jump", index, trackId: track.id }, queueRevision);
+    },
+    skipQueueTo: (index) => {
+      const track = state.queue[index];
+      if (track && index > state.currentIndex)
+        sendNow({ type: "skipQueueTo", index, trackId: track.id }, queueRevision);
     },
     moveInQueue: (from, to) => {
       const track = state.queue[from];

@@ -96,6 +96,7 @@ sealed interface ConnectCommand {
     @Serializable @SerialName("enqueue") data class Enqueue(val trackId: String, val next: Boolean) : ConnectCommand
     @Serializable @SerialName("remove") data class Remove(val index: Int, val trackId: String) : ConnectCommand
     @Serializable @SerialName("jump") data class Jump(val index: Int, val trackId: String) : ConnectCommand
+    @Serializable @SerialName("skipQueueTo") data class SkipQueueTo(val index: Int, val trackId: String) : ConnectCommand
     @Serializable @SerialName("move") data class Move(val from: Int, val to: Int, val trackId: String) : ConnectCommand
     @Serializable @SerialName("clear") data object Clear : ConnectCommand
     @Serializable @SerialName("clearUpcoming") data object ClearUpcoming : ConnectCommand

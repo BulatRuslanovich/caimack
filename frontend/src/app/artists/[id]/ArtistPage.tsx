@@ -6,9 +6,10 @@ import { LibrarySaveButton } from "@/components/LibrarySaveButton";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { artistImageUrl } from "@/lib/media";
 import { queries } from "@/lib/queries";
+import { smoothUnlessReduced } from "@/lib/scroll";
 import { useEntityOpened } from "@/lib/useEntityOpened";
 import { useInvalidate } from "@/lib/useInvalidate";
 import { usePage } from "@/lib/usePage";
@@ -38,6 +39,24 @@ const EditArtistDialog = dynamic(() =>
 const GRID_THRESHOLD = 6;
 const TOP_TRACKS = 10;
 
+function scrollToTracks(section: HTMLElement | null) {
+  if (!section) return;
+  const behavior = smoothUnlessReduced();
+  const main = section.closest("main");
+  if (main && behavior === "smooth") {
+    // A shorter last page would clamp scrollTop halfway through the animation.
+    section.style.minHeight = `${section.offsetHeight}px`;
+    const release = () => {
+      section.style.removeProperty("min-height");
+      main.removeEventListener("scrollend", release);
+      clearTimeout(timeout);
+    };
+    const timeout = setTimeout(release, 1500);
+    main.addEventListener("scrollend", release);
+  }
+  section.scrollIntoView({ block: "start", behavior });
+}
+
 export function ArtistPage() {
   const t = useT();
   const { isAdmin } = useAuth();
@@ -45,15 +64,34 @@ export function ArtistPage() {
 
   const id = useParams<{ id: string }>().id;
   const [page, setPage] = usePage([id]);
+  const tracksRef = useRef<HTMLElement>(null);
   const [editing, setEditing] = useState(false);
 
   useEntityOpened("artistOpened", id);
 
-  const firstPage = useQuery(queries.artist(id));
-  const otherPage = useQuery({ ...queries.artist(id, page), enabled: page > 1 });
-  const artist = page === 1 ? firstPage : otherPage;
+  const artist = useQuery(queries.artist(id, page));
+  const firstPage = useQuery({ ...queries.artist(id), enabled: page > 1 });
   const playbackTracks = firstPage.data?.tracks.items ?? [];
   const showTop = (firstPage.data?.tracks.total ?? 0) > TOP_TRACKS;
+  const tracks = artist.data?.tracks;
+  const trackSection = tracks && (
+    <Section
+      title={t("nav.tracks")}
+      ref={tracksRef}
+      className={
+        tracks.totalPages > 1
+          ? "min-h-[calc(100dvh-4rem)] scroll-mt-[calc(var(--garland-inset,0px)+1rem)]"
+          : undefined
+      }
+    >
+      <TrackList tracks={tracks.items} showArtist={false} />
+      <Pagination
+        result={tracks}
+        onChange={setPage}
+        scrollOnChange={() => scrollToTracks(tracksRef.current)}
+      />
+    </Section>
+  );
 
   return (
     <Query result={artist}>
@@ -118,12 +156,7 @@ export function ArtistPage() {
             </Section>
           )}
 
-          {!showTop && (
-            <Section title={t("nav.tracks")}>
-              <TrackList tracks={detail.tracks.items} showArtist={false} />
-              <Pagination result={detail.tracks} onChange={setPage} />
-            </Section>
-          )}
+          {!showTop && trackSection}
 
           {detail.albums.length > 0 &&
             (detail.albums.length < GRID_THRESHOLD ? (
@@ -142,12 +175,7 @@ export function ArtistPage() {
               </Section>
             ))}
 
-          {showTop && (
-            <Section title={t("nav.tracks")}>
-              <TrackList tracks={detail.tracks.items} showArtist={false} />
-              <Pagination result={detail.tracks} onChange={setPage} />
-            </Section>
-          )}
+          {showTop && trackSection}
 
           {editing && (
             <EditArtistDialog

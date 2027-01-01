@@ -64,6 +64,7 @@ interface RadioSession {
   restore: (session: RadioSessionState | null, radioFrom?: number) => void;
 
   noteInsert: (at: number, queueLength: number) => void;
+  notePrefixRemoval: (count: number) => void;
   radioFrom: () => number;
 }
 
@@ -187,6 +188,11 @@ export function useRadioSession({
 
   const noteInsert = useCallback((at: number, queueLength: number) => {
     radioFromRef.current = radioStartAfterInsert(radioFromRef.current, at, queueLength);
+  }, []);
+
+  const notePrefixRemoval = useCallback((count: number) => {
+    if (radioFromRef.current !== Number.MAX_SAFE_INTEGER)
+      radioFromRef.current = Math.max(0, radioFromRef.current - count);
   }, []);
 
   const radioFrom = useCallback(() => radioFromRef.current, []);
@@ -417,6 +423,7 @@ export function useRadioSession({
     resetRadio,
     restore,
     noteInsert,
+    notePrefixRemoval,
     radioFrom,
   };
 }

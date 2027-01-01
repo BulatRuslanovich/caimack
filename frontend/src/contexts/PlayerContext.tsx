@@ -15,6 +15,7 @@ import {
   queueRanks,
   restorePlaybackOrder,
   selectQueueEntry,
+  skipQueueToEntry,
   startPlaybackQueue,
 } from "@/lib/playback/playerQueue";
 import { queueEntries } from "@/lib/playback/queueEntries";
@@ -160,6 +161,7 @@ function PlayerSessionProvider({
     resetRadio,
     restore: restoreRadioSession,
     noteInsert: noteRadioInsert,
+    notePrefixRemoval,
     radioFrom,
   } = useRadioSession({
     queue,
@@ -538,6 +540,18 @@ function PlayerSessionProvider({
     [applyQueue, playEntry, queueRef, setCurrentIndex],
   );
 
+  const skipQueueTo = useCallback(
+    (index: number) => {
+      const next = skipQueueToEntry(queueRef.current, live.current.currentIndex, index);
+      if (!next) return;
+      notePrefixRemoval(index);
+      applyQueue(next.queue, next.order);
+      setCurrentIndex(next.index);
+      playEntry(next.queue[next.index]);
+    },
+    [applyQueue, notePrefixRemoval, playEntry, queueRef, setCurrentIndex],
+  );
+
   const state = useMemo<PlayerState>(
     () => ({
       queue,
@@ -598,6 +612,7 @@ function PlayerSessionProvider({
       moveInQueue,
       clearQueue,
       jumpTo,
+      skipQueueTo,
       patchTrack,
       snapshotQueue,
       restoreQueue,
@@ -629,6 +644,7 @@ function PlayerSessionProvider({
       moveInQueue,
       clearQueue,
       jumpTo,
+      skipQueueTo,
       patchTrack,
       snapshotQueue,
       restoreQueue,

@@ -24,7 +24,11 @@ import {
 } from "./ui/dropdown-menu";
 import { CheckIcon, MoonIcon, MoonStarIcon } from "lucide-react";
 
-export function SleepTimerButton(props: { size?: "icon" | "icon-lg"; className?: string }) {
+export function SleepTimerButton(props: {
+  size?: "icon" | "icon-lg";
+  className?: string;
+  inSheet?: boolean;
+}) {
   const { sleepTimer } = usePlayerState();
   const { setSleepTimer } = usePlayerActions();
   return <SleepTimerControl {...props} sleepTimer={sleepTimer} setSleepTimer={setSleepTimer} />;
@@ -34,12 +38,14 @@ export function SleepTimerControl({
   sleepTimer,
   setSleepTimer,
   audiobook = false,
+  inSheet = false,
   size = "icon",
   className,
 }: {
   sleepTimer: SleepTimer | null;
   setSleepTimer: (choice: SleepTimerChoice) => void;
   audiobook?: boolean;
+  inSheet?: boolean;
   size?: "icon" | "icon-lg";
   className?: string;
 }) {
@@ -68,7 +74,7 @@ export function SleepTimerControl({
   const chosenMinutes = sleepTimer?.kind === "minutes" ? sleepTimer.minutes : null;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={!inSheet}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -89,7 +95,12 @@ export function SleepTimerControl({
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent className="min-w-[11rem]">
+      <DropdownMenuContent
+        className="min-w-[11rem]"
+        onPointerDownOutside={(event) => {
+          if (inSheet) event.detail.originalEvent.preventDefault();
+        }}
+      >
         <DropdownMenuLabel>{t("sleep.label")}</DropdownMenuLabel>
 
         {SLEEP_TIMER_MINUTES.map((minutes) => (

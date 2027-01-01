@@ -5,6 +5,7 @@
 import { Button } from "@/components/ui/button";
 import { useT } from "@/contexts/I18nContext";
 import type { Spot } from "@/lib/libraryMap";
+import { readStored, writeStored } from "@/lib/storage";
 import { useMotionVisibility } from "@/lib/useMotionVisibility";
 import { MoveIcon, OrbitIcon, Undo2Icon, NavigationIcon, PauseIcon } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -12,6 +13,8 @@ import { createGalaxyScene, type GalaxyScene, type GalaxyViewState } from "./gal
 import type { MapSurfaceProps } from "./LibraryMapCanvas";
 import { CARD_WIDTH_PX, MapTrackCard, MapTrackPanel, type MapCard } from "./MapTrackCard";
 import { useGalaxyGestures } from "./useGalaxyGestures";
+
+const DRAG_MODE_KEY = "music-streaming.map-drag";
 
 export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () => void }) {
   const { onUnavailable, onSelect, onPlay, onRadio, selecting, layers, controllerRef } = props;
@@ -31,7 +34,7 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
   const [hovered, setHovered] = useState<MapCard | null>(null);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [raised, setRaised] = useState(false);
-  const [spin, setSpin] = useState(false);
+  const [spin, setSpin] = useState(() => readStored(DRAG_MODE_KEY) === "rotate");
   const [view, setView] = useState<GalaxyViewState>({
     canGoBack: false,
     follow: "off",
@@ -59,7 +62,7 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
     let scene: GalaxyScene;
     let previous: GalaxyViewState | undefined;
     try {
-      scene = createGalaxyScene(canvas, overlay, {
+      scene = createGalaxyScene(canvas, overlay, latest.current.points, {
         onUnavailable,
         onNavigate: hidePreview,
         onView: (next) => {
@@ -272,6 +275,7 @@ export function LibraryMapGalaxy(props: MapSurfaceProps & { onUnavailable: () =>
                 onClick={() => {
                   sceneRef.current?.interrupt();
                   setSpin(rotate);
+                  writeStored(DRAG_MODE_KEY, rotate ? "rotate" : "pan");
                 }}
               >
                 <Icon size={16} />

@@ -467,6 +467,8 @@ export const en = {
   "queue.finishEditing": "Done",
   "queue.moveUp": "Move up",
   "queue.moveDown": "Move down",
+  "queue.skipTo": "Skip queue to this track",
+  "queue.skippedTo": "Removed all tracks before “{title}” from the queue.",
   "queue.label": "Playback queue",
   "queue.close": "Close the queue",
   "queue.empty": "The queue is empty.",

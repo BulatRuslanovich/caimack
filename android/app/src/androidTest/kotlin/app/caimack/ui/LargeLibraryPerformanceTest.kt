@@ -126,7 +126,7 @@ class LargeLibraryPerformanceTest {
             }
         }
         val grid = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
-        measure("folderScroll") { i -> grid.performScrollToIndex(2 + i * 20) }
+        measure("folderScroll") { i -> grid.performScrollToIndex(1 + i * 20) }
         compose.onNodeWithText("Folder 380").assertIsDisplayed()
     }
 }

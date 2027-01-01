@@ -58,7 +58,7 @@ export function NavLink({
       {entry.href === "/search" && (
         <kbd
           aria-hidden="true"
-          className="sidebar-label rounded-sm border border-border-strong px-1.5 text-xs"
+          className="sidebar-label inline-grid size-5 place-items-center rounded-sm border border-border-strong font-sans text-xs leading-none"
         >
           /
         </kbd>

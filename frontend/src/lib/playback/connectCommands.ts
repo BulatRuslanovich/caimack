@@ -89,6 +89,10 @@ export async function applyConnectCommand(
       check(command.index, command.trackId);
       actions.jumpTo(command.index);
       break;
+    case "skipQueueTo":
+      check(command.index, command.trackId);
+      actions.skipQueueTo(command.index);
+      break;
     case "move":
       check(command.from, command.trackId);
       if (!state.queue[command.to]) throw new Error("The playback queue changed.");

@@ -4,7 +4,7 @@
 
 import { ChevronRightIcon } from "lucide-react";
 import type { Route } from "next";
-import Link from "next/link";
+import { PrefetchLink as Link } from "@/components/PrefetchLink";
 import { useId } from "react";
 import { cn } from "@/lib/cn";
 import { formatArtists, formatDuration } from "@/lib/format";
@@ -71,6 +71,32 @@ export function DailyMix<T extends string>({
     .filter(Boolean)
     .join(" · ");
 
+  const heading = (
+    <>
+      <div className="daily-mix-mosaic" aria-hidden="true">
+        {collage.length === 4 ? (
+          collage.map((track) => <TrackCover key={track.id} track={track} />)
+        ) : (
+          <TrackCover track={lead} />
+        )}
+      </div>
+      <div className="min-w-0">
+        <h2 id={headingId} className="font-semibold">
+          {title}
+        </h2>
+        <div className="daily-mix-meta">
+          <span>{size}</span>
+          {href && (
+            <span className="daily-mix-link">
+              {t("action.seeAll")}
+              <ChevronRightIcon size={14} aria-hidden="true" />
+            </span>
+          )}
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <section
       className="daily-mix"
@@ -78,27 +104,13 @@ export function DailyMix<T extends string>({
       aria-describedby={artistDescriptionId}
     >
       <div className="daily-mix-header">
-        <div className="daily-mix-mosaic" aria-hidden="true">
-          {collage.length === 4 ? (
-            collage.map((track) => <TrackCover key={track.id} track={track} />)
-          ) : (
-            <TrackCover track={lead} />
-          )}
-        </div>
-        <div className="min-w-0">
-          <h2 id={headingId} className="font-semibold">
-            {title}
-          </h2>
-          <div className="daily-mix-meta">
-            <span>{size}</span>
-            {href && (
-              <Link href={href} className="daily-mix-link">
-                {t("action.seeAll")}
-                <ChevronRightIcon size={14} aria-hidden="true" />
-              </Link>
-            )}
-          </div>
-        </div>
+        {href ? (
+          <Link href={href} className="daily-mix-heading" aria-labelledby={headingId}>
+            {heading}
+          </Link>
+        ) : (
+          <div className="daily-mix-heading">{heading}</div>
+        )}
         <PlayAllButton tracks={tracks} name={title} />
       </div>
       <p id={artistDescriptionId} className="sr-only">

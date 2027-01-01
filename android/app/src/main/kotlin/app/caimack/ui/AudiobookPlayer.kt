@@ -81,7 +81,7 @@ internal fun AudiobookFullPlayer(
     onClose: () -> Unit,
 ) {
     val libraryPalette = LocalPalette.current
-    CaimackTheme(dark = true, palette = PlayerPalette) {
+    PlayerTheme {
         BookPlayerContent(book, playback, cover, libraryPalette, onOpenBook, onClose)
     }
 }
@@ -109,35 +109,38 @@ private fun BookPlayerContent(
     var sleepSheet by remember(book.id, playback.remote) { mutableStateOf(false) }
     val sleepTimer by player.sleepTimer.state.collectAsStateWithLifecycle()
 
-    if (sleepSheet) SleepSheet(audiobook = true) { sleepSheet = false }
+    if (sleepSheet) PlayerOverlay {
+        SleepSheet(audiobook = true) { sleepSheet = false }
+    }
 
     FullPlayerLayout(
-        panelOpen = chapters,
+        panel = if (chapters) PlayerPanel.Details else PlayerPanel.Artwork,
         onBack = { if (chapters) chapters = false else onClose() },
         header = {
             PlayerHeader(stringResource(R.string.player_now_playing), onClose) {
                 Box {
                     IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { options = true }
-                    DropdownMenu(options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.audiobook_open_book)) },
-                            leadingIcon = { Icon(Lucide.LibraryBig, null) },
-                            onClick = { options = false; onOpenBook() },
-                        )
+                    PlayerOverlay {
+                        DropdownMenu(options, onDismissRequest = { options = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.audiobook_open_book)) },
+                                leadingIcon = { Icon(Lucide.LibraryBig, null) },
+                                onClick = { options = false; onOpenBook() },
+                            )
+                        }
                     }
                 }
             }
         },
-        artwork = { modifier, inset -> BookPlayerCover(artwork, modifier.padding(horizontal = inset)) },
         background = { PlayerBackdropFill(surface, it.testTag("player-backdrop")) },
-        stage = { modifier ->
-            if (chapters) {
+        stage = { modifier, visible, inset ->
+            if (visible == PlayerPanel.Details) {
                 BookChapterQueue(book, index, playback.playing, modifier) { chapterId -> player.play(book, chapterId) }
             } else {
-                BookPlayerCover(artwork, modifier)
+                BookPlayerCover(artwork, modifier.padding(horizontal = inset))
             }
         },
-        controls = { modifier ->
+        details = { modifier, _ ->
             Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -164,46 +167,48 @@ private fun BookPlayerContent(
                         Text(bookTime(duration), style = Type.tiny, color = palette.muted)
                     }
                 }
-                PlayerTransport(
-                    playing = playback.playing || playback.buffering,
-                    buffering = playback.buffering,
-                    toggle = { player.toggle(book) },
-                    leading = {
-                        IconAction(Lucide.History, stringResource(R.string.audiobook_back_time)) {
-                            haptic(PlayerHaptic.Skip)
-                            player.skipTime(false)
-                        }
-                    },
-                    previous = {
-                        IconAction(Lucide.SkipBack, stringResource(R.string.audiobook_previous_chapter), size = 26, enabled = index > 0) {
-                            haptic(PlayerHaptic.Skip)
-                            player.skipChapter(false)
-                        }
-                    },
-                    next = {
-                        IconAction(Lucide.SkipForward, stringResource(R.string.audiobook_next_chapter), size = 26,
-                            enabled = index in 0 until book.chapters.lastIndex) {
-                            haptic(PlayerHaptic.Skip)
-                            player.skipChapter(true)
-                        }
-                    },
-                    trailing = {
-                        IconAction(Lucide.SkipTimeForward, stringResource(R.string.audiobook_forward_time)) {
-                            haptic(PlayerHaptic.Skip)
-                            player.skipTime(true)
-                        }
-                    },
-                )
-                Row(Modifier.fillMaxWidth().testTag("full-player-footer"), verticalAlignment = Alignment.CenterVertically) {
-                    PlaybackDevicesButton(Modifier.weight(1f), audiobook = true)
-                    if (!playback.remote) {
-                        IconAction(Lucide.Moon, sleepTimerLabel(sleepTimer, audiobook = true),
-                            tint = if (sleepTimer != null) palette.primary else palette.muted) { sleepSheet = true }
+            }
+        },
+        controls = {
+            PlayerTransport(
+                playing = playback.playing || playback.buffering,
+                buffering = playback.buffering,
+                toggle = { player.toggle(book) },
+                leading = {
+                    IconAction(Lucide.History, stringResource(R.string.audiobook_back_time)) {
+                        haptic(PlayerHaptic.Skip)
+                        player.skipTime(false)
                     }
-                    Box(Modifier.semantics { selected = chapters }) {
-                        IconAction(Lucide.ListVideo, stringResource(R.string.audiobook_chapters),
-                            tint = if (chapters) palette.primary else palette.muted) { chapters = !chapters }
+                },
+                previous = {
+                    IconAction(Lucide.SkipBack, stringResource(R.string.audiobook_previous_chapter), size = 26, enabled = index > 0) {
+                        haptic(PlayerHaptic.Skip)
+                        player.skipChapter(false)
                     }
+                },
+                next = {
+                    IconAction(Lucide.SkipForward, stringResource(R.string.audiobook_next_chapter), size = 26,
+                        enabled = index in 0 until book.chapters.lastIndex) {
+                        haptic(PlayerHaptic.Skip)
+                        player.skipChapter(true)
+                    }
+                },
+                trailing = {
+                    IconAction(Lucide.SkipTimeForward, stringResource(R.string.audiobook_forward_time)) {
+                        haptic(PlayerHaptic.Skip)
+                        player.skipTime(true)
+                    }
+                },
+            )
+            Row(Modifier.fillMaxWidth().testTag("full-player-footer"), verticalAlignment = Alignment.CenterVertically) {
+                PlaybackDevicesButton(Modifier.weight(1f), audiobook = true)
+                if (!playback.remote) {
+                    IconAction(Lucide.Moon, sleepTimerLabel(sleepTimer, audiobook = true),
+                        tint = if (sleepTimer != null) palette.primary else palette.muted) { sleepSheet = true }
+                }
+                Box(Modifier.semantics { selected = chapters }) {
+                    IconAction(Lucide.ListVideo, stringResource(R.string.audiobook_chapters),
+                        tint = if (chapters) palette.primary else palette.muted) { chapters = !chapters }
                 }
             }
         },

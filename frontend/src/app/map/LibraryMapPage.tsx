@@ -16,7 +16,7 @@ import {
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { MAX_SELECTION_PLAY, closestToCentre, median, soundPath } from "@/lib/libraryMap";
-import { defaultMapProjection } from "@/lib/mapProjection";
+import { initialMapMode, saveMapProjection } from "@/lib/mapProjection";
 import { queries } from "@/lib/queries";
 import { readStored, writeStored } from "@/lib/storage";
 import { useToast } from "@/lib/useToast";
@@ -61,6 +61,7 @@ const GENRE_CHOICES = 16;
 const ROUTE_AHEAD = 6;
 const ROUTE_BEHIND = 3;
 const LAYERS_KEY = "music-streaming.map-layers";
+const GENRE_KEY = "music-streaming.map-genre";
 type GalaxySurface = ComponentType<MapSurfaceProps & { onUnavailable: () => void }>;
 
 function useMapLayers(): [ReadonlySet<MapLayer>, (layer: MapLayer) => void] {
@@ -87,8 +88,7 @@ export function LibraryMapPage({ Galaxy }: { Galaxy?: GalaxySurface }) {
   useEffect(() => {
     if (!Galaxy) return;
     const frame = requestAnimationFrame(() => {
-      const projection = defaultMapProjection();
-      setMode({ projection, canUse3d: projection === "3d" });
+      setMode(initialMapMode());
     });
     return () => cancelAnimationFrame(frame);
   }, [Galaxy]);
@@ -122,7 +122,11 @@ export function LibraryMapPage({ Galaxy }: { Galaxy?: GalaxySurface }) {
               onUnavailable={fallback}
               onSwitchProjection={
                 mode.canUse3d
-                  ? () => setMode({ projection: projection === "3d" ? "2d" : "3d", canUse3d: true })
+                  ? () => {
+                      const next = projection === "3d" ? "2d" : "3d";
+                      saveMapProjection(next);
+                      setMode({ projection: next, canUse3d: true });
+                    }
                   : undefined
               }
             />
@@ -162,7 +166,7 @@ function MapExplorer({
   const { playQueue, playTrack, startRadio, toggleShuffle } = usePlayerActions();
   const controller = useRef<MapController>(null);
 
-  const [genre, setGenre] = useState<string | null>(null);
+  const [chosenGenre, setGenre] = useState(() => readStored(GENRE_KEY));
   const [selecting, setSelecting] = useState(false);
   const [selectionIds, setSelectionIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -210,6 +214,7 @@ function MapExplorer({
       .map(([name]) => name);
   }, [points]);
 
+  const genre = chosenGenre && genres.includes(chosenGenre) ? chosenGenre : null;
   const genreLabel = useMemo<MapLabel | null>(() => {
     if (!genre) return null;
     const members = points.filter((point) => point.genre === genre);
@@ -325,7 +330,11 @@ function MapExplorer({
         <div className="map-filters">
           <Select
             value={genre ?? ALL_GENRES}
-            onValueChange={(value) => setGenre(value === ALL_GENRES ? null : value)}
+            onValueChange={(value) => {
+              const next = value === ALL_GENRES ? null : value;
+              setGenre(next);
+              writeStored(GENRE_KEY, next);
+            }}
           >
             <SelectTrigger
               aria-label={t("map.genre")}

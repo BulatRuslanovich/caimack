@@ -7,9 +7,10 @@ import type { Route } from "next";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { Activity, Suspense, useMemo, useState } from "react";
+import { Activity, Suspense, useLayoutEffect, useMemo, useState } from "react";
 import { isSearchable, prefetchSearchCategory, queries } from "@/lib/queries";
 import { rememberSearch } from "@/lib/recentSearches";
+import { scrollContentToTop } from "@/lib/scroll";
 import { isCatalogTab, type CatalogTab } from "@/lib/searchNavigation";
 import { AlbumCard, ArtistCard } from "@/components/MediaCard";
 import { PageHeader, Section } from "@/components/PageHeader";
@@ -68,6 +69,7 @@ function SearchView() {
   const tabParam = params.get("tab");
   const tab =
     isCatalogTab(tabParam) && (tabParam !== "audiobooks" || audiobooksEnabled) ? tabParam : null;
+  useLayoutEffect(scrollContentToTop, [tab]);
   const music = useMusicSearch(query, tab);
   const { musicLink, playlistLink, linkImport, unified } = music;
   const [visited, setVisited] = useState<CatalogTab[]>([]);

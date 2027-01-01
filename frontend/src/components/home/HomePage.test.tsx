@@ -12,6 +12,11 @@ import { HomePage } from "./HomePage";
 const catalog = vi.hoisted(() => ({ books: [] as Audiobook[] }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAdmin: false }) }));
 vi.mock("@/contexts/I18nContext", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/contexts/PlayerContext", () => ({
+  useNowPlaying: () => ({ currentTrackId: null, isPlaying: false }),
+  useQueueView: () => ({ queue: [] }),
+  usePlayerActions: () => ({}),
+}));
 vi.mock("@/contexts/AudiobookContext", () => ({
   useAudiobooks: () => ({
     books: catalog.books,
@@ -175,6 +180,26 @@ it("keeps the last audiobook available without a music feed and hides the card w
   expect(render([block("newArrivals")], [book("unplayed-book")])).not.toContain(
     'href="/audiobooks/',
   );
+});
+
+it("links the daily mix artwork and title, leaving playback outside the link", () => {
+  const markup = render(
+    [
+      {
+        ...block("dailyMix"),
+        zone: "Lead",
+        layout: "Hero",
+        tracks: [{ id: "song", title: "Song", artistName: "Artist", durationSeconds: 60 } as Track],
+      },
+    ],
+    [],
+  );
+  const heading = markup.match(/<a [^>]*href="\/mixes\/daily"[^>]*>(.*?)<\/a>/)?.[1];
+  expect(heading).toContain("daily-mix-mosaic");
+  expect(heading).toContain("home.dailyMix");
+  expect(heading).toContain("action.seeAll");
+  expect(heading).not.toContain("<button");
+  expect(markup).toContain('aria-label="action.playNamed"');
 });
 
 it("replaces the weekly chart with popular tracks, albums and artists", () => {

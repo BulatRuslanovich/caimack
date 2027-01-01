@@ -15,7 +15,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -59,8 +70,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +88,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -109,6 +119,7 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -128,12 +139,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
-private enum class Panel { None, Lyrics, Queue }
+// Details shows lyrics for music and chapters for audiobooks.
+internal enum class PlayerPanel { Artwork, Details, Queue }
+private val PlayerSwipeThreshold = 72.dp
+private const val QueueTransitionMs = 300
+private val QueueEasing = CubicBezierEasing(0.42f, 0f, 0.28f, 1f)
+private fun <T> queueTween() = tween<T>(QueueTransitionMs, easing = QueueEasing)
 private val PlayerHeaderHeight = 48.dp
 
 @Composable
 fun FullPlayer(state: PlayerState, onClose: () -> Unit) {
-    CaimackTheme(dark = true, palette = PlayerPalette) {
+    PlayerTheme {
         FullPlayerContent(state, onClose)
     }
 }
@@ -146,12 +162,10 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     val player = container.player
     val track = state.current ?: return
     val scene = rememberPlayerScene(state)
-    var panel by rememberSaveable { mutableStateOf(Panel.None) }
+    var panel by rememberSaveable { mutableStateOf(PlayerPanel.Artwork) }
     var actions by remember { mutableStateOf(false) }
     var sleeping by remember { mutableStateOf(false) }
-    var options by remember { mutableStateOf(false) }
     var playlistsFor by remember { mutableStateOf<Track?>(null) }
-    val sleepTimer = displayedSleepTimer()
     container.favorites.state.collectAsState().value
     val liked = container.favorites.isFavorite(track)
     val radio = displayedRadio()
@@ -188,39 +202,43 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
         }
     }
 
-    if (actions) TrackSheet(track, positionMs = player.position, downloadedOnly = radio.downloadedOnly) { actions = false }
-    playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
-    if (sleeping) SleepSheet { sleeping = false }
+    if (actions || playlistsFor != null || sleeping) PlayerOverlay {
+        if (actions) TrackSheet(track, positionMs = player.position, downloadedOnly = radio.downloadedOnly) { actions = false }
+        playlistsFor?.let { PlaylistMembershipSheet(it) { playlistsFor = null } }
+        if (sleeping) SleepSheet { sleeping = false }
+    }
     var scrub by remember { mutableStateOf<Long?>(null) }
-    val live = if (panel != Panel.Queue) positionState(state) else null
     val duration = state.durationMs.takeIf { it > 0 } ?: (track.durationSeconds * 1000L)
 
-    val stage: @Composable (Modifier) -> Unit = { modifier ->
-        Box(modifier) {
-            when (panel) {
-                Panel.None -> PlayerArtwork(scene, { scrub = it }, Modifier.fillMaxSize())
-                Panel.Lyrics -> LyricsPanel(track, if (state.playing) player.position else live?.value ?: player.position, state.playing, duration, state.clipStartMs)
-                Panel.Queue -> QueuePanel(state, undoable)
+    val stage: @Composable (Modifier, PlayerPanel, Dp) -> Unit = { modifier, visible, inset ->
+        when (visible) {
+            PlayerPanel.Artwork -> PlayerArtwork(scene, { scrub = it }, modifier, inset)
+            PlayerPanel.Details -> Box(modifier) {
+                LyricsPanel(track, if (state.playing) player.position else positionState(state).value,
+                    state.playing, duration, state.clipStartMs)
+            }
+            PlayerPanel.Queue -> Box(modifier) {
+                QueuePanel(state, undoable)
             }
         }
     }
 
-    val controls: @Composable (Modifier) -> Unit = { modifier ->
+    val details: @Composable (Modifier, PlayerPanel) -> Unit = { modifier, visible ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (panel != Panel.None) {
+                if (visible != PlayerPanel.Artwork) {
                     Cover(trackCover(track), track.albumTitle ?: track.title, Modifier.padding(end = 12.dp).size(46.dp), thumbnail = true)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (panel == Panel.None) {
+                    if (visible == PlayerPanel.Artwork) {
                         Text(track.title, style = displayStyle(track.title))
                     } else {
                         Text(track.title, style = Type.track, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(artistsOf(track), style = Type.body, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (panel == Panel.None) note?.let { RadioNoteLine(it) }
+                    if (visible == PlayerPanel.Artwork) note?.let { RadioNoteLine(it) }
                     val delivery by container.playbackDelivery.collectAsStateWithLifecycle()
-                    delivery?.takeIf { it.trackId == track.id && panel == Panel.None }?.let { stream ->
+                    delivery?.takeIf { it.trackId == track.id && visible == PlayerPanel.Artwork }?.let { stream ->
                         val label = when {
                             !stream.adaptive -> stringResource(R.string.player_delivery_original)
                             stream.bitrateKbps != null -> stringResource(R.string.player_delivery_aac, stream.bitrateKbps)
@@ -243,77 +261,70 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
                 ) { haptic(PlayerHaptic.Favorite); container.favorites.toggle(track) }
                 IconAction(Lucide.Plus, stringResource(R.string.playlist_memberships)) { playlistsFor = track }
             }
-            if (live != null) PlayerProgress(live, scrub, duration, peaks, player::seekTo)
+            if (visible != PlayerPanel.Queue) PlayerProgress(positionState(state), scrub, duration, peaks, player::seekTo)
             if (state.failed) Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.TextButton(onClick = player::resume) {
                     Text(stringResource(R.string.action_try_again))
                 }
                 if (state.playRequested) IconAction(Lucide.Pause, stringResource(R.string.action_pause)) { player.pause() }
             }
-            PlayerTransport(
-                playing = state.playing,
-                buffering = state.buffering,
-                toggle = player::toggle,
-                leading = {
-                    PlayerModeButton(Lucide.Shuffle, stringResource(R.string.player_shuffle), state.shuffle,
-                        stringResource(if (state.shuffle) R.string.player_shuffle_on else R.string.player_shuffle_off)) {
-                        haptic(PlayerHaptic.Button)
-                        player.toggleShuffle()
-                    }
-                },
-                previous = {
-                    IconAction(Lucide.SkipBack, stringResource(R.string.player_previous), size = 26) {
-                        haptic(PlayerHaptic.Skip)
-                        player.previous()
-                    }
-                },
-                next = {
-                    IconAction(Lucide.SkipForward, stringResource(R.string.player_next), size = 26) {
-                        haptic(PlayerHaptic.Skip)
-                        player.next()
-                    }
-                },
-                trailing = {
-                    PlayerModeButton(
-                        if (state.repeat == Player.REPEAT_MODE_ONE) Lucide.Repeat1 else Lucide.Repeat,
-                        stringResource(R.string.player_repeat),
-                        active = state.repeat != Player.REPEAT_MODE_OFF,
-                        mode = stringResource(when (state.repeat) {
-                            Player.REPEAT_MODE_ONE -> R.string.player_repeat_one
-                            Player.REPEAT_MODE_ALL -> R.string.player_repeat_all
-                            else -> R.string.player_repeat_off
-                        }),
-                    ) {
-                        haptic(PlayerHaptic.Button)
-                        player.cycleRepeat()
-                    }
-                },
-            )
-            if (panel == Panel.None) state.next?.takeIf { it.id != track.id }?.let { next ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.row)
-                        .clickable(role = Role.Button) { panel = Panel.Queue }
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Lucide.CornerDownRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
-                    Text(stringResource(R.string.queue_up_next), style = Type.tiny, color = palette.muted)
-                    Text("${next.title} · ${artistsOf(next)}", style = Type.small, modifier = Modifier.weight(1f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Lucide.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+        }
+    }
+
+    val controls: @Composable () -> Unit = {
+        PlayerTransport(
+            playing = state.playing,
+            buffering = state.buffering,
+            toggle = player::toggle,
+            leading = {
+                PlayerModeButton(Lucide.Shuffle, stringResource(R.string.player_shuffle), state.shuffle,
+                    stringResource(if (state.shuffle) R.string.player_shuffle_on else R.string.player_shuffle_off)) {
+                    haptic(PlayerHaptic.Button)
+                    player.toggleShuffle()
                 }
+            },
+            previous = {
+                IconAction(Lucide.SkipBack, stringResource(R.string.player_previous), size = 26) {
+                    haptic(PlayerHaptic.Skip)
+                    player.previous()
+                }
+            },
+            next = {
+                IconAction(Lucide.SkipForward, stringResource(R.string.player_next), size = 26) {
+                    haptic(PlayerHaptic.Skip)
+                    player.next()
+                }
+            },
+            trailing = {
+                PlayerModeButton(
+                    if (state.repeat == Player.REPEAT_MODE_ONE) Lucide.Repeat1 else Lucide.Repeat,
+                    stringResource(R.string.player_repeat),
+                    active = state.repeat != Player.REPEAT_MODE_OFF,
+                    mode = stringResource(when (state.repeat) {
+                        Player.REPEAT_MODE_ONE -> R.string.player_repeat_one
+                        Player.REPEAT_MODE_ALL -> R.string.player_repeat_all
+                        else -> R.string.player_repeat_off
+                    }),
+                ) {
+                    haptic(PlayerHaptic.Button)
+                    player.cycleRepeat()
+                }
+            },
+        )
+        Column {
+            state.next?.takeIf { it.id != track.id }?.let { next ->
+                UpNext(next, visible = panel == PlayerPanel.Artwork) { panel = PlayerPanel.Queue }
             }
             BoxWithConstraints(Modifier.fillMaxWidth().testTag("full-player-footer")) {
                 val labels = maxWidth >= 360.dp * LocalDensity.current.fontScale
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     PlaybackDevicesButton(Modifier.weight(1f))
-                    PanelButton(Lucide.MicVocal, stringResource(R.string.lyrics_title), panel == Panel.Lyrics, labels) {
-                        panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics
+                    PanelButton(Lucide.MicVocal, stringResource(R.string.lyrics_title), panel == PlayerPanel.Details, labels) {
+                        panel = if (panel == PlayerPanel.Details) PlayerPanel.Artwork else PlayerPanel.Details
                     }
-                    PanelButton(Lucide.ListVideo, stringResource(R.string.queue_title), panel == Panel.Queue, labels) {
-                        panel = if (panel == Panel.Queue) Panel.None else Panel.Queue
+                    PanelButton(Lucide.ListVideo, stringResource(R.string.queue_title), panel == PlayerPanel.Queue, labels) {
+                        panel = if (panel == PlayerPanel.Queue) PlayerPanel.Artwork else PlayerPanel.Queue
                     }
                 }
             }
@@ -321,29 +332,55 @@ private fun FullPlayerContent(state: PlayerState, onClose: () -> Unit) {
     }
 
     FullPlayerLayout(
-        panelOpen = panel != Panel.None,
-        onBack = { if (panel != Panel.None) panel = Panel.None else onClose() },
+        panel = panel,
+        onBack = { if (panel != PlayerPanel.Artwork) panel = PlayerPanel.Artwork else onClose() },
+        onSwipeUp = { panel = PlayerPanel.Queue },
         header = {
-            MusicPlayerHeader(state.collection, track, radio.downloadedOnly, onClose) {
-                Box {
-                    IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { options = true }
-                    DropdownMenu(options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.menu_more)) }, onClick = { options = false; actions = true })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.sleep_title)) }, leadingIcon = { Icon(Lucide.Moon, null, tint = if (sleepTimer != null) palette.primary else palette.muted) }, onClick = { options = false; sleeping = true })
-                    }
+            MusicPlayerHeader(state.collection, track, radio.downloadedOnly, onClose, onSleepTimer = { sleeping = true }) {
+                IconAction(Lucide.EllipsisVertical, stringResource(R.string.menu_more)) { actions = true }
+            }
+        },
+        background = { PlayerSceneBackground(scene, it) },
+        stage = stage,
+        details = details,
+        controls = controls,
+        overlay = { modifier ->
+            PlayerOverlay {
+                val colors = LocalPalette.current
+                SnackbarHost(snackbar, modifier) { data ->
+                    Snackbar(data, containerColor = colors.popover, contentColor = colors.foreground, actionColor = colors.primary)
                 }
             }
         },
-        artwork = { modifier, inset -> PlayerArtwork(scene, { scrub = it }, modifier, inset) },
-        background = { PlayerSceneBackground(scene, it) },
-        stage = stage,
-        controls = controls,
-        overlay = { modifier ->
-            SnackbarHost(snackbar, modifier) { data ->
-                Snackbar(data, containerColor = palette.popover, contentColor = palette.foreground, actionColor = palette.primary)
-            }
-        },
     )
+}
+
+@Composable
+private fun UpNext(next: Track, visible: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val motion = playerMotionEnabled()
+    // Keep the footer anchored. The transport follows the height of this row
+    // while the queue slides in, without a second copy of the controls.
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (motion) expandVertically(queueTween(), expandFrom = Alignment.Bottom) +
+            fadeIn(queueTween()) else EnterTransition.None,
+        exit = if (motion) shrinkVertically(queueTween(), shrinkTowards = Alignment.Bottom) +
+            fadeOut(tween(QueueTransitionMs / 2)) else ExitTransition.None,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp).heightIn(min = 48.dp).clip(Radius.row)
+                .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Lucide.CornerDownRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+            Text(stringResource(R.string.queue_up_next), style = Type.tiny, color = palette.muted)
+            Text("${next.title} · ${artistsOf(next)}", style = Type.small, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Lucide.ChevronRight, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+        }
+    }
 }
 
 @Composable
@@ -370,6 +407,7 @@ private fun MusicPlayerHeader(
     track: Track,
     downloadedOnly: Boolean,
     onClose: () -> Unit,
+    onSleepTimer: () -> Unit,
     options: @Composable () -> Unit,
 ) {
     val api = catalogApi()
@@ -410,6 +448,7 @@ private fun MusicPlayerHeader(
         } else stringResource(R.string.player_now_playing),
         onClose = onClose,
         onTitleClick = if (route != null && title != null) ({ navigate(route) }) else null,
+        onSleepTimer = onSleepTimer,
         options = options,
     )
 }
@@ -419,11 +458,14 @@ internal fun PlayerHeader(
     title: String,
     onClose: () -> Unit,
     onTitleClick: (() -> Unit)? = null,
+    onSleepTimer: (() -> Unit)? = null,
     options: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
     Row(Modifier.fillMaxWidth().testTag("full-player-header"), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Lucide.ChevronDown, stringResource(R.string.player_close_full), onClick = onClose)
+        // Balance the extra action so the title stays centered over the cover.
+        if (onSleepTimer != null) Spacer(Modifier.size(48.dp))
         val action = if (onTitleClick != null) {
             Modifier.clip(Radius.panel).clickable(role = Role.Button, onClick = onTitleClick)
         } else Modifier
@@ -432,7 +474,12 @@ internal fun PlayerHeader(
             contentAlignment = Alignment.Center,
         ) {
             Text(title, style = Type.small, color = if (onTitleClick != null) palette.foreground else palette.muted,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (onSleepTimer != null) {
+            val timer = displayedSleepTimer()
+            PlayerModeButton(Lucide.Moon, stringResource(R.string.sleep_title), timer != null,
+                sleepTimerLabel(timer, audiobook = false), onClick = onSleepTimer)
         }
         options()
     }
@@ -475,14 +522,15 @@ internal fun PlayerTransport(
 
 @Composable
 internal fun FullPlayerLayout(
-    panelOpen: Boolean,
+    panel: PlayerPanel,
     onBack: () -> Unit,
     header: @Composable () -> Unit,
-    artwork: @Composable (Modifier, Dp) -> Unit,
     background: @Composable (Modifier) -> Unit,
-    stage: @Composable (Modifier) -> Unit,
-    controls: @Composable (Modifier) -> Unit,
+    stage: @Composable (Modifier, PlayerPanel, Dp) -> Unit,
+    details: @Composable (Modifier, PlayerPanel) -> Unit,
+    controls: @Composable () -> Unit,
     overlay: @Composable (Modifier) -> Unit = {},
+    onSwipeUp: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     BackHandler { onBack() }
@@ -493,49 +541,44 @@ internal fun FullPlayerLayout(
         onDispose { view.keepScreenOn = false }
     }
 
+    val scope = rememberCoroutineScope()
+    val pull = remember(scope) { PagePull(scope) }.takeIf { onSwipeUp != null && playerMotionEnabled() }
     Surface(Modifier.fillMaxSize(), color = palette.background, contentColor = palette.foreground) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val queueSwipe = when {
+            panel == PlayerPanel.Queue -> Modifier.playerSwipes(pull, onUp = null, onDown = onBack)
+            panel == PlayerPanel.Artwork && onSwipeUp != null -> Modifier.playerSwipes(pull, onUp = onSwipeUp)
+            else -> Modifier
+        }
+        val page = if (panel == PlayerPanel.Queue) Modifier.queuePullDown(pull, onBack) else Modifier
+        val pageMotion = page.clipToBounds().graphicsLayer { translationY = pull?.offset ?: 0f }
+        BoxWithConstraints(Modifier.fillMaxSize().then(queueSwipe)) {
             val portrait = maxWidth <= maxHeight
             background(Modifier.matchParentSize())
             NewYearPlayerFrost(Modifier.matchParentSize())
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)) {
+                // Both rows stay mounted while the content above them slides.
+                val controlsModifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    .heightIn(max = ((maxHeight - PlayerHeaderHeight) * 0.8f).coerceAtLeast(0.dp))
+                    .testTag("full-player-controls-region").scrollPlayerControls()
                 if (!portrait) {
                     Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        stage(Modifier.weight(1f).fillMaxHeight())
+                        PlayerPanelTransition(panel, Modifier.weight(1f).fillMaxHeight().then(pageMotion)) { visible ->
+                            stage(Modifier.fillMaxSize(), visible, 0.dp)
+                        }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             header()
-                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                Spacer(Modifier.height(16.dp))
-                                controls(Modifier)
-                            }
-                        }
-                    }
-                } else if (!panelOpen) {
-                    // Reserve room for two title lines. Taller controls can use
-                    // space from the artwork before they need to scroll.
-                    val baselineTextHeight = with(LocalDensity.current) {
-                        Type.display.lineHeight.toDp() * 2 + Type.body.lineHeight.toDp() + Type.tiny.lineHeight.toDp() * 2
-                    }
-                    val baselineControlsHeight = baselineTextHeight + 48.dp + 68.dp + 48.dp + 24.dp
-                    val maxControlsHeight = (maxHeight - PlayerHeaderHeight).coerceAtLeast(0.dp) * 0.78f
-                    Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.padding(horizontal = 20.dp)) { header() }
-                        artwork(Modifier.weight(1f).fillMaxWidth().collapsePlayer(onBack), 20.dp)
-                        Box(
-                            Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                                .heightIn(min = baselineControlsHeight.coerceAtMost(maxControlsHeight), max = maxControlsHeight)
-                                .testTag("full-player-controls-region").verticalScroll(rememberScrollState()),
-                            propagateMinConstraints = true,
-                        ) {
-                            controls(Modifier.fillMaxWidth())
+                            details(Modifier.weight(1f).fillMaxWidth().scrollPlayerControls(), panel)
+                            Column(controlsModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) { controls() }
                         }
                     }
                 } else {
-                    val controlsLimit = (maxHeight - PlayerHeaderHeight).coerceAtLeast(0.dp) * 0.62f
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        header()
-                        stage(Modifier.weight(1f).fillMaxWidth())
-                        controls(Modifier.heightIn(max = controlsLimit).verticalScroll(rememberScrollState()))
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.padding(horizontal = 20.dp)) { header() }
+                        PlayerPanelTransition(panel, Modifier.weight(1f).fillMaxWidth().then(pageMotion)) { visible ->
+                            PortraitPlayerPage(visible, pull, onSwipeUp, onBack, stage, details)
+                        }
+                        Column(Modifier.padding(horizontal = 20.dp).then(controlsModifier),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) { controls() }
                     }
                 }
             }
@@ -544,19 +587,136 @@ internal fun FullPlayerLayout(
     }
 }
 
-// Only the artwork handles a downward dismissal. Queue and lyric
-// scrolling, horizontal skips and the vinyl scratch gesture keep priority.
 @Composable
-private fun Modifier.collapsePlayer(onBack: () -> Unit): Modifier {
-    val collapse by rememberUpdatedState(onBack)
-    return pointerInput(Unit) {
+private fun PortraitPlayerPage(
+    visible: PlayerPanel,
+    pull: PagePull?,
+    onSwipeUp: (() -> Unit)?,
+    onBack: () -> Unit,
+    stage: @Composable (Modifier, PlayerPanel, Dp) -> Unit,
+    details: @Composable (Modifier, PlayerPanel) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val showArtwork = visible == PlayerPanel.Artwork
+        val maxDetails = maxHeight * if (showArtwork) 0.72f else 0.5f
+        // Reserve room for two title lines without moving the artwork on short titles.
+        val minDetails = if (showArtwork) with(LocalDensity.current) {
+            Type.display.lineHeight.toDp() * 2 + Type.body.lineHeight.toDp() +
+                Type.tiny.lineHeight.toDp() * 2 + 64.dp
+        } else 0.dp
+        Column(Modifier.fillMaxSize()) {
+            val space = Modifier.weight(1f).fillMaxWidth()
+            if (showArtwork) {
+                stage(space.playerSwipes(pull, onUp = onSwipeUp, onDown = onBack), visible, 20.dp)
+            } else {
+                stage(space.padding(horizontal = 20.dp), visible, 0.dp)
+            }
+            details(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    .heightIn(min = minDetails.coerceAtMost(maxDetails), max = maxDetails)
+                    .scrollPlayerControls(),
+                visible,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerPanelTransition(panel: PlayerPanel, modifier: Modifier, content: @Composable (PlayerPanel) -> Unit) {
+    val motion = playerMotionEnabled()
+    AnimatedContent(
+        targetState = panel,
+        modifier = modifier,
+        transitionSpec = {
+            if (motion && (targetState == PlayerPanel.Queue || initialState == PlayerPanel.Queue)) {
+                val direction = if (targetState == PlayerPanel.Queue) SlideDirection.Up else SlideDirection.Down
+                slideIntoContainer(direction, queueTween()) togetherWith
+                    slideOutOfContainer(direction, queueTween())
+            } else {
+                EnterTransition.None togetherWith ExitTransition.None
+            }
+        },
+        label = "player panel",
+    ) { visible -> content(visible) }
+}
+
+// The queue list consumes vertical gestures. Only pull past its top edge with
+// a finger to dismiss it, never from a fling or a programmatic scroll.
+@Composable
+private fun Modifier.queuePullDown(pull: PagePull?, onDismiss: () -> Unit): Modifier {
+    val dismiss by rememberUpdatedState(onDismiss)
+    val threshold = with(LocalDensity.current) { PlayerSwipeThreshold.toPx() }
+    val limit = with(LocalDensity.current) { PagePull.Limit.toPx() }
+    return nestedScroll(remember(threshold, pull) {
+        object : NestedScrollConnection {
+            private var distance = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f || distance == 0f) return Offset.Zero
+                // Reverse the pull before scrolling back into the list.
+                val delta = available.y.coerceAtLeast(-distance)
+                distance += delta
+                pull?.move(distance, limit)
+                return Offset(0f, delta)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                if (distance == 0f) pull?.begin()
+                distance += available.y
+                pull?.move(distance, limit)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (distance == 0f) return Velocity.Zero
+                val close = distance > threshold
+                distance = 0f
+                pull?.finish(close)
+                if (!close) return Velocity.Zero
+                dismiss()
+                return Velocity(0f, available.y)
+            }
+        }
+    })
+}
+
+// Leave swipes to the player when all controls fit. Smaller screens still need to scroll.
+@Composable
+private fun Modifier.scrollPlayerControls(): Modifier {
+    val scroll = rememberScrollState()
+    return verticalScroll(scroll, enabled = scroll.maxValue > 0)
+}
+
+// Horizontal skips, scratching and list scrolling take precedence over panel swipes.
+@Composable
+private fun Modifier.playerSwipes(pull: PagePull?, onUp: (() -> Unit)?, onDown: (() -> Unit)? = null): Modifier {
+    val up by rememberUpdatedState(onUp)
+    val down by rememberUpdatedState(onDown)
+    return pointerInput(pull, onUp != null, onDown != null) {
         var distance = 0f
+        val threshold = PlayerSwipeThreshold.toPx()
+        val limit = PagePull.Limit.toPx()
         detectVerticalDragGestures(
-            onDragStart = { distance = 0f },
-            onDragEnd = { if (distance > 72.dp.toPx()) collapse() },
+            onDragStart = {
+                distance = 0f
+                pull?.begin()
+            },
+            onDragCancel = { pull?.finish(false) },
+            onDragEnd = {
+                val action = when {
+                    distance > threshold -> down
+                    distance < -threshold -> up
+                    else -> null
+                }
+                pull?.finish(action != null)
+                action?.invoke()
+            },
         ) { change, delta ->
             change.consume()
             distance += delta
+            // On the artwork a downward drag collapses the entire player.
+            pull?.move(if (up != null) distance.coerceAtMost(0f) else distance.coerceAtLeast(0f), limit)
         }
     }
 }

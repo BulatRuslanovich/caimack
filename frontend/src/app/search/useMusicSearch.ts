@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { CatalogTab } from "@/lib/searchNavigation";
 import { useAuth } from "@/contexts/AuthContext";
-import { isMusicLink, type MusicSearchKind } from "@/integrations/music";
+import { isMusicLink, type MusicSearchKind, type MusicSource } from "@/integrations/music";
 import {
   useExternalMusicSearch,
   useMusicDefaults,
@@ -42,6 +42,27 @@ export function musicSearchMode(
   return { musicLink, playlistLink, workspace, unified, validTerm, loadSources };
 }
 
+export function searchSources(
+  sources: MusicSource[],
+  disabled: string[],
+  filters: Record<string, boolean>,
+  tab: CatalogTab | null,
+  playlistLink: boolean,
+) {
+  // Settings limit the catalog. Only the remaining services can be toggled for this search.
+  const available = sources.filter(({ id }) => !disabled.includes(id));
+  const searchable = available.filter(({ capabilities }) =>
+    tab === "albums" && !playlistLink
+      ? capabilities.albums
+      : tab === "tracks" || playlistLink
+        ? capabilities.tracks
+        : capabilities.tracks || capabilities.albums,
+  );
+  const enabled = (id: string) => !disabled.includes(id) && filters[id] !== false;
+  const selected = searchable.filter(({ id, status }) => status === "ready" && enabled(id));
+  return { available, searchable, enabled, selected };
+}
+
 export function useMusicSearch(query: string, tab: CatalogTab | null) {
   const [review, setReview] = useState<ImportReview>();
   const { isAdmin } = useAuth();
@@ -57,15 +78,13 @@ export function useMusicSearch(query: string, tab: CatalogTab | null) {
     { isAdmin, externalSearch, linkImport, reviewing: !!review, filterOpen },
   );
   const { sources, catalog, vk } = useMusicSources(loadSources);
-  const searchableSources = sources.filter(({ capabilities }) =>
-    tab === "albums" && !playlistLink
-      ? capabilities.albums
-      : tab === "tracks" || playlistLink
-        ? capabilities.tracks
-        : capabilities.tracks || capabilities.albums,
+  const { available, searchable, enabled, selected } = searchSources(
+    sources,
+    disabledSources,
+    filters,
+    tab,
+    playlistLink,
   );
-  const enabled = (id: string) => filters[id] ?? !disabledSources.includes(id);
-  const selected = searchableSources.filter(({ id, status }) => status === "ready" && enabled(id));
   const kind: MusicSearchKind = tab === "albums" ? "albums" : tab === "tracks" ? "tracks" : "all";
   return {
     musicLink,
@@ -74,7 +93,7 @@ export function useMusicSearch(query: string, tab: CatalogTab | null) {
     unified,
     workspace,
     filter: {
-      sources: searchableSources,
+      sources: searchable,
       vkStatus: vk,
       enabled,
       count: selected.length,
@@ -89,7 +108,7 @@ export function useMusicSearch(query: string, tab: CatalogTab | null) {
       validTerm,
       linkImportEnabled: linkImport === true,
       selection: selected.map(({ id }) => id),
-      sources,
+      sources: available,
       kind,
       link: playlistLink,
     },
